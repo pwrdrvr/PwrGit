@@ -59,7 +59,8 @@ export function DiffPane({
   onOpenFile,
   hidden = false,
   onOpenFileInsight,
-  onClose
+  onClose,
+  onCloseEmpty
 }: {
   worktreeId: string;
   target: DiffTarget;
@@ -77,6 +78,8 @@ export function DiffPane({
     line?: number
   ) => void;
   onClose: () => void;
+  /** Dismiss this diff after Git confirms the file and Changes list are empty. */
+  onCloseEmpty?: (target: DiffTarget) => void;
 }) {
   const tip = useViewportTooltip();
   const [patch, setPatch] = useState<string | null>(null);
@@ -94,6 +97,7 @@ export function DiffPane({
     () => window.localStorage.getItem(HINT_SEEN_KEY) === "1"
   );
   const [refreshVersion, setRefreshVersion] = useState(0);
+  const latestRefresh = useRef(0);
   // The body rides with the hash it belongs to: rendering is guarded on the
   // match, so switching commits can never paint one frame of the previous
   // commit's message under the new header. The subject is NOT stored — the
@@ -157,8 +161,8 @@ export function DiffPane({
                 stashHash: target.hash
               })
             : dispatch("diff:commit", { worktreeId, hash: target.hash });
-    void req.then((r) => {
-      if (!active) return;
+    void req.then(async (r) => {
+      if (!active || latestRefresh.current !== refreshVersion) return;
       if (!r.ok) {
         // A failed read says nothing about the file. Keep the last good diff
         // and its ticks on screen and report the failure as a failure — the
@@ -172,6 +176,23 @@ export function DiffPane({
         const value = r.value as PartialFileDiff;
         setSelectionDiff(value);
         setPatch(value.patch);
+        // The Changes list omits child-only submodule edits. Check the live
+        // patch first, and keep the pane if the other side still has changes.
+        if (
+          onCloseEmpty !== undefined &&
+          value.patch === "" &&
+          !value.capability.available &&
+          value.capability.reason === "no_changes" &&
+          !value.counterpartChanges
+        ) {
+          const changes = await dispatch("changes:list", { worktreeId });
+          if (
+            active && latestRefresh.current === refreshVersion &&
+            changes.ok && changes.value.staged.length === 0 && changes.value.unstaged.length === 0
+          ) {
+            onCloseEmpty(target);
+          }
+        }
       } else {
         setPatch(r.value as string);
       }
@@ -181,7 +202,7 @@ export function DiffPane({
     };
     // key encodes the target; re-fetch when it or the worktree changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [worktreeId, key, refreshVersion]);
+  }, [worktreeId, key, refreshVersion, onCloseEmpty]);
 
   // Keep an open working-tree diff interoperable with stage/unstage actions in
   // the rail and with external Git clients. The watcher behind these events
@@ -192,7 +213,9 @@ export function DiffPane({
     if (target.kind !== "file") return;
     const refresh = (payload: { worktreeId: string }): void => {
       if (payload.worktreeId === worktreeId) {
-        setRefreshVersion((version) => version + 1);
+        // Invalidate in-flight reads before React commits the next refresh.
+        latestRefresh.current += 1;
+        setRefreshVersion(latestRefresh.current);
       }
     };
     const offChanges = subscribe("changes:changed", refresh);

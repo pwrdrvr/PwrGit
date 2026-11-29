@@ -367,6 +367,9 @@ export function App() {
     setFileInsightTarget(null);
     setDiffTarget(null);
   }, []);
+  const closeEmptyDiff = useCallback((target: DiffTarget) => {
+    setDiffTarget((current) => current === target ? null : current);
+  }, []);
   // A commit clicked in the lineage — the rail shows its file list, scoped
   // like the WIP Changes tab; files open one-file diffs in the main pane.
   const [commitFocus, setCommitFocus] = useState<{
@@ -1402,6 +1405,7 @@ export function App() {
                       })
                     }
                     onClose={closeDiff}
+                    onCloseEmpty={closeEmptyDiff}
                   />
                 </ErrorBoundary>
               )}
