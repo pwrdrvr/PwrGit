@@ -128,24 +128,20 @@ const validTime = (value: string | undefined): number => {
   return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
 };
 
-const newestVisit = (worktrees: Worktree[], visits: FocusVisits): number => {
-  let newest = Number.NEGATIVE_INFINITY;
-  for (const worktree of worktrees) {
-    const viewedAt = visits[worktree.id];
-    if (viewedAt !== undefined && viewedAt > newest) newest = viewedAt;
+function repoFocus(repo: Repo, context: FocusContext, since: number) {
+  let current = false;
+  let viewedAt = Number.NEGATIVE_INFINITY;
+  let authoredAt = Number.NEGATIVE_INFINITY;
+  for (const worktree of repo.worktrees) {
+    current ||= worktree.id === context.selectedWorktreeId;
+    const visit = context.visits[worktree.id];
+    if (visit !== undefined && visit > viewedAt) viewedAt = visit;
+    authoredAt = Math.max(authoredAt, validTime(worktree.lastAuthoredAt));
   }
-  return newest;
-};
-
-/** Your newest commit across a repo's worktrees (`Worktree.lastAuthoredAt`). */
-const newestAuthored = (worktrees: Worktree[]): number => {
-  let newest = Number.NEGATIVE_INFINITY;
-  for (const worktree of worktrees) {
-    const at = validTime(worktree.lastAuthoredAt);
-    if (at > newest) newest = at;
-  }
-  return newest;
-};
+  const activity = viewedAt >= since ? "viewed" : authoredAt >= since ? "authored" : null;
+  const reason: FocusReason | null = current ? "current" : repoIsPinned(repo) ? "pinned" : activity;
+  return { repo, reason, recent: current || activity !== null, viewedAt, authoredAt };
+}
 
 /**
  * The first matching rule is the reason rendered beside a focused repo. A
@@ -160,39 +156,22 @@ export function focusReasonForRepo(
   context: FocusContext,
   now: number = Date.now()
 ): FocusReason | null {
-  if (
-    context.selectedWorktreeId !== null &&
-    repo.worktrees.some((worktree) => worktree.id === context.selectedWorktreeId)
-  ) {
-    return "current";
-  }
-  if (repoIsPinned(repo)) {
-    return "pinned";
-  }
-  const since = now - RECENT_MS;
-  if (newestVisit(repo.worktrees, context.visits) >= since) {
-    return "viewed";
-  }
-  return newestAuthored(repo.worktrees) >= since ? "authored" : null;
+  return repoFocus(repo, context, now - RECENT_MS).reason;
 }
 
 /**
  * The Focused repo list is a transparent priority ladder, never a weighted
- * score: current → pinned → viewed → committed by you. It is also what
- * Fetch/Pull recent runs over.
+ * score: current → pinned → viewed → committed by you. Recent sync uses the
+ * current and activity signals.
  */
-export function focusedRepos(
+export function focusedAndRecentRepos(
   repos: Repo[],
   context: FocusContext,
   now: number = Date.now()
-): Repo[] {
-  return repos
-    .map((repo) => ({
-      repo,
-      reason: focusReasonForRepo(repo, context, now),
-      viewedAt: newestVisit(repo.worktrees, context.visits),
-      activityAt: newestAuthored(repo.worktrees)
-    }))
+): { focused: Repo[]; recent: Repo[] } {
+  const since = now - RECENT_MS;
+  const ranked = repos
+    .map((repo) => repoFocus(repo, context, since))
     .filter(
       (
         item
@@ -201,12 +180,26 @@ export function focusedRepos(
     .sort((a, b) => {
       const byReason = FOCUS_REASON_RANK[a.reason] - FOCUS_REASON_RANK[b.reason];
       if (byReason !== 0) return byReason;
-      const aAt = a.reason === "viewed" ? a.viewedAt : a.activityAt;
-      const bAt = b.reason === "viewed" ? b.viewedAt : b.activityAt;
+      const aAt = a.reason === "viewed" ? a.viewedAt : a.authoredAt;
+      const bAt = b.reason === "viewed" ? b.viewedAt : b.authoredAt;
       if (aAt !== bAt) return bAt - aAt;
       return byName(a.repo, b.repo);
-    })
-    .map(({ repo }) => repo);
+    });
+  const focused: Repo[] = [];
+  const recent: Repo[] = [];
+  for (const item of ranked) {
+    focused.push(item.repo);
+    if (item.recent) recent.push(item.repo);
+  }
+  return { focused, recent };
+}
+
+export function focusedRepos(
+  repos: Repo[],
+  context: FocusContext,
+  now: number = Date.now()
+): Repo[] {
+  return focusedAndRecentRepos(repos, context, now).focused;
 }
 
 export function focusedRepoPage(
@@ -477,7 +470,7 @@ export function lensCounts(
   repos: Repo[],
   now: number = Date.now(),
   focus: FocusContext = { selectedWorktreeId: null, visits: {} },
-  /** The Focused list, when the caller already has it (Fetch recent does). */
+  /** The Focused list, when the caller already has it. */
   focused: readonly Repo[] = focusedRepos(repos, focus, now),
   /** The Stale lens's merged-branch rule (`worktreeFinishedAfterDays`). */
   finishedAfterDays?: number

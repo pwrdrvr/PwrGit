@@ -61,13 +61,13 @@ describe("nextBulkSyncRun", () => {
     );
   });
 
-  it("fetches recent as the Focused list's ids", () => {
+  it("scopes Fetch Recent to the supplied recent repository IDs", () => {
     const run = nextBulkSyncRun(null, request({ scope: "recent" }));
     expect(run?.repoIds).toEqual(["b"]);
     expect(run?.repos.map((r) => r.id)).toEqual(["b"]);
   });
 
-  it("pulls recent as the Focused list's ids too", () => {
+  it("scopes Pull Recent to the supplied recent repository IDs", () => {
     const run = nextBulkSyncRun(null, request({ mode: "soft-pull", scope: "recent" }));
     expect(run?.scope).toBe("recent");
     expect(run?.repoIds).toEqual(["b"]);

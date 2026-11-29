@@ -219,7 +219,7 @@ describe("SidebarToolbar", () => {
     expect(face.disabled).toBe(false);
   });
 
-  it("disables a recent face while the Focused list is empty", () => {
+  it("disables a recent face when no repositories qualify for recent sync", () => {
     render({
       hasProfile: true,
       rootCount: 1,
@@ -379,7 +379,7 @@ describe("syncFace", () => {
         lastAuto: "Last automatic fetch at 2:05 PM: all fetched."
       }).tooltip
     ).toBe(
-      "Fetch and prune stale remote-tracking references in the 1 repository in the Focused list; local branches are kept. Fetching automatically every 15 minutes. Last automatic fetch at 2:05 PM: all fetched."
+      "Fetch and prune stale remote-tracking references in 1 repository. Local branches are kept. Includes the current repository and any you opened or committed to in the last 7 days. Fetching automatically every 15 minutes. Last automatic fetch at 2:05 PM: all fetched."
     );
     expect(
       syncFace({ verb: "pull", scope: "all", repoCount: 4, recentCount: 1, interval: 5, busy: false })
@@ -480,7 +480,7 @@ describe("a live run on the sync button", () => {
       button("Try pull recent").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
     });
     const card = document.querySelector(".sync-run-card");
-    expect(card?.textContent).toContain("Pulling the Focused list");
+    expect(card?.textContent).toContain("Pulling recent repositories");
     expect(card?.textContent).toContain("12 of 27");
     expect(card?.textContent).toContain("1 failed");
     expect(card?.textContent).toContain("~/pwrdrvr/PwrAgnt");

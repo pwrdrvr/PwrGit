@@ -73,7 +73,7 @@ test("a live run's progress on the sync button", async () => {
       await expect(face).toHaveAttribute("aria-description", "12 of 27 repositories finished, 1 failed");
       await hoverCard();
       const card = page.locator(".sync-run-card");
-      await expect(card).toContainText("Pulling the Focused list");
+      await expect(card).toContainText("Pulling recent repositories");
       await expect(card).toContainText("12 of 27");
       await expect(card).toContainText("Click to open");
       await shoot(`after-hover-${theme}`, ".viewport-tooltip");
