@@ -233,6 +233,41 @@ describe("SidebarToolbar", () => {
     expect(button("Sync options").disabled).toBe(false);
   });
 
+  it("opens a running Recent pull after its last eligible repository ages out", () => {
+    const props = {
+      hasProfile: true, rootCount: 1, repoCount: 2,
+      syncVerb: "pull", syncScope: "recent", syncBusy: true
+    } as const;
+    const h = render({ ...props, recentCount: 1 });
+    const face = button("Try pull recent");
+    expect(face.disabled).toBe(false);
+
+    render({ ...props, recentCount: 0 }, h);
+    expect(face.disabled).toBe(false);
+    act(() => face.click());
+    expect(h.onSync).toHaveBeenCalledOnce();
+
+    render({ ...props, recentCount: 0, syncBusy: false }, h);
+    expect(face.disabled).toBe(true);
+  });
+
+  it("keeps the face actionable for an active run regardless of the next run's target count", () => {
+    fc.assert(fc.property(
+      fc.constantFrom("fetch", "pull"),
+      fc.constantFrom("all", "recent"),
+      fc.integer({ min: 0, max: 50 }),
+      fc.boolean(),
+      (syncVerb, syncScope, targetCount, syncBusy) => {
+        const props = { hasProfile: true, rootCount: 1, syncVerb, syncScope, syncBusy };
+        const repoCount = syncScope === "recent" ? targetCount + 1 : targetCount;
+        const h = render({ ...props, repoCount, recentCount: targetCount });
+        const name = syncVerb === "pull" ? `Try pull ${syncScope}` : `Fetch ${syncScope} repos`;
+        act(() => button(name).click());
+        expect(h.onSync).toHaveBeenCalledTimes(syncBusy || targetCount > 0 ? 1 : 0);
+      }
+    ));
+  });
+
   it("offers the four actions and every interval as radio entries, and stays open for each pick", () => {
     const onPickSync = vi.fn();
     const onPickFetchInterval = vi.fn();

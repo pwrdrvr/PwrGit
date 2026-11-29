@@ -452,7 +452,7 @@ export function SidebarToolbar({
           aria-label={face.name}
           aria-description={face.description}
           aria-busy={syncBusy}
-          disabled={!hasProfile || face.count === 0}
+          disabled={!hasProfile || (!syncBusy && face.count === 0)}
           {...hoverTooltip(tip, faceTip)}
           onClick={onSync}
         >
