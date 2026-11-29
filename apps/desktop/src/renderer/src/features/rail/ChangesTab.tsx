@@ -301,6 +301,7 @@ export function ChangesTab({
   activeEmail,
   onOpenDiff,
   onOpenFileInsight,
+  onWorktreeClean,
   activeFile
 }: {
   worktree: Worktree | null;
@@ -308,6 +309,7 @@ export function ChangesTab({
   /** The file the main pane is showing, so this list can mark it. */
   activeFile: { path: string; staged: boolean | null } | null;
   onOpenDiff: (path: string, staged: boolean) => void;
+  onWorktreeClean?: () => void;
   onOpenFileInsight: (
     path: string,
     tab: "history" | "blame",
@@ -379,6 +381,10 @@ export function ChangesTab({
         if (samePayload(changesRef.current, next)) return;
         changesRef.current = next;
         setChanges(next);
+        // Only a successful read of both sides can dismiss the working-tree diff.
+        if (next?.staged.length === 0 && next.unstaged.length === 0) {
+          onWorktreeClean?.();
+        }
       });
       void dispatch("changes:ignoredSummary", { worktreeId: wtId }).then((r) => {
         if (!active || mine !== request) return;
@@ -403,7 +409,7 @@ export function ChangesTab({
       offWorktree();
       offChanges();
     };
-  }, [wtId]);
+  }, [wtId, onWorktreeClean]);
 
   // Which side of the index the active file means. Openers that know their
   // side say so; for those that don't (the palette, a commit-scoped view that

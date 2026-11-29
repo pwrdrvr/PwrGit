@@ -367,6 +367,9 @@ export function App() {
     setFileInsightTarget(null);
     setDiffTarget(null);
   }, []);
+  const closeWorkingTreeDiff = useCallback(() => {
+    setDiffTarget((current) => current?.kind === "file" ? null : current);
+  }, []);
   // A commit clicked in the lineage — the rail shows its file list, scoped
   // like the WIP Changes tab; files open one-file diffs in the main pane.
   const [commitFocus, setCommitFocus] = useState<{
@@ -1550,6 +1553,7 @@ export function App() {
               setFileInsightTarget(null);
               setDiffTarget({ kind: "file", path, staged });
             }}
+            onWorktreeClean={closeWorkingTreeDiff}
             activeFile={changesActiveFile}
             commitView={commitView}
             onOpenFileInsight={(path, tab, staged) => {

@@ -56,6 +56,33 @@ test("clicking a changed file opens its diff, then close returns to lineage", as
   await expect(window.locator(".graph-toolbar")).toBeVisible();
 });
 
+test("discarding the final change returns an open working-tree diff to lineage", async () => {
+  sandbox = createGitSandbox();
+  const repo = sandbox.makeRepo("field-notes");
+  writeFileSync(join(repo.path, "README.md"), "# Field Notes\nDraft intro\n");
+  writeFileSync(join(repo.path, "outline.md"), "Draft outline\n");
+  sandbox.git(repo.path, "add", "outline.md");
+
+  handle = await launchApp({ theme: "light" });
+  const { window } = handle;
+  await addRootAndExpand(window, handle, sandbox, "field-notes");
+
+  await window.locator(".file-row", { hasText: "README.md" }).click();
+  const diff = window.locator(".diff-pane");
+  await expect(diff).toContainText("Draft intro");
+  await window.getByRole("button", { name: "Discard changes to outline.md" }).click();
+  await window.locator(".modal--dialog .modal__create").click();
+  await expect(window.locator(".file-row", { hasText: "outline.md" })).toHaveCount(0);
+  await expect(diff).toBeVisible();
+
+  await window.getByRole("button", { name: "Discard changes to README.md" }).click();
+  await window.locator(".modal--dialog .modal__create").click();
+  await expect(window.locator(".changes-clean")).toBeVisible();
+  expect(sandbox.git(repo.path, "status", "--porcelain")).toBe("");
+  await expect(window.locator(".graph-toolbar")).toBeVisible();
+  await expect(diff).toHaveCount(0);
+});
+
 test("hunk and line actions move only the selected changes through Git's index", async () => {
   sandbox = createGitSandbox();
   const repo = sandbox.makeRepo("partialdiff");

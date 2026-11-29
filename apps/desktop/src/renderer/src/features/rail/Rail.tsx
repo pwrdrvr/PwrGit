@@ -47,6 +47,7 @@ export function Rail({
   onCollapse,
   onOpenDiff,
   onOpenFileInsight,
+  onWorktreeClean,
   activeFile,
   commitView
 }: {
@@ -64,6 +65,7 @@ export function Rail({
   onClearSelection: () => void;
   onCollapse: () => void;
   onOpenDiff: (path: string, staged: boolean) => void;
+  onWorktreeClean?: () => void;
   onOpenFileInsight: (
     path: string,
     tab: "history" | "blame",
@@ -253,6 +255,7 @@ export function Rail({
             activeEmail={activeEmail}
             onOpenDiff={onOpenDiff}
             onOpenFileInsight={onOpenFileInsight}
+            {...(onWorktreeClean === undefined ? {} : { onWorktreeClean })}
             activeFile={activeFile}
           />
         )

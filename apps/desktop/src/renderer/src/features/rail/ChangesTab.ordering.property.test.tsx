@@ -3,10 +3,12 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import fc from "fast-check";
 import {
+  err,
   ok,
   type ChangeSet,
   type IgnoredSummary,
-  type Result
+  type Result,
+  type Worktree
 } from "@pwrgit/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -83,6 +85,64 @@ const dirtyChanges = (paths: string[]): ChangeSet => ({
 const emptyIgnored = (): IgnoredSummary => ({ count: 0, rules: [], worktreeCount: 1 });
 
 describe("ChangesTab async ordering and equivalence properties", () => {
+  it("reports a clean worktree only when a successful refresh finds neither staged nor unstaged changes", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(
+          fc.constantFrom("staged", "unstaged", "both", "unreadable"),
+          { minLength: 1, maxLength: 5 }
+        ),
+        async (snapshots) => {
+          const onWorktreeClean = vi.fn();
+          let changes: Result<ChangeSet> = ok(dirtyChanges(["README.md"]));
+          mocks.dispatch.mockReset().mockImplementation(async (name: string) => {
+            if (name === "changes:list") return changes;
+            if (name === "changes:ignoredSummary") return ok(emptyIgnored());
+            return ok(null);
+          });
+
+          try {
+            await act(async () => {
+              root.render(
+                <ChangesTab
+                  worktree={{ id: "wt-1" } as Worktree}
+                  activeEmail="test@example.test"
+                  activeFile={{ path: "README.md", staged: false }}
+                  onOpenDiff={() => undefined}
+                  onOpenFileInsight={() => undefined}
+                  onWorktreeClean={onWorktreeClean}
+                />
+              );
+            });
+
+            for (const snapshot of snapshots) {
+              changes = snapshot === "unreadable"
+                ? err({ kind: "git", code: "status_failed", message: "Could not read Git status" })
+                : ok({
+                    staged: snapshot === "unstaged" ? [] : [{ path: "notes.txt", status: "M", staged: true }],
+                    unstaged: snapshot === "staged" ? [] : dirtyChanges(["README.md"]).unstaged
+                  });
+              await act(async () => emit("changes:changed", { worktreeId: "wt-1" }));
+              expect(onWorktreeClean).not.toHaveBeenCalled();
+            }
+
+            changes = ok(emptyChanges());
+            for (let refresh = 0; refresh < 2; refresh++) {
+              await act(async () => emit("changes:changed", { worktreeId: "wt-1" }));
+            }
+            expect(onWorktreeClean).toHaveBeenCalledTimes(1);
+            expect(mocks.dispatch.mock.calls.filter(([name]) => name === "changes:list"))
+              .toHaveLength(snapshots.length + 3);
+          } finally {
+            act(() => root.unmount());
+            root = createRoot(container);
+          }
+        }
+      ),
+      { numRuns: 20 }
+    );
+  });
+
   it("never lets an older changes:list reply overwrite a newer clean or updated reply", async () => {
     await fc.assert(
       fc.asyncProperty(
