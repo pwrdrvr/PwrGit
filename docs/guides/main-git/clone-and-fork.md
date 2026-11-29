@@ -79,27 +79,36 @@ constraint must also offer the way past it.
   remedy in PwrGit. It excludes a protected branch, which reads almost the
   same on GitLab but means the opposite about access.
 
-## Recent history only is `--depth N --no-single-branch`, never `--depth` alone
+## Recent history only: a period or a count, always with `--no-single-branch`
 
-The Clone dialog's "Recent history only" sends `repo:clone`'s `depth`.
-`cloneHistoryArgs` turns it into `--depth N --no-single-branch`; full history
-(no `depth`) runs exactly the command it always did.
+The Clone dialog's "Recent history only" sends `repo:clone`'s `history`:
+`{ kind: "days" }` (90 days, 180 days, 1 year, or Custom) or
+`{ kind: "commits" }` (100, 1,000, 5,000, or Custom). `cloneHistoryArgs`
+turns it into `--shallow-since=<UTC instant>` or `--depth N`, each with
+`--no-single-branch`. Full history (no `history`) runs exactly the command it
+always did.
 
+- **The instant is computed in main** from the service's clock, never handed
+  to Git's approxidate, so the period is the one the user picked and tests can
+  pin it.
 - **`--depth` alone implies `--single-branch`.** Git then fetches only the
   default branch *and* rewrites `remote.origin.fetch` to name it, so every
   other branch is missing from PwrGit on every later fetch too. With
-  `--no-single-branch` each branch and each tag arrives with its own newest N
-  commits (many old tags therefore still cost history near each).
-- **A plain local path ignores `--depth`** ("use file:// instead"): Git
+  `--no-single-branch` every branch and tag arrives with its own recent
+  history; one with nothing in the period still arrives with its tip commit.
+- **A period with no commits fails in Git** ("no commits selected for shallow
+  requests"): a quiet project. That is `shallow_no_commits`, with a message
+  that suggests a longer period or a count.
+- **A plain local path ignores both options** ("use file:// instead"): Git
   hard-links objects instead of running a transfer. A local source with a
-  depth clones from `pathToFileURL(path)`.
-- **Never fall back to a full clone.** A bad count (main re-checks it: a
-  `number`, whole, 1–`MAX_HISTORY_DEPTH`), a CLI whose product has
-  `cliCloneTakesGitOptions: false` (GitCafe), or a server that refuses shallow
-  requests (`isShallowUnsupportedError`: dumb HTTP, old servers) each fail
-  with a reason. `gh` and `glab` get the options after `--`.
+  limit clones from `pathToFileURL(path)`.
+- **Never fall back to a full clone.** A limit `validateHistoryLimit` rejects,
+  a CLI whose product has `cliCloneTakesGitOptions: false` (GitCafe), or a
+  server that refuses shallow requests (`isShallowUnsupportedError`: dumb
+  HTTP, old servers) each fail with a reason. `gh` and `glab` get the options
+  after `--`.
 - Fork… and "Clone from: your fork" clone full history; `ForkService` passes
-  no depth to `runClone`.
+  no limit to `runClone`.
 
 A shallow repository, cloned here or elsewhere, is read by
 `shallow-history.ts`: `rev-parse --is-shallow-repository` plus the common

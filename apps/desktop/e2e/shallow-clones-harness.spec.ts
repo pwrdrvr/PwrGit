@@ -13,7 +13,7 @@ const mount = (page: Page, scene: string, theme: string): Promise<void> =>
 /**
  * Limited-history clones in a Vite build of the real components
  * (`harness/shallow-clones`, design/Shallow Clones - UX Review): the Clone
- * dialog's "Recent history only" row off, on and invalid, and History's
+ * dialog's "Recent history only" row off, with presets, Custom and invalid, and History's
  * boundary chip and note. Contrived data. `PWRGIT_HARNESS_SHOTS=<dir>` writes
  * each state as a PNG.
  */
@@ -55,14 +55,28 @@ test("limited-history clone surfaces render and say what the board says", async 
       await shoot(`clone-off-${theme}`, ".clone-dialog");
 
       await row.locator("input[type=checkbox]").check();
-      await expect(row.getByRole("textbox", { name: "Commits per branch" })).toHaveValue("50");
+      const presets = row.locator(".clone-history__choice");
+      await expect(presets).toHaveText(["90 days", "180 days", "1 year", "100 commits", "1,000 commits", "5,000 commits", "Custom…"]);
+      await expect(row.getByRole("button", { name: "1 year" })).toHaveAttribute("aria-pressed", "true");
+      await expect(row.locator(".clone-history__custom")).toHaveCount(0);
       await expect(submit).toBeEnabled();
       await shoot(`clone-on-${theme}`, ".clone-dialog");
 
-      await row.getByRole("textbox", { name: "Commits per branch" }).fill("0");
+      await row.getByRole("button", { name: "1,000 commits" }).click();
+      await expect(row).toContainText("Each branch and tag keeps the latest 1,000 commits");
+      await shoot(`clone-commits-${theme}`, ".clone-history");
+
+      await row.getByRole("button", { name: "Custom…" }).click();
+      await expect(row.getByRole("textbox", { name: "Custom amount" })).toBeFocused();
+      await expect(submit).toBeDisabled();
+      await row.getByRole("textbox", { name: "Custom amount" }).fill("2500");
+      await expect(submit).toBeEnabled();
+      await shoot(`clone-custom-${theme}`, ".clone-history");
+
+      await row.getByRole("textbox", { name: "Custom amount" }).fill("0");
       await expect(row).toContainText("Enter a whole number of commits from 1 to 100,000.");
       await expect(submit).toBeDisabled();
-      await shoot(`clone-invalid-${theme}`, ".clone-dialog");
+      await shoot(`clone-invalid-${theme}`, ".clone-history");
 
       await mount(page, "graph", theme);
       await expect(page.locator(".commit-tag--shallow")).toHaveCount(1);

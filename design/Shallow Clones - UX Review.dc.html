@@ -65,6 +65,14 @@
           .opt small { font: 500 10px/1.4 var(--sans); color: var(--t3); }
           .depth { width: 64px; height: 20px; margin: 0 4px; padding: 0 6px; border: 1px solid var(--line2); border-radius: 5px; font: 500 11px var(--mono); }
           .err { color: var(--bad); }
+          .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 6px 0 2px; }
+          .chip-o { height: 22px; padding: 0 9px; border: 1px solid var(--line2); border-radius: 999px; background: var(--elev); font: 600 10.5px/1 var(--sans); color: var(--t2); }
+          .chip-o.on { border-color: var(--abord); background: var(--asoft); color: var(--acc); }
+          .chip-sep { width: 1px; height: 14px; background: var(--line2); margin: 0 3px; }
+          .custom { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 3px 0 4px; border: 1px solid var(--abord); border-radius: 999px; background: var(--asoft); }
+          .custom input { width: 52px; height: 16px; border: 1px solid var(--line2); border-radius: 999px; padding: 0 6px; font: 500 10.5px var(--mono); }
+          .custom select { height: 16px; border: none; background: transparent; font: 600 10.5px var(--sans); color: var(--acc); }
+          .old { opacity: .55; }
           .dest { height: 30px; border: 1px solid var(--line2); border-radius: 7px; padding: 0 10px; display: flex; align-items: center; font: 400 11.5px var(--mono); color: var(--t2); }
           .df { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--line); }
           .btn { height: 28px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--line2); background: var(--elev); font: 600 11.5px var(--sans); color: var(--t1); }
@@ -112,25 +120,19 @@
         </p>
         <table class="cmp">
           <tr><th>What it is</th><th>What it limits</th><th>What it saves</th><th>In PwrGit</th></tr>
-          <tr><td>Shallow clone (<code>--depth N</code>)</td><td>How many commits back each branch's history goes</td><td>Download and <code>.git</code> size for old history</td><td>New: “Recent history only” at clone; boundary + Fetch more in History</td></tr>
-          <tr><td>Single-branch clone</td><td>Which branches are downloaded at all</td><td>Other branches' commits</td><td>Not offered. Shallow clones use <code>--no-single-branch</code> so every branch stays visible; a single-branch clone made elsewhere is named as such</td></tr>
-          <tr><td>Partial clone (<code>--filter=blob:none</code>)</td><td>File contents, fetched on demand later</td><td>Blob bytes until needed</td><td>Not offered (needs the server online for later reads)</td></tr>
-          <tr><td>Sparse checkout</td><td>Which folders are written to disk</td><td>Working-tree files</td><td>Not offered</td></tr>
-          <tr><td>Copy-on-write worktrees (PwrGit's Git)</td><td>Nothing: files are shared, not omitted</td><td>Disk for identical files across worktrees</td><td>Unchanged, and independent of shallow: worktrees of a shallow repository share its boundary</td></tr>
-        </table>
-      </section>
-
-      <!-- 1 · Clone dialog -->
+          <tr><td>Shallow clone (<code>--depth N</code>)</td><td>How many commits back each branch's history goes</td><td>Download and <code>.git</code> size for old history</td><td>New: “Recent history only” a      <!-- 1 · Clone dialog (revised after review) -->
       <section class="dv-turn">
-        <div class="dv-thd"><span class="dv-tid">1</span><h2 class="dv-tname">Clone dialog: one opt-in row, not a bag of flags</h2></div>
+        <div class="dv-thd"><span class="dv-tid">1</span><h2 class="dv-tname">Clone dialog: a few named choices, by age or by commits</h2></div>
         <p class="dv-sub">
-          Placed under “Clone with”, styled as the existing <code>upstream</code> option row. It is drawn at open and never depends on the
-          forge, so it cannot move anything after the pick. The commit count is inline in the row, so turning it on does not change the
-          row's height. Depth is a whole number 1–100,000; anything else disables Clone with the reason in the row.
+          Review of the first build: a free-form, left-aligned commit count is not how people think about this. Most care how far back in
+          <b>time</b> they can look; some want a commit count. So the row offers six presets in one radio group, three by age and three by
+          commits, and a <b>Custom…</b> chip that only becomes an input when picked (it is almost never picked, so it takes one chip's room).
+          The row stays off by default (full history); turning it on selects <b>1 year</b>. Placed under “Clone with”, drawn at open, never
+          forge-dependent.
         </p>
         <div class="dv-opts">
           <div class="dv-opt">
-            <div class="dv-olabel"><span class="dv-oid pick">1a</span> Chosen: off by default (full history)</div>
+            <div class="dv-olabel"><span class="dv-oid pick">1a</span> Off by default (full history), unchanged</div>
             <div class="dlg">
               <div class="dh"><strong>Clone a repository</strong></div>
               <div class="db">
@@ -141,33 +143,52 @@
                     <button class="proto" type="button"><strong>GitHub CLI</strong><small>gh repo clone</small></button>
                   </div>
                 </div>
-                <label class="opt"><input type="checkbox" /><span><strong>Recent history only</strong><small>Download only the latest commits of each branch and tag instead of the whole history. Faster and smaller for long-lived projects; you can fetch older history later.</small></span></label>
+                <label class="opt"><input type="checkbox" /><span><strong>Recent history only</strong><small>Download only recent history of each branch and tag instead of all of it. Faster and smaller for long-lived projects; you can fetch older history later.</small></span></label>
                 <div><div class="lbl">Check out to</div><div class="dest">~/src/acme</div></div>
               </div>
               <div class="df"><button class="btn" type="button">Cancel</button><button class="btn pri" type="button">Clone repository</button></div>
             </div>
           </div>
           <div class="dv-opt">
-            <div class="dv-olabel"><span class="dv-oid">1b</span> On: the count appears inline, with what it costs</div>
+            <div class="dv-olabel"><span class="dv-oid pick">1b</span> On: presets, 1 year selected</div>
             <div class="dlg">
               <div class="db">
-                <label class="opt on"><input type="checkbox" checked /><span><strong>Recent history only — last <input class="depth" value="50" aria-label="Commits per branch" /> commits per branch</strong><small>Older commits aren't downloaded. History and blame stop at the boundary, and a merge or rebase on an older base may need more history first. Fetch more any time from History.</small></span></label>
+                <div class="opt on"><input type="checkbox" checked aria-label="Recent history only" /><span><strong>Recent history only</strong>
+                      <div class="chips" role="radiogroup" aria-label="How much history">
+                        <button class="chip-o" type="button" role="radio" aria-checked="false">90 days</button><button class="chip-o" type="button" role="radio" aria-checked="false">180 days</button><button class="chip-o on" type="button" role="radio" aria-checked="true">1 year</button><span class="chip-sep" aria-hidden="true"></span><button class="chip-o" type="button" role="radio" aria-checked="false">100 commits</button><button class="chip-o" type="button" role="radio" aria-checked="false">1,000 commits</button><button class="chip-o" type="button" role="radio" aria-checked="false">5,000 commits</button><span class="chip-sep" aria-hidden="true"></span><button class="chip-o" type="button" role="radio" aria-checked="false">Custom…</button>
+                      </div>
+                      <small>Commits older than a year aren't downloaded. History and blame stop at the boundary, and a merge or rebase on an older base may need more history first. Fetch more any time from History.</small></span></div>
               </div>
             </div>
-            <p class="note">Main runs <code>git clone --depth 50 --no-single-branch</code>. Without <code>--no-single-branch</code> Git would fetch only the default branch and rewrite the fetch refspec, and every other branch would silently disappear from PwrGit. With it, every branch and every tag arrives with its own newest N commits, so a project with many old tags still downloads history near each one.</p>
+            <p class="note">By age: <code>git clone --shallow-since=&lt;date&gt; --no-single-branch</code>, the date computed by main. By commits: <code>--depth N --no-single-branch</code>. <code>--no-single-branch</code> keeps every branch and tag; each arrives with its own recent history (a branch or tag with nothing newer still arrives with its tip commit).</p>
           </div>
           <div class="dv-opt">
-            <div class="dv-olabel"><span class="dv-oid">1c</span> Invalid count</div>
+            <div class="dv-olabel"><span class="dv-oid">1c</span> Custom…: an input only once picked, in the chip's own place</div>
             <div class="dlg">
               <div class="db">
-                <label class="opt on"><input type="checkbox" checked /><span><strong>Recent history only — last <input class="depth" value="0" aria-label="Commits per branch" /> commits per branch</strong><small class="err">Enter a whole number of commits from 1 to 100,000.</small></span></label>
+                <div class="opt on"><input type="checkbox" checked aria-label="Recent history only" /><span><strong>Recent history only</strong>
+                      <div class="chips" role="radiogroup" aria-label="How much history">
+                        <button class="chip-o" type="button" role="radio" aria-checked="false">90 days</button><button class="chip-o" type="button" role="radio" aria-checked="false">180 days</button><button class="chip-o" type="button" role="radio" aria-checked="false">1 year</button><span class="chip-sep" aria-hidden="true"></span><button class="chip-o" type="button" role="radio" aria-checked="false">100 commits</button><button class="chip-o" type="button" role="radio" aria-checked="false">1,000 commits</button><button class="chip-o" type="button" role="radio" aria-checked="false">5,000 commits</button><span class="chip-sep" aria-hidden="true"></span><span class="custom"><input value="2500" aria-label="Custom amount" /><select aria-label="Unit"><option>commits</option><option>days</option></select></span>
+                      </div>
+                      <small>Each branch keeps its latest 2,500 commits. …</small></span></div>
               </div>
             </div>
-            <p class="note">Main validates again: the renderer is not the boundary.</p>
+            <p class="note">A whole number: 1–100,000 commits or 1–10,000 days. Anything else disables Clone with the reason in place of the explanation (“Enter a whole number of commits from 1 to 100,000.”). Main validates again.</p>
           </div>
           <div class="dv-opt">
-            <div class="dv-olabel"><span class="dv-oid">1d</span> Sources that change the meaning</div>
-            <p class="note"><b>Local path.</b> Git ignores <code>--depth</code> for a plain path (it hard-links objects instead), so PwrGit clones from the path's <code>file://</code> URL. The row says so: “Copies through Git's file:// transport, so objects are not hard-linked.”</p>
+            <div class="dv-olabel"><span class="dv-oid">1d</span> Sources and servers that change the meaning</div>
+            <p class="note"><b>No commits in the period.</b> Git refuses a date limit that selects nothing (“no commits selected for shallow requests”) — a quiet project with nothing in 90 days. The error says so and suggests a longer period or a commit count. No retry as a full clone.</p>
+            <p class="note"><b>Local path.</b> Git ignores shallow options for a plain path, so PwrGit clones from its <code>file://</code> URL; the row says objects aren't hard-linked.</p>
+            <p class="note"><b>GitHub / GitLab CLI.</b> Passed to Git after <code>--</code>. <b>GitCafe CLI</b> cannot pass Git options: the row is disabled with “Not available with the GitCafe CLI. Choose SSH or HTTPS.”</p>
+            <p class="note"><b>Server refuses.</b> A server without shallow (or date-limited) support fails with that reason. <b>Fork… / your fork</b> keeps full history.</p>
+          </div>
+          <div class="dv-opt old">
+            <div class="dv-olabel"><span class="dv-oid">1x</span> Replaced: the first build's free-form count</div>
+            <div class="dlg"><div class="db"><label class="opt on"><input type="checkbox" checked /><span><strong>Recent history only — last <input class="depth" value="50" aria-label="Commits per branch" /> commits per branch</strong><small>Older commits aren't downloaded. …</small></span></label></div></div>
+          </div>
+        </div>
+      </section>
+p class="note"><b>Local path.</b> Git ignores <code>--depth</code> for a plain path (it hard-links objects instead), so PwrGit clones from the path's <code>file://</code> URL. The row says so: “Copies through Git's file:// transport, so objects are not hard-linked.”</p>
             <p class="note"><b>GitHub / GitLab CLI.</b> Passed to Git after <code>--</code>. <b>GitCafe CLI</b> cannot pass Git options: with that card chosen the row is disabled with “Not available with the GitCafe CLI. Choose SSH or HTTPS.” Nothing silently falls back to a full download.</p>
             <p class="note"><b>Server refuses.</b> A server without shallow support (e.g. dumb HTTP) fails the clone; the error says the server can't make a limited-history clone and to clear the box for a full clone. No automatic retry as full.</p>
             <p class="note"><b>Fork… / Clone from your fork.</b> Not in this round; that path keeps full history.</p>

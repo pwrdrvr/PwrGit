@@ -1,9 +1,14 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
+  describeHistoryLimit,
+  HISTORY_PRESETS,
+  isNoCommitsInPeriodError,
   isShallowUnsupportedError,
+  MAX_HISTORY_DAYS,
   MAX_HISTORY_DEPTH,
-  parseHistoryDepth
+  parseHistoryDepth,
+  validateHistoryLimit
 } from "./shallow-history";
 
 describe("parseHistoryDepth", () => {
@@ -54,5 +59,49 @@ describe("isShallowUnsupportedError", () => {
     expect(isShallowUnsupportedError("fatal: Server does not support --deepen")).toBe(true);
     expect(isShallowUnsupportedError("fatal: Authentication failed for 'https://example.com/'")).toBe(false);
     expect(isShallowUnsupportedError("fatal: repository 'x' not found")).toBe(false);
+  });
+});
+
+describe("validateHistoryLimit", () => {
+  // Rule: main passes on exactly the limit a caller sent — a whole number in
+  // range of one of the two kinds — and refuses everything else, including a
+  // string that would parse.
+  it("returns the limit unchanged when valid, and null otherwise", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("days", "commits", "weeks"),
+        fc.oneof(fc.integer({ min: -10, max: MAX_HISTORY_DEPTH + 10 }), fc.double(), fc.string()),
+        (kind, amount) => {
+          const field = kind === "days" ? "days" : "commits";
+          const max = kind === "days" ? MAX_HISTORY_DAYS : MAX_HISTORY_DEPTH;
+          const valid =
+            kind !== "weeks" && typeof amount === "number" && Number.isInteger(amount) && amount >= 1 && amount <= max;
+          const result = validateHistoryLimit({ kind, [field]: amount });
+          expect(result).toEqual(valid ? { kind, [field]: amount } : null);
+        }
+      )
+    );
+    for (const value of [null, undefined, 5, "days", { kind: "days" }, { kind: "commits", days: 5 }]) {
+      expect(validateHistoryLimit(value)).toBeNull();
+    }
+  });
+
+  it("accepts every preset the dialog offers, and describes each in words", () => {
+    for (const preset of HISTORY_PRESETS) {
+      expect(validateHistoryLimit(preset.limit)).toEqual(preset.limit);
+    }
+    expect(HISTORY_PRESETS.map((preset) => describeHistoryLimit(preset.limit))).toEqual([
+      "the last 90 days",
+      "the last 180 days",
+      "the last year",
+      "the latest 100 commits",
+      "the latest 1,000 commits",
+      "the latest 5,000 commits"
+    ]);
+  });
+
+  it("recognises Git's refusal of a period with no commits", () => {
+    expect(isNoCommitsInPeriodError("fatal: no commits selected for shallow requests")).toBe(true);
+    expect(isNoCommitsInPeriodError("fatal: Server does not support shallow clients")).toBe(false);
   });
 });

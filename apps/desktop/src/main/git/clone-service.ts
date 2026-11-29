@@ -23,8 +23,11 @@ import {
   isSafeProjectPath,
   isShallowUnsupportedError,
   ok,
-  parseHistoryDepth,
-  HISTORY_DEPTH_HINT,
+  describeHistoryLimit,
+  historyLimitHint,
+  isNoCommitsInPeriodError,
+  validateHistoryLimit,
+  type CloneHistoryLimit,
   type CloneCatalog,
   type CloneDestination,
   type CloneProgress,
@@ -320,6 +323,10 @@ const CLONE_ENV = { LC_ALL: "C", LANG: "C" } as const;
 /**
  * The `git clone` options for recent history only, or none for full history.
  *
+ * By age: `--shallow-since=<UTC instant>`, the instant computed here from
+ * `now` rather than handed to Git's approxidate as "90 days ago", so the
+ * period is exactly the one the user picked. By commits: `--depth N`.
+ *
  * `--no-single-branch` is not optional: `--depth` alone implies
  * `--single-branch`, which fetches only the default branch AND rewrites
  * `remote.origin.fetch` to name it, so every other branch would be missing
@@ -328,13 +335,20 @@ const CLONE_ENV = { LC_ALL: "C", LANG: "C" } as const;
  * default. (A repository with many old tags downloads history near each.)
  * Re-validated here because `ForkService` reaches `runClone` directly.
  */
-export function cloneHistoryArgs(depth: number | undefined): Result<string[]> {
-  if (depth === undefined) return ok([]);
-  const commits = typeof depth === "number" ? parseHistoryDepth(depth) : null;
-  if (commits === null) {
-    return err({ kind: "validation", code: "invalid_history_depth", message: HISTORY_DEPTH_HINT });
+export function cloneHistoryArgs(
+  history: CloneHistoryLimit | undefined,
+  now: number = Date.now()
+): Result<string[]> {
+  if (history === undefined) return ok([]);
+  const limit = validateHistoryLimit(history);
+  if (limit === null) {
+    return err({ kind: "validation", code: "invalid_history_limit", message: historyLimitHint(history) });
   }
-  return ok(["--depth", String(commits), "--no-single-branch"]);
+  if (limit.kind === "commits") {
+    return ok(["--depth", String(limit.commits), "--no-single-branch"]);
+  }
+  const since = new Date(now - limit.days * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  return ok([`--shallow-since=${since}`, "--no-single-branch"]);
 }
 
 /** Parse one carriage-return-delimited progress update written by Git. */
@@ -465,7 +479,9 @@ export class CloneService {
     private readonly forgeStatus: ForgeStatusService,
     /** `ForgeHosts.overrides()`, so a fork's original is recognised among the
      *  remotes a forge CLI already wrote — on a self-managed instance too. */
-    private readonly hosts: () => ForgeHostMap = () => ({})
+    private readonly hosts: () => ForgeHostMap = () => ({}),
+    /** The clock a "last N days" clone counts back from. */
+    private readonly now: () => number = Date.now
   ) {}
 
   /**
@@ -743,7 +759,7 @@ export class CloneService {
       /** A fork's parent or network root, kept as a remote beside `origin`. */
       upstream?: string | null;
       /** Recent history only: commits per branch. Absent clones everything. */
-      depth?: number;
+      history?: CloneHistoryLimit;
     },
     onProgress: (progress: CloneProgress) => void = () => undefined,
     signal?: AbortSignal
@@ -759,15 +775,12 @@ export class CloneService {
     // Before anything touches the disk or a forge: a count Git would reject,
     // or one the renderer garbled, is the user's to fix — never a reason to
     // clone the whole history instead.
-    // A number, as the contract says: `parseHistoryDepth` also reads what a
-    // user typed, and main must not accept a renderer's string for one.
-    const depth =
-      typeof input.depth === "number" ? parseHistoryDepth(input.depth) : null;
-    if (input.depth !== undefined && depth === null) {
+    const history = input.history === undefined ? null : validateHistoryLimit(input.history);
+    if (input.history !== undefined && history === null) {
       return err({
         kind: "validation",
-        code: "invalid_history_depth",
-        message: HISTORY_DEPTH_HINT
+        code: "invalid_history_limit",
+        message: historyLimitHint(input.history)
       });
     }
     const local =
@@ -848,7 +861,7 @@ export class CloneService {
         nameWithOwner,
         protocol: input.protocol,
         ...(local?.ok === true ? { localPath: local.value.localPath } : {}),
-        ...(depth === null ? {} : { depth })
+        ...(history === null ? {} : { history })
       },
       destination,
       parentPath,
@@ -962,8 +975,8 @@ export class CloneService {
       nameWithOwner: string;
       protocol: CloneProtocol;
       localPath?: string;
-      /** Recent history only: `--depth N --no-single-branch`. */
-      depth?: number;
+      /** Recent history only (`cloneHistoryArgs`). */
+      history?: CloneHistoryLimit;
     },
     destination: string,
     workingDirectory: string,
@@ -971,10 +984,21 @@ export class CloneService {
     signal?: AbortSignal
   ): Promise<Result<true>> {
     const readProgress = createCloneProgressParser(onProgress);
-    const history = cloneHistoryArgs(source.depth);
+    const history = cloneHistoryArgs(source.history, this.now());
     if (!history.ok) return history;
-    const shallowRefused = (stderr: string): Result<true> | null =>
-      source.depth !== undefined && isShallowUnsupportedError(stderr)
+    const limit = source.history;
+    const shallowRefused = (stderr: string): Result<true> | null => {
+      if (limit === undefined) return null;
+      if (isNoCommitsInPeriodError(stderr)) {
+        // A quiet project: nothing on any branch in the period. Git refuses
+        // rather than clone nothing, and so does this — no full clone.
+        return err({
+          kind: "validation",
+          code: "shallow_no_commits",
+          message: `${source.localPath ?? source.nameWithOwner} has no commits in ${describeHistoryLimit(limit)}. Choose a longer period or a number of commits, or clear \u201cRecent history only\u201d.`
+        });
+      }
+      return isShallowUnsupportedError(stderr)
         ? err(
             shallowUnsupportedError(
               source.localPath === undefined ? `The server for ${source.nameWithOwner}` : source.localPath,
@@ -982,12 +1006,13 @@ export class CloneService {
             )
           )
         : null;
+    };
     if (source.localPath !== undefined) {
-      // Git ignores --depth for a plain path ("use file:// instead"): it
-      // hard-links the objects rather than running a transfer. The file://
-      // URL runs the real transport, so the depth is honoured.
+      // Git ignores --depth and --shallow-since for a plain path ("use
+      // file:// instead"): it hard-links the objects rather than running a
+      // transfer. The file:// URL runs the real transport, so the limit holds.
       const from =
-        source.depth === undefined ? source.localPath : pathToFileURL(source.localPath).href;
+        limit === undefined ? source.localPath : pathToFileURL(source.localPath).href;
       const cloned = await this.git(
         ["clone", "--progress", ...history.value, "--", from, destination],
         workingDirectory,
@@ -1021,7 +1046,7 @@ export class CloneService {
         });
       }
       const product = forgeProductOrAssumed(source.host);
-      if (source.depth !== undefined && !product.cliCloneTakesGitOptions) {
+      if (limit !== undefined && !product.cliCloneTakesGitOptions) {
         return err({
           kind: "validation",
           code: "shallow_clone_unsupported",

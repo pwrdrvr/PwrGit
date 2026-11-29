@@ -4396,20 +4396,78 @@ a.forge-chip:focus-visible {
   cursor: default;
   opacity: 0.72;
 }
-.clone-history input.clone-history__depth {
-  width: 64px;
-  height: 18px;
+.clone-history {
+  cursor: default;
+}
+.clone-history label {
+  cursor: pointer;
+}
+.clone-history__choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin: 4px 0 2px;
+}
+.clone-history__slot {
+  display: contents;
+}
+.clone-history__choice {
+  height: 22px;
+  padding: 0 9px;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  background: var(--bg-panel-elevated);
+  color: var(--text-secondary);
+  font: 600 10.5px/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.clone-history__choice.is-on {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.clone-history__choice:focus-visible,
+.clone-history__custom :focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.clone-history__sep {
+  width: 1px;
+  height: 14px;
   margin: 0 2px;
+  background: var(--border-default);
+}
+.clone-history__custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  background: var(--accent-soft);
+}
+.clone-history__custom input {
+  width: 56px;
+  height: 16px;
   padding: 0 6px;
   border: 1px solid var(--border-default);
-  border-radius: 5px;
+  border-radius: 999px;
   background: var(--bg-input);
   color: var(--text-primary);
-  font: 500 11px/1 var(--font-mono);
-  vertical-align: baseline;
+  font: 500 10.5px/1 var(--font-mono);
 }
-.clone-history input.clone-history__depth[aria-invalid="true"] {
+.clone-history__custom input[aria-invalid="true"] {
   border-color: var(--danger-border);
+}
+.clone-history__custom select {
+  height: 16px;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font: 600 10.5px/1 var(--font-sans);
 }
 .clone-history small.clone-history__error {
   color: var(--danger-text);

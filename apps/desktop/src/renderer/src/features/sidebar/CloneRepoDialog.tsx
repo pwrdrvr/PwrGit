@@ -3,7 +3,6 @@ import { SUGGESTED_ROOTS, type NewRootChoice } from "@pwrgit/shared";
 import { tildeFor, useSuggestedRoots } from "../onboarding/NewRootPicker";
 import { NoFolderDestination, useNoFolderDestination } from "./NoFolderDestination";
 import {
-  DEFAULT_CLONE_DEPTH,
   forgeLabel,
   isForgeKind,
   type CloneCatalog,
@@ -76,12 +75,8 @@ import { FORGE_UNASKED_CODES, useCloneSearch } from "./useCloneSearch";
 import { SshHostTrustPanel, sshTrustTone } from "./SshHostTrustPanel";
 import { RepoIdentityChips } from "./RepoIdentityMarks";
 import { CloseGlyph } from "../../lib/CloseGlyph";
-import {
-  CLONE_HISTORY_DETAIL,
-  CLONE_HISTORY_LOCAL_NOTE,
-  CLONE_HISTORY_ON_DETAIL,
-  cloneHistoryChoice
-} from "./clone-history";
+import { cloneHistoryChoice, INITIAL_CLONE_HISTORY } from "./clone-history";
+import { CloneHistoryRow } from "./CloneHistoryRow";
 
 const PROTOCOL_IDS = ["ssh", "https", "cli"] as const;
 
@@ -211,8 +206,7 @@ export function CloneRepoDialog({
   const [checkError, setCheckError] = useState<string | null>(null);
   const [protocol, setProtocol] = useState<CloneProtocol>("ssh");
   /** "Recent history only": off is a full clone, the default. */
-  const [limitHistory, setLimitHistory] = useState(false);
-  const [historyDepthText, setHistoryDepthText] = useState(String(DEFAULT_CLONE_DEPTH));
+  const [historyState, setHistoryState] = useState(INITIAL_CLONE_HISTORY);
   const [host, setHost] = useState<ForgeKind>("github");
   const [destinationQuery, setDestinationQuery] = useState("");
   const [selectedDestination, setSelectedDestination] =
@@ -568,9 +562,7 @@ export function CloneRepoDialog({
         ? "original"
         : cloneFromDefault(originalCanPush, forkCard)));
   const forking = cloneFrom === "fork";
-  const history = cloneHistoryChoice({
-    on: limitHistory,
-    text: historyDepthText,
+  const history = cloneHistoryChoice(historyState, {
     forking,
     local: localSelected,
     protocol,
@@ -885,7 +877,7 @@ export function CloneRepoDialog({
             hostname: selectedRepository.hostname,
             ...(cloneUpstreamSlug === null ? {} : { upstream: cloneUpstreamSlug }),
             ...(noFolder ? { newRoot } : {}),
-            ...(history.depth === undefined ? {} : { depth: history.depth })
+            ...(history.history === undefined ? {} : { history: history.history })
           });
     activeCloneIdRef.current = null;
     setBusy(false);
@@ -1366,59 +1358,16 @@ export function CloneRepoDialog({
 
           {!revealing && (
             <section className="clone-section">
-              {/* Drawn at open and never forge-dependent, so it cannot move
-                  anything after the pick; the count sits inline so turning
-                  it on does not change the row's height. */}
               <div className="fork-options">
-                <label
-                  className={`clone-history${limitHistory ? " is-on" : ""}${
-                    history.toggleDisabled ? " is-disabled" : ""
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={limitHistory}
-                    disabled={busy || history.toggleDisabled}
-                    aria-describedby="clone-history-detail"
-                    onChange={(event) => {
-                      setLimitHistory(event.target.checked);
-                      clearSubmitError();
-                    }}
-                  />
-                  <span>
-                    <strong>
-                      Recent history only
-                      {limitHistory && (
-                        <>
-                          {" \u2014 last "}
-                          <input
-                            className="clone-history__depth"
-                            type="text"
-                            inputMode="numeric"
-                            aria-label="Commits per branch"
-                            aria-invalid={history.error !== null && history.unavailable === null}
-                            value={historyDepthText}
-                            disabled={busy}
-                            maxLength={6}
-                            onChange={(event) => {
-                              setHistoryDepthText(event.target.value);
-                              clearSubmitError();
-                            }}
-                          />
-                          {" commits per branch"}
-                        </>
-                      )}
-                    </strong>
-                    <small id="clone-history-detail" className={history.error === null ? undefined : "clone-history__error"}>
-                      {history.error ??
-                        (history.toggleDisabled && history.unavailable !== null
-                          ? history.unavailable
-                          : `${limitHistory ? CLONE_HISTORY_ON_DETAIL : CLONE_HISTORY_DETAIL}${
-                              localSelected ? ` ${CLONE_HISTORY_LOCAL_NOTE}` : ""
-                            }`)}
-                    </small>
-                  </span>
-                </label>
+                <CloneHistoryRow
+                  state={historyState}
+                  choice={history}
+                  busy={busy}
+                  onChange={(next) => {
+                    setHistoryState(next);
+                    clearSubmitError();
+                  }}
+                />
               </div>
             </section>
           )}

@@ -73,3 +73,41 @@ export function isShallow(repo: string): boolean {
 export function countCommits(repo: string, ref: string): number {
   return Number(fixtureGit(repo, "rev-list", "--count", ref));
 }
+
+/**
+ * A source whose commits carry fixed dates, for date-limited clones:
+ *
+ *   main:  a 2024-01-10 (tag `ancient`) — b 2024-06-10 — c 2025-01-10 —
+ *          d 2025-09-10 — e 2025-11-10
+ *   stale: b (nothing newer since 2024-06-10)
+ */
+export const DATED_NOW = Date.parse("2025-12-01T00:00:00Z");
+export function createDatedSource(path: string): string {
+  mkdirSync(path, { recursive: true });
+  fixtureGit(path, "init", "-q", "-b", "main");
+  fixtureGit(path, "config", "user.email", "shallow@example.com");
+  fixtureGit(path, "config", "user.name", "Shallow Fixture");
+  fixtureGit(path, "config", "core.autocrlf", "false");
+  fixtureGit(path, "config", "commit.gpgSign", "false");
+  const dated = (name: string, when: string): void => {
+    writeFileSync(join(path, "file.txt"), `${name}\n`);
+    fixtureGit(path, "add", "file.txt");
+    execFileSync("git", ["-C", path, "commit", "-q", "-m", name], {
+      stdio: "ignore",
+      env: { ...process.env, GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when }
+    });
+  };
+  dated("a", "2024-01-10T12:00:00Z");
+  fixtureGit(path, "tag", "ancient");
+  dated("b", "2024-06-10T12:00:00Z");
+  fixtureGit(path, "branch", "stale");
+  dated("c", "2025-01-10T12:00:00Z");
+  dated("d", "2025-09-10T12:00:00Z");
+  dated("e", "2025-11-10T12:00:00Z");
+  return path;
+}
+
+/** Subjects of every commit in the repository, sorted. */
+export function subjects(repo: string): string[] {
+  return fixtureGit(repo, "log", "--all", "--format=%s").split("\n").filter(Boolean).sort();
+}

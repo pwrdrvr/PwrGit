@@ -611,47 +611,68 @@ it("offers no upstream for a repository that is not a fork", async () => {
   expect(willCreate()).not.toContain("upstream");
 });
 
-const historyRow = (): HTMLLabelElement => container.querySelector<HTMLLabelElement>(".clone-history")!;
+const historyRow = (): HTMLElement => container.querySelector<HTMLElement>(".clone-history")!;
 const historyBox = (): HTMLInputElement => historyRow().querySelector<HTMLInputElement>("input[type=checkbox]")!;
-const depthInput = (): HTMLInputElement | null => historyRow().querySelector<HTMLInputElement>(".clone-history__depth");
-async function typeDepth(value: string): Promise<void> {
-  const input = depthInput()!;
+const choice = (label: string): HTMLButtonElement | undefined =>
+  [...historyRow().querySelectorAll<HTMLButtonElement>(".clone-history__choice")].find((b) => b.textContent === label);
+const customAmount = (): HTMLInputElement | null => historyRow().querySelector<HTMLInputElement>(".clone-history__custom input");
+async function setValue(element: HTMLInputElement | HTMLSelectElement, value: string): Promise<void> {
+  const proto = element instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+    Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(element, value);
+    element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
   });
 }
 
-it("clones full history by default: the history row is off and no depth is sent", async () => {
+it("clones full history by default: the history row is off, shows no choices, and sends no limit", async () => {
   mockForge(preflight());
   await openAndPick();
   expect(historyBox().checked).toBe(false);
-  expect(depthInput()).toBeNull();
+  expect(choice("1 year")).toBeUndefined();
   await act(async () => submit().click());
   const request = dispatchMock.mock.calls.find(([channel]) => channel === "repo:clone")?.[1];
-  expect(request).not.toHaveProperty("depth");
+  expect(request).not.toHaveProperty("history");
 });
 
-it("sends the commit count when recent history only is on, and blocks a malformed one", async () => {
+it("offers age and commit presets once on, with one year chosen, and sends the pick", async () => {
   mockForge(preflight());
   await openAndPick();
   await act(async () => historyBox().click());
-  expect(historyBox().checked).toBe(true);
-  expect(depthInput()!.value).toBe("50");
+  expect(
+    [...historyRow().querySelectorAll(".clone-history__choice")].map((b) => b.textContent)
+  ).toEqual(["90 days", "180 days", "1 year", "100 commits", "1,000 commits", "5,000 commits", "Custom…"]);
+  expect(choice("1 year")!.getAttribute("aria-pressed")).toBe("true");
+  // No free-form field until Custom is picked.
+  expect(customAmount()).toBeNull();
 
-  await typeDepth("0");
-  expect(historyRow().textContent).toContain("whole number of commits from 1 to 100,000");
-  expect(depthInput()!.getAttribute("aria-invalid")).toBe("true");
-  expect(submit().disabled).toBe(true);
-  await typeDepth("1e3");
-  expect(submit().disabled).toBe(true);
-
-  await typeDepth("25");
-  expect(submit().disabled).toBe(false);
+  await act(async () => choice("1,000 commits")!.click());
+  expect(choice("1,000 commits")!.getAttribute("aria-pressed")).toBe("true");
+  expect(historyRow().textContent).toContain("Each branch and tag keeps the latest 1,000 commits");
   await act(async () => submit().click());
   expect(dispatchMock).toHaveBeenCalledWith("repo:clone", expect.objectContaining({
     nameWithOwner: "octo-labs/sparkline",
-    depth: 25
+    history: { kind: "commits", commits: 1000 }
+  }));
+});
+
+it("shows a compact amount and unit only for Custom, and blocks Clone until it is valid", async () => {
+  mockForge(preflight());
+  await openAndPick();
+  await act(async () => historyBox().click());
+  await act(async () => choice("Custom…")!.click());
+  expect(choice("Custom…")).toBeUndefined();
+  expect(customAmount()).not.toBeNull();
+  expect(submit().disabled).toBe(true);
+  expect(historyRow().textContent).toContain("Enter a number of commits.");
+
+  await setValue(customAmount()!, "0");
+  expect(submit().disabled).toBe(true);
+  await setValue(customAmount()!, "45");
+  await setValue(historyRow().querySelector("select")!, "days");
+  expect(submit().disabled).toBe(false);
+  await act(async () => submit().click());
+  expect(dispatchMock).toHaveBeenCalledWith("repo:clone", expect.objectContaining({
+    history: { kind: "days", days: 45 }
   }));
 });
 
@@ -663,5 +684,5 @@ it("does not offer recent history only while cloning your fork, and never sends 
   expect(historyRow().textContent).toContain("Not available when cloning your fork");
   await act(async () => submit().click());
   const request = dispatchMock.mock.calls.find(([channel]) => channel === "repo:fork")?.[1];
-  expect(request).not.toHaveProperty("depth");
+  expect(request).not.toHaveProperty("history");
 });

@@ -37,10 +37,12 @@ the slug. Lineage sources:
 Design: `design/Upstream When Cloning a Fork - UX Review.dc.html`.
 
 "Recent history only" sits under Clone with, off by default, drawn at open
-and never forge-dependent, with the commit count inline so turning it on keeps
-the row's height. `clone-history.ts` decides it: while on, it either sends a
-valid `depth` or blocks Clone with the reason in the row (a bad count, your
-fork, the GitCafe CLI). It never quietly becomes a full clone. Design:
+and never forge-dependent (`CloneHistoryRow`). On, it offers one row of
+choices: 90 days, 180 days, 1 year (the default), 100, 1,000 and 5,000
+commits, and Custom, which becomes a small amount and unit only when picked.
+`clone-history.ts` decides it: while on, it either sends a valid `history` or
+blocks Clone with the reason in the row (a bad custom amount, your fork, the
+GitCafe CLI). It never quietly becomes a full clone. Design:
 `design/Shallow Clones - UX Review.dc.html`.
 
 **Nothing below the source may move after the pick.** The forge answers

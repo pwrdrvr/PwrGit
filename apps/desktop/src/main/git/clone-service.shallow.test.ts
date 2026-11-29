@@ -15,7 +15,11 @@ import { RepoIndexer } from "./repo-indexer";
 import { createSystemGit } from "./test-support/system-git";
 import {
   countCommits,
+  createDatedSource,
   createHistorySource,
+  DATED_NOW,
+  fileUrl,
+  subjects,
   fixtureGit,
   graftedCommits,
   isShallow
@@ -47,7 +51,11 @@ function forgeStatus(): ForgeStatusService {
 let destinations = 0;
 function setup(
   git: GitExec = systemGit,
-  options: { gh?: (args: string[]) => Promise<string>; cafe?: (args: string[]) => Promise<string> } = {}
+  options: {
+    gh?: (args: string[]) => Promise<string>;
+    cafe?: (args: string[]) => Promise<string>;
+    now?: () => number;
+  } = {}
 ) {
   const parent = join(root, `dest-${(destinations += 1)}`);
   fixtureGit(root, "init", "-q", parent); // any directory will do; a repo keeps the scan happy
@@ -65,7 +73,9 @@ function setup(
         })
     )
   );
-  const service = new CloneService(db, git, new RepoIndexer(db, git), profiles, registry, forgeStatus());
+  const service = new CloneService(
+    db, git, new RepoIndexer(db, git), profiles, registry, forgeStatus(), () => ({}), options.now ?? Date.now
+  );
   return { db, parent, profile, service };
 }
 
@@ -77,12 +87,19 @@ function recordingGit(calls: string[][], exitCode = 0, stderr = ""): GitExec {
   };
 }
 
+const commits = (n: number) => ({ kind: "commits", commits: n }) as const;
+const days = (n: number) => ({ kind: "days", days: n }) as const;
+
 describe("cloneHistoryArgs", () => {
-  it("is empty for full history and always pairs --depth with --no-single-branch", () => {
+  it("is empty for full history and always pairs a limit with --no-single-branch", () => {
     expect(cloneHistoryArgs(undefined)).toEqual(ok([]));
-    expect(cloneHistoryArgs(50)).toEqual(ok(["--depth", "50", "--no-single-branch"]));
-    for (const bad of [0, -3, 2.5, 100_001, Number.NaN]) {
-      expect(cloneHistoryArgs(bad)).toMatchObject({ ok: false, error: { code: "invalid_history_depth" } });
+    expect(cloneHistoryArgs(commits(1000))).toEqual(ok(["--depth", "1000", "--no-single-branch"]));
+    // An exact UTC instant counted back from the clock, never Git's approxidate.
+    expect(cloneHistoryArgs(days(90), Date.parse("2026-11-29T15:30:45.678Z"))).toEqual(
+      ok(["--shallow-since=2026-08-31T15:30:45Z", "--no-single-branch"])
+    );
+    for (const bad of [commits(0), commits(2.5), commits(100_001), days(0), days(10_001), days(Number.NaN)]) {
+      expect(cloneHistoryArgs(bad)).toMatchObject({ ok: false, error: { code: "invalid_history_limit" } });
     }
   });
 });
@@ -96,7 +113,7 @@ describe("CloneService with recent history only", () => {
       sourcePath: source,
       protocol: "ssh",
       parentPath: parent,
-      depth: 2
+      history: commits(2)
     });
     expect(result.ok).toBe(true);
     const clone = join(parent, "history");
@@ -120,6 +137,57 @@ describe("CloneService with recent history only", () => {
     // present although main's last two commits do not reach it.
     expect(fixtureGit(clone, "tag", "--list").split("\n").sort()).toEqual(["old", "v2"]);
     expect(fixtureGit(clone, "rev-parse", "old^{commit}")).toBe(fixtureGit(source, "rev-parse", "old^{commit}"));
+    db.close();
+  });
+
+  it("makes a real date-limited clone: the period's commits, every branch and tag at least at its tip", async () => {
+    const dated = createDatedSource(join(root, "sources", "dated"));
+    const { db, parent, profile, service } = setup(systemGit, { now: () => DATED_NOW });
+    const result = await service.clone({
+      profileId: profile.id,
+      nameWithOwner: dated,
+      sourcePath: dated,
+      protocol: "ssh",
+      parentPath: parent,
+      history: days(120)
+    });
+    expect(result.ok).toBe(true);
+    const clone = join(parent, "dated");
+    expect(isShallow(clone)).toBe(true);
+    // Differential oracle: Git's own clone at the same instant (120 days
+    // before 2025-12-01 is 2025-08-03).
+    const twin = join(root, `dated-twin-${destinations}`);
+    fixtureGit(root, "clone", "-q", "--shallow-since=2025-08-03T00:00:00Z", "--no-single-branch", fileUrl(dated), twin);
+    expect(subjects(clone)).toEqual(subjects(twin));
+    expect(graftedCommits(clone)).toEqual(graftedCommits(twin));
+    // What that means: d and e are in the period; c is not; the stale branch
+    // and the old tag still arrive with their tip commits (b, a).
+    expect(subjects(clone)).toEqual(["a", "b", "d", "e"]);
+    expect(fixtureGit(clone, "branch", "-r")).toContain("origin/stale");
+    expect(fixtureGit(clone, "show", "HEAD:file.txt")).toBe("e");
+    db.close();
+  });
+
+  it("says a quiet project has no commits in the period, keeps nothing, and never clones it all", async () => {
+    const dated = createDatedSource(join(root, "sources", "quiet"));
+    const calls: string[][] = [];
+    const recording: GitExec = (args, cwd, options) => {
+      if (args[0] === "clone") calls.push([...args]);
+      return systemGit(args, cwd, options);
+    };
+    const { db, parent, profile, service } = setup(recording, { now: () => DATED_NOW });
+    const result = await service.clone({
+      profileId: profile.id,
+      nameWithOwner: dated,
+      sourcePath: dated,
+      protocol: "ssh",
+      parentPath: parent,
+      history: days(7)
+    });
+    expect(result).toMatchObject({ ok: false, error: { code: "shallow_no_commits" } });
+    if (!result.ok) expect(result.error.message).toContain("has no commits in the last 7 days");
+    expect(calls).toHaveLength(1);
+    expect(existsSync(join(parent, "quiet"))).toBe(false);
     db.close();
   });
 
@@ -150,7 +218,10 @@ describe("CloneService with recent history only", () => {
   });
 
   it("refuses a malformed depth before touching the disk or running Git", async () => {
-    for (const depth of [0, -1, 1.5, 100_001, Number.NaN, "50" as unknown as number]) {
+    for (const history of [
+      commits(0), commits(-1), commits(1.5), commits(100_001), days(0), days(10_001),
+      { kind: "commits", commits: "50" }, { kind: "weeks", weeks: 2 }, null
+    ] as unknown as ReturnType<typeof commits>[]) {
       const calls: string[][] = [];
       const { db, parent, profile, service } = setup(recordingGit(calls));
       const result = await service.clone({
@@ -158,9 +229,9 @@ describe("CloneService with recent history only", () => {
         nameWithOwner: "acme/api",
         protocol: "https",
         parentPath: parent,
-        depth
+        history
       });
-      expect(result).toMatchObject({ ok: false, error: { code: "invalid_history_depth" } });
+      expect(result).toMatchObject({ ok: false, error: { code: "invalid_history_limit" } });
       expect(calls.filter((args) => args[0] === "clone")).toEqual([]);
       expect(existsSync(join(parent, "api"))).toBe(false);
       db.close();
@@ -176,7 +247,7 @@ describe("CloneService with recent history only", () => {
         nameWithOwner: "acme/api",
         protocol,
         parentPath: parent,
-        depth: 25
+        history: commits(25)
       });
       expect(calls.find((args) => args[0] === "clone")).toEqual([
         "clone",
@@ -202,7 +273,7 @@ describe("CloneService with recent history only", () => {
       nameWithOwner: "acme/api",
       protocol: "https",
       parentPath: parent,
-      depth: 10
+      history: commits(10)
     });
     expect(result).toMatchObject({ ok: false, error: { code: "shallow_unsupported" } });
     if (!result.ok) expect(result.error.message).toContain("Recent history only");
@@ -220,7 +291,7 @@ describe("CloneService with recent history only", () => {
       }
     });
     await github.service.runClone(
-      { host: "github", hostname: "github.com", nameWithOwner: "acme/api", protocol: "cli", depth: 7 },
+      { host: "github", hostname: "github.com", nameWithOwner: "acme/api", protocol: "cli", history: commits(7) },
       join(github.parent, "api"),
       github.parent,
       () => undefined
@@ -240,7 +311,7 @@ describe("CloneService with recent history only", () => {
 
     const cafe = setup(recordingGit([]));
     const refused = await cafe.service.runClone(
-      { host: "gitcafe", hostname: "git.cafe", nameWithOwner: "acme/api", protocol: "cli", depth: 7 },
+      { host: "gitcafe", hostname: "git.cafe", nameWithOwner: "acme/api", protocol: "cli", history: commits(7) },
       join(cafe.parent, "api"),
       cafe.parent,
       () => undefined
@@ -260,7 +331,7 @@ describe("CloneService with recent history only", () => {
         sourcePath: source,
         protocol: "ssh",
         parentPath: parent,
-        depth: 3
+        history: commits(3)
       },
       () => undefined,
       controller.signal

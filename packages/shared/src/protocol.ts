@@ -12,7 +12,7 @@ import type { StackAction, StackApplied, StackConflict, StackPlanPreview, StackS
 // graph, and rebase entries.
 
 import type { HotCpuProfileCapturedEvent } from "./hot-cpu-profile";
-import type { DeepenHistoryMode, DeepenHistoryResult } from "./shallow-history";
+import type { CloneHistoryLimit, DeepenHistoryMode, DeepenHistoryResult } from "./shallow-history";
 import { DEFAULT_HOT_CPU_RULES, type HotCpuCaptureRules, type HotCpuRuleOverride } from "./hot-cpu-rules";
 import type { StartupCpuProfileCapturedEvent } from "./startup-cpu-profile";
 import type { ForgeHostMap } from "./forge-remote";
@@ -1290,11 +1290,12 @@ export interface Commands {
        *  when the clone starts, and clone into it. `parentPath` is ignored.
        *  A failed or cancelled clone takes the folder back out. */
       newRoot?: NewRootChoice;
-      /** Recent history only: this many commits of every branch
-       *  (`--depth N --no-single-branch`). Absent clones full history. Main
-       *  refuses anything but a whole number from 1 to `MAX_HISTORY_DEPTH`, and
-       *  a source that cannot honour it, rather than cloning everything. */
-      depth?: number;
+      /** Recent history only: the last N days (`--shallow-since`) or the
+       *  latest N commits (`--depth`) of every branch and tag, always with
+       *  `--no-single-branch`. Absent clones full history. Main refuses a
+       *  limit `validateHistoryLimit` rejects, and a source that cannot honour
+       *  it, rather than cloning everything. */
+      history?: CloneHistoryLimit;
     };
     res: ClonedRepo;
   };
