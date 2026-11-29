@@ -4426,7 +4426,7 @@ a.forge-chip:focus-visible {
 .clone-history__choice.is-on {
   border-color: var(--accent-border);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-bright);
 }
 .clone-history__choice:focus-visible,
 .clone-history__custom :focus-visible {
@@ -4466,7 +4466,7 @@ a.forge-chip:focus-visible {
   height: 16px;
   border: none;
   background: transparent;
-  color: var(--accent);
+  color: var(--accent-bright);
   font: 600 10.5px/1 var(--font-sans);
 }
 .clone-history small.clone-history__error {
