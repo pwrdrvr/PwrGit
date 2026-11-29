@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.67.1 - 2026-11-29
+
+- Changes - Fixed the view staying on an empty diff after the last change was discarded. PwrGit now returns to the branch view in Lineage.
+- Recent sync - Excluded inactive repositories shown only because they are pinned. The toolbar still lets you reopen a sync that is already running.
+
 ## v0.67.0 - 2026-11-27
 
 - Bulk pull - Pull Recent and Pull All can now sync upstream changes to enabled writable forks, using the fork selections configured for each repository.
