@@ -31,14 +31,17 @@ Design: `design/Sidebar Header Toolbar - UX Review.dc.html`, 2b and 3;
 
 ## Focused means something you did
 
-`focusedRepos` (the Focused lens, and the sync button's `recent` scope) admits
-a repo only for the current worktree, a pin, a visit in PwrGit, or a commit
+`focusedRepos` admits a repo to the Focused lens for the current worktree,
+a pin, a visit in PwrGit, or a commit
 **you authored** (`Worktree.lastAuthoredAt`, the repo's `user.email`), the
 last two within `RECENT_DAYS` (7, `@pwrgit/shared`). Don't add HEAD's date
 (`lastActivityAt`) or dirty/ahead/unpublished back to the repo ladder: every
 pull moves the first and agent worktrees carry the second, so through 0.46.0
 "recent" held 88 repos the user had not touched. The worktree list inside a
 repo (`partitionFocusedWorktrees`) still surfaces work in flight.
+`focusedAndRecentRepos` also supplies Fetch/Pull Recent. That scope uses the
+current worktree, recent visits, and recent authored commits. A pin by itself
+does not qualify a repository for sync.
 `lastAuthoredAt` is kept current for every worktree by main's sweep
 (`WorktreeStateService.sweepAuthored`, at launch and every 15 minutes), not
 only for rows on screen: Focused decides what is on screen.
@@ -48,8 +51,7 @@ only for rows on screen: Focused decides what is on screen.
 Fetch and Try pull are one split button: Try pull already fetches every
 repository before it fast-forwards, so two buttons offered the same first
 half twice (and fought over the row's width). The face runs the remembered
-verb and scope — Fetch or Pull, `all` or `recent` (the Focused list from
-`focusedRepos`, every page of it) — and its accessible name keeps the old
+verb and scope — Fetch or Pull, `all` or `recent` — and its accessible name keeps the old
 buttons' words: "Fetch all repos", "Fetch recent repos", "Try pull all",
 "Try pull recent". The chevron ("Sync options") lists those four, then
 the interval, headed **Fetch automatically** or **Pull automatically** to

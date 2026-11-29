@@ -55,8 +55,7 @@ export type LastBulkSyncRun = {
  *   design/Sync Progress on the Button - UX Review.dc.html, 3a.
  * - A finished run is replaced by a click. A timed tick skips while a
  *   finished run is still on screen, so it never closes what is being read.
- * - A recent run (fetch or pull) with nothing in the Focused list starts
- *   nothing.
+ * - A recent run with no eligible repositories starts nothing.
  */
 export function nextBulkSyncRun(
   current: BulkSyncRun | null,

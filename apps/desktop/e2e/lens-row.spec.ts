@@ -877,7 +877,7 @@ test("a viewed repo remains in Focused after a reload", async () => {
   await expect(window.locator(".repo-row__focus-reason")).toHaveText("Viewed");
 });
 
-// Focused (and so Fetch/Pull recent) is for something you did. Unpushed work
+// Focused and Fetch/Pull recent share the authored-commit signal. Unpushed work
 // alone no longer counts, since every agent worktree has some; a commit you
 // authored in the last RECENT_DAYS does.
 test("Focused takes in a repo you just committed in, not unpushed work alone", async () => {

@@ -225,7 +225,7 @@ manualTest("collapsed Pull Recent updates both compact bars without animating th
 
 async function hoverRunCard(page: Page) {
   const face = page.getByRole("button", { name: "Try pull recent", exact: true });
-  const card = page.getByRole("tooltip").filter({ hasText: "Pulling the Focused list" });
+  const card = page.getByRole("tooltip").filter({ hasText: "Pulling recent repositories" });
   await face.hover();
   await expect(card).toBeVisible();
   return { face, card };

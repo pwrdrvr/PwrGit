@@ -102,8 +102,8 @@ import {
   DEFAULT_LENS,
   filterReposByLens,
   FOCUS_REPO_LIMIT,
+  focusedAndRecentRepos,
   focusedRepoPage,
-  focusedRepos,
   focusReasonForRepo,
   groupReposByRoot,
   splitPins,
@@ -112,6 +112,7 @@ import {
   LENSES,
   lensCounts,
   movePin,
+  pinsFirst,
   repoLeads,
   SORT_CYCLE,
   type SelectionModifiers
@@ -630,14 +631,12 @@ export function Sidebar({
   const clearSel = batch.clear;
 
   const focusContext = { selectedWorktreeId, visits: focusVisits };
-  // Fetch recent fetches the Focused list, every page of it; the lens count
-  // reads the same list rather than walking the ladder again.
-  const recentRepos = useMemo(
+  const { focused, recent } = useMemo(
     () =>
-      focusedRepos(repos, { selectedWorktreeId, visits: focusVisits }, now),
+      focusedAndRecentRepos(repos, { selectedWorktreeId, visits: focusVisits }, now),
     [focusVisits, now, repos, selectedWorktreeId]
   );
-  const counts = lensCounts(repos, now, focusContext, recentRepos, finishedAfterDays);
+  const counts = lensCounts(repos, now, focusContext, focused, finishedAfterDays);
   const {
     tagCheckAfterSync,
     setTagCheckAfterSync,
@@ -647,7 +646,7 @@ export function Sidebar({
   const bulk = useBulkSyncRun({
     profileId: activeProfile?.id ?? null,
     repos,
-    recentRepos
+    recentRepos: recent
   });
   // The run a progress report belongs to; the hook drops any other's.
   const bulkRunKey = bulk.run?.key ?? -1;
@@ -677,7 +676,9 @@ export function Sidebar({
     landedRef.current = true;
     if (counts.Focused > 0) setLens("Focused");
   }, [repos.length, counts.Focused]);
-  const lensRepos = filterReposByLens(repos, lens, now, focusContext, finishedAfterDays);
+  const lensRepos = lens === "Focused"
+    ? pinsFirst(focused)
+    : filterReposByLens(repos, lens, now, focusContext, finishedAfterDays);
   // Selecting a worktree makes its repo `current` — rank 0 of the Focus ladder
   // — so without this the row the user just clicked would leave from under the
   // cursor. The lens keeps answering the question; the answer is only *shown*
@@ -1447,7 +1448,7 @@ export function Sidebar({
         onRescanFolders={onRescanFolders}
         onClone={onCloneRepo}
         onFork={() => void openFork()}
-        recentCount={recentRepos.length}
+        recentCount={recent.length}
         syncVerb={bulk.verb}
         syncScope={bulk.scope}
         fetchInterval={bulk.interval}

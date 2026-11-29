@@ -2,9 +2,11 @@
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Profile, Repo, Worktree } from "@pwrgit/shared";
+import { RECENT_MS, type Profile, type Repo, type Worktree } from "@pwrgit/shared";
 import { Sidebar } from "./Sidebar";
+import { BULK_SYNC_VIEW_KEY, FETCH_INTERVAL_KEY, FETCH_SCOPE_KEY, SYNC_VERB_KEY } from "./bulk-sync-prefs";
 
 const PROFILE = {
   id: "p1",
@@ -142,6 +144,90 @@ const indexItem = (name: string): HTMLButtonElement =>
   [...container.querySelectorAll<HTMLButtonElement>(".repo-index__item")].find(
     (b) => b.textContent === name
   )!;
+
+describe("Sidebar recent sync scope", () => {
+  it("keeps a favorite in Focused but leaves it out of an automatic Pull Recent", async () => {
+    const dispatch = vi.spyOn(window.pwrgit, "dispatch");
+    const setInterval = vi.spyOn(window, "setInterval");
+    localStorage.setItem("pwrgit.lens", "Focused");
+    localStorage.setItem(FETCH_SCOPE_KEY, "recent");
+    localStorage.setItem(SYNC_VERB_KEY, "pull");
+    localStorage.setItem(FETCH_INTERVAL_KEY, "15");
+    render("atlas:wt0", () => undefined, {
+      repos: [REPOS[0]!, { ...REPOS[1]!, pinned: true }]
+    });
+
+    expect(container.querySelector('.repo-row[data-repo-id="beacon"]')).not.toBeNull();
+    const tick = setInterval.mock.calls.find(([, delay]) => delay === 15 * 60_000)?.[0];
+    expect(typeof tick).toBe("function");
+    await act(async () => (tick as () => void)());
+    const requests = dispatch.mock.calls.filter(([command]) => command === "remote:bulkSync");
+    expect(requests).toEqual([["remote:bulkSync", expect.objectContaining({
+      mode: "soft-pull",
+      repoIds: ["atlas"]
+    })]]);
+  });
+
+  it("sends one repo ID per active repository regardless of its pins or number of worktrees", async () => {
+    const dispatch = vi.spyOn(window.pwrgit, "dispatch");
+    const scenario = fc.record({
+      pin: fc.constantFrom("repo", "worktree", "branch", "none"),
+      visit: fc.constantFrom("recent", "expired", "none"),
+      authored: fc.constantFrom("recent", "expired", "none"),
+      worktrees: fc.integer({ min: 2, max: 6 })
+    });
+    await fc.assert(fc.asyncProperty(
+      fc.array(scenario, { minLength: 1, maxLength: 5 }),
+      fc.constantFrom("fetch", "pull"),
+      async (scenarios, verb) => {
+        dispatch.mockClear();
+        const now = Date.now();
+        const visits: Record<string, number> = {};
+        const expected = ["current"];
+        const repos = scenarios.map(({ pin, visit, authored, worktrees }, i): Repo => {
+          const id = `repo-${i}`;
+          // The evidence comes from linked checkouts, possibly more than one.
+          if (visit !== "none") visits[`${id}:wt1`] = now - (visit === "recent" ? 1000 : RECENT_MS + 1000);
+          if (visit === "recent" || authored === "recent") expected.push(id);
+          return {
+            id, name: id, path: `/code/${id}`, profileId: PROFILE.id,
+            pinned: pin === "repo",
+            ...(pin === "branch" ? { pinnedBranches: ["favorite"] } : {}),
+            worktrees: Array.from({ length: worktrees }, (_, j) => ({
+              ...worktree(id, j),
+              pinned: pin === "worktree" && j === 1,
+              ...(authored !== "none" && j > 0 ? {
+                lastAuthoredAt: new Date(now - (authored === "recent" ? 1000 : RECENT_MS + 1000)).toISOString()
+              } : {})
+            }))
+          };
+        });
+        // Include a selected checkout and another repo whose only signal is a pin.
+        repos.push(
+          { ...REPOS[0]!, id: "current", name: "current", path: "/code/current", worktrees: [worktree("current", 0)] },
+          { ...REPOS[1]!, pinned: true }
+        );
+        localStorage.setItem(`pwrgit.focusVisits.${PROFILE.id}`, JSON.stringify(visits));
+        localStorage.setItem(FETCH_SCOPE_KEY, "recent");
+        localStorage.setItem(SYNC_VERB_KEY, verb);
+        localStorage.setItem(BULK_SYNC_VIEW_KEY, "toast");
+        try {
+          render("current:wt0", () => undefined, { repos });
+          const name = verb === "fetch" ? "Fetch recent repos" : "Try pull recent";
+          await act(async () => container.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!.click());
+          const requests = dispatch.mock.calls.filter(([command]) => command === "remote:bulkSync");
+          expect(requests).toHaveLength(1);
+          const request = requests[0]![1] as { mode: string; repoIds: string[] };
+          expect(request.mode).toBe(verb === "fetch" ? "fetch" : "soft-pull");
+          expect(request.repoIds.toSorted()).toEqual(expected.toSorted());
+        } finally {
+          act(() => root.unmount());
+          root = createRoot(container);
+        }
+      }
+    ), { numRuns: 40 });
+  });
+});
 
 describe("Sidebar's repository index", () => {
   it("is drawn beside the tree, outside it, when the sidebar has room", () => {

@@ -219,7 +219,7 @@ describe("SidebarToolbar", () => {
     expect(face.disabled).toBe(false);
   });
 
-  it("disables a recent face while the Focused list is empty", () => {
+  it("disables a recent face when no repositories qualify for recent sync", () => {
     render({
       hasProfile: true,
       rootCount: 1,
@@ -231,6 +231,41 @@ describe("SidebarToolbar", () => {
     expect(button("Try pull recent").disabled).toBe(true);
     // The chevron still opens, so the choice can be changed back.
     expect(button("Sync options").disabled).toBe(false);
+  });
+
+  it("opens a running Recent pull after its last eligible repository ages out", () => {
+    const props = {
+      hasProfile: true, rootCount: 1, repoCount: 2,
+      syncVerb: "pull", syncScope: "recent", syncBusy: true
+    } as const;
+    const h = render({ ...props, recentCount: 1 });
+    const face = button("Try pull recent");
+    expect(face.disabled).toBe(false);
+
+    render({ ...props, recentCount: 0 }, h);
+    expect(face.disabled).toBe(false);
+    act(() => face.click());
+    expect(h.onSync).toHaveBeenCalledOnce();
+
+    render({ ...props, recentCount: 0, syncBusy: false }, h);
+    expect(face.disabled).toBe(true);
+  });
+
+  it("keeps the face actionable for an active run regardless of the next run's target count", () => {
+    fc.assert(fc.property(
+      fc.constantFrom("fetch", "pull"),
+      fc.constantFrom("all", "recent"),
+      fc.integer({ min: 0, max: 50 }),
+      fc.boolean(),
+      (syncVerb, syncScope, targetCount, syncBusy) => {
+        const props = { hasProfile: true, rootCount: 1, syncVerb, syncScope, syncBusy };
+        const repoCount = syncScope === "recent" ? targetCount + 1 : targetCount;
+        const h = render({ ...props, repoCount, recentCount: targetCount });
+        const name = syncVerb === "pull" ? `Try pull ${syncScope}` : `Fetch ${syncScope} repos`;
+        act(() => button(name).click());
+        expect(h.onSync).toHaveBeenCalledTimes(syncBusy || targetCount > 0 ? 1 : 0);
+      }
+    ));
   });
 
   it("offers the four actions and every interval as radio entries, and stays open for each pick", () => {
@@ -379,7 +414,7 @@ describe("syncFace", () => {
         lastAuto: "Last automatic fetch at 2:05 PM: all fetched."
       }).tooltip
     ).toBe(
-      "Fetch and prune stale remote-tracking references in the 1 repository in the Focused list; local branches are kept. Fetching automatically every 15 minutes. Last automatic fetch at 2:05 PM: all fetched."
+      "Fetch and prune stale remote-tracking references in 1 repository. Local branches are kept. Includes the current repository and any you opened or committed to in the last 7 days. Fetching automatically every 15 minutes. Last automatic fetch at 2:05 PM: all fetched."
     );
     expect(
       syncFace({ verb: "pull", scope: "all", repoCount: 4, recentCount: 1, interval: 5, busy: false })
@@ -480,7 +515,7 @@ describe("a live run on the sync button", () => {
       button("Try pull recent").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
     });
     const card = document.querySelector(".sync-run-card");
-    expect(card?.textContent).toContain("Pulling the Focused list");
+    expect(card?.textContent).toContain("Pulling recent repositories");
     expect(card?.textContent).toContain("12 of 27");
     expect(card?.textContent).toContain("1 failed");
     expect(card?.textContent).toContain("~/pwrdrvr/PwrAgnt");

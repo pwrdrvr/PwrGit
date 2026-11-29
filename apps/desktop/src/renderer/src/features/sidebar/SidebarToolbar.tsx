@@ -1,3 +1,4 @@
+import { RECENT_DAYS } from "@pwrgit/shared";
 import {
   useEffect,
   useRef,
@@ -117,14 +118,15 @@ export function syncFace(input: {
 } {
   const recent = input.scope === "recent";
   const count = recent ? input.recentCount : input.repoCount;
-  const where = recent
-    ? `the ${repositories(count)} in the Focused list`
-    : "every repository";
+  const where = recent ? repositories(count) : "every repository";
   const lines = [
     input.verb === "pull"
       ? `Fetch ${where}, then fast-forward only clean, safely tracked branches.`
-      : `Fetch and prune stale remote-tracking references in ${where}; local branches are kept.`
+      : `Fetch and prune stale remote-tracking references in ${where}. Local branches are kept.`
   ];
+  if (recent) {
+    lines.push(`Includes the current repository and any you opened or committed to in the last ${RECENT_DAYS} days.`);
+  }
   const every = fetchIntervalPhrase(input.interval);
   if (every !== null) {
     lines.push(
@@ -209,7 +211,7 @@ export function SidebarToolbar({
   hasProfile: boolean;
   rootCount: number;
   repoCount: number;
-  /** Repositories in the Focused list, which is what "recent" covers. */
+  /** Repositories eligible for a recent sync. */
   recentCount?: number;
   syncVerb?: SyncVerb;
   syncScope?: FetchScope;
@@ -301,15 +303,13 @@ export function SidebarToolbar({
     ...SYNC_ACTIONS.map(({ verb, scope }): MenuItem => {
       const recent = scope === "recent";
       const count = recent ? recentCount : repoCount;
-      const what = recent
-        ? `The Focused list · ${repositories(count)}`
-        : repositories(count);
+      const what = repositories(count);
       return {
         type: "item",
         label: `${verb === "pull" ? "Pull" : "Fetch"} ${recent ? "recent" : "all"} repositories`,
         hint:
           recent && count === 0
-            ? "Nothing in the Focused list yet"
+            ? "No current or recently active repositories"
             : verb === "pull"
               ? `${what} · then fast-forward clean branches`
               : what,
@@ -452,7 +452,7 @@ export function SidebarToolbar({
           aria-label={face.name}
           aria-description={face.description}
           aria-busy={syncBusy}
-          disabled={!hasProfile || face.count === 0}
+          disabled={!hasProfile || (!syncBusy && face.count === 0)}
           {...hoverTooltip(tip, faceTip)}
           onClick={onSync}
         >
@@ -590,7 +590,7 @@ export function SyncRunCard({
   const remaining = estimateRemainingMs(elapsed, finished, total);
   const every = fetchIntervalPhrase(interval);
   const title = `${verb === "pull" ? "Pulling" : "Fetching"} ${
-    scope === "recent" ? "the Focused list" : "every repository"
+    scope === "recent" ? "recent repositories" : "every repository"
   }`;
   const footer = [
     auto ? `Automatic${every === null ? "" : ` · ${every}`}` : "Started by you",
