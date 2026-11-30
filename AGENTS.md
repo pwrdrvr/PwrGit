@@ -7,12 +7,12 @@ change.
 
 ## Rules that always apply
 
-1. **Use the `.nvmrc` Node for `pnpm i`, tests and builds.** First compare
-   `node --version` with `.nvmrc`. A PwrAgent or Codex environment usually
-   puts the correct Node first on `PATH`. If the versions match, run commands
-   as they are. If they do not match, run `source ~/.nvm/nvm.sh && nvm use`
-   first. A wrong-Node install does not fail at install time. It fails later,
-   as a broken test or database. Each checkout/worktree needs its own `pnpm i`.
+1. **Use the `.nvmrc` Node for `pnpm i`, tests and builds.** PwrAgent's project
+   environment already puts the pinned Node on `PATH`. Compare `node --version`
+   with `.nvmrc` once at thread start, ignoring the leading `v`. If they match,
+   run `node`, `pnpm`, and `vitest` directly for the rest of the thread. Do not
+   source nvm or run `nvm use`. If they differ, use the PATH fallback in
+   [Set up a checkout or worktree](#set-up-a-checkout-or-worktree).
 2. **Run `pnpm lint` before pushing code changes.** It is exactly what CI's
    Typecheck job runs. For release-only version/changelog checkpoints, follow
    the release skill's exact-source CI gate instead of repeating local checks.
@@ -47,14 +47,18 @@ change.
 
 ## Set up a checkout or worktree
 
-Skip the nvm lines when `node --version` already matches `.nvmrc`.
+Each checkout or worktree needs its own `pnpm i` from the repo root.
+
+**Only if the Node version check failed**, prepend the pinned Node's `bin`
+directory to `PATH` for the command you need.
 
 ```bash
-source ~/.nvm/nvm.sh   # nvm is a shell function; agent shells lack it
-nvm install            # first time on a machine
-nvm use                # reads .nvmrc (Node 24)
-pnpm i
+PATH="$HOME/.nvm/versions/node/v$(cat .nvmrc)/bin:$PATH" pnpm i
 ```
+
+Under Homebrew Node 26, renderer tests that access `localStorage` can fail
+with `window.localStorage` undefined. A Node version mismatch can also cause
+native-module ABI errors. Both can look like regressions in your change.
 
 A `preinstall` guard ([scripts/check-node-version.mjs](scripts/check-node-version.mjs))
 refuses a Node that doesn't match `.nvmrc`. One `pnpm i` stages
@@ -125,16 +129,16 @@ Several Pwr Electron apps and checkouts run on this machine at once, so it is
 easy to drive the wrong one.
 
 - Reuse an existing `PwrGit` window when suitable. Otherwise launch with the
-  **Dev** action in `.codex/environments/environment.toml`
-  (`nvm use --silent`, `corepack enable`, `pnpm dev`). Don't start a second
-  isolated instance just to look at something.
+  **Dev** action in `.codex/environments/environment.toml` or use the shell
+  commands below. Don't start a second isolated instance just to look at
+  something.
 - For Computer Use, never target the generic `Electron` name or
   `com.github.Electron`. Resolve the PwrGit window's exact Electron app path
   and confirm it belongs to this checkout. If you can't tell, stop.
 - Shells hosted by another Pwr app can inherit `ELECTRON_EXEC_PATH`,
   `ELECTRON_CLI_ARGS` or `ELECTRON_MAJOR_VER`, which silently launch PwrGit
-  through a sibling's Electron. Without the Dev action, with `node --version`
-  matching `.nvmrc`:
+  through a sibling's Electron. Use the pinned Node and clear those variables
+  when launching from a shell.
 
   ```bash
   corepack enable
