@@ -37,6 +37,8 @@ change.
    they have asserted the bug as correct.
    [docs/property-model-oracle-testing.md](docs/property-model-oracle-testing.md)
    says what each kind is and how to write one.
+   Use the [model-based bug hunt skill](.agents/skills/model-based-bug-hunt/SKILL.md)
+   to reproduce bugs, widen the search, and verify pinned cases.
 8. **Run visible Electron E2E through PwrSuiteLab Control MCP on its dedicated
    E2E VM.** Ordinary Playwright Electron tests open desktop windows even
    without `--headed`. Read [docs/headed-e2e-pwrsuitelab.md](docs/headed-e2e-pwrsuitelab.md)
