@@ -791,13 +791,14 @@ export function ForkRepoDialog({
               {/* Loading is NOT "unavailable" — see sourceEmptyMessage. The
                   wording lives there so it is covered by a test rather than
                   only by whoever next opens this dialog. */}
+              {/* One row tall whatever it holds, as in the Clone dialog. */}
               {sourceResults.length === 0 && !checking && (
                 <div
-                  className={`clone-empty${
+                  className={`clone-empty clone-empty--slot${
                     catalogError === null ? "" : " clone-empty--error"
                   }`}
                 >
-                  {sourceEmptyMessage({
+                  <span>{sourceEmptyMessage({
                     catalogLoaded: catalog !== null,
                     catalogError,
                     status: forgeStatus,
@@ -808,7 +809,7 @@ export function ForkRepoDialog({
                     owners: (catalog?.owners ?? [])
                       .filter((owner) => owner.host === host)
                       .map((owner) => owner.login)
-                  })}
+                  })}</span>
                 </div>
               )}
             </div>
