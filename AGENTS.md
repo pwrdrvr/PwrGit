@@ -9,9 +9,10 @@ change.
 
 1. **Use the `.nvmrc` Node for `pnpm i`, tests and builds.** PwrAgent's project
    environment already puts the pinned Node on `PATH`. Compare `node --version`
-   with `.nvmrc` once at thread start, ignoring the leading `v`. If they match,
-   run `node`, `pnpm`, and `vitest` directly for the rest of the thread. Do not
-   source nvm or run `nvm use`. If they differ, use the PATH fallback in
+   with `.nvmrc` once at thread start, ignoring the leading `v`. Repeat the
+   check only if `.nvmrc` changes. If the versions match, run `node`, `pnpm`,
+   and `vitest` directly without sourcing nvm or running `nvm use`. If they
+   differ, use the PATH fallback in
    [Set up a checkout or worktree](#set-up-a-checkout-or-worktree).
 2. **Run `pnpm lint` before pushing code changes.** It is exactly what CI's
    Typecheck job runs. For release-only version/changelog checkpoints, follow
@@ -50,7 +51,9 @@ change.
 Each checkout or worktree needs its own `pnpm i` from the repo root.
 
 **Only if the Node version check failed**, prepend the pinned Node's `bin`
-directory to `PATH` for the command you need.
+directory to `PATH` for the command you need. If the pinned binary is missing,
+first follow the `nvm install` step in
+[Development setup](CONTRIBUTING.md#development-setup).
 
 ```bash
 PATH="$HOME/.nvm/versions/node/v$(cat .nvmrc)/bin:$PATH" pnpm i
