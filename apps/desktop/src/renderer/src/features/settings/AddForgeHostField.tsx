@@ -56,9 +56,13 @@ export function AddForgeHostField(props: {
     submitting.current = true;
     setBusy(true);
     setError(undefined);
+    const submitted = value;
     try {
       const message = await props.onAdd(host);
-      if (message === null) setValue("");
+      // Cleared only if it still holds what was sent: the field stays
+      // editable while the write is in flight, and a second hostname typed in
+      // that gap must not be wiped by the first one's success.
+      if (message === null) setValue((current) => (current === submitted ? "" : current));
       else reject(message);
     } finally {
       submitting.current = false;

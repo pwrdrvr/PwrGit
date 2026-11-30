@@ -23,6 +23,7 @@ import {
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { copyText } from "../../lib/copyText";
 import {
+  clampedTooltip,
   hoverTooltip,
   useViewportTooltip
 } from "../../lib/useViewportTooltip";
@@ -1676,23 +1677,4 @@ export function CloneRepoDialog({
       {tip.tooltipNode}
     </div>
   );
-}
-
-/** The tooltip for a two-line-clamped message, opened only when the clamp
- *  actually cut it: a tooltip repeating text already on screen is noise. */
-function clampedTooltip(
-  tip: ReturnType<typeof useViewportTooltip>,
-  text: string
-): ReturnType<typeof hoverTooltip> {
-  const handlers = hoverTooltip(tip, text);
-  const cut = (element: HTMLElement): boolean => {
-    const clamp = element.firstElementChild;
-    return clamp instanceof HTMLElement && clamp.scrollHeight > clamp.clientHeight + 1;
-  };
-  return {
-    ...handlers,
-    onMouseEnter: (event) => {
-      if (cut(event.currentTarget)) handlers.onMouseEnter(event);
-    }
-  };
 }

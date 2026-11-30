@@ -22,6 +22,7 @@ import { dispatch, subscribe } from "../../lib/pwrgit";
 import { useForgeHostMap } from "../../lib/useForgeHostMap";
 import { useModal } from "../../lib/useModal";
 import {
+  clampedTooltip,
   hoverTooltip,
   useViewportTooltip
 } from "../../lib/useViewportTooltip";
@@ -659,6 +660,18 @@ export function ForkRepoDialog({
       : activeDestination === null ||
         (action.kind !== "reveal_existing" &&
           (nameProblem !== null || targetOwner === null)));
+  const sourceEmpty = sourceEmptyMessage({
+    catalogLoaded: catalog !== null,
+    catalogError,
+    status: forgeStatus,
+    cliLabel: cliLabel.label,
+    query: sourceQuery,
+    searching: search.searching,
+    searchError: search.error,
+    owners: (catalog?.owners ?? [])
+      .filter((owner) => owner.host === host)
+      .map((owner) => owner.login)
+  });
   /** Sections that only exist to make a second copy. */
   const cloning = action.kind !== "reveal_existing" && !inPlaceMode;
 
@@ -791,25 +804,17 @@ export function ForkRepoDialog({
               {/* Loading is NOT "unavailable" — see sourceEmptyMessage. The
                   wording lives there so it is covered by a test rather than
                   only by whoever next opens this dialog. */}
-              {/* One row tall whatever it holds, as in the Clone dialog. */}
+              {/* One row tall whatever it holds, as in the Clone dialog: the
+                  message clamps to two lines, and a cut one opens its full
+                  text as a tooltip. */}
               {sourceResults.length === 0 && !checking && (
                 <div
                   className={`clone-empty clone-empty--slot${
                     catalogError === null ? "" : " clone-empty--error"
                   }`}
+                  {...clampedTooltip(tip, sourceEmpty ?? "")}
                 >
-                  <span>{sourceEmptyMessage({
-                    catalogLoaded: catalog !== null,
-                    catalogError,
-                    status: forgeStatus,
-                    cliLabel: cliLabel.label,
-                    query: sourceQuery,
-                    searching: search.searching,
-                    searchError: search.error,
-                    owners: (catalog?.owners ?? [])
-                      .filter((owner) => owner.host === host)
-                      .map((owner) => owner.login)
-                  })}</span>
+                  <span>{sourceEmpty}</span>
                 </div>
               )}
             </div>

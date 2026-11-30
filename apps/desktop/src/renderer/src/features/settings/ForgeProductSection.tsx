@@ -450,8 +450,9 @@ function ForgeHostNameField(props: {
     // Visibly labelled, not placeholder-labelled: the placeholder here holds
     // the DEFAULT name, so a box with no label beside a switch reads as a box
     // that already has a value in it. The accessible name names the host as
-    // well, because several identical "Name" fields are one list apart — and
-    // it keeps the visible word as a substring (SC 2.5.3).
+    // well, because several identical "Short name" fields are one list apart —
+    // and it keeps the visible words as a substring (SC 2.5.3). What a short
+    // name is for is said once per section (`shortNameHelpId`).
     <label className="settings-inline-field">
       <span className="settings-inline-field__label">Short name</span>
       <input
@@ -693,8 +694,9 @@ function describeRow(row: ForgeHostRow): string {
 }
 
 /**
- * Says WHY the switch reads as it does, so a derived default never looks like
- * a choice somebody made.
+ * The switch's note, only where the switch alone does not say enough: a value
+ * an environment variable pins, or off. On needs no sentence, default or
+ * chosen; the token's scopes are the one thing worth adding there.
  *
  * The "off" sentence names the one thing off does NOT stop — the CLI sign-in
  * check that discovered the host in the first place. Claiming a clean "runs no
