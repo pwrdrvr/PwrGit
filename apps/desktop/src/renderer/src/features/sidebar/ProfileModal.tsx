@@ -233,13 +233,14 @@ export function ProfileModal({
           <label className="field">
             <span className="field__label">
               Author name{" "}
-              <span className="field__opt">optional · falls back to Git’s user.name</span>
+              <span className="field__opt">optional</span>
             </span>
             <input
               className="modal__input"
               value={authorName}
               onChange={(e) => setAuthorName(e.target.value)}
-              placeholder="Your Name"
+              // Empty uses Git's own user.name, which is what this says.
+              placeholder="Git’s user.name"
             />
           </label>
           <label className="field">

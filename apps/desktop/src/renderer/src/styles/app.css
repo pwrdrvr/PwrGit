@@ -13349,9 +13349,17 @@ body.is-col-resizing {
   display: flex;
   gap: 10px;
 }
+/* Side-by-side fields keep their inputs on one line even when one label
+   wraps: the row stretches both fields to the taller, and each label takes
+   the slack above its input. */
 .field-row .field {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.field-row .field__label {
+  flex: 1 0 auto;
 }
 
 .rootlist {
