@@ -94,13 +94,11 @@ test("Settings → Forges, on a contrived estate", async () => {
   await settings.waitForSelector("section[aria-label='GitHub']");
 
   // A host somebody added by hand — the row that carries a sign-in command and
-  // a Remove button. Added through the real dialog, so it is a real write.
-  await settings
-    .getByRole("button", { name: forgeProduct("gitlab").addHost.button })
-    .click();
-  await settings.locator(".modal__input").fill("gitlab.contoso-labs.test");
-  await settings.getByRole("button", { name: "Add host" }).click();
-  await settings.waitForSelector("[role='dialog']", { state: "detached" });
+  // a Remove button. Added through the real field, so it is a real write.
+  const gitlabHost = forgeProduct("gitlab").addHost.field;
+  await settings.getByRole("textbox", { name: gitlabHost, exact: true }).fill("gitlab.contoso-labs.test");
+  await settings.getByRole("button", { name: `Add ${gitlabHost}`, exact: true }).click();
+  await settings.waitForSelector("text=gitlab.contoso-labs.test");
 
   // One host deliberately switched off, so the neutral "Off" state is on screen
   // beside the ones that are on.

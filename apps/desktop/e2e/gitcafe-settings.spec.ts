@@ -69,13 +69,10 @@ test("GitCafe appears alongside GitHub and GitLab and saves its host switch", as
         page.locator(`section[aria-label='${product}']`).getByLabel(`${product}: Connected`, { exact: true })
       ).toBeVisible();
     }
-    await page
-      .getByRole("button", { name: "Add GitCafe host…", exact: true })
-      .click();
-    const dialog = page.getByRole("dialog", { name: "Add a GitCafe host" });
-    await dialog.getByRole("textbox").fill("git.cafe");
-    await dialog.getByRole("button", { name: "Add host", exact: true }).click();
-    await expect(dialog).not.toBeVisible();
+    const field = page.getByRole("textbox", { name: "GitCafe hostname", exact: true });
+    await field.fill("git.cafe");
+    await page.getByRole("button", { name: "Add GitCafe hostname", exact: true }).click();
+    await expect(field).toHaveValue("");
     const hostSwitch = page.getByRole("switch", {
       name: "Read GitCafe status from git.cafe"
     });
@@ -85,7 +82,7 @@ test("GitCafe appears alongside GitHub and GitLab and saves its host switch", as
         hasText: "cafe auth login --host https://git.cafe/api"
       })
     ).toBeVisible();
-    const name = page.getByRole("textbox", { name: "Name for git.cafe", exact: true });
+    const name = page.getByRole("textbox", { name: "Short name for git.cafe", exact: true });
     await name.fill("Cafe fixture");
     await name.press("Enter");
     await expect.poll(() =>

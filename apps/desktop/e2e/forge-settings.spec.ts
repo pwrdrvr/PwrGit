@@ -6,7 +6,7 @@ import { _electron as electron, expect, test, type Page } from "@playwright/test
 import { cleanEnv } from "./fixtures/electron-app";
 import { buildHarness } from "./harness/build";
 
-const VIEWS = ["cross-cli", "reassigned-saas", "host-accounts"] as const;
+const VIEWS = ["cross-cli", "reassigned-saas", "host-accounts", "added-enterprise"] as const;
 
 const mount = (
   page: Page,
@@ -100,6 +100,34 @@ test("Settings › Forges never contradicts itself about a GitLab host", async (
         await page.mouse.move(0, 0);
         await github.screenshot({ path: join(shots, `host-accounts-${theme}.png`) });
       }
+    }
+
+    // A host added by hand and not signed in yet: the add field is inline,
+    // and the short-name field shows its whole default rather than a clip.
+    await mount(page, "added-enterprise");
+    await expect(github).not.toContainText("Checking…");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(github.getByRole("textbox", { name: "GitHub Enterprise hostname" })).toBeVisible();
+    await expect(github).toContainText("Not signed in. Run gh auth login --hostname github.northwind-labs.net");
+    const shortName = github.getByRole("textbox", { name: "Short name for github.northwind-labs.net" });
+    await expect(shortName).toHaveAttribute("placeholder", "northwind-labs");
+    const clipped = await shortName.evaluate((input: HTMLInputElement) => {
+      // The placeholder's natural width against the box it sits in.
+      const probe = document.createElement("span");
+      probe.style.font = getComputedStyle(input).font;
+      probe.style.whiteSpace = "pre";
+      probe.textContent = input.placeholder;
+      document.body.append(probe);
+      const natural = probe.getBoundingClientRect().width;
+      probe.remove();
+      const style = getComputedStyle(input);
+      const inner = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      return natural - inner;
+    });
+    expect(clipped, "the short-name default is drawn whole").toBeLessThanOrEqual(0.5);
+    if (shots) {
+      await page.mouse.move(0, 0);
+      await github.screenshot({ path: join(shots, "added-enterprise.png") });
     }
   } finally {
     await app.close();

@@ -42,9 +42,18 @@ export type View =
   | "reassigned-saas"
   /** Two accounts on two Enterprise hosts: one pinned to its bot, one pinned
    *  to an account that has since signed out. */
-  | "host-accounts";
+  | "host-accounts"
+  /** github.com signed in, plus an Enterprise host added by hand that gh has
+   *  not signed in to yet. */
+  | "added-enterprise";
 
 const VIEWS: Record<View, World> = {
+  "added-enterprise": {
+    installed: { github: true, gitlab: false, gitcafe: false },
+    signedIn: { github: { "github.com": "octo-dev" }, gitlab: {}, gitcafe: {} },
+    settings: { "github.northwind-labs.net": { kind: "github", enabled: true } },
+    env: {}
+  },
   "cross-cli": {
     installed: { github: true, gitlab: true, gitcafe: false },
     signedIn: {
