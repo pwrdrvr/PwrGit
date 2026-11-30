@@ -84,13 +84,13 @@ Three fixed bugs that must not regress (`ForgeHosts.test.tsx` pins them):
   a CLI holds an account; `kindSource` means a person chose the product.
   Gating on `origin` showed Remove on a switched-off host, and Remove cleared
   `enabled:false`, turning it back on with no row to undo it.
-- **Keep the Add buttons disabled until the host list has loaded.** The
-  duplicate check reads the rendered list. An unloaded list passes everything,
-  and an add on an existing host rewrites its product.
+- **Keep the add-host fields unavailable until the host list has loaded.**
+  The duplicate check reads the rendered list. An unloaded list passes
+  everything, and an add on an existing host rewrites its product.
 - **An add writes `{kind, enabled: true}`.** Main merges, so a stale
   `enabled:false` would survive and the new host would arrive switched off.
 
-Per-product wording (label, CLI name, Add button and helper line, SaaS host)
+Per-product wording (label, CLI name, add-host field and helper line, SaaS host)
 comes from `FORGE_PRODUCTS` (`packages/shared/src/forge-product.ts`). Never
 write a local table here; two existed before the registry.
 `pnpm lint:forge-kinds` fails any `kind === "github"` in non-test source.
