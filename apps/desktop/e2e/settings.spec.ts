@@ -227,7 +227,7 @@ test("menu opens the Settings window; panes render and settings persist", async 
       }
     } else {
       await expect(
-        section.getByRole("button", { name: product.addHost.button })
+        section.getByRole("textbox", { name: product.addHost.field, exact: true })
       ).toBeVisible();
     }
   }

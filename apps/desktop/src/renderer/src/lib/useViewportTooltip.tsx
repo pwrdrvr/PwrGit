@@ -288,6 +288,24 @@ export function isCutShort(el: HTMLElement): boolean {
   return range.getBoundingClientRect().width > content + 0.01;
 }
 
+/**
+ * Whether a line-clamped message was cut: its first child is the clamped box
+ * (`-webkit-line-clamp`), which reports the hidden lines in `scrollHeight`.
+ */
+export function isClamped(el: HTMLElement): boolean {
+  const clamp = el.firstElementChild;
+  return clamp instanceof HTMLElement && clamp.scrollHeight > clamp.clientHeight + 1;
+}
+
+/** `hoverTooltip` for a line-clamped message, opened only when the clamp cut
+ *  it: a card repeating text already on screen is noise. */
+export function clampedTooltip(
+  tip: TooltipHandle,
+  text: string
+): ReturnType<typeof hoverTooltip> {
+  return gatedTooltip(tip, text, isClamped);
+}
+
 export function truncatedTooltip(
   tip: TooltipHandle,
   text: string

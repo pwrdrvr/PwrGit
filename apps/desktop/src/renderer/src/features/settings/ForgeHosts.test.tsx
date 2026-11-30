@@ -144,12 +144,6 @@ function alertIn(scope: ParentNode): string {
   return scope.querySelector("[role='alert']")?.textContent ?? "";
 }
 
-function dialog(): HTMLElement {
-  const found = container.querySelector<HTMLElement>("[role='dialog']");
-  if (found === null) throw new Error("no dialog open");
-  return found;
-}
-
 function button(name: string): HTMLButtonElement {
   const found = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
     (candidate) => candidate.textContent?.trim() === name
@@ -164,10 +158,26 @@ async function click(element: HTMLElement): Promise<void> {
   });
 }
 
-async function typeHostname(value: string): Promise<void> {
-  const field = container.querySelector<HTMLInputElement>(
-    "[role='dialog'] .modal__input"
-  )!;
+type Kind = (typeof FORGE_KINDS)[number];
+
+/** A product's inline add-host field, found by its accessible name. */
+function addField(kind: Kind): HTMLInputElement {
+  const name = forgeProduct(kind).addHost.field;
+  const found = container.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`);
+  if (found === null) throw new Error(`no add field for ${kind}`);
+  return found;
+}
+
+/** Its Add button: visible "Add", named after the field (SC 2.5.3). */
+function addButton(kind: Kind): HTMLButtonElement {
+  const name = `Add ${forgeProduct(kind).addHost.field}`;
+  const found = container.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
+  if (found === null) throw new Error(`no add button for ${kind}`);
+  return found;
+}
+
+async function typeHostname(kind: Kind, value: string): Promise<void> {
+  const field = addField(kind);
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(
       HTMLInputElement.prototype,
@@ -178,17 +188,16 @@ async function typeHostname(value: string): Promise<void> {
   });
 }
 
-/** Open the add dialog for a product, type a hostname, submit. */
-async function add(product: string, hostname: string): Promise<void> {
-  await click(button(product));
-  await typeHostname(hostname);
-  await click(button("Add host"));
+/** Type a hostname into a product's add field and submit. */
+async function add(kind: Kind, hostname: string): Promise<void> {
+  await typeHostname(kind, hostname);
+  await click(addButton(kind));
 }
 
 /** The short-name box on one host's row. */
 function nameField(hostname: string): HTMLInputElement {
   const found = container.querySelector<HTMLInputElement>(
-    `input[aria-label="Name for ${hostname}"]`
+    `input[aria-label="Short name for ${hostname}"]`
   );
   if (found === null) throw new Error(`no short-name field for ${hostname}`);
   return found;
@@ -323,30 +332,26 @@ describe("Settings → Forges — naming a host", () => {
 });
 
 describe("Settings → Forges — adding a host by hand", () => {
-  it("offers one button per product, because the product is chosen not guessed", async () => {
+  it("offers one field per product, because the product is chosen not guessed", async () => {
     await render();
 
-    expect(button("Add GitHub Enterprise…")).toBeTruthy();
-    expect(button("Add GitLab instance…")).toBeTruthy();
-    // The rule this UI exists to uphold, said where the user is deciding.
-    expect(container.textContent).toContain(
-      "You name the instance. Nothing is inferred from a hostname, and no ssh remote ever appears here on its own."
-    );
-    // And each button sits in its own product's section, which is what lets
-    // the row sub-lines stop repeating the product on every host.
-    expect(section("GitHub").textContent).toContain("Add GitHub Enterprise…");
-    expect(section("GitLab").textContent).toContain("Add GitLab instance…");
+    // Each field sits in its own product's section, which is what lets the
+    // row sub-lines stop repeating the product on every host.
+    expect(section("GitHub").contains(addField("github"))).toBe(true);
+    expect(section("GitLab").contains(addField("gitlab"))).toBe(true);
+    expect(addField("github").placeholder).toBe("github.acme-inc.com");
+    // Inline, never a modal over the list the host lands in.
+    expect(container.querySelector("[role='dialog']")).toBeNull();
   });
 
   it("writes the hostname, the product and an explicit on, then re-reads", async () => {
     await render();
     mocks.dispatch.mockClear();
 
-    await click(button("Add GitHub Enterprise…"));
-    await typeHostname("ghe.acme-inc.com");
+    await typeHostname("github", "ghe.acme-inc.com");
     // Main is what turns the entry into a row; stand in for it having stored it.
     rows = [...rows, added({ host: "ghe.acme-inc.com", kind: "github", cli: "gh" })];
-    await click(button("Add host"));
+    await click(addButton("github"));
 
     // `enabled: true` is not decoration. Main MERGES into the stored entry, so
     // a stale `enabled:false` from a since-signed-out CLI would otherwise
@@ -357,14 +362,15 @@ describe("Settings → Forges — adding a host by hand", () => {
     // Re-read, and never as a refresh: a config entry changes nothing either
     // CLI would report, and a refresh spawns two subprocesses to learn that.
     expect(mocks.dispatch).toHaveBeenCalledWith("forge:hosts", {});
-    expect(container.querySelector("[role='dialog']")).toBeNull();
     expect(container.textContent).toContain("ghe.acme-inc.com");
+    // Cleared for the next one.
+    expect(addField("github").value).toBe("");
   });
 
-  it("carries the other product when the GitLab button opened the dialog", async () => {
+  it("carries the other product when the GitLab field is used", async () => {
     await render();
 
-    await add("Add GitLab instance…", "gitlab.internal.example");
+    await add("gitlab", "gitlab.internal.example");
 
     expect(writes).toEqual([
       {
@@ -380,7 +386,7 @@ describe("Settings → Forges — adding a host by hand", () => {
     // saved and silently does nothing, so the pane must not send one.
     await render();
 
-    await add("Add GitHub Enterprise…", "  WWW.GHE.Acme-Inc.Com  ");
+    await add("github", "  WWW.GHE.Acme-Inc.Com  ");
 
     expect(writes).toEqual([
       { forgeHosts: { "ghe.acme-inc.com": { kind: "github", enabled: true } } }
@@ -390,126 +396,126 @@ describe("Settings → Forges — adding a host by hand", () => {
   it("refuses a pasted URL in front of the user instead of writing one main drops", async () => {
     await render();
 
-    await add("Add GitHub Enterprise…", "https://ghe.acme-inc.com/");
+    await add("github", "https://ghe.acme-inc.com/");
 
     expect(writes).toEqual([]);
     // Names no specific cause: the shared regex also rejects underscores, a
     // trailing dot and non-ASCII labels, and listing scheme/port/path told
     // those users they had done something they had not.
-    expect(alertIn(dialog())).toContain("That is not a hostname");
-    // Still open, with what they typed, so the fix is one edit away.
-    expect(container.querySelector("[role='dialog']")).not.toBeNull();
+    expect(alertIn(section("GitHub"))).toContain("That is not a hostname");
+    // What they typed stays, so the fix is one edit away.
+    expect(addField("github").value).toBe("https://ghe.acme-inc.com/");
   });
 
   it("refuses a host already on the list rather than writing a no-op", async () => {
     await render([host({ host: "github.com" })]);
 
-    await add("Add GitHub Enterprise…", "github.com");
+    await add("github", "github.com");
 
     expect(writes).toEqual([]);
-    expect(alertIn(dialog())).toContain("github.com is already on the list.");
+    expect(alertIn(section("GitHub"))).toContain("github.com is already on the list.");
   });
 
-  it("keeps the dialog open and says why when the write fails", async () => {
+  it("keeps what was typed and says why when the write fails", async () => {
     await render();
     writeResult = WRITE_FAILED;
 
-    await add("Add GitHub Enterprise…", "ghe.acme-inc.com");
+    await add("github", "ghe.acme-inc.com");
 
-    expect(container.querySelector("[role='dialog']")).not.toBeNull();
-    expect(alertIn(dialog())).toContain("Settings could not be written.");
+    expect(addField("github").value).toBe("ghe.acme-inc.com");
+    expect(alertIn(section("GitHub"))).toContain("Settings could not be written.");
   });
 
-  it("reaches the add buttons with no host on the list at all", async () => {
+  it("reaches the add fields with no host on the list at all", async () => {
     // The state this feature matters most in: nothing enumerated, so without a
     // reachable affordance there is no way to name an instance. An empty list
-    // is still a LOADED list, so the buttons must be live here.
+    // is still a LOADED list, so the fields must be live here.
     forges = () => statuses(false);
     await render([]);
 
     // Each product says which CLI is not signed in, in its own section. Both
     // sentences are built from the registry, so a third product gets a third
-    // accurate one — where a single shared line has no three-product form at
-    // all: it was "Neither gh nor glab", then "No forge CLI (gh, glab)", and
-    // neither could say which of them the reader needs to go and fix.
+    // accurate one.
     expect(section("GitHub").textContent).toContain(
       "gh is not signed in to a GitHub host"
     );
     expect(section("GitLab").textContent).toContain(
       "glab is not signed in to a GitLab host"
     );
-    expect(container.textContent).not.toContain("Neither");
-    expect(container.textContent).not.toContain("No forge CLI");
-    expect(button("Add GitHub Enterprise…").disabled).toBe(false);
+    await typeHostname("github", "ghe.acme-inc.com");
+    expect(addButton("github").disabled).toBe(false);
   });
 
-  it("will not open the dialog before the list is known", async () => {
+  it("will not add before the list is known", async () => {
     // The duplicate check reads the rendered list. Against an unloaded one it
     // waves everything through, and an add that lands on an existing host
     // rewrites its product — sending that instance's metadata at the other CLI.
     let settle: ((value: unknown) => void) | undefined;
-    mocks.dispatch.mockImplementation(async (channel: string) => {
+    mocks.dispatch.mockImplementation(async (channel: string, req: unknown) => {
       if (channel === "forge:hosts") {
         return await new Promise((resolve) => {
           settle = resolve;
         });
       }
+      if (channel === "settings:update") writes.push((req as { patch: unknown }).patch);
       return writeResult;
     });
     await act(async () => {
       root.render(<ForgesSettings saving={false} />);
     });
 
-    expect(button("Add GitHub Enterprise…").disabled).toBe(true);
-    await click(button("Add GitHub Enterprise…"));
-    expect(container.querySelector("[role='dialog']")).toBeNull();
+    await typeHostname("github", "github.com");
+    expect(addButton("github").disabled).toBe(true);
+    // Enter is the other way in, and it must be refused too.
+    await act(async () => {
+      addField("github").dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+    expect(writes).toEqual([]);
 
     await act(async () => settle?.(ok({ hosts: [host()] })));
-    expect(button("Add GitHub Enterprise…").disabled).toBe(false);
+    expect(addButton("github").disabled).toBe(false);
   });
 
   it("submits nothing when Enter lands on an untouched field", async () => {
     // The Enter path used to bypass the button's own unavailable condition and
     // report an empty field as a malformed hostname.
     await render();
-    await click(button("Add GitHub Enterprise…"));
 
-    const field = dialog().querySelector<HTMLInputElement>(".modal__input")!;
     await act(async () => {
-      field.dispatchEvent(
+      addField("github").dispatchEvent(
         new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
       );
     });
 
     expect(writes).toEqual([]);
-    expect(alertIn(dialog())).toBe("");
+    expect(alertIn(section("GitHub"))).toBe("");
   });
 
   it("re-announces an identical rejection instead of going silent", async () => {
     // React bails out of a state update to the same string, so resubmitting an
     // unchanged bad value left the alert node untouched and a reader silent.
     await render();
-    await click(button("Add GitHub Enterprise…"));
-    await typeHostname("https://ghe.acme-inc.com/");
+    await typeHostname("github", "https://ghe.acme-inc.com/");
 
-    await click(button("Add host"));
-    const first = dialog().querySelector("[role='alert']");
-    await click(button("Add host"));
-    const second = dialog().querySelector("[role='alert']");
+    await click(addButton("github"));
+    const first = section("GitHub").querySelector("[role='alert']");
+    await click(addButton("github"));
+    const second = section("GitHub").querySelector("[role='alert']");
 
     expect(first?.textContent).toContain("That is not a hostname");
     expect(second?.textContent).toContain("That is not a hostname");
     expect(second).not.toBe(first);
   });
 
-  it("sends one write when the confirm button is double-clicked", async () => {
+  it("sends one write when Add is double-clicked", async () => {
     // `busy` is render state and the pane's own `saving` is never true for its
     // direct dispatches, so only a synchronous ref can gate this.
     await render();
-    await click(button("Add GitHub Enterprise…"));
-    await typeHostname("ghe.acme-inc.com");
+    await typeHostname("github", "ghe.acme-inc.com");
 
-    const confirm = button("Add host");
+    const confirm = addButton("github");
     await act(async () => {
       confirm.click();
       confirm.click();
@@ -573,7 +579,7 @@ describe("Settings → Forges — removing a hand-added host", () => {
     // And it gets the explanation `sourceNote` exists to give — including the
     // one thing "off" does NOT stop, since a switch that overpromises is the
     // same lie as one that still shells out.
-    expect(container.textContent).toContain("PwrGit reads nothing from this host");
+    expect(container.textContent).toContain("PwrGit doesn't read from, clone from or fork on this host");
     expect(container.textContent).toContain("Only the sign-in check");
   });
 
@@ -615,7 +621,7 @@ describe("Settings → Forges — removing a hand-added host", () => {
 
 it("offers a GitCafe host and its provider-specific sign-in command", async () => {
   await render([host({ kind: "gitcafe", cli: "cafe", host: "git.cafe", origin: "config" })]);
-  expect(button("Add GitCafe host…")).toBeDefined();
+  expect(addField("gitcafe")).toBeDefined();
   expect(container.textContent).toContain("cafe auth login --host https://git.cafe/api");
   expect(container.textContent).not.toContain("--hostname");
 });
@@ -661,7 +667,7 @@ describe("Settings → Forges — one section per product", () => {
     expect(section("GitLab").textContent).toContain(
       "glab is not signed in to a GitLab host"
     );
-    expect(section("GitLab").textContent).toContain("Add GitLab instance…");
+    expect(section("GitLab").contains(addField("gitlab"))).toBe(true);
   });
 
   it("draws its sections from the product list rather than naming products", async () => {
@@ -676,15 +682,15 @@ describe("Settings → Forges — one section per product", () => {
   });
 
   it("refuses a duplicate against every product's hosts, not just this one's", async () => {
-    // The add dialog is per product, but a hostname is global: letting GitLab
+    // The add field is per product, but a hostname is global: letting GitLab
     // claim a host `gh` already reports would rewrite its product and route
     // that instance at the wrong CLI.
     await render([host({ host: "github.com" })]);
 
-    await add("Add GitLab instance…", "github.com");
+    await add("gitlab", "github.com");
 
     expect(writes).toEqual([]);
-    expect(alertIn(dialog())).toContain("github.com is already on the list.");
+    expect(alertIn(section("GitLab"))).toContain("github.com is already on the list.");
   });
 });
 
@@ -747,7 +753,7 @@ describe("Settings → Forges — the account a host reads as", () => {
     expect(accountSelect("ghe.contoso-labs.test")?.value).toBe("release-bot");
     expect(subLine("ghe.contoso-labs.test")).toBe("reads as release-bot · 2 accounts");
     expect(container.textContent).toContain(
-      "PwrGit reads as release-bot here, whichever account gh has active."
+      "Uses release-bot, whichever gh account is active."
     );
   });
 

@@ -5095,6 +5095,37 @@ a.forge-chip:focus-visible {
   text-align: center;
   font: 500 10.5px/1.35 var(--font-sans);
 }
+/* The source box is one row tall whatever it holds. A row's height is its
+   two lines of copy (`.clone-source-row__copy`: 11.5px and 10.5px at 1.1,
+   3px apart) plus 6px padding and a 1px border each side; written out here so
+   the row and the message that stands in for it are the same height by
+   construction. The box adds its own 4px padding and 1px border. */
+.clone-source-results {
+  --clone-source-row-height: calc(
+    11.5px * 1.1 + 3px + 10.5px * 1.1 + 2 * 6px + 2 * 1px
+  );
+  min-height: calc(var(--clone-source-row-height) + 2 * 4px + 2 * 1px);
+}
+.clone-source-results .clone-source-row {
+  min-height: var(--clone-source-row-height);
+}
+/* The message stands in for a row: centred, and clamped to two lines so a
+   long forge answer cannot grow the box and move every section below it. The
+   clamp is on the inner span; the full text stays in the DOM, and the dialog
+   opens a tooltip when the clamp cut it. */
+.clone-empty--slot {
+  min-height: var(--clone-source-row-height);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 12px;
+}
+.clone-empty--slot > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
 .clone-destination-progress {
   display: flex;
   align-items: center;
@@ -5275,7 +5306,8 @@ a.forge-chip:focus-visible {
    label carries the forge toggle — so choosing the fork, or preflight
    switching to it after the pick, adds no row above Clone with. */
 .clone-from__into {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -5289,8 +5321,27 @@ a.forge-chip:focus-visible {
 .clone-from__into.is-held {
   visibility: hidden;
 }
-.clone-from__into .fork-hosts {
-  margin-left: 0;
+/* One control of bounded width, however many accounts there are. As tall as
+   the label line's 17px, so the line keeps its height when it arrives. */
+.clone-from__select {
+  min-width: 0;
+  max-width: 220px;
+  height: 17px;
+  padding: 0 4px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font: 600 10px/1 var(--font-mono);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.clone-from__select:hover:not(:disabled) {
+  border-color: var(--accent-border);
+}
+.clone-from__select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 .clone-destination-row {
   min-height: 32px;
@@ -13298,9 +13349,17 @@ body.is-col-resizing {
   display: flex;
   gap: 10px;
 }
+/* Side-by-side fields keep their inputs on one line even when one label
+   wraps: the row stretches both fields to the taller, and each label takes
+   the slack above its input. */
 .field-row .field {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.field-row .field__label {
+  flex: 1 0 auto;
 }
 
 .rootlist {
@@ -17431,8 +17490,33 @@ body.is-col-resizing {
 .settings-input::placeholder {
   color: var(--text-subtle);
 }
+/* Sized to what it holds, typed or placeholder, so neither the name nor the
+   default it shows is ever cut: a fixed 11ch box clipped an eleven-letter
+   default to "shutterc". Bounded by the name's own cap (FORGE_HOST_LABEL_MAX,
+   24) plus the padding. The font is mono, so ch is exact. */
 .settings-input--short {
-  width: 11ch;
+  field-sizing: content;
+  min-width: calc(8ch + 18px);
+  max-width: calc(24ch + 18px);
+}
+/* The add-host field takes a whole hostname. */
+.settings-input--host {
+  width: 26ch;
+  max-width: 100%;
+  height: 28px;
+}
+.settings-add-host {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+/* One sentence under a product's host rows that every short-name field is
+   described by. */
+.settings-hosts-note {
+  margin: 2px 0 4px;
+  font: 400 11px/1.45 var(--font-sans);
+  color: var(--text-subtle);
 }
 /* A field small enough to sit beside another control, with its label on the
    same line. Placeholder text cannot be the label here: it holds the value

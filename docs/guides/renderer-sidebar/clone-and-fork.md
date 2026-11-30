@@ -48,6 +48,13 @@ and change only its words:
   chosen;
 - the cards' top lines, at chip height.
 
+**The source results box is one row tall whatever it holds**: a prompt, the
+check in flight, a 404, or the one row it confirms. A message stands in for a
+row and clamps to two lines. **The body never scrolls sideways**; "Fork into"
+is a bounded select because a pill per account overflowed for an account in a
+dozen organizations. `e2e/clone-dialog-layout.spec.ts` models both against
+the real dialog (`MBT_RUNS=200` locally).
+
 To measure, do as pwrdrvr/PwrGit#477: a Vite build of the dialog against a
 fake bridge with delayed answers, a `layout-shift` observer, and a rAF sampler
 on the controls below. Known remaining shift: a fork of a fork's radio list

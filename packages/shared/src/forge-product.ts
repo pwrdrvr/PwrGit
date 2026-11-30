@@ -107,24 +107,19 @@ export type ForgeProduct = {
   /**
    * Wording for adding one of this product's hosts by hand.
    *
-   * There is a button per product because the product is *chosen* there, never
+   * There is a field per product because the product is *chosen* there, never
    * derived: enumeration carries it for free, but a hostname is not evidence,
-   * so a single "Add host…" button would have to guess or ask afterwards.
+   * so a single "Add host" field would have to guess or ask afterwards.
    */
   readonly addHost: {
-    /** Button label in the product's section of Settings → Forges. */
-    readonly button: string;
+    /** The field's accessible name, and the Add button's after "Add". */
+    readonly field: string;
     /**
-     * The helper line under that button.
-     *
-     * Per-product because the self-hosted thing has a different NAME on each
-     * one — GitHub calls it Enterprise, GitLab calls it self-managed — and a
-     * shared "for an instance you have not signed in to yet" is the wording
-     * that made the button look like it might add anything at all.
+     * The line under "Add a host". Per-product because the self-hosted thing
+     * has a different name on each: GitHub calls it Enterprise Server, GitLab
+     * calls it self-managed.
      */
     readonly sub: string;
-    /** The dialog's title, which is what settles the product. */
-    readonly title: string;
     /** An example hostname, shown in the field. */
     readonly placeholder: string;
   };
@@ -234,7 +229,7 @@ export const FORGE_PRODUCTS: Readonly<Record<ForgeKind, ForgeProduct>> = freeze(
     organizationNoun: "organization",
     maxPathSegments: 2,
     hostAllowlistEnv: "PWRGIT_GITCAFE_HOSTS",
-    addHost: { button: "Add GitCafe host…", sub: "For a GitCafe host you have not signed in to yet.", title: "Add a GitCafe host", placeholder: "git.cafe" },
+    addHost: { field: "GitCafe hostname", sub: "A GitCafe host cafe isn't signed in to yet.", placeholder: "git.cafe" },
     forkCompletesAsynchronously: true,
     accountChoice: false,
     capabilities: {
@@ -281,9 +276,8 @@ export const FORGE_PRODUCTS: Readonly<Record<ForgeKind, ForgeProduct>> = freeze(
     maxPathSegments: 2,
     hostAllowlistEnv: "PWRGIT_GITHUB_HOSTS",
     addHost: {
-      button: "Add GitHub Enterprise…",
-      sub: "For an Enterprise instance you have not signed in to yet.",
-      title: "Add a GitHub Enterprise host",
+      field: "GitHub Enterprise hostname",
+      sub: "A GitHub Enterprise Server gh isn't signed in to yet.",
       placeholder: "github.acme-inc.com"
     },
     forkCompletesAsynchronously: false,
@@ -334,9 +328,8 @@ export const FORGE_PRODUCTS: Readonly<Record<ForgeKind, ForgeProduct>> = freeze(
     maxPathSegments: Number.MAX_SAFE_INTEGER,
     hostAllowlistEnv: "PWRGIT_GITLAB_HOSTS",
     addHost: {
-      button: "Add GitLab instance…",
-      sub: "For a self-managed instance you have not signed in to yet.",
-      title: "Add a GitLab instance",
+      field: "GitLab hostname",
+      sub: "A self-managed GitLab glab isn't signed in to yet.",
       placeholder: "gitlab.example.com"
     },
     // The fork API returns before the project is ready to clone.

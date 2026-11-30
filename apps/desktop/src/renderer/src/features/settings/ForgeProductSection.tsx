@@ -19,6 +19,7 @@ import {
   type SettingsChipTone
 } from "./SettingsLayout";
 import { SettingsSwitch } from "./SettingsSwitch";
+import { AddForgeHostField } from "./AddForgeHostField";
 import { currentPlatform } from "../../lib/platform";
 import { dispatch } from "../../lib/pwrgit";
 
@@ -188,7 +189,10 @@ export function ForgeProductSection(props: {
   rowError: { host: string; message: string } | undefined;
   onWrite: (row: ForgeHostRow, value: ForgeHostConfig | null) => void;
   onCopy: (row: ForgeHostRow) => void;
-  onAdd: () => void;
+  /** Every product's hostnames, for the add field's duplicate check. */
+  listed: readonly string[];
+  /** Adds a host of this product; resolves to an error message, or null. */
+  onAdd: (host: string) => Promise<string | null>;
 }) {
   const { kind, hosts, status } = props;
   const state = forgeProductState(status);
@@ -297,19 +301,14 @@ export function ForgeProductSection(props: {
                     the host back ON and dropping the row that could undo it. */}
                 {row.origin === "config" ? (
                   <span>
-                    <code>{row.cli}</code> holds no account for this host yet —
-                    run <code>{signInCommand(row)}</code>
+                    Not signed in. Run <code>{signInCommand(row)}</code>
                   </span>
-                ) : (
-                  <span>{sourceNote(row)}</span>
-                )}
-                {/* An env-pinned or switched-off row still needs its
-                    explanation; `sourceNote` used to be unreachable for every
-                    config row, so the switch that cannot move said nothing
-                    about why. */}
-                {row.origin === "config" && row.enabledSource !== "auto" ? (
-                  <span>{sourceNote(row)}</span>
                 ) : null}
+                {/* An env-pinned or switched-off row still needs its
+                    explanation, signed in or not; `sourceNote` used to be
+                    unreachable for every config row, so the switch that
+                    cannot move said nothing about why. */}
+                {sourceNote(row) === null ? null : <span>{sourceNote(row)}</span>}
                 <ForgeHostAccountNote
                   row={row}
                   copied={props.copied === row.host}
@@ -367,6 +366,11 @@ export function ForgeProductSection(props: {
           />
         ))
       )}
+      {rows.length === 0 ? null : (
+        <p className="settings-hosts-note" id={shortNameHelpId(kind)}>
+          Short name: what repository rows show instead of the hostname.
+        </p>
+      )}
       {/* A missing CLI is the one state where adding a host helps with nothing:
           there is no binary to sign in with, and the remedy below says so. */}
       {state === "missing" ? null : (
@@ -374,20 +378,17 @@ export function ForgeProductSection(props: {
           label="Add a host"
           sub={addHost.sub}
           control={
-            <button
+            <AddForgeHostField
+              kind={kind}
+              listed={props.listed}
               // Genuinely unavailable, not in-flight: until the list has loaded
-              // the dialog cannot tell a new host from one already present, and
+              // the field cannot tell a new host from one already present, and
               // an add that lands on an existing host rewrites its product —
               // routing that instance at the wrong CLI.
-              disabled={props.loading}
-              className="settings-button"
-              type="button"
-              onClick={props.onAdd}
-            >
-              {addHost.button}
-            </button>
+              unavailable={props.loading}
+              onAdd={props.onAdd}
+            />
           }
-          help="You name the instance. Nothing is inferred from a hostname, and no ssh remote ever appears here on its own."
         />
       )}
       {state === "unknown" || status === undefined ? null : (
@@ -449,12 +450,14 @@ function ForgeHostNameField(props: {
     // Visibly labelled, not placeholder-labelled: the placeholder here holds
     // the DEFAULT name, so a box with no label beside a switch reads as a box
     // that already has a value in it. The accessible name names the host as
-    // well, because several identical "Name" fields are one list apart — and
-    // it keeps the visible word as a substring (SC 2.5.3).
+    // well, because several identical "Short name" fields are one list apart —
+    // and it keeps the visible words as a substring (SC 2.5.3). What a short
+    // name is for is said once per section (`shortNameHelpId`).
     <label className="settings-inline-field">
-      <span className="settings-inline-field__label">Name</span>
+      <span className="settings-inline-field__label">Short name</span>
       <input
-        aria-label={`Name for ${props.row.host}`}
+        aria-label={`Short name for ${props.row.host}`}
+        aria-describedby={shortNameHelpId(props.row.kind)}
         autoComplete="off"
         className="settings-input settings-input--short"
         maxLength={FORGE_HOST_LABEL_MAX}
@@ -480,6 +483,11 @@ function ForgeHostNameField(props: {
       />
     </label>
   );
+}
+
+/** The one sentence every host's short-name field is described by. */
+function shortNameHelpId(kind: ForgeKind): string {
+  return `forge-short-name-help-${kind}`;
 }
 
 /**
@@ -607,16 +615,11 @@ function ForgeHostAccountNote(props: {
   // when the host comes back on, and the switch's own note says why.
   if (!row.enabled) return null;
   const chosen = row.chosenAccount;
-  if (chosen === undefined) {
-    return row.origin === "cli" && row.accounts?.length === 1 ? (
-      <span>One account, so there is nothing to choose.</span>
-    ) : null;
-  }
+  if (chosen === undefined) return null;
   if (!chosenAccountSignedOut(row)) {
     return (
       <span>
-        PwrGit reads as {chosen} here, whichever account <code>{row.cli}</code>{" "}
-        has active.
+        Uses {chosen}, whichever <code>{row.cli}</code> account is active.
       </span>
     );
   }
@@ -691,29 +694,25 @@ function describeRow(row: ForgeHostRow): string {
 }
 
 /**
- * Says WHY the switch reads as it does, so a derived default never looks like
- * a choice somebody made.
+ * The switch's note, only where the switch alone does not say enough: a value
+ * an environment variable pins, or off. On needs no sentence, default or
+ * chosen; the token's scopes are the one thing worth adding there.
  *
  * The "off" sentence names the one thing off does NOT stop — the CLI sign-in
  * check that discovered the host in the first place. Claiming a clean "runs no
  * command" is the same lie as an "off" that still shells out, and this is the
  * only line the user reads before deciding whether the switch means anything.
  */
-function sourceNote(row: ForgeHostRow): string {
+function sourceNote(row: ForgeHostRow): string | null {
   if (row.enabledSource === "env") {
     return "Set by an environment variable; the switch cannot change it.";
   }
-  if (row.enabledSource === "config") {
-    return row.enabled
-      ? "On because you turned it on."
-      : "Off. PwrGit reads nothing from this host and mints no token for it, clones and forks included. Only the sign-in check that lists it here still runs.";
+  if (!row.enabled) {
+    return "Off. PwrGit doesn't read from, clone from or fork on this host. Only the sign-in check that lists it here still runs.";
   }
-  // `auto` means nobody has decided — a known forge is on by default. It does
-  // NOT mean "on because a CLI is signed in": permission deliberately does not
-  // depend on enumeration having succeeded.
-  const scopes =
-    row.scopes === undefined ? "" : ` · scopes: ${row.scopes.join(", ")}`;
-  return `On by default${scopes}`;
+  // On needs no sentence: the switch says it. The token's scopes are the one
+  // thing worth adding, and only a signed-in host has any.
+  return row.scopes === undefined ? null : `Scopes: ${row.scopes.join(", ")}`;
 }
 
 /**

@@ -795,7 +795,7 @@ describe("CloneService", () => {
         kind: "remote",
         code: "repository_not_found",
         message:
-          "GitHub couldn't access acme/private-rpeo. Check the repository spelling and confirm the active GitHub CLI account has access by running gh auth status. GitHub also returns 404 for private repositories you cannot access."
+          "GitHub has no acme/private-rpeo that your gh account can see. Check the spelling, or run gh auth status."
       }
     });
   });

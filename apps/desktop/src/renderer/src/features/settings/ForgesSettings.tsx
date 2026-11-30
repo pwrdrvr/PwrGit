@@ -4,7 +4,6 @@ import {
   resolveForgeHostNames,
   type ForgeHostConfig,
   type ForgeHostRow,
-  type ForgeKind,
   type ForgeStatus
 } from "@pwrgit/shared";
 import { dispatch, subscribe } from "../../lib/pwrgit";
@@ -22,7 +21,6 @@ import {
   forgeStateSentence,
   signInCommand
 } from "./ForgeProductSection";
-import { AddForgeHostDialog } from "./AddForgeHostDialog";
 import { FORGE_RECHECK_MS } from "./useForgeStatuses";
 
 /**
@@ -67,7 +65,6 @@ export function ForgesSettings(props: {
   const [rowError, setRowError] = useState<
     { host: string; message: string } | undefined
   >();
-  const [adding, setAdding] = useState<ForgeKind | undefined>();
   const mounted = useRef(false);
   const hostsRequest = useRef(0);
   const statusRequest = useRef(0);
@@ -233,9 +230,10 @@ export function ForgesSettings(props: {
     (hosts ?? []).map((row) => ({ hostname: row.host, host: row.kind }))
   );
 
-  /** Genuinely unavailable, not in-flight — the dialog cannot tell a new host
-   *  from one already present until the list has loaded. */
+  /** Genuinely unavailable, not in-flight — the add field cannot tell a new
+   *  host from one already present until the list has loaded. */
   const loading = hosts === undefined;
+  const listed = (hosts ?? []).map((row) => row.host);
   const blocked = props.saving || busy;
 
   return (
@@ -333,23 +331,15 @@ export function ForgesSettings(props: {
             void copyText(signInCommand(row));
             setCopied(row.host);
           }}
-          onAdd={() => setAdding(kind)}
-        />
-      ))}
-      {adding !== undefined && hosts !== undefined && (
-        <AddForgeHostDialog
-          kind={adding}
           // Every product's hostnames, so adding a GitLab instance cannot
           // silently rewrite the product of a host `gh` already reports.
-          listed={hosts.map((row) => row.host)}
+          listed={listed}
           // `enabled: true` and not just `{ kind }`: main merges into the
           // stored entry, so a stale `enabled:false` left behind by a CLI
-          // sign-out would survive and the host would arrive switched off,
-          // moments after the dialog said PwrGit would talk to it.
-          onAdd={(host) => writeHost(host, { kind: adding, enabled: true })}
-          onClose={() => setAdding(undefined)}
+          // sign-out would survive and the host would arrive switched off.
+          onAdd={(host) => writeHost(host, { kind, enabled: true })}
         />
-      )}
+      ))}
     </SettingsSectionStack>
   );
 }
