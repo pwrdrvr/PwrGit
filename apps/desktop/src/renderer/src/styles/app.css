@@ -5095,6 +5095,37 @@ a.forge-chip:focus-visible {
   text-align: center;
   font: 500 10.5px/1.35 var(--font-sans);
 }
+/* The source box is one row tall whatever it holds. A row's height is its
+   two lines of copy (`.clone-source-row__copy`: 11.5px and 10.5px at 1.1,
+   3px apart) plus 6px padding and a 1px border each side; written out here so
+   the row and the message that stands in for it are the same height by
+   construction. The box adds its own 4px padding and 1px border. */
+.clone-source-results {
+  --clone-source-row-height: calc(
+    11.5px * 1.1 + 3px + 10.5px * 1.1 + 2 * 6px + 2 * 1px
+  );
+  min-height: calc(var(--clone-source-row-height) + 2 * 4px + 2 * 1px);
+}
+.clone-source-results .clone-source-row {
+  min-height: var(--clone-source-row-height);
+}
+/* The message stands in for a row: centred, and clamped to two lines so a
+   long forge answer cannot grow the box and move every section below it. The
+   clamp is on the inner span; the full text stays in the DOM, and the dialog
+   opens a tooltip when the clamp cut it. */
+.clone-empty--slot {
+  min-height: var(--clone-source-row-height);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 12px;
+}
+.clone-empty--slot > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
 .clone-destination-progress {
   display: flex;
   align-items: center;
@@ -5275,7 +5306,8 @@ a.forge-chip:focus-visible {
    label carries the forge toggle — so choosing the fork, or preflight
    switching to it after the pick, adds no row above Clone with. */
 .clone-from__into {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -5289,8 +5321,27 @@ a.forge-chip:focus-visible {
 .clone-from__into.is-held {
   visibility: hidden;
 }
-.clone-from__into .fork-hosts {
-  margin-left: 0;
+/* One control of bounded width, however many accounts there are. As tall as
+   the label line's 17px, so the line keeps its height when it arrives. */
+.clone-from__select {
+  min-width: 0;
+  max-width: 220px;
+  height: 17px;
+  padding: 0 4px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font: 600 10px/1 var(--font-mono);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.clone-from__select:hover:not(:disabled) {
+  border-color: var(--accent-border);
+}
+.clone-from__select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 .clone-destination-row {
   min-height: 32px;

@@ -771,6 +771,13 @@ export function CloneRepoDialog({
         .map((owner) => owner.login)
     });
 
+  /** What the results box says while it holds no row. The check in flight
+   *  says so in the box itself: leaving the box empty drew a 10px sliver that
+   *  then grew to the row or the error the forge sent back. */
+  const slotMessage = checking
+    ? `Checking ${exactNameWithOwner ?? localSourcePath ?? "repository"}…`
+    : emptyMessage;
+
   const destinationResults = useMemo(
     () => filterCloneDestinations(destinations, destinationQuery),
     [destinations, destinationQuery]
@@ -1086,15 +1093,21 @@ export function CloneRepoDialog({
                   )}
                 </button>
               ))}
-              {sourceResults.length === 0 && !checking && emptyMessage !== null && (
+              {/* The box is one row tall whatever it holds — a prompt, the
+                  check in flight, a 404, or the one row the check confirms —
+                  so nothing below it moves when the forge answers. A message
+                  longer than two lines is clamped; its full text stays in the
+                  DOM for assistive tech and in the tooltip. */}
+              {sourceResults.length === 0 && slotMessage !== null && (
                 <div
-                  className={`clone-empty${
-                    catalogError ?? checkError ?? search.error
+                  className={`clone-empty clone-empty--slot${
+                    !checking && (catalogError ?? checkError ?? search.error)
                       ? " clone-empty--error"
                       : ""
                   }`}
+                  {...clampedTooltip(tip, slotMessage)}
                 >
-                  {emptyMessage}
+                  <span>{slotMessage}</span>
                 </div>
               )}
             </div>
@@ -1120,28 +1133,33 @@ export function CloneRepoDialog({
                     aria-hidden={forking ? undefined : true}
                     inert={!forking}
                   >
-                    <span id="clone-fork-into">Fork into</span>
-                    <span
-                      className="fork-hosts"
-                      role="group"
-                      aria-labelledby="clone-fork-into"
+                    {/* A select, not a pill per account: an account in a dozen
+                        organizations drew a line of pills ~1,000px wide, and
+                        while held it was invisible but still scrolled the
+                        dialog sideways. */}
+                    <label htmlFor="clone-fork-into">Fork into</label>
+                    <select
+                      id="clone-fork-into"
+                      className="clone-from__select"
+                      disabled={busy}
+                      value={forkTarget?.login ?? ""}
+                      {...hoverTooltip(
+                        tip,
+                        forkTarget === null ? "" : ownerKindLabel(forkTarget)
+                      )}
+                      onChange={(event) => {
+                        const owner = forkTargetList.find(
+                          (candidate) => candidate.login === event.target.value
+                        );
+                        if (owner !== undefined) setForkTargetPick(owner);
+                      }}
                     >
                       {forkTargetList.map((owner) => (
-                        <button
-                          type="button"
-                          key={owner.login}
-                          className={`fork-host${
-                            forkTarget?.login === owner.login ? " is-active" : ""
-                          }`}
-                          aria-pressed={forkTarget?.login === owner.login}
-                          disabled={busy}
-                          {...hoverTooltip(tip, ownerKindLabel(owner))}
-                          onClick={() => setForkTargetPick(owner)}
-                        >
+                        <option key={owner.login} value={owner.login}>
                           {owner.login}
-                        </button>
+                        </option>
                       ))}
-                    </span>
+                    </select>
                   </span>
                 )}
               </div>
@@ -1658,4 +1676,23 @@ export function CloneRepoDialog({
       {tip.tooltipNode}
     </div>
   );
+}
+
+/** The tooltip for a two-line-clamped message, opened only when the clamp
+ *  actually cut it: a tooltip repeating text already on screen is noise. */
+function clampedTooltip(
+  tip: ReturnType<typeof useViewportTooltip>,
+  text: string
+): ReturnType<typeof hoverTooltip> {
+  const handlers = hoverTooltip(tip, text);
+  const cut = (element: HTMLElement): boolean => {
+    const clamp = element.firstElementChild;
+    return clamp instanceof HTMLElement && clamp.scrollHeight > clamp.clientHeight + 1;
+  };
+  return {
+    ...handlers,
+    onMouseEnter: (event) => {
+      if (cut(event.currentTarget)) handlers.onMouseEnter(event);
+    }
+  };
 }

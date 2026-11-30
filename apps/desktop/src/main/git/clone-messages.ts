@@ -12,5 +12,8 @@ export function inaccessibleRepositoryMessage(
   nameWithOwner: string
 ): string {
   const { label: forge, cli } = forgeProductOrAssumed(host);
-  return `${forge} couldn't access ${nameWithOwner}. Check the repository spelling and confirm the active ${forge} CLI account has access by running ${cli} auth status. ${forge} also returns 404 for private repositories you cannot access.`;
+  // Short enough for the dialog's one-row results box at its narrowest. A
+  // private repository the account cannot see also answers 404, which is why
+  // this says "can see" rather than "does not exist".
+  return `${forge} has no ${nameWithOwner} that your ${cli} account can see. Check the spelling, or run ${cli} auth status.`;
 }
