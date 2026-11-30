@@ -45,6 +45,7 @@ import type {
 } from "../forge/repo-provider";
 import type { ForgeStatusService } from "../forge/status";
 import { requireExit0, type GitExec } from "./dugite";
+import { inaccessibleRepositoryMessage } from "./clone-messages";
 import { keepForkOriginal } from "./fork-remotes";
 import type { RepoIndexer } from "./repo-indexer";
 
@@ -294,13 +295,6 @@ export function unsupportedHostMessage(verb: string): string {
   return `PwrGit doesn't know which forge runs at that host, so it can't ${verb} repositories there. Sign in to it with the ${clis} CLI, or use SSH or HTTPS.`;
 }
 
-function inaccessibleRepositoryMessage(
-  host: ForgeHost,
-  nameWithOwner: string
-): string {
-  const { label: forge, cli } = forgeProductOrAssumed(host);
-  return `${forge} couldn't access ${nameWithOwner}. Check the repository spelling and confirm the active ${forge} CLI account has access by running ${cli} auth status. ${forge} also returns 404 for private repositories you cannot access.`;
-}
 
 const CLONE_PHASES: Record<string, CloneProgress["phase"]> = {
   "Counting objects": "counting",
