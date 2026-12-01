@@ -635,7 +635,6 @@ if (!gotSingleInstanceLock) {
         name: "Personal",
         email: identity.email ?? "",
         ...(identity.name !== undefined ? { authorName: identity.name } : {}),
-        mono: "",
         kind: "Personal",
         roots: []
       },

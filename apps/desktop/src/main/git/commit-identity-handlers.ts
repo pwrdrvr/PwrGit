@@ -92,9 +92,8 @@ export function registerCommitIdentityHandlers(
     if (row.missing === 1) return err(worktreeMissingError(row.path));
     // One inspection per checkout at a time: the footer asks on select, on
     // focus and after every commit, and a renderer loop must not turn each
-    // ask into seven more Git processes (git/AGENTS.md, "bound it on this
-    // side"). The key includes the profile's identity, so an edit is never
-    // answered with a resolution of the old values.
+    // ask into seven more Git processes. The key includes the profile fields
+    // Git uses. The display name is captured separately for each request.
     const key = JSON.stringify([req.worktreeId, row.email, row.author_name]);
     let pending = inFlight.get(key);
     if (pending === undefined) {
@@ -105,7 +104,10 @@ export function registerCommitIdentityHandlers(
       }).finally(() => inFlight.delete(key));
       inFlight.set(key, pending);
     }
-    return ok(await pending);
+    const inspection = await pending;
+    return ok(inspection.profile.name === row.name
+      ? inspection
+      : { ...inspection, profile: { ...inspection.profile, name: row.name } });
   });
 
   const machine = async (
@@ -153,13 +155,12 @@ export function registerCommitIdentityHandlers(
     (
       db
         .prepare(
-          `SELECT id, name, mono, email, author_name, roots FROM profiles
+          `SELECT id, name, email, author_name, roots FROM profiles
            ORDER BY sort_order, created_at`
         )
         .all() as {
         id: string;
         name: string;
-        mono: string;
         email: string;
         author_name: string | null;
         roots: string;
@@ -167,7 +168,6 @@ export function registerCommitIdentityHandlers(
     ).map((row) => ({
       id: row.id,
       name: row.name,
-      mono: row.mono,
       email: row.email,
       authorName: row.author_name,
       roots: parseRoots(row.roots)
@@ -181,27 +181,30 @@ export function registerCommitIdentityHandlers(
       )
       .all() as FolderRepoRow[];
 
-  // One read per scope at a time: Settings and every window's popup can ask
-  // together, and each read is a Git process per repository. A read after a
-  // write passes `fresh`: one already in flight started before the write and
-  // would answer with the old config. Later askers join the fresh one.
-  const folderReads = new Map<string, Promise<FolderIdentityReport>>();
+  // Share a scan across callers using the same scope and profile snapshot.
+  // Every scope can show cross-profile folder overlaps, so even a scoped read
+  // needs current names and roots for the other profiles. A Git config write
+  // uses `fresh` to start a new scan even when the profiles did not change.
+  const folderReads = new Map<string, { state: string; pending: Promise<FolderIdentityReport> }>();
   const readFolders = (profileId?: string, fresh = false): Promise<FolderIdentityReport> => {
     const key = profileId ?? "*";
+    const profiles = folderProfiles();
+    const enabled = deps.folderSyncEnabled();
+    const state = JSON.stringify([enabled, profiles]);
     const inFlight = folderReads.get(key);
-    if (inFlight !== undefined && !fresh) return inFlight;
+    if (!fresh && inFlight?.state === state) return inFlight.pending;
     const pending: Promise<FolderIdentityReport> = inspectFolderIdentity(
       { git },
       {
-        enabled: deps.folderSyncEnabled(),
-        profiles: folderProfiles(),
+        enabled,
+        profiles,
         repos: folderRepos(),
         ...(profileId === undefined ? {} : { profileId })
       }
     ).finally(() => {
-      if (folderReads.get(key) === pending) folderReads.delete(key);
+      if (folderReads.get(key)?.pending === pending) folderReads.delete(key);
     });
-    folderReads.set(key, pending);
+    folderReads.set(key, { state, pending });
     return pending;
   };
 

@@ -321,7 +321,7 @@ function ProfileRow(props: {
         </button>
       ) : null}
       <span className="settings-profile-row__mono" aria-hidden="true">
-        {profile.mono !== "" ? profile.mono : profile.name.slice(0, 2)}
+        {profile.mono}
       </span>
       <div className="settings-profile-row__body">
         <span className="settings-profile-row__name">

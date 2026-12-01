@@ -18,6 +18,7 @@ import {
   type OutsideGitIdentity,
   type Result
 } from "@pwrgit/shared";
+import { profileMonogram } from "../profiles/profile-monogram";
 import { mapLimit } from "../util/map-limit";
 import { globalConfigFile, readConfigEntries, resolveOutsideIdentity } from "./commit-identity";
 import type { GitExec } from "./dugite";
@@ -44,7 +45,6 @@ const REPO_IDENTITY_KEYS = "^(user|author)\\.(name|email)$";
 export type FolderProfileRow = {
   id: string;
   name: string;
-  mono: string;
   email: string;
   authorName: string | null;
   roots: string[];
@@ -456,7 +456,7 @@ export async function inspectFolderIdentity(
   const profiles: FolderProfileIdentity[] = shown.map((profile) => ({
     profileId: profile.id,
     name: profile.name,
-    mono: profile.mono,
+    mono: profileMonogram(profile.name),
     email: profile.email,
     authorName: profile.authorName,
     roots: profile.roots,

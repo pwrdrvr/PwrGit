@@ -10,7 +10,7 @@ it("persists imported visits and live selections and delegates actions through a
   const db = openDatabase(":memory:");
   try {
     const profiles = new ProfileService(db);
-    profiles.ensureSeed({ name: "Personal", email: "private@example.com", mono: "", roots: [] });
+    profiles.ensureSeed({ name: "Personal", email: "private@example.com", roots: [] });
     const profileId = profiles.getActiveId()!;
     db.prepare("INSERT INTO repos(id, profile_id, name, path) VALUES (?, ?, ?, ?)").run("repo", profileId, "Widget", "/fixture/widget");
     db.prepare("INSERT INTO worktrees(id, repo_id, branch, path, is_primary) VALUES (?, ?, ?, ?, 1)").run("wt", "repo", "main", "/fixture/widget");
