@@ -154,8 +154,9 @@ it.each(cases)("clones and forks a private $kind project on $hostname through MC
     expect(fixtureGit(join(parentPath, "atlas"), "remote", "get-url", "origin")).toBe(remote(repository));
 
     const forked = await call("pwrgit_app_fork", { targetOwner: target, targetName: "my-atlas" });
-    const path = join(parentPath, "my-atlas");
-    expect(forked.structuredContent, JSON.stringify(forked.content)).toMatchObject({ profileId: profile.id, path, hostname, repository: fork });
+    expect(forked.structuredContent, JSON.stringify(forked.content)).toMatchObject({ profileId: profile.id, path: expect.any(String), hostname, repository: fork });
+    const { path } = forked.structuredContent as { path: string };
+    expect(realpathSync.native(path)).toBe(join(parentPath, "my-atlas"));
     expect(writes).toBe(1);
     expect(fixtureGit(path, "remote", "get-url", "origin")).toBe(remote(fork));
     expect(fixtureGit(path, "remote", "get-url", "upstream")).toBe(remote(repository));
