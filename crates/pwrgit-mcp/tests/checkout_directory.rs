@@ -163,6 +163,55 @@ fn git_transfer_and_remote_setup_use_the_claimed_working_directory() {
         fs::create_dir(root.join(name)).unwrap();
         parent.open_child(name).unwrap()
     };
+    #[cfg(windows)]
+    {
+        let shell = git
+            .ancestors()
+            .find_map(|ancestor| {
+                let candidate = ancestor.join("usr/bin/sh.exe");
+                candidate.is_file().then_some(candidate)
+            })
+            .unwrap();
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
+        let drive = fixture.path().components().next().unwrap().as_os_str();
+        let device: Vec<_> = drive.encode_wide().chain([0]).collect();
+        let mut target = vec![0; 1024];
+        let len =
+            unsafe { QueryDosDeviceW(device.as_ptr(), target.as_mut_ptr(), target.len() as u32) };
+        assert!(len > 0);
+        let len = target.iter().position(|c| *c == 0).unwrap();
+        let mut native = std::ffi::OsString::from(r"\\?\GLOBALROOT");
+        native.push(std::ffi::OsString::from_wide(&target[..len]));
+        let mut native = std::path::PathBuf::from(native);
+        for part in fixture.path().components().skip(2) {
+            native.push(part);
+        }
+        native.push(name);
+        for probe in ["runtime", "dos", "globalroot", "volume"] {
+            let mut cmd = Command::new(&shell);
+            cmd.args(["-c", "exit 0"]).stdin(Stdio::null());
+            let mut process = match probe {
+                "runtime" => cmd.current_dir(git.parent().unwrap()).spawn(),
+                "globalroot" => cmd.current_dir(&native).spawn(),
+                "dos" => cmd.current_dir(fixture.path().join(name)).spawn(),
+                _ => checkout.spawn(cmd),
+            }
+            .unwrap();
+            let started = std::time::Instant::now();
+            while process.try_wait().unwrap().is_none() && started.elapsed().as_secs() < 4 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            if process.try_wait().unwrap().is_none() {
+                process.kill().unwrap();
+            }
+            eprintln!(
+                "Git shell cwd {probe}: {:?} {:?}",
+                process.wait(),
+                started.elapsed()
+            );
+        }
+    }
     // A platform launcher or credential helper can stall. Bound each fixture
     // stage and name it in the failure instead of timing out the entire job.
     let run = |stage: &str, mut cmd: Command| {
