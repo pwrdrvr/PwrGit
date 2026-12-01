@@ -210,9 +210,10 @@ async function replay(app: ElectronApplication, page: Page, { extraOrgs, width, 
         break;
       }
       case "cloneFrom": {
-        const card = page.locator(".clone-from__card", { hasText: cmd.card });
+        const card = page.locator(".clone-from__card").filter({ has: page.getByText(cmd.card, { exact: true }) });
         if ((await card.count()) === 0 || (await card.isDisabled())) continue;
         await card.click();
+        await expect(card).toHaveAttribute("aria-pressed", "true");
         break;
       }
       case "resize":
@@ -258,6 +259,8 @@ const PINNED: Record<string, Scenario> = {
       { kind: "type", text: ENTERPRISE_SLUG_URL },
       { kind: "answerCheck", outcome: "found" },
       { kind: "pick" },
+      // The fork card's description can also mention "The original".
+      { kind: "cloneFrom", card: "The original" },
       { kind: "cloneFrom", card: "Your fork" }
     ]
   }
