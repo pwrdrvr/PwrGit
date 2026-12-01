@@ -149,7 +149,9 @@ async function resize(app: ElectronApplication, page: Page, width: number, heigh
   await app.evaluate(({ BrowserWindow }, [w, h]) => {
     BrowserWindow.getAllWindows()[0]!.setContentSize(w!, h!);
   }, [width, height]);
-  await page.waitForFunction(([w, h]) => window.innerWidth === w && window.innerHeight === h, [width, height]);
+  await page.waitForFunction(([w, h]) => window.innerWidth === w && window.innerHeight === h, [width, height], {
+    polling: POLL_MS
+  });
   await frames(page);
 }
 
@@ -157,8 +159,8 @@ async function resize(app: ElectronApplication, page: Page, width: number, heigh
  *  the first measurement is of the frame, not of the slide. */
 async function settled(page: Page): Promise<void> {
   await page.waitForFunction(() =>
-    document.querySelector(".clone-backdrop")?.getAnimations().every((a) => a.playState === "finished") ?? false
-  );
+    document.querySelector(".clone-backdrop")?.getAnimations().every((a) => a.playState === "finished") ?? false,
+  undefined, { polling: POLL_MS });
   await frames(page);
 }
 
@@ -167,13 +169,22 @@ async function settled(page: Page): Promise<void> {
 const inContent = (rect: Rect | null, scrollTop: number) =>
   rect === null ? null : { ...rect, y: rect.y + scrollTop };
 
-/** Waits up to the dialog's 300ms debounce (plus slack) for a request. */
-async function waitForPending(page: Page, name: string): Promise<boolean> {
+/** Polls on a timer, never on frames. The harness window is never shown,
+ *  and on Linux and Windows CI its animation frames arrive about once a
+ *  second despite `backgroundThrottling: false` (a pinned case took 0.7s on
+ *  macOS and 13–23s there). `waitForFunction` polls on frames by default, so
+ *  a 900ms wait often got one look and timed out. */
+const POLL_MS = 25;
+
+/** Waits past the dialog's 300ms debounce for a request. A model step that
+ *  only answers what is pending gives up sooner; a test that requires the
+ *  request (`required`) waits long enough to fail only when it never comes. */
+async function waitForPending(page: Page, name: string, required = false): Promise<boolean> {
   try {
     await page.waitForFunction(
       (n) => (window as unknown as { __harness: Harness }).__harness.pending().some((p) => p.name === n),
       name,
-      { timeout: 900 }
+      { timeout: required ? 5_000 : 900, polling: POLL_MS }
     );
     return true;
   } catch {
@@ -399,7 +410,7 @@ test.describe("Clone dialog layout", () => {
       env: cleanEnv({ PWRGIT_HARNESS_HTML: html, PWRGIT_HARNESS_WIDTH: "1360", PWRGIT_HARNESS_HEIGHT: "860" })
     });
     page = await app.firstWindow();
-    await page.waitForFunction(() => "__harness" in window);
+    await page.waitForFunction(() => "__harness" in window, undefined, { polling: POLL_MS });
     await page.evaluate(() => (window as unknown as { __harness: Harness }).__harness.ready);
   });
 
@@ -429,7 +440,7 @@ test.describe("Clone dialog layout", () => {
     }
 
     await page.locator("#clone-source").fill(slug);
-    expect(await waitForPending(page, "repo:searchCloneSources")).toBe(true);
+    expect(await waitForPending(page, "repo:searchCloneSources", true)).toBe(true);
     const requests = await harness(page, (h) => h.pending());
     expect(requests).toEqual([{ name: "repo:searchCloneSources", request: {
       profileId: "demo", query: slug, host: "all"
@@ -451,7 +462,7 @@ test.describe("Clone dialog layout", () => {
     await expect(rows).toHaveCount(2);
     await expect(rows.nth(1)).toHaveClass(/is-picked/);
     await expect(page.locator(".clone-input-host")).toHaveText(hostname);
-    expect(await waitForPending(page, "repo:checkCloneSource")).toBe(true);
+    expect(await waitForPending(page, "repo:checkCloneSource", true)).toBe(true);
     expect((await harness(page, (h) => h.pending())).find((p) => p.name === "repo:checkCloneSource")?.request)
       .toMatchObject({ hostname });
     await harness(page, (h) => h.settle("repo:checkCloneSource", { kind: "found", repository: {} }));
@@ -464,7 +475,7 @@ test.describe("Clone dialog layout", () => {
     await scope.selectOption("github.com");
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText("github.com");
-    expect(await waitForPending(page, "repo:searchCloneSources")).toBe(true);
+    expect(await waitForPending(page, "repo:searchCloneSources", true)).toBe(true);
     expect(await harness(page, (h) => h.pending())).toContainEqual({
       name: "repo:searchCloneSources",
       request: { profileId: "demo", query: slug, host: "github", hostname: "github.com" }
@@ -476,13 +487,13 @@ test.describe("Clone dialog layout", () => {
     await harness(page, (h) => h.mount({ holdFork: true }));
     await settled(page);
     await page.locator("#clone-source").fill("paper/kite");
-    expect(await waitForPending(page, "repo:searchCloneSources")).toBe(true);
+    expect(await waitForPending(page, "repo:searchCloneSources", true)).toBe(true);
     await harness(page, (h, host) => h.settle("repo:searchCloneSources", [
       h.repository("paper/kite", "github.com"),
       h.repository("paper/kite", host as string)
     ]), ENTERPRISE_HOST);
     await page.keyboard.press("ArrowDown");
-    expect(await waitForPending(page, "repo:forkTargets")).toBe(true);
+    expect(await waitForPending(page, "repo:forkTargets", true)).toBe(true);
     expect((await harness(page, (h) => h.pending())).filter((p) => p.name === "repo:forkTargets"))
       .toEqual([{ name: "repo:forkTargets", request: { host: "github", hostname: ENTERPRISE_HOST } }]);
     await harness(page, (h) => h.settle("repo:forkTargets", undefined));
