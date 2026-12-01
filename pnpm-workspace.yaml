@@ -60,6 +60,10 @@ minimumReleaseAgeExclude:
   # Required by the patched glob release.
   - "path-scurry@3.0.0"
 
+  # Windows security fixes through GHSA-w3gc-668g-rf8f and a batch-file
+  # compatibility fix. Owner-approved before the seven-day cooldown ends.
+  - "cross-spawn@7.1.2"
+
   # GHSA-jr5w-w6x2-84p9 eMudhra fix; published 2026-10-21T03:31:39.419Z.
   - "electron@44.9.3"
 
