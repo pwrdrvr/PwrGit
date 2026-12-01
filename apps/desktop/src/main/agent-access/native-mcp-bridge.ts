@@ -7,6 +7,7 @@ import { mcpExecutablePath } from "./mcp-executable";
 
 const MAX_MESSAGE = 1024 * 1024;
 const MAX_PENDING = 4 * MAX_MESSAGE;
+const INITIALIZE_ERROR_DRAIN_MS = 2_000;
 /** Existing synchronous sinks may return a write count; asynchronous sinks
  * return a promise. Both transports await completion before accepting more. */
 type ByteWriter = (bytes: Buffer) => unknown;
@@ -99,6 +100,8 @@ export class McpByteTransport implements Transport {
   private started = false;
   private ready = false;
   private preparing = false;
+  private rejecting = false;
+  private rejectionTimer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
   constructor(
     private readonly writeBytes: ByteWriter,
@@ -110,7 +113,7 @@ export class McpByteTransport implements Transport {
     this.drain();
   }
   receive(bytes: Buffer): void {
-    if (this.closed) return;
+    if (this.closed || this.rejecting) return;
     this.buffer += this.decoder.write(bytes);
     let newline: number;
     while ((newline = this.buffer.indexOf("\n")) >= 0) {
@@ -154,13 +157,24 @@ export class McpByteTransport implements Transport {
         })
         .catch(async (cause: unknown) => {
           const error = cause instanceof Error ? cause : new Error("MCP consent failed");
-          // Answer the initialize request with the reason, such as an unknown
-          // `--role`, so the host can show it instead of a bare disconnect.
-          if ("id" in first && !this.closed) {
-            await this.send({ jsonrpc: "2.0", id: first.id, error: { code: -32600, message: error.message } })
-              .catch(() => undefined);
+          if (this.closed) return;
+          if (!("id" in first)) return this.fail(error);
+          this.rejecting = true;
+          this.pending = [];
+          this.pendingBytes = 0;
+          this.buffer = "";
+          try {
+            await this.send({ jsonrpc: "2.0", id: first.id, error: { code: -32600, message: error.message } });
+          } catch {
+            return; // send already closed the failed transport.
           }
-          this.fail(error);
+          if (this.closed) return;
+          // A write acknowledgement means the OS accepted the bytes. Windows
+          // can discard unread bytes on disconnect. Let the host close after
+          // receiving the terminal reply, with a deadline for idle peers.
+          this.rejectionTimer = setTimeout(() => void this.close(), INITIALIZE_ERROR_DRAIN_MS);
+          this.rejectionTimer.unref();
+          this.onerror?.(error);
         });
       return;
     }
@@ -193,6 +207,7 @@ export class McpByteTransport implements Transport {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    clearTimeout(this.rejectionTimer);
     this.controller.abort();
     this.pending = [];
     this.buffer = "";
