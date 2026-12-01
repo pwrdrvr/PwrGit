@@ -57,12 +57,25 @@ and change only its words:
   chosen;
 - the cards' top lines, at chip height.
 
-**The source results box is one row tall whatever it holds**: a prompt, the
-check in flight, a 404, or the one row it confirms. A message stands in for a
-row and clamps to two lines. **The body never scrolls sideways**; "Fork into"
-is a bounded select because a pill per account overflowed for an account in a
-dozen organizations. `e2e/clone-dialog-layout.spec.ts` models both against
-the real dialog (`MBT_RUNS=200` locally).
+**The source results box keeps one height whatever it holds** (three rows,
+two in a short window): the instance list before typing, a prompt, the check
+in flight, a 404, one row or many. A message clamps to two lines. Rows are
+held, dimmed, while the next search runs, ranked against the query they
+answered, and kept through a pick so a same-named row on another instance is
+one click away. A pick never reorders them.
+
+**"Search in" is drawn from the first frame at a fixed width**, so CLI
+discovery that lands while the dialog is open changes its options, not the
+field under it. Before typing, the box lists every instance a CLI knows
+(`cloneSearchInstances`, held to `searchableForgeInstances` by its property
+test), skipped ones muted with the reason. In All, the highlighted row's
+instance stands in for the scope when asking for fork accounts, so the pair is
+drawn at the pick. The body reserves its scrollbar gutter.
+
+**The body never scrolls sideways**; "Fork into" is a bounded select because a
+pill per account overflowed for an account in a dozen organizations.
+`e2e/clone-dialog-layout.spec.ts` models all of this against the real dialog,
+including late discovery and scope switches (`MBT_RUNS=200` locally).
 
 To measure, do as pwrdrvr/PwrGit#477: a Vite build of the dialog against a
 fake bridge with delayed answers, a `layout-shift` observer, and a rAF sampler

@@ -57,13 +57,17 @@ export const FORGE_UNASKED_CODES: ReadonlySet<string> = new Set([
 
 export type CloneSearch = {
   repositories: CloneRepository[];
+  /** The query `repositories` answered. Rows are ranked against it, not the
+   *  live box, so a stale list held through the next request keeps its order
+   *  instead of reshuffling under the pointer on every keystroke. */
+  query: string;
   /** True from the keystroke, not from the request — the gap is the debounce,
    *  and a box that looks idle during it reads as "found nothing". */
   searching: boolean;
   error: string | null;
 };
 
-const IDLE: CloneSearch = { repositories: [], searching: false, error: null };
+const IDLE: CloneSearch = { repositories: [], query: "", searching: false, error: null };
 
 /**
  * Repositories matching what is in the search box, from the forge's own
@@ -71,6 +75,15 @@ const IDLE: CloneSearch = { repositories: [], searching: false, error: null };
  *
  * `enabled` is false until the dialog knows a forge can answer, so a machine
  * with no CLI never spends a round trip to be told to install one.
+ *
+ * While a new answer is on its way the previous rows stay (`searching` says
+ * they are stale). Clearing them per keystroke collapsed the results box and
+ * moved every section below it twice per request. A scope narrowed to one
+ * instance keeps only that instance's rows, which are still true answers.
+ *
+ * `hold` keeps the last answer and asks nothing: the user picked a row, and
+ * the rows beside it stay so a wrong pick between two same-named
+ * repositories is one click away rather than a fresh search.
  */
 export function useCloneSearch(input: {
   profileId: ProfileId;
@@ -79,17 +92,29 @@ export function useCloneSearch(input: {
   hostname?: string | undefined;
   instanceSet?: string | undefined;
   enabled: boolean;
+  hold?: boolean;
 }): CloneSearch {
-  const { profileId, query, host, hostname, instanceSet, enabled } = input;
+  const { profileId, query, host, hostname, instanceSet, enabled, hold = false } = input;
   const [state, setState] = useState<CloneSearch>(IDLE);
 
   useEffect(() => {
     const trimmed = query.trim();
+    if (hold && trimmed !== "") {
+      setState((current) => (current.searching ? { ...current, searching: false } : current));
+      return;
+    }
     if (!enabled || trimmed === "") {
       setState(IDLE);
       return;
     }
-    setState({ ...IDLE, searching: true });
+    setState((current) => ({
+      repositories: hostname === undefined
+        ? current.repositories
+        : current.repositories.filter((row) => row.hostname === hostname),
+      query: current.query,
+      searching: true,
+      error: null
+    }));
     let active = true;
     const timeout = window.setTimeout(() => {
       void dispatch("repo:searchCloneSources", {
@@ -100,10 +125,11 @@ export function useCloneSearch(input: {
       }).then((result) => {
         if (!active) return;
         if (result.ok) {
-          setState({ repositories: result.value, searching: false, error: null });
+          setState({ repositories: result.value, query: trimmed, searching: false, error: null });
         } else {
           setState({
             repositories: [],
+            query: trimmed,
             searching: false,
             error: host !== "all" && FORGE_UNASKED_CODES.has(result.error.code)
               ? null
@@ -116,7 +142,7 @@ export function useCloneSearch(input: {
       active = false;
       window.clearTimeout(timeout);
     };
-  }, [profileId, query, host, hostname, instanceSet, enabled]);
+  }, [profileId, query, host, hostname, instanceSet, enabled, hold]);
 
   return state;
 }

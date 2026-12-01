@@ -2,14 +2,72 @@ import {
   forgeCliNames,
   forgeCloneUrls,
   forgeKindForCli,
+  forgeProduct,
   forgeSaasHost,
+  forgeSignInCommand,
+  searchableForgeInstances,
   isSafeProjectPath,
   parseForgeRemote,
   type CloneDestination,
   type CloneRepository,
   type ForgeHost,
-  type ForgeHostMap
+  type ForgeHostMap,
+  type ForgeKind,
+  type ForgeStatus
 } from "@pwrgit/shared";
+
+/** One forge instance the Clone dialog can name before anything is typed. */
+export type CloneSearchInstance = {
+  host: ForgeKind;
+  hostname: string;
+  /** `searched`: enabled and signed in, so "All" asks it. The other two are
+   *  shown, muted, with the reason, so a missing instance is not a mystery. */
+  state: "searched" | "signed_out" | "off";
+  /** What to do about it, for the muted states. */
+  hint?: string;
+};
+
+/**
+ * Every instance an installed CLI knows about, in inventory order, each
+ * marked with whether "All" searches it.
+ *
+ * The searched subset is exactly `searchableForgeInstances` — that function
+ * decides what the search asks, and this one only adds the instances it
+ * skips, so the list the user reads cannot disagree with the search that
+ * runs (`clone-dialog.property.test.ts` holds that).
+ */
+export function cloneSearchInstances(statuses: readonly ForgeStatus[]): CloneSearchInstance[] {
+  const searched = new Set(
+    searchableForgeInstances(statuses).map((instance) => `${instance.host}|${instance.hostname}`)
+  );
+  const seen = new Set<string>();
+  const rows: CloneSearchInstance[] = [];
+  for (const status of statuses) {
+    if (!status.installed) continue;
+    const hosts = status.assumedHost ? [...status.hosts, status.assumedHost] : status.hosts;
+    const named = hosts.length === 0 && status.loggedIn
+      ? [{ host: forgeProduct(status.kind).saasHost, enabled: true, loggedIn: true }]
+      : hosts;
+    for (const row of named) {
+      const key = `${status.kind}|${row.host}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (searched.has(key)) {
+        rows.push({ host: status.kind, hostname: row.host, state: "searched" });
+      } else if (!row.enabled) {
+        rows.push({ host: status.kind, hostname: row.host, state: "off", hint: "Off in Settings → Forges" });
+      } else {
+        rows.push({
+          host: status.kind,
+          hostname: row.host,
+          state: "signed_out",
+          hint: `Signed out. Run ${forgeSignInCommand(status.kind, row.host)}`
+        });
+      }
+    }
+  }
+  return rows;
+}
 
 /** `gh repo clone X` / `glab repo clone X` pasted straight from a terminal.
  *  The CLI in the command names the forge, which is worth honouring — it is

@@ -77,6 +77,14 @@ const destinations: CloneDestination[] = [
   { path: "/Users/o-dev/Code/northwind", root: "/Users/o-dev/Code", relativePath: "northwind", repoCount: 4 }
 ];
 
+/** The instances `gh` has reported so far. A mount can start with only
+ *  github.com and let `discover()` add the rest while the dialog is open, the
+ *  way a slow `gh auth status` enumeration lands after the first catalog read. */
+let enterpriseKnown = true;
+/** When set, `repo:forkTargets` and `repo:forkPreflight` wait for the spec. */
+let holdFork = false;
+const listeners = new Map<string, Set<(event: unknown) => void>>();
+
 function statuses(): ForgeStatus[] {
   return FORGE_KINDS.map((kind) => {
     const base = { kind, cli: FORGE_PRODUCTS[kind].cli, capabilities: forgeCapabilities(kind) };
@@ -87,7 +95,7 @@ function statuses(): ForgeStatus[] {
       loggedIn: true,
       hosts: [
         { host: "github.com", enabled: true, loggedIn: true },
-        { host: ENTERPRISE_HOST, enabled: true, loggedIn: true }
+        ...(enterpriseKnown ? [{ host: ENTERPRISE_HOST, enabled: true, loggedIn: true }] : [])
       ]
     };
   });
@@ -135,8 +143,10 @@ const bridge = {
       case "forge:hosts":
         return ok({ hosts: [], overrides: { [ENTERPRISE_HOST]: "github" } });
       case "repo:forkTargets":
+        if (holdFork) await hold<void>(name, request);
         return ok(owners);
       case "repo:forkPreflight":
+        if (holdFork) await hold<void>(name, request);
         return ok(preflight(request as { source: string; hostname?: string; targetOwner: string }));
       case "repo:checkCloneSource": {
         const outcome = await hold<CheckOutcome>(name, request);
@@ -153,7 +163,12 @@ const bridge = {
         return ok(null);
     }
   },
-  on: () => () => undefined
+  on: (name: string, listener: (event: unknown) => void) => {
+    const set = listeners.get(name) ?? new Set();
+    set.add(listener);
+    listeners.set(name, set);
+    return () => set.delete(listener);
+  }
 };
 (window as unknown as { pwrgit: typeof bridge }).pwrgit = bridge;
 document.documentElement.dataset["platform"] = "darwin";
@@ -169,10 +184,12 @@ const harness = {
     );
     await document.fonts.ready;
   })(),
-  mount(options: { theme?: "light" | "dark"; extraOrgs?: number } = {}): void {
+  mount(options: { theme?: "light" | "dark"; extraOrgs?: number; lateDiscovery?: boolean; holdFork?: boolean } = {}): void {
     const theme = options.theme ?? "light";
     root?.unmount();
     pending.length = 0;
+    enterpriseKnown = options.lateDiscovery !== true;
+    holdFork = options.holdFork === true;
     owners = [
       ...BASE_OWNERS,
       ...MORE_ORGS.slice(0, options.extraOrgs ?? 0).map(
@@ -202,6 +219,12 @@ const harness = {
     }
     return count;
   },
+  /** The CLI finishes enumerating: the Enterprise instance joins the catalog
+   *  and main announces it, as `forge:statusChanged` does in the app. */
+  discover(): void {
+    enterpriseKnown = true;
+    for (const listener of listeners.get("forge:statusChanged") ?? []) listener({});
+  },
   repository,
   /** Main's own answer to a 404 on an exact name. */
   notFound(nameWithOwner: string): CheckOutcome {
@@ -217,7 +240,14 @@ const harness = {
     const dialog = document.querySelector<HTMLElement>(".clone-dialog");
     const results = document.querySelector<HTMLElement>(".clone-source-results");
     const below = document.querySelector<HTMLElement>(".clone-source-results ~ *, .clone-section + .clone-section");
+    const scope = document.querySelector<HTMLElement>("[data-clone-scope]");
+    const input = document.querySelector<HTMLElement>("#clone-source")?.closest<HTMLElement>(".clone-input-wrap") ?? null;
     if (body === null || dialog === null || results === null) return null;
+    const rect = (el: HTMLElement | null) => {
+      if (el === null) return null;
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
+    };
     return {
       bodyScrollWidth: body.scrollWidth,
       bodyClientWidth: body.clientWidth,
@@ -226,7 +256,10 @@ const harness = {
       resultsHeight: Math.round(results.getBoundingClientRect().height * 10) / 10,
       rows: results.querySelectorAll(".clone-source-row").length,
       resultsText: results.textContent ?? "",
-      belowTop: below === null ? null : Math.round(below.getBoundingClientRect().top)
+      belowTop: below === null ? null : Math.round(below.getBoundingClientRect().top),
+      scope: rect(scope),
+      input: rect(input),
+      bodyScrollTop: Math.round(body.scrollTop)
     };
   }
 };

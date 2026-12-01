@@ -32,6 +32,7 @@ import {
   cloneDestinationLabel,
   cloneDestinationSelectionIndex,
   cloneRepositoryAtSelection,
+  cloneSearchInstances,
   defaultHostname,
   exactRepository,
   filterCloneDestinations,
@@ -211,6 +212,9 @@ export function CloneRepoDialog({
   const [historyState, setHistoryState] = useState(INITIAL_CLONE_HISTORY);
   const [scopeHostname, setScopeHostname] = useState<string | null>(null);
   const instances = useMemo(() => searchableForgeInstances(catalog?.forges ?? []), [catalog]);
+  /** Every instance a CLI knows, searched or not, for the box to list before
+   *  anything is typed. */
+  const inventory = useMemo(() => cloneSearchInstances(catalog?.forges ?? []), [catalog]);
   const scope = scopeHostname === null && instances.length === 1
     ? instances[0]
     : instances.find((instance) => instance.hostname === scopeHostname);
@@ -407,59 +411,6 @@ export function CloneRepoDialog({
   /** The user's own choice; null follows `cloneFromDefault`. */
   const [cloneFromPick, setCloneFromPick] = useState<CloneFrom | null>(null);
 
-  // Asked once the box is asking that forge anything, not when a row is
-  // picked. Whether the pick is yours decides whether the pair is drawn, and
-  // an answer that landed after the pick pushed Clone with and Check out to
-  // ~100px down under a user who had already moved on to them. Still one call
-  // per instance for the dialog's life, and still never on open.
-  const queryHost: ForgeKind | null =
-    localSourcePath !== null || sourceQuery.trim() === ""
-      ? null
-      : exactHost === null
-        ? scope?.host ?? null
-        : isForgeKind(exactHost)
-          ? exactHost
-          : null;
-  const queryHostname =
-    queryHost === null ? null : (exactHostname ?? scope?.hostname ?? defaultHostname(queryHost));
-  const ownersTarget: { host: ForgeKind; hostname: string | null; key: string } | null =
-    forkOwnersHost !== null && ownersKey !== null
-      ? { host: forkOwnersHost, hostname: forkOwnersHostname, key: ownersKey }
-      : queryHost !== null &&
-          queryHostname !== null &&
-          catalog !== null &&
-          forgeCanAnswerDialog(statusFor(catalog.forges, queryHost), queryHostname)
-        ? { host: queryHost, hostname: queryHostname, key: ownersInstanceKey(queryHost, queryHostname) }
-        : null;
-  const ownersTargetKnown =
-    ownersTarget !== null && ownersByInstance[ownersTarget.key] !== undefined;
-  // Keyed on the instance alone, so a lookup the typing started is the one
-  // the pick waits for rather than a second call for the same answer.
-  const ownersTargetPicked = ownersTarget !== null && ownersTarget.key === ownersKey;
-  /** Instances asked and not yet answered. An answer is stored under its own
-   *  key, so editing the query away and back keeps it rather than asking the
-   *  forge a second time and making the pick wait on that. */
-  const ownersInFlight = useRef(new Set<string>());
-  useEffect(() => {
-    if (ownersTarget === null || ownersTargetKnown) return undefined;
-    const { key, host: targetHost, hostname: targetHostname } = ownersTarget;
-    if (ownersInFlight.current.has(key)) return undefined;
-    const timeout = window.setTimeout(() => {
-      ownersInFlight.current.add(key);
-      void dispatch("repo:forkTargets", {
-        host: targetHost,
-        ...(targetHostname === null ? {} : { hostname: targetHostname })
-      }).then((result) => {
-        ownersInFlight.current.delete(key);
-        setOwnersByInstance((current) => ({
-          ...current,
-          [key]: result.ok ? result.value : "failed"
-        }));
-      });
-    }, ownersTargetPicked ? 0 : 300);
-    return () => window.clearTimeout(timeout);
-  }, [ownersTarget?.key, ownersTargetKnown]);
-
   const forkTargetList = useMemo(
     () => (forkOwners === null ? null : forkTargets(forkOwners, forgeSource)),
     [forkOwners, forgeSource]
@@ -645,10 +596,9 @@ export function CloneRepoDialog({
     host: scope?.host ?? "all",
     hostname: scope?.hostname,
     instanceSet: scope === undefined ? instances.map((i) => `${i.host}|${i.hostname}`).join(",") : undefined,
-    enabled: !scopeUnavailable && instances.length > 0 && localSourcePath === null && explicitRepo === null && selectedRepository === null
+    enabled: !scopeUnavailable && instances.length > 0 && localSourcePath === null && explicitRepo === null,
+    hold: selectedRepository !== null
   });
-
-  useEffect(() => setSourceSelection(0), [sourceQuery, scopeHostname]);
 
   useEffect(() => {
     setCheckedRepository(null);
@@ -715,17 +665,102 @@ export function CloneRepoDialog({
   }, [exactNameWithOwner, exactHost, exactHostname, localSourcePath, profile.id]);
 
   const sourceResults = useMemo(() => {
-    const ranked = rankCloneRepositories(search.repositories, sourceQuery);
+    // Ranked against the query the rows answered, so rows held through the
+    // next request (and through a pick, which rewrites the box) stay put.
+    const ranked = rankCloneRepositories(search.repositories, search.query || sourceQuery);
+    const rowKey = (row: CloneRepository) => row.localPath ?? forgeRepoKey(row).toLowerCase();
     const first = selectedRepository ?? checkedRepository;
-    const rows = first ? [first, ...ranked] : ranked;
+    // The pick or the confirmed exact name leads only when the search did not
+    // already list it. Moving a listed row to the top on the pick put a
+    // different repository under the pointer that had just chosen.
+    const rows = first !== null && !ranked.some((row) => rowKey(row) === rowKey(first))
+      ? [first, ...ranked]
+      : ranked;
     const seen = new Set<string>();
     return rows.filter((row) => {
-      const key = row.localPath ?? forgeRepoKey(row).toLowerCase();
+      const key = rowKey(row);
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     });
-  }, [search.repositories, sourceQuery, checkedRepository, selectedRepository]);
+  }, [search.repositories, search.query, sourceQuery, checkedRepository, selectedRepository]);
+  /** Slugs listed on more than one instance: their hostname is what tells
+   *  the rows apart, so it is drawn louder there. */
+  const ambiguousSlugs = useMemo(() => {
+    const hosts = new Map<string, Set<string>>();
+    for (const row of sourceResults) {
+      if (row.localPath !== undefined) continue;
+      const slug = row.nameWithOwner.toLowerCase();
+      hosts.set(slug, (hosts.get(slug) ?? new Set()).add(row.hostname));
+    }
+    return new Set([...hosts].filter(([, set]) => set.size > 1).map(([slug]) => slug));
+  }, [sourceResults]);
+
+  // Asked once the box is asking that forge anything, not when a row is
+  // picked. Whether the pick is yours decides whether the pair is drawn, and
+  // an answer that landed after the pick pushed Clone with and Check out to
+  // ~100px down under a user who had already moved on to them. Still one call
+  // per instance for the dialog's life, and still never on open.
+  //
+  // Searching every instance names none, so the instance of the row the
+  // keyboard or pointer is on stands in: it is the likeliest pick, and its
+  // accounts then land before the pick rather than after it, where they
+  // inserted the "Clone from" pair under a user already reading Clone with.
+  const highlighted = selectedRepository === null ? sourceResults[sourceSelection] : undefined;
+  const highlightedForge =
+    highlighted !== undefined && highlighted.localPath === undefined && isForgeKind(highlighted.host)
+      ? { host: highlighted.host, hostname: highlighted.hostname }
+      : null;
+  const queryHost: ForgeKind | null =
+    localSourcePath !== null || sourceQuery.trim() === ""
+      ? null
+      : exactHost === null
+        ? scope?.host ?? highlightedForge?.host ?? null
+        : isForgeKind(exactHost)
+          ? exactHost
+          : null;
+  const queryHostname =
+    queryHost === null
+      ? null
+      : (exactHostname ?? scope?.hostname ?? highlightedForge?.hostname ?? defaultHostname(queryHost));
+  const ownersTarget: { host: ForgeKind; hostname: string | null; key: string } | null =
+    forkOwnersHost !== null && ownersKey !== null
+      ? { host: forkOwnersHost, hostname: forkOwnersHostname, key: ownersKey }
+      : queryHost !== null &&
+          queryHostname !== null &&
+          catalog !== null &&
+          forgeCanAnswerDialog(statusFor(catalog.forges, queryHost), queryHostname)
+        ? { host: queryHost, hostname: queryHostname, key: ownersInstanceKey(queryHost, queryHostname) }
+        : null;
+  const ownersTargetKnown =
+    ownersTarget !== null && ownersByInstance[ownersTarget.key] !== undefined;
+  // Keyed on the instance alone, so a lookup the typing started is the one
+  // the pick waits for rather than a second call for the same answer.
+  const ownersTargetPicked = ownersTarget !== null && ownersTarget.key === ownersKey;
+  /** Instances asked and not yet answered. An answer is stored under its own
+   *  key, so editing the query away and back keeps it rather than asking the
+   *  forge a second time and making the pick wait on that. */
+  const ownersInFlight = useRef(new Set<string>());
+  useEffect(() => {
+    if (ownersTarget === null || ownersTargetKnown) return undefined;
+    const { key, host: targetHost, hostname: targetHostname } = ownersTarget;
+    if (ownersInFlight.current.has(key)) return undefined;
+    const timeout = window.setTimeout(() => {
+      ownersInFlight.current.add(key);
+      void dispatch("repo:forkTargets", {
+        host: targetHost,
+        ...(targetHostname === null ? {} : { hostname: targetHostname })
+      }).then((result) => {
+        ownersInFlight.current.delete(key);
+        setOwnersByInstance((current) => ({
+          ...current,
+          [key]: result.ok ? result.value : "failed"
+        }));
+      });
+    }, ownersTargetPicked ? 0 : 300);
+    return () => window.clearTimeout(timeout);
+  }, [ownersTarget?.key, ownersTargetKnown]);
+
 
   const searchOwners = [...new Set((catalog?.owners ?? [])
     .filter((owner) => scope === undefined || owner.hostname === scope.hostname)
@@ -755,6 +790,29 @@ export function CloneRepoDialog({
   const slotMessage = checking
     ? `Checking ${exactNameWithOwner ?? localSourcePath ?? "repository"}…`
     : emptyMessage;
+  /** Before anything is typed, the box says where a search will look: every
+   *  instance a CLI knows, the ones "All" skips muted with the reason. */
+  const showInventory =
+    sourceQuery.trim() === "" &&
+    sourceResults.length === 0 &&
+    catalog !== null &&
+    catalogError === null &&
+    inventory.length > 0 &&
+    !scopeUnavailable;
+  const scopeLead = instances.length === 0
+    ? "No signed-in forge to search"
+    : scope !== undefined && instances.length > 1
+      ? `Searches ${scope.hostname} only`
+      : instances.length === 1
+        ? `Searches ${instances[0]!.hostname}`
+        : `Searches ${instances.length} signed-in instances`;
+  const allLabel = catalog === null
+    ? "Checking forges…"
+    : instances.length === 0
+      ? "No signed-in forge"
+      : instances.length === 1
+        ? instances[0]!.hostname
+        : `All signed-in (${instances.length})`;
 
   const destinationResults = useMemo(
     () => filterCloneDestinations(destinations, destinationQuery),
@@ -777,6 +835,8 @@ export function CloneRepoDialog({
   };
 
   const chooseRepository = (repository: CloneRepository): void => {
+    const index = sourceResults.indexOf(repository);
+    if (index >= 0) setSourceSelection(index);
     setSelectedRepository(repository);
     setCloneFromPick(null);
     setUpstreamPick(null);
@@ -955,29 +1015,34 @@ export function CloneRepoDialog({
 
         <div className="clone-dialog__body">
           <section className="clone-section">
-            <div className="clone-label">
+            <div className="clone-label clone-label--source">
               <label htmlFor="clone-source">Repository</label>
               {searchOwners.length > 0 && <span className="clone-label__hint">{searchOwners.join(" · ")}</span>}
-              {(instances.length > 1 || scopeUnavailable) && (
-                <label className="clone-search-scope">
-                  Search in
-                  <select
-                    value={scopeHostname ?? ""}
-                    disabled={busy}
-                    onChange={(event) => {
-                      setScopeHostname(event.target.value || null);
-                      setSelectedRepository(null);
-                      clearSubmitError();
-                    }}
-                  >
-                    <option value="">All forges ({instances.length})</option>
-                    {scopeUnavailable && <option value={scopeHostname} disabled>{scopeHostname} (unavailable)</option>}
-                    {instances.map(({ host: kind, hostname }) => (
-                      <option key={hostname} value={hostname}>{forgeLabel(kind)} · {hostname}</option>
-                    ))}
-                  </select>
-                </label>
-              )}
+              {/* Drawn from the first frame at one fixed size, whatever the
+                  inventory holds: discovery that lands while the dialog is
+                  open changes its options, never the field under it. It
+                  appeared with the second instance and pushed the focused
+                  search field down 12px. */}
+              <label className="clone-search-scope">
+                Search in
+                <select
+                  data-clone-scope=""
+                  value={scopeHostname ?? ""}
+                  disabled={busy || (instances.length <= 1 && !scopeUnavailable)}
+                  onChange={(event) => {
+                    setScopeHostname(event.target.value || null);
+                    setSelectedRepository(null);
+                    setSourceSelection(0);
+                    clearSubmitError();
+                  }}
+                >
+                  <option value="">{allLabel}</option>
+                  {scopeUnavailable && <option value={scopeHostname} disabled>{scopeHostname} (unavailable)</option>}
+                  {instances.length > 1 && instances.map(({ host: kind, hostname }) => (
+                    <option key={hostname} value={hostname}>{forgeLabel(kind)} · {hostname}</option>
+                  ))}
+                </select>
+              </label>
             </div>
             <div className="clone-input-wrap">
               <CloneIcon />
@@ -992,6 +1057,7 @@ export function CloneRepoDialog({
                 onChange={(event) => {
                   setSourceQuery(event.target.value);
                   setSelectedRepository(null);
+                  setSourceSelection(0);
                   clearSubmitError();
                 }}
                 onKeyDown={(event) => {
@@ -1033,9 +1099,21 @@ export function CloneRepoDialog({
                   {checking ? "checking…" : "searching…"}
                 </span>
               )}
+              {/* The box now holds only owner/name, which two instances can
+                  share; the instance the pick came from stays in view. */}
+              {forgeSource !== null && (
+                <span className="clone-input-host" {...hoverTooltip(tip, `Cloning from ${forgeSource.hostname}`)}>
+                  {forgeSource.hostname}
+                </span>
+              )}
             </div>
 
-            <div className="clone-source-results" role="listbox">
+            <div
+              className={`clone-source-results${search.searching && sourceResults.length > 0 ? " is-stale" : ""}`}
+              role="listbox"
+              aria-label="Repositories"
+              aria-busy={search.searching}
+            >
               {sourceResults.map((repository, index) => (
                 <button
                   type="button"
@@ -1056,10 +1134,23 @@ export function CloneRepoDialog({
                   <span className="clone-source-row__mark" />
                   <span className="clone-source-row__copy">
                     <strong>{repository.localPath ?? repository.nameWithOwner}</strong>
-                    <small>{repository.description ?? "Forge repository"}</small>
+                    <small>
+                      {repository.localPath === undefined && (
+                        <span
+                          className={`clone-source-row__host${
+                            ambiguousSlugs.has(repository.nameWithOwner.toLowerCase()) ? " is-ambiguous" : ""
+                          }`}
+                        >
+                          {repository.hostname}
+                        </span>
+                      )}
+                      <span className="clone-source-row__description">
+                        {repository.description ?? "Forge repository"}
+                      </span>
+                    </small>
                   </span>
                   {repository.localPath === undefined && (
-                    <RepoIdentityChips repository={repository} />
+                    <RepoIdentityChips repository={repository} showHost={false} />
                   )}
                   {repository.localPaths.length > 0 && (
                     <span
@@ -1071,12 +1162,40 @@ export function CloneRepoDialog({
                   )}
                 </button>
               ))}
-              {/* The box is one row tall whatever it holds — a prompt, the
-                  check in flight, a 404, or the one row the check confirms —
-                  so nothing below it moves when the forge answers. A message
+              {/* The box keeps one height whatever it holds — the instance
+                  list, a prompt, the check in flight, a 404, one row or many
+                  — so nothing below it moves when the forge answers. A message
                   longer than two lines is clamped; its full text stays in the
                   DOM for assistive tech and in the tooltip. */}
-              {sourceResults.length === 0 && slotMessage !== null && (
+              {showInventory && (
+                <div className="clone-scope-preview">
+                  <span className="clone-scope-preview__lead">{scopeLead}</span>
+                  <span className="clone-scope-preview__list">
+                    {inventory.map((instance) => {
+                      const inScope =
+                        instance.state === "searched" &&
+                        (scope === undefined || scope.hostname === instance.hostname);
+                      return (
+                        <span
+                          key={`${instance.host}|${instance.hostname}`}
+                          className={`clone-instance${inScope ? " is-searched" : ""}`}
+                          {...hoverTooltip(
+                            tip,
+                            instance.hint ?? (inScope ? `Searched with the ${cliProtocolLabel(instance.host).label}` : "Not in this search")
+                          )}
+                        >
+                          <span className="clone-instance__forge">{forgeLabel(instance.host)}</span>
+                          {instance.hostname}
+                          {instance.state === "signed_out" && <span className="clone-instance__state"> · signed out</span>}
+                          {instance.state === "off" && <span className="clone-instance__state"> · off</span>}
+                        </span>
+                      );
+                    })}
+                  </span>
+                  <span className="clone-scope-preview__hint">{emptyMessage}</span>
+                </div>
+              )}
+              {!showInventory && sourceResults.length === 0 && slotMessage !== null && (
                 <div
                   className={`clone-empty clone-empty--slot${
                     !checking && (catalogError ?? checkError ?? search.error)

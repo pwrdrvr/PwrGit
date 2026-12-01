@@ -471,7 +471,9 @@ export function ForkRepoDialog({
     // be created.
     const rows = rankCloneRepositories(
       repositoriesOnHost(search.repositories, host),
-      sourceQuery
+      // The query these rows answered: rows held while the next search runs
+      // keep their order rather than reshuffling per keystroke.
+      search.query || sourceQuery
     );
     if (exact !== null && !rows.some((r) => r.nameWithOwner === exact.nameWithOwner)) {
       rows.unshift({
@@ -487,7 +489,7 @@ export function ForkRepoDialog({
       });
     }
     return rows;
-  }, [search.repositories, host, sourceQuery, exact?.nameWithOwner, exact?.host]);
+  }, [search.repositories, search.query, host, sourceQuery, exact?.nameWithOwner, exact?.host]);
 
   const destinationResults = useMemo(
     () => filterCloneDestinations(destinations, destinationQuery),

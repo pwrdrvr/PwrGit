@@ -476,9 +476,12 @@ export function RepoIdentityGlyphs({
  * be quiet about it, but a dialog you are about to act in should not be.
  */
 export function RepoIdentityChips({
-  repository
+  repository,
+  showHost = true
 }: {
   repository: CloneRepository;
+  /** False where the row already names its hostname in its own text. */
+  showHost?: boolean;
 }) {
   const noPush = pushAccessTitle(repository);
   // One card for the row of pills, the same way the glyph variant above does
@@ -488,12 +491,14 @@ export function RepoIdentityChips({
   const tip = useViewportTooltip();
   return (
     <>
-      <span
-        className="clone-chip clone-chip--muted"
-        {...hoverTooltip(tip, `Hosted on ${repository.hostname}`)}
-      >
-        {hostLabel(repository.host, repository.hostname)}
-      </span>
+      {showHost && (
+        <span
+          className="clone-chip clone-chip--muted"
+          {...hoverTooltip(tip, `Hosted on ${repository.hostname}`)}
+        >
+          {hostLabel(repository.host, repository.hostname)}
+        </span>
+      )}
       <span
         className={`clone-chip clone-chip--vis clone-chip--${repository.visibility}`}
         {...hoverTooltip(
