@@ -840,3 +840,21 @@ it("a pick never reorders, drops, or relabels the rows it was picked from", asyn
     }
   ), { numRuns: 15 });
 });
+
+// Tab out of the source field after a pick picked the same row again, which
+// reset a "Clone from" choice the user had already made below it.
+it("tabbing through the source field after a pick keeps the Clone from choice", async () => {
+  mockForge(preflight());
+  await openAndPick();
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  expect(card("Your fork").getAttribute("aria-pressed")).toBe("false");
+  await act(async () => card("Your fork").click());
+  expect(card("Your fork").getAttribute("aria-pressed")).toBe("true");
+  const input = container.querySelector<HTMLInputElement>("#clone-source")!;
+  input.focus();
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+  });
+  expect(card("Your fork").getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement?.id).toBe("clone-destination");
+});

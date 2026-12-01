@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { ok, type CloneCatalog } from "@pwrgit/shared";
+import { forgeCapabilities, ok, type CloneCatalog } from "@pwrgit/shared";
 
 const dispatchMock = vi.hoisted(() => vi.fn());
 vi.mock("../../lib/pwrgit", () => ({
@@ -228,6 +228,63 @@ it("forks the seeded checkout in place, and only while it is the source", async 
   } finally {
     await act(async () => root2.unmount());
     container2.remove();
+    vi.resetAllMocks();
+  }
+});
+
+// The search hook holds the last answer's rows while the next query is
+// asked. Typing past an answer and pressing Enter picked the top row of the
+// previous query's answer as the fork source.
+it("Enter while the next query is asked does not pick the last query's rows", async () => {
+  vi.useFakeTimers();
+  const held: ((value: unknown) => void)[] = [];
+  dispatchMock.mockImplementation((channel: string) => {
+    if (channel === "repo:cloneCatalog") {
+      return Promise.resolve(ok({ owners: [], forges: [{
+        kind: "github", cli: "gh", installed: true, loggedIn: true,
+        capabilities: forgeCapabilities("github"),
+        hosts: [{ host: "github.com", enabled: true, loggedIn: true }]
+      }] }));
+    }
+    if (channel === "forge:hosts") return Promise.resolve(ok({ overrides: {} }));
+    if (channel === "repo:searchCloneSources") return new Promise((resolve) => held.push(resolve));
+    return Promise.resolve(ok([]));
+  });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const type = (input: HTMLInputElement, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  try {
+    await act(async () => root.render(
+      <ForkRepoDialog
+        profile={{ id: "p", name: "Demo", email: "o-dev@northwind-labs.net", mono: "D",
+          roots: ["/src"], onboardingCompleted: true, showInMenu: true }}
+        onForked={() => undefined} onReveal={() => undefined} onClose={() => undefined}
+      />
+    ));
+    const input = container.querySelector<HTMLInputElement>("#fork-source")!;
+    await type(input, "glide");
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    await act(async () => {
+      for (const resolve of held.splice(0)) {
+        resolve(ok([{ name: "kite", owner: "glide", nameWithOwner: "glide/kite", visibility: "public",
+          host: "github", hostname: "github.com", sshUrl: "", httpsUrl: "", localPaths: [] }]));
+      }
+    });
+    expect(container.querySelectorAll(".clone-source-row")).toHaveLength(1);
+    await type(input, "kite-");
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector(".clone-source-row.is-picked")).toBeNull();
+    expect(input.value).toBe("kite-");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.useRealTimers();
     vi.resetAllMocks();
   }
 });

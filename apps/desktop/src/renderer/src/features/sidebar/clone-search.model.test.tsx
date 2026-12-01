@@ -34,7 +34,10 @@ import { CloneRepoDialog } from "./CloneRepoDialog";
  *      hover since their last edit) on the same repository when it is
  *      still listed. An edit resets the highlight to the top row, and a
  *      fresh answer's top row taking it then is correct.
- *  P3. Enter picks exactly the highlighted row.
+ *  P3. Enter picks the highlighted row or nothing, never another row; a
+ *      click picks the clicked row.
+ *  P5. Enter without steering never picks a row left from an earlier
+ *      query: only the exact name or rows answering what is typed.
  *  P4. Once nothing is in flight, the list is the latest answer (plus the
  *      confirmed exact name, if any).
  *
@@ -192,6 +195,8 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
     const beforeHighlight = highlighted();
     const beforeHighlightKey = beforeHighlight === undefined ? null : keyOf(beforeHighlight);
     let expectPick: string | null | undefined;
+    const typed = input().value.trim();
+    const steeredBefore = steered;
     switch (c.kind) {
       case "type":
         await setValue(input(), c.text);
@@ -258,8 +263,16 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
     // P3: Enter and click pick exactly the row that was highlighted / clicked.
     if (expectPick !== undefined) {
       const now = picked();
-      expect({ label, picked: now === undefined ? null : keyOf(now) }, "the pick is the highlighted row")
+      const got = now === undefined ? null : keyOf(now);
+      const allowed = c.kind === "enter" ? [expectPick, null] : [expectPick];
+      expect({ label, picked: allowed.includes(got) ? expectPick : got }, "the pick is the highlighted row")
         .toEqual({ label, picked: expectPick });
+      if (c.kind === "enter" && got !== null && !steeredBefore) {
+        const answersTyped = got.split("@")[0] === typed || world.latest?.query === typed ||
+          /^https:/.test(typed);
+        expect({ label, got, typed, answered: world.latest?.query }, "an unsteered Enter picks a row for what is typed")
+          .toEqual({ label, got, typed, answered: answersTyped ? world.latest?.query : "a row for this query" });
+      }
     }
 
     // P1: unpicked rows come from instances the current search asks.
@@ -321,5 +334,42 @@ it("rows from an instance that signs out mid-dialog are dropped", async () => {
     { kind: "enter" },
     { kind: "lab", present: false },
     { kind: "type", text: "kite" }
+  ]);
+});
+
+// Shrunk by hand from the sweep's widened oracle. A steered highlight sat on
+// an index, so a re-search after discovery reordered the rows under it and it
+// marked a different repository.
+it("a steered highlight follows its repository through a re-search", async () => {
+  await replay(false, [
+    { kind: "type", text: "kite" }, { kind: "wait" },
+    { kind: "answer", which: "latest", mask: 0b10001 },
+    { kind: "arrow", dir: 1 },
+    { kind: "lab", present: true }, { kind: "wait" },
+    { kind: "answer", which: "latest", mask: 0b1110011 }
+  ]);
+});
+
+// The highlighted index outran a shorter answer: nothing looked highlighted,
+// and Enter still picked the top row.
+it("Enter after a shorter answer picks only what is highlighted", async () => {
+  await replay(true, [
+    { kind: "type", text: "kite" }, { kind: "wait" },
+    { kind: "answer", which: "latest", mask: 255 },
+    { kind: "arrow", dir: 1 }, { kind: "arrow", dir: 1 }, { kind: "arrow", dir: 1 },
+    { kind: "lab", present: false }, { kind: "wait" },
+    { kind: "answer", which: "latest", mask: 1 },
+    { kind: "enter" }
+  ]);
+});
+
+// Rows are held while the next query is asked. Typing past an answer and
+// pressing Enter picked the top row of the previous query's answer.
+it("Enter while the next query is asked does not pick the last query's rows", async () => {
+  await replay(false, [
+    { kind: "type", text: "glide" }, { kind: "wait" },
+    { kind: "answer", which: "latest", mask: 0b100 },
+    { kind: "type", text: "kite-" },
+    { kind: "enter" }
   ]);
 });

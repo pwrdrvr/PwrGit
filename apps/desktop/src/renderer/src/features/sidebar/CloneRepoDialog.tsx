@@ -31,7 +31,6 @@ import { joinDisplayPath } from "../../lib/platform";
 import {
   cloneDestinationLabel,
   cloneDestinationSelectionIndex,
-  cloneRepositoryAtSelection,
   cloneSearchInstances,
   defaultHostname,
   exactRepository,
@@ -163,6 +162,11 @@ function forgeRepoKey(repository: CloneRepository): string {
   return `${repository.host}|${repository.hostname}|${repository.nameWithOwner}`;
 }
 
+/** One row of the source list, as the identity the highlight follows. */
+function sourceRowKey(row: CloneRepository): string {
+  return row.localPath ?? forgeRepoKey(row).toLowerCase();
+}
+
 export function CloneRepoDialog({
   profile,
   onCloned,
@@ -204,7 +208,12 @@ export function CloneRepoDialog({
     useState<CloneRepository | null>(null);
   const [checkedRepository, setCheckedRepository] =
     useState<CloneRepository | null>(null);
-  const [sourceSelection, setSourceSelection] = useState(0);
+  /** The row the user steered the highlight to (arrows, hover, a pick), by
+   *  identity rather than index: rows are held while the next answer comes
+   *  and are reordered or dropped when it does, and an index then pointed at
+   *  a different repository, or at none while Enter still picked the top one.
+   *  Null follows the top row. */
+  const [highlightKey, setHighlightKey] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
   const [protocol, setProtocol] = useState<CloneProtocol>("ssh");
@@ -670,7 +679,7 @@ export function CloneRepoDialog({
     // Ranked against the query the rows answered, so rows held through the
     // next request (and through a pick, which rewrites the box) stay put.
     const ranked = rankCloneRepositories(search.repositories, search.query || sourceQuery);
-    const rowKey = (row: CloneRepository) => row.localPath ?? forgeRepoKey(row).toLowerCase();
+    const rowKey = sourceRowKey;
     const first = selectedRepository ?? checkedRepository;
     // The pick or the confirmed exact name leads only when the search did not
     // already list it. Moving a listed row to the top on the pick put a
@@ -686,6 +695,22 @@ export function CloneRepoDialog({
       return true;
     });
   }, [search.repositories, search.query, sourceQuery, checkedRepository, selectedRepository]);
+  const steeredIndex = highlightKey === null
+    ? -1
+    : sourceResults.findIndex((row) => sourceRowKey(row) === highlightKey);
+  const sourceSelection = Math.max(0, steeredIndex);
+  /** The row Enter or Tab picks. A row left from an earlier query (held
+   *  while this one is asked) is picked only when the user steered onto it:
+   *  typing past an answer and pressing Enter used to clone whatever topped
+   *  the previous one. The exact name and the current pick answer this query. */
+  const keyboardPick = (): CloneRepository | undefined => {
+    const row = sourceResults[sourceSelection];
+    if (row === undefined) return undefined;
+    const answersQuery = search.query === "" || search.query === sourceQuery.trim();
+    return steeredIndex >= 0 || answersQuery || row === checkedRepository || row === selectedRepository
+      ? row
+      : undefined;
+  };
   /** Slugs listed on more than one instance: their hostname is what tells
    *  the rows apart, so it is drawn louder there. */
   const ambiguousSlugs = useMemo(() => {
@@ -837,8 +862,7 @@ export function CloneRepoDialog({
   };
 
   const chooseRepository = (repository: CloneRepository): void => {
-    const index = sourceResults.indexOf(repository);
-    if (index >= 0) setSourceSelection(index);
+    setHighlightKey(sourceRowKey(repository));
     setSelectedRepository(repository);
     setCloneFromPick(null);
     setUpstreamPick(null);
@@ -1034,7 +1058,7 @@ export function CloneRepoDialog({
                   onChange={(event) => {
                     setScopeHostname(event.target.value || null);
                     setSelectedRepository(null);
-                    setSourceSelection(0);
+                    setHighlightKey(null);
                     clearSubmitError();
                   }}
                 >
@@ -1059,36 +1083,31 @@ export function CloneRepoDialog({
                 onChange={(event) => {
                   setSourceQuery(event.target.value);
                   setSelectedRepository(null);
-                  setSourceSelection(0);
+                  setHighlightKey(null);
                   clearSubmitError();
                 }}
                 onKeyDown={(event) => {
                   if (event.key === "ArrowDown") {
                     event.preventDefault();
-                    setSourceSelection((selection) =>
-                      moveCloneSelection(selection, 1, sourceResults.length)
-                    );
+                    const row = sourceResults[moveCloneSelection(sourceSelection, 1, sourceResults.length)];
+                    if (row !== undefined) setHighlightKey(sourceRowKey(row));
                   } else if (event.key === "ArrowUp") {
                     event.preventDefault();
-                    setSourceSelection((selection) =>
-                      moveCloneSelection(selection, -1, sourceResults.length)
-                    );
+                    const row = sourceResults[moveCloneSelection(sourceSelection, -1, sourceResults.length)];
+                    if (row !== undefined) setHighlightKey(sourceRowKey(row));
                   } else if (event.key === "Enter") {
-                    const repository = cloneRepositoryAtSelection(
-                      sourceResults,
-                      sourceSelection
-                    );
+                    const repository = keyboardPick();
                     if (repository !== undefined) {
                       event.preventDefault();
                       chooseRepository(repository);
                     }
+                  } else if (event.key === "Tab" && !event.shiftKey && selectedRepository !== null) {
+                    // Already picked: move on without picking again, which
+                    // reset a Clone from / upstream choice made below.
+                    event.preventDefault();
+                    (destinationInputRef.current ?? submitRef.current)?.focus();
                   } else if (event.key === "Tab" && !event.shiftKey) {
-                    const repository =
-                      selectedRepository ??
-                      cloneRepositoryAtSelection(
-                        sourceResults,
-                        sourceSelection
-                      );
+                    const repository = keyboardPick();
                     if (repository !== undefined) {
                       event.preventDefault();
                       chooseRepository(repository);
@@ -1111,7 +1130,7 @@ export function CloneRepoDialog({
             </div>
 
             <div
-              className={`clone-source-results${search.searching && sourceResults.length > 0 ? " is-stale" : ""}`}
+              className={`clone-source-results clone-source-results--fixed${search.searching && sourceResults.length > 0 ? " is-stale" : ""}`}
               role="listbox"
               aria-label="Repositories"
               aria-busy={search.searching}
@@ -1130,7 +1149,7 @@ export function CloneRepoDialog({
                       : ""
                   }`}
                   disabled={busy}
-                  onMouseEnter={() => setSourceSelection(index)}
+                  onMouseEnter={() => setHighlightKey(sourceRowKey(repository))}
                   onClick={() => chooseRepository(repository)}
                 >
                   <span className="clone-source-row__mark" />
