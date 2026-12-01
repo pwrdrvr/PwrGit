@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.69.0 - 2026-12-01
+
+- Release process - Reused platform builds across CI jobs and reduced the amount of data sent to signing runners. macOS universal and Apple Silicon builds are now signed and notarized separately before their installers and update metadata are assembled.
+
 ## v0.68.0 - 2026-12-01
 
 - Clone and history - Added an opt-in Recent history only option. Lineage marks where shallow history ends, and you can fetch more commits or retrieve the full history later.
