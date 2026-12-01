@@ -284,12 +284,18 @@ it("runs the production entry point for the native host and reuses the same cach
   const cache = join(setup.root, "home/cache/electron-runtime/v1");
   const keys = readdirSync(cache).filter((name) => /^[a-f0-9]{64}$/.test(name));
   expect(keys).toHaveLength(1);
-  const inodes = installs.map((install) => lstatSync(install.binary).ino);
-  expect(new Set(inodes).size).toBe(installs.length);
-  for (const install of installs) {
-    expect(lstatSync(install.binary).isFile()).toBe(true);
-    expect(lstatSync(install.binary).nlink).toBe(1);
+  // In-place writes must stay private to each install, including on Windows
+  // volumes where numeric inode values do not distinguish these files.
+  for (const [index, { binary }] of installs.entries()) {
+    const stat = lstatSync(binary);
+    expect(stat.isFile()).toBe(true);
+    expect(stat.nlink).toBe(1);
+    writeFileSync(binary, `project ${index}`);
   }
+  for (const [index, { binary }] of installs.entries()) {
+    expect(readFileSync(binary, "utf8")).toBe(`project ${index}`);
+  }
+  expect(readFileSync(join(cache, keys[0], "dist", platformPath(host.platform)))).toEqual(setup.bytes);
   const { identity } = JSON.parse(readFileSync(join(cache, keys[0], "runtime.json"), "utf8"));
   expect(identity).toMatchObject({ version: setup.version, ...host });
   const requests = readFileSync(join(setup.root, "requests.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
