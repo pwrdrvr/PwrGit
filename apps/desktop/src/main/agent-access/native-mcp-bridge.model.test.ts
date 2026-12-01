@@ -57,3 +57,52 @@ test("generated consent/start/input/closure histories never dispatch before appr
     } finally { approve(); await transport.close(); }
   }));
 });
+
+// The write acknowledgement means the OS buffered the bytes. Windows
+// discards any unread bytes if the server disconnects the pipe first.
+test.each([
+  { end: "the host disconnects", hostCloses: true },
+  { end: "the drain deadline expires", hostCloses: false }
+])(
+  "a rejected initialize remains readable until $end",
+  async ({ hostCloses }) => {
+    vi.useFakeTimers();
+    let unread = Buffer.alloc(0);
+    const disconnect = vi.fn(() => { unread = Buffer.alloc(0); });
+    const authorize = vi.fn(async () => { throw new Error("Unknown relay role"); });
+    const received = vi.fn();
+    const transport = new McpByteTransport((bytes) => { unread = Buffer.concat([unread, bytes]); }, disconnect, authorize);
+    transport.onmessage = received;
+    const initialize = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }) + "\n");
+    try {
+      await transport.start();
+      transport.receive(initialize);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(unread.toString()).toBe(JSON.stringify({
+        jsonrpc: "2.0", id: 1, error: { code: -32600, message: "Unknown relay role" }
+      }) + "\n");
+      expect(disconnect).not.toHaveBeenCalled();
+
+      // The reply is terminal even when a host keeps the stream open and sends
+      // another initialize or invalid frames before reading it.
+      transport.receive(initialize);
+      transport.receive(Buffer.from("invalid JSON\n"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(authorize).toHaveBeenCalledOnce();
+      expect(received).not.toHaveBeenCalled();
+      expect(disconnect).not.toHaveBeenCalled();
+
+      if (hostCloses) {
+        await transport.close();
+        expect(disconnect).toHaveBeenCalledOnce();
+      }
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(disconnect).toHaveBeenCalledOnce();
+      expect(transport.controller.signal.aborted).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      await transport.close();
+      vi.useRealTimers();
+    }
+  }
+);
