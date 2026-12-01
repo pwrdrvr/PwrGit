@@ -110,9 +110,11 @@ export async function runGlab(
 
 const TOKEN_TTL_MS = 5 * 60_000;
 const tokenCache = new Map<string, { token: string; at: number }>();
+let tokenGeneration = 0;
 
-/** Only reset by tests; the cache is otherwise per-host and time-bounded. */
+/** Retire cached tokens and pending fills before checking external auth changes. */
 export function clearGitLabTokenCache(): void {
+  tokenGeneration += 1;
   tokenCache.clear();
 }
 
@@ -159,11 +161,12 @@ export async function getGitLabToken(host: string): Promise<string | null> {
     tokenCache.set(key, { token: fromEnv, at: Date.now() });
     return fromEnv;
   }
+  const generation = tokenGeneration;
   try {
     const token = (await runGlab(["config", "get", "token", "--host", key])).trim();
     // `config get` prints an empty line rather than failing for an unset key.
     if (token !== "") {
-      tokenCache.set(key, { token, at: Date.now() });
+      if (generation === tokenGeneration) tokenCache.set(key, { token, at: Date.now() });
       return token;
     }
   } catch {

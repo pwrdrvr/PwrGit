@@ -198,6 +198,14 @@ export function ForgeProductSection(props: {
   const state = forgeProductState(status);
   const { label, addHost } = forgeProduct(kind);
   const rows = hosts ?? [];
+  const signedIn = new Set(readableHosts(status));
+  const rowsWithStatus = rows.map((row) => {
+    const connected = signedIn.has(row.host);
+    // Enumeration can omit a host that the CLI can authenticate to.
+    const needsSignIn = row.origin === "config" && row.enabled &&
+      state !== "missing" && !connected;
+    return { row, connected, needsSignIn };
+  });
   // The account select per host, so "Use active account" can hand focus to
   // the control that now shows the choice it just made.
   const [accountSelects] = useState(() => ({
@@ -238,11 +246,11 @@ export function ForgeProductSection(props: {
       ) : rows.length === 0 ? (
         <p className="settings-empty">{emptyNote(kind, state)}</p>
       ) : (
-        rows.map((row) => (
+        rowsWithStatus.map(({ row, connected, needsSignIn }) => (
           <SettingsField
             key={row.host}
             label={row.host}
-            sub={describeRow(row)}
+            sub={describeRow(row, connected)}
             control={
               <div className="settings-field__actions">
                 <ForgeHostNameField
@@ -291,15 +299,7 @@ export function ForgeProductSection(props: {
             }
             help={
               <>
-                {/* Two independent questions, and conflating them was a bug.
-                    `origin` says whether a CLI holds an account here, which is
-                    what earns the sign-in command. `kindSource` says whether a
-                    PERSON chose the product, which is what makes the host
-                    removable. Gating both on `origin` put "Added by you" and a
-                    Remove button on a host the user had merely switched off —
-                    and removing it there cleared the `enabled:false`, turning
-                    the host back ON and dropping the row that could undo it. */}
-                {row.origin === "config" ? (
+                {needsSignIn ? (
                   <span>
                     Not signed in. Run <code>{signInCommand(row)}</code>
                   </span>
@@ -322,9 +322,9 @@ export function ForgeProductSection(props: {
                   }}
                   onCopy={() => props.onCopy(row)}
                 />
-                {row.origin === "config" || row.kindSource === "config" ? (
+                {needsSignIn || row.kindSource === "config" ? (
                   <span className="settings-field__actions">
-                    {row.origin === "config" ? (
+                    {needsSignIn ? (
                       <button
                         className="settings-inline-button"
                         type="button"
@@ -671,7 +671,7 @@ export function signInCommand(row: ForgeHostRow): string {
  * a hand-added host, so hiding the note behind "no account" would take away the
  * only thing on the row explaining why it, alone, can be removed.
  */
-function describeRow(row: ForgeHostRow): string {
+function describeRow(row: ForgeHostRow, connected: boolean): string {
   const parts: string[] = [];
   const several = forgeProduct(row.kind).accountChoice && (row.accounts?.length ?? 0) > 1;
   if (several) {
@@ -685,11 +685,8 @@ function describeRow(row: ForgeHostRow): string {
     parts.push(`signed in as ${row.account}`);
   }
   if (row.kindSource === "config") parts.push("added by you");
-  if (parts.length === 0) {
-    parts.push(
-      row.origin === "config" ? "no account here yet" : `reported by ${row.cli}`
-    );
-  }
+  if (parts.length === 0 && row.origin === "cli") parts.push(`reported by ${row.cli}`);
+  if (parts.length === 0 && connected) parts.push(`connected through ${row.cli}`);
   return parts.join(" · ");
 }
 

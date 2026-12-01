@@ -9,10 +9,10 @@ import {
   type ForgeKind,
   type ForgeStatus
 } from "@pwrgit/shared";
-import { runGh } from "../github/gh-cli";
+import { githubCredentials, runGh } from "../github/gh-cli";
 import { getGitHubToken } from "../github/pr-client";
 import { mapLimit } from "../util/map-limit";
-import { getGitLabToken, runGlab } from "./gitlab/glab-cli";
+import { clearGitLabTokenCache, getGitLabToken, runGlab } from "./gitlab/glab-cli";
 
 /** Probing spawns a subprocess; a status read must not. */
 const STATUS_TTL_MS = 5 * 60_000;
@@ -204,8 +204,8 @@ export class ForgeStatusService {
     return () => this.listeners.delete(listener);
   }
 
-  async list(opts: { force?: boolean } = {}): Promise<ForgeStatus[]> {
-    if (opts.force === true) {
+  async list(opts: { force?: boolean; refreshCredentials?: boolean } = {}): Promise<ForgeStatus[]> {
+    if (opts.force === true || opts.refreshCredentials === true) {
       // A forced read exists to observe something the caller just did — signing
       // in, installing a CLI, flipping a host switch. Everything already running
       // or cached answers a question that has since changed, so retire it FIRST
@@ -220,6 +220,11 @@ export class ForgeStatusService {
       this.epoch += 1;
       this.cached = null;
       while (this.inFlight !== null) await this.inFlight;
+      // External login changes also invalidate token lookups used by the probe.
+      if (opts.refreshCredentials === true) {
+        githubCredentials.clear();
+        clearGitLabTokenCache();
+      }
     } else {
       const now = this.now();
       if (this.cached !== null) {

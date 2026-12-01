@@ -7,6 +7,7 @@ import {
 } from "@pwrgit/shared";
 import { runGh } from "../github/gh-cli";
 import { runGlab } from "./gitlab/glab-cli";
+import { CliError } from "./cli-runner";
 
 /**
  * One forge host a CLI has actually authenticated to.
@@ -200,10 +201,14 @@ async function readGlabAuthStatus(): Promise<string> {
         captured += chunk;
       }
     });
-  } catch {
+  } catch (cause) {
     // A non-zero exit still reports the hosts it did reach, and `glab` exits
-    // non-zero whenever ANY configured instance fails to authenticate. Keeping
-    // what stderr produced is the whole point of not rethrowing here.
+    // non-zero whenever any configured instance fails to authenticate. A
+    // timeout or an interrupted scan cannot account for hosts it never reached.
+    if (!(cause instanceof CliError) || captured === "" ||
+        (cause.code !== "command_failed" && cause.code !== "authentication_required")) {
+      throw cause;
+    }
   }
   return captured;
 }
@@ -217,15 +222,16 @@ async function readGlabAuthStatus(): Promise<string> {
  * remotes would fill this list with machines that will never be forges and ask
  * the user to classify each one.
  *
- * A CLI that is missing or signed out contributes nothing rather than failing:
- * enumeration is best-effort, exactly like every other forge read.
+ * A completed scan replaces that product's hosts. A CLI that fails to scan
+ * keeps its previous entries while the other products can still update.
  */
 export async function discoverForgeHosts(
-  runners: ForgeCliRunners = {}
+  runners: ForgeCliRunners = {},
+  previous: readonly DiscoveredForgeHost[] = []
 ): Promise<DiscoveredForgeHost[]> {
   const found = await Promise.all(
     FORGE_KINDS.map((kind) =>
-      HOST_ENUMERATORS[kind](runners).catch(() => [] as DiscoveredForgeHost[])
+      HOST_ENUMERATORS[kind](runners).catch(() => previous.filter((entry) => entry.kind === kind))
     )
   );
   return found.flat();
@@ -261,8 +267,10 @@ const HOST_ENUMERATORS: Readonly<Record<ForgeKind, ForgeHostEnumerator>> = {
 /** Enumeration spawns two subprocesses; a resolve must not. */
 const DIRECTORY_TTL_MS = 5 * 60_000;
 
+type Discover = (previous: readonly DiscoveredForgeHost[]) => Promise<DiscoveredForgeHost[]>;
+
 export type ForgeHostDirectoryDeps = {
-  discover?: () => Promise<DiscoveredForgeHost[]>;
+  discover?: Discover;
   now?: () => number;
   ttlMs?: number;
 };
@@ -284,12 +292,12 @@ export class ForgeHostDirectory {
   private hosts: readonly DiscoveredForgeHost[] = [];
   private at = 0;
   private inFlight: Promise<readonly DiscoveredForgeHost[]> | null = null;
-  private readonly discover: () => Promise<DiscoveredForgeHost[]>;
+  private readonly discover: Discover;
   private readonly now: () => number;
   private readonly ttlMs: number;
 
   constructor(deps: ForgeHostDirectoryDeps = {}) {
-    this.discover = deps.discover ?? (async () => await discoverForgeHosts());
+    this.discover = deps.discover ?? ((previous) => discoverForgeHosts({}, previous));
     this.now = deps.now ?? (() => Date.now());
     this.ttlMs = deps.ttlMs ?? DIRECTORY_TTL_MS;
   }
@@ -321,7 +329,7 @@ export class ForgeHostDirectory {
       if (existing !== null) return await existing;
     }
 
-    const running = this.discover()
+    const running = this.discover(this.hosts)
       .then((hosts) => {
         this.hosts = hosts;
         this.at = this.now();

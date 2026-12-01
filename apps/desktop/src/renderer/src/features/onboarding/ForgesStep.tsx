@@ -21,14 +21,7 @@ import {
   STATE_LABELS,
   type ForgeProductState
 } from "../settings/ForgeProductSection";
-import { FORGE_RECHECK_MS } from "../settings/useForgeStatuses";
-
-/**
- * Window focus forces a probe, but focus can flicker several times while
- * someone reads a terminal; one forced pass per this window is plenty. Arrival
- * and Re-check are deliberate acts and are never throttled.
- */
-const FOCUS_RECHECK_MIN_MS = 5_000;
+import { FORGE_FOCUS_RECHECK_MIN_MS, FORGE_RECHECK_MS } from "../settings/useForgeStatuses";
 
 /** "Copied" is feedback, not a state, and reverts like Settings' does. */
 const COPIED_MS = 2_000;
@@ -165,7 +158,7 @@ export function ForgesStep(props: { forges: ForgeStatus[] | undefined }) {
     // Coming back from the terminal is the moment an install or a sign-in has
     // just happened, so that is when to look — not only on the next tick.
     const onFocus = () => {
-      if (Date.now() - lastForcedAt.current < FOCUS_RECHECK_MIN_MS) return;
+      if (Date.now() - lastForcedAt.current < FORGE_FOCUS_RECHECK_MIN_MS) return;
       void recheck();
     };
     window.addEventListener("focus", onFocus);

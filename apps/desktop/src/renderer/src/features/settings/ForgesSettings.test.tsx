@@ -125,11 +125,11 @@ describe("ForgesSettings", () => {
     await render([forge()]);
 
     expect(mocks.dispatch).toHaveBeenCalledWith("forge:status", undefined);
-    // Two reads, both over the bus, and nothing that reaches a vendor API.
+    // Both the cached read and the refresh go over the bus.
     expect(
       new Set(mocks.dispatch.mock.calls.map((call) => call[0]))
     ).toEqual(new Set(["forge:hosts", "forge:status"]));
-    expect(statusCalls()).toHaveLength(1);
+    expect(statusCalls()).toHaveLength(2);
     expect(container.textContent).toContain("GitHub");
     expect(container.textContent).toContain("Connected");
   });
@@ -329,6 +329,7 @@ describe("ForgesSettings", () => {
   it("repaints when main pushes a change, without being asked again", async () => {
     await render([forge({ loggedIn: false })]);
     expect(container.textContent).toContain("Signed out");
+    const callsBeforePush = statusCalls().length;
 
     await act(async () => {
       listener?.({ forges: [forge({ loggedIn: true })] });
@@ -336,7 +337,7 @@ describe("ForgesSettings", () => {
 
     expect(container.textContent).toContain("Connected");
     // Signing in from a terminal must not require a second request.
-    expect(statusCalls()).toHaveLength(1);
+    expect(statusCalls()).toHaveLength(callsBeforePush);
   });
 
   it("lets a pushed success win over a slower failed read", async () => {
@@ -374,14 +375,14 @@ describe("ForgesSettings", () => {
     vi.useFakeTimers();
     try {
       await render([forge({ loggedIn: false })]);
-      expect(statusCalls()).toHaveLength(1);
+      const callsBeforeTick = statusCalls().length;
 
       respond({ status: () => ok({ forges: [forge({ loggedIn: true })] }) });
       await act(async () => {
         await vi.advanceTimersByTimeAsync(30_000);
       });
 
-      expect(statusCalls().length).toBeGreaterThan(1);
+      expect(statusCalls()).toHaveLength(callsBeforeTick + 1);
       expect(container.textContent).toContain("Connected");
     } finally {
       vi.useRealTimers();

@@ -739,9 +739,9 @@ if (!gotSingleInstanceLock) {
      */
     let probedTargets = forgeTargetSignature(forgeHosts);
     let reprobeTimer: NodeJS.Timeout | undefined;
-    const reprobeMovedTargets = async (): Promise<void> => {
+    const reprobeMovedTargets = async (refreshCredentials = false): Promise<void> => {
       // A forced read retires the cache and any in-flight pass itself.
-      const probing = forgeStatus.list({ force: true }).catch(() => undefined);
+      const probing = forgeStatus.list({ force: true, refreshCredentials }).catch(() => undefined);
       // Same signature, same trigger: the gate the identity refresh obeys is
       // built from exactly these targets, so anything that moves them moves
       // its answer too, and anything that leaves them alone must cost nothing.
@@ -762,11 +762,6 @@ if (!gotSingleInstanceLock) {
       return true;
     };
     const forgeHostsView = new ForgeHostsView(forgeHosts, async () => {
-      // Re-check exists to observe a sign-in or sign-out made in a terminal.
-      // A cached GitHub token would answer for an account that has since
-      // signed out: the row would warn that a pinned account is gone while
-      // the card, probing through the cache, still read the host as signed in.
-      githubCredentials.clear();
       const refreshed = await forgeHostDirectory.refresh({ force: true });
       // Swallowed: a probe that refuses is not a reason to discard host
       // enumeration that already succeeded, and Re-check must still hand back
@@ -779,11 +774,11 @@ if (!gotSingleInstanceLock) {
         // status that the scheduled pass was about to replace.
         if (reprobeTimer !== undefined) clearTimeout(reprobeTimer);
         reprobeTimer = undefined;
-        await reprobeMovedTargets();
+        await reprobeMovedTargets(true);
       } else {
         // Login/logout can change credentials without changing a configured
         // host's target signature. An explicit Re-check must refresh auth too.
-        await forgeStatus.list({ force: true }).catch(() => undefined);
+        await forgeStatus.list({ refreshCredentials: true }).catch(() => undefined);
       }
       return refreshed;
     });

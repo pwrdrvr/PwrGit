@@ -129,6 +129,16 @@ test("Settings › Forges never contradicts itself about a GitLab host", async (
       await page.mouse.move(0, 0);
       await github.screenshot({ path: join(shots, "added-enterprise.png") });
     }
+
+    await page.evaluate(() => {
+      (window as unknown as { __harness: { signInToEnterprise: () => void } })
+        .__harness.signInToEnterprise();
+      window.dispatchEvent(new Event("focus"));
+    });
+    await expect(github).toContainText("signed in as northwind-dev · added by you");
+    await expect(github).toContainText("Reading pull requests from github.com, github.northwind-labs.net");
+    await expect(github).not.toContainText("Not signed in.");
+    if (shots) await github.screenshot({ path: join(shots, "enterprise-return.png") });
   } finally {
     await app.close();
   }

@@ -10,10 +10,13 @@ import { dispatch, subscribe } from "../../lib/pwrgit";
  * `forge:statusChanged` would have nothing to announce. Main answers from cache
  * until its own TTL says to probe — a minute while no forge can be read, five
  * once any is connected — so most ticks spawn nothing, and a tick alone can
- * take that long to notice. Both surfaces also force a
- * probe from Re-check, which is the prompt one.
+ * take that long to notice. Both surfaces also refresh host enumeration and
+ * credentials on entry, window focus, and Re-check.
  */
 export const FORGE_RECHECK_MS = 30_000;
+
+/** Minimum time between automatic checks triggered by window focus. */
+export const FORGE_FOCUS_RECHECK_MIN_MS = 5_000;
 
 /**
  * Every product's probe, kept current for as long as the caller is mounted.
