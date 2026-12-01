@@ -3623,6 +3623,9 @@ a.forge-chip:focus-visible {
 .overlay-search__scope {
   flex: 0 0 auto;
 }
+.repo-switcher .overlay-search input {
+  min-inline-size: 0;
+}
 .overlay-search input {
   flex: 1;
   background: transparent;
@@ -3661,6 +3664,20 @@ a.forge-chip:focus-visible {
 .overlay-result.is-selected {
   background: var(--bg-row-active);
 }
+/* Tighter gaps leave room for the pin, PR and copy actions at high zoom. */
+.overlay-result[data-hit-key] {
+  column-gap: clamp(4px, 1.4vw, 11px);
+}
+/* The details take the space left by the glyph and the controls, so a late
+   status reply can only redistribute space within this group. */
+.overlay-result__details {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  display: flex;
+  align-items: center;
+  column-gap: inherit;
+  overflow: clip;
+}
 /* The kind icon is not the row's slack.
 
    It declared no `flex`, so it inherited `0 1 auto` and gave up space on a
@@ -3683,6 +3700,9 @@ a.forge-chip:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.overlay-result[data-hit-key] .overlay-result__name {
+  min-inline-size: 2em;
 }
 /* Long repository and remote names ellipsize so the controls and profile
    badge retain their space. */
@@ -3716,6 +3736,9 @@ a.forge-chip:focus-visible {
   color: var(--text-subtle);
   font: 500 11px/1 var(--font-mono);
 }
+.overlay-result[data-hit-key] .overlay-result__folder {
+  min-inline-size: 11px;
+}
 .overlay-result__folder svg {
   flex: 0 0 auto;
 }
@@ -3739,13 +3762,20 @@ a.forge-chip:focus-visible {
 .overlay-result .pin.is-pinned {
   opacity: 1;
 }
-/* Status fades in once asyncFill returns it. */
+/* Keep part of the details available for the name and profile at high zoom. */
 .hit-status {
   flex: 0 0 auto;
+  max-inline-size: 55%;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   animation: pg-fade 160ms ease;
+}
+.hit-status > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .hit-status__b {
   font: 600 9.5px/1 var(--font-mono);
@@ -3771,6 +3801,18 @@ a.forge-chip:focus-visible {
   border: 1px solid var(--border-subtle);
   color: var(--accent);
   font: 600 9.5px/1 var(--font-mono);
+}
+/* A long profile shares the details with the name and status. Its tooltip
+   keeps the full label available when the badge is ellipsized. */
+.overlay-result__details .overlay-result__profile {
+  display: block;
+  flex-shrink: 1;
+  min-inline-size: 0;
+  max-inline-size: 33%;
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .overlay-empty {
   padding: 28px;

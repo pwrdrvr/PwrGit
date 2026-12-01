@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -79,9 +79,19 @@ function mixedScene(long: boolean): PaletteScene {
   };
 }
 
-async function mount(scene: PaletteScene, [width, height]: readonly [number, number], keys: string[]) {
-  await page.setViewportSize({ width, height });
+async function mount(scene: PaletteScene, [width, height]: readonly [number, number], keys: string[], zoom = 1) {
+  const browserWindow = await app.browserWindow(page);
+  try {
+    await browserWindow.evaluate((win, size) => {
+      win.setContentSize(size.width, size.height);
+      win.webContents.setZoomFactor(size.zoom);
+    }, { width, height, zoom });
+  } finally {
+    await browserWindow.dispose();
+  }
   await page.reload();
+  const viewportWidth = await page.evaluate(() => innerWidth);
+  expect(viewportWidth).toBeCloseTo(width / zoom, 0);
   await page.waitForFunction(() => "__paletteStatusHarness" in window);
   await page.evaluate((scene) => window.__paletteStatusHarness.mount(scene), scene);
   if (scene.query !== undefined) {
@@ -95,7 +105,8 @@ async function mount(scene: PaletteScene, [width, height]: readonly [number, num
   await expect(page.getByRole("option")).toHaveCount(scene.hits.length + Number(!!scene.commit) + Number(!!scene.file));
   await page.waitForFunction((keys) => keys.every((key) => window.__paletteStatusHarness.pending().includes(key)), keys);
   await page.evaluate(() => window.__paletteStatusHarness.settle());
-  expect((await page.getByRole("dialog").boundingBox())?.width).toBe(620);
+  expect((await page.getByRole("dialog").boundingBox())!.width)
+    .toBeCloseTo(Math.min(620, viewportWidth * 0.92), 0);
   await expect(page.locator(".hit-status")).toHaveCount(0);
   await page.evaluate(() => window.__paletteStatusHarness.start());
 }
@@ -110,10 +121,10 @@ async function expectStableTargets() {
   const result = await page.evaluate(() => window.__paletteStatusHarness.finish());
   test.info().annotations.push({ type: "Chromium layout shift", description: JSON.stringify(result) });
   expect(result.scrolled).toBe(false);
-  expect(result.problems).toEqual([]);
-  expect(result.recentInputShifts).toBe(0);
   expect(result.movement, `control movement in CSS px, lost targets: ${result.lostTargets.join(", ")}, layout shift score: ${result.cls}`).toEqual([]);
   expect(result.lostTargets).toEqual([]);
+  expect(result.problems).toEqual([]);
+  expect(result.recentInputShifts).toBe(0);
 }
 
 test("a repository pin keeps its hit area when tip age arrives at the minimum window width", async () => {
@@ -126,9 +137,50 @@ test("a repository pin keeps its hit area when tip age arrives at the minimum wi
   const shots = process.env["PWRGIT_HARNESS_SHOTS"];
   if (shots) {
     mkdirSync(shots, { recursive: true });
-    await page.getByRole("dialog").screenshot({ path: join(shots, "palette-status.png") });
+    await page.getByRole("dialog").screenshot({ path: join(shots, "palette-status.png"), scale: "css" });
   }
   await expectStableTargets();
+});
+
+test("worktree controls keep their hit areas at 200% zoom with a long profile name", async () => {
+  const checkout = mixedScene(false).hits[1]!;
+  const profileName = "Infrastructure and Release Tools";
+  await mount({ hits: [{ ...checkout, profileName }], query: "atlas" }, MINIMUM, ["checkout"], 2);
+  const row = page.getByRole("option");
+  const actionAtRowCenter = () => row.evaluate((element) => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    const target = document.elementFromPoint(x + width / 2, y + height / 2);
+    if (!element.contains(target)) return "outside row";
+    return target?.closest("button, [role=button]")?.getAttribute("aria-label") ?? null;
+  });
+  const before = await actionAtRowCenter();
+  await release("checkout", { ...ageOnly(), dirty: 17, ahead: 3, behind: 21 }, 1);
+  await expect(page.locator(".hit-status__b")).toHaveText(["17", "↑3", "↓21"]);
+  test.info().annotations.push({
+    type: "action at row center",
+    description: JSON.stringify({ before, after: await actionAtRowCenter() })
+  });
+  const shots = process.env["PWRGIT_HARNESS_SHOTS"];
+  if (shots) {
+    mkdirSync(shots, { recursive: true });
+    // Capture the native-size viewport. Playwright's screenshot clip uses
+    // document coordinates and crops Electron's zoomed content.
+    const browserWindow = await app.browserWindow(page);
+    try {
+      const png = await browserWindow.evaluate(async (win) =>
+        (await win.capturePage(undefined, { stayHidden: true })).toPNG().toString("base64")
+      );
+      writeFileSync(join(shots, "palette-zoom.png"), png, "base64");
+    } finally {
+      await browserWindow.dispose();
+    }
+  }
+  await expectStableTargets();
+  expect(await page.locator(".hit-status__b").evaluateAll((badges) =>
+    badges.every((badge) => badge.scrollWidth <= badge.clientWidth)
+  )).toBe(true);
+  expect(await actionAtRowCenter()).toBeNull();
+  expect(before).toBeNull();
 });
 
 for (const size of [MINIMUM, DEFAULT]) {

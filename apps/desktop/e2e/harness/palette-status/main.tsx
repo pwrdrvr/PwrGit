@@ -17,7 +17,7 @@ const twoFrames = () => new Promise<void>((resolve) =>
 const controlSelector = "button, [role=button]";
 
 function readControls() {
-  return [...document.querySelectorAll<HTMLElement>(`.overlay-result :is(${controlSelector})`)].map((control) => {
+  return [...document.querySelectorAll<HTMLElement>(`.overlay-result :is(${controlSelector}), .overlay-close`)].map((control) => {
     const { left, right, top, bottom } = control.getBoundingClientRect();
     const x = (left + right) / 2;
     const y = (top + bottom) / 2;
@@ -37,22 +37,24 @@ function overflowProblems() {
   if (list.scrollWidth > list.clientWidth) problems.push("results scroll horizontally");
   for (const row of list.querySelectorAll<HTMLElement>(".overlay-result")) {
     const name = row.querySelector<HTMLElement>(".overlay-result__name")!;
-    const { left, right } = row.getBoundingClientRect();
     if (row.scrollWidth > row.clientWidth) problems.push(`${name.textContent}: row overflows`);
     if (name.clientWidth < 16) problems.push(`${name.textContent}: name is hidden`);
     // Ellipsis inside text boxes is allowed. Check their laid-out boxes and
-    // controls for actual clipping or overlap at the row boundary.
-    const children = [...row.children]
-      .filter((child) => !child.matches(".a11y-sr-only"))
-      .map((child) => child.getBoundingClientRect())
-      .sort((a, b) => a.left - b.left);
-    let previousRight = left;
-    for (const child of children) {
-      if (child.left < previousRight - 0.5 || child.right > right + 0.5) {
-        problems.push(`${name.textContent}: row children overlap or escape the row`);
-        break;
+    // controls for actual clipping or overlap at each flex group's boundary.
+    for (const group of [row, ...row.querySelectorAll(".overlay-result__details")]) {
+      const { left, right } = group.getBoundingClientRect();
+      const children = [...group.children]
+        .filter((child) => !child.matches(".a11y-sr-only"))
+        .map((child) => child.getBoundingClientRect())
+        .sort((a, b) => a.left - b.left);
+      let previousRight = left;
+      for (const child of children) {
+        if (child.left < previousRight - 0.5 || child.right > right + 0.5) {
+          problems.push(`${name.textContent}: children overlap or escape ${group.classList[0]}`);
+          break;
+        }
+        previousRight = child.right;
       }
-      previousRight = child.right;
     }
   }
   return problems;

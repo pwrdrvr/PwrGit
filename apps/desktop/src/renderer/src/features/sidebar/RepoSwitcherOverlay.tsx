@@ -1000,7 +1000,7 @@ export function RepoSwitcherOverlay({
       }
     }}>
       <div
-        className="overlay-panel"
+        className="overlay-panel repo-switcher"
         role="dialog"
         aria-modal="true"
         aria-label="Jump to repo, branch, commit, or file"
@@ -1242,93 +1242,95 @@ export function RepoSwitcherOverlay({
                   </svg>
                 )}
               </span>
-              <span className="overlay-result__name">{r.name}</span>
-              {(() => {
-                const folder = hitFolderLabel(r);
-                if (folder === null) return null;
-                return (
-                  <>
-                    <span className="a11y-sr-only">in folder</span>
-                    {/* The hit's name too: it is the half of the row that
-                        truncates first, and this is the element the pointer is
-                        over. The path stays WHOLE here, unlike the sidebar's:
-                        a worktree can come back because the query matched a
-                        directory deep inside its path, and this tooltip is the
-                        only place that shows it — eliding the middle would
-                        hide the very segment that explains the row. */}
-                    <span
-                      className="overlay-result__folder"
-                      {...hoverTooltip(
-                        tip,
-                        `${r.name}\nWorktree folder — ${r.path}`
-                      )}
-                    >
-                      <svg
-                        width="11"
-                        height="11"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.7"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
-                      >
-                        <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
-                      </svg>
-                      <span className="overlay-result__folder-name">{folder}</span>
-                    </span>
-                  </>
-                );
-              })()}
-              {(() => {
-                const s = statuses.get(hitKey(r));
-                if (s === undefined) return null;
-                return (
-                  <span className="hit-status">
-                    {s.dirty !== null && s.dirty > 0 && (
-                      <span className="hit-status__b hit-status__b--warn">
-                        <DotGlyph size={9.5} />
-                        {s.dirty}
-                      </span>
-                    )}
-                    {s.ahead !== null && s.ahead > 0 && (
-                      <span className="hit-status__b hit-status__b--ok">
-                        ↑{s.ahead}
-                      </span>
-                    )}
-                    {s.behind !== null && s.behind > 0 && (
-                      <span className="hit-status__b hit-status__b--warn">
-                        ↓{s.behind}
-                      </span>
-                    )}
-                    {s.lastActivityAt !== null && (
+              <div className="overlay-result__details">
+                <span className="overlay-result__name">{r.name}</span>
+                {(() => {
+                  const folder = hitFolderLabel(r);
+                  if (folder === null) return null;
+                  return (
+                    <>
+                      <span className="a11y-sr-only">in folder</span>
+                      {/* The hit's name too: it is the half of the row that
+                          truncates first, and this is the element the pointer is
+                          over. The path stays WHOLE here, unlike the sidebar's:
+                          a worktree can come back because the query matched a
+                          directory deep inside its path, and this tooltip is the
+                          only place that shows it — eliding the middle would
+                          hide the very segment that explains the row. */}
                       <span
-                        className="hit-status__age"
-                        {...hoverTooltip(tip, `Last commit ${s.lastActivityAt}`)}
+                        className="overlay-result__folder"
+                        {...hoverTooltip(
+                          tip,
+                          `${r.name}\nWorktree folder — ${r.path}`
+                        )}
                       >
-                        {shortWhen(s.lastActivityAt, now)}
+                        <svg
+                          width="11"
+                          height="11"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.7"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+                        </svg>
+                        <span className="overlay-result__folder-name">{folder}</span>
                       </span>
-                    )}
-                  </span>
-                );
-              })()}
-              <span className="overlay-result__meta">
-                {fetchingPr === hitKey(r)
-                  ? "fetching…"
-                  : r.kind === "remote_branch"
-                  ? `${r.repoName ?? ""} · ${r.remoteName ?? "remote"}`
-                  : r.kind === "local_branch"
-                  ? `${r.repoName ?? ""} · no worktree`
-                  : r.kind === "change_request"
-                  ? `${r.repoName ?? ""} · ${r.pr?.headRepoPath !== undefined ? "fork" : "not fetched"}`
-                  : r.kind === "worktree"
-                  ? (r.repoName ?? "")
-                  : `${r.worktreeCount} ${r.worktreeCount === 1 ? "wt" : "wts"}`}
-              </span>
-              {/* Keep controls after both status and shrinkable labels. The
-                  labels give up room when search:status fills in, while the
-                  pin and PR chip keep their pointer targets. */}
+                    </>
+                  );
+                })()}
+                {(() => {
+                  const s = statuses.get(hitKey(r));
+                  if (s === undefined) return null;
+                  return (
+                    <span className="hit-status">
+                      {s.dirty !== null && s.dirty > 0 && (
+                        <span className="hit-status__b hit-status__b--warn">
+                          <DotGlyph size={9.5} />
+                          {s.dirty}
+                        </span>
+                      )}
+                      {s.ahead !== null && s.ahead > 0 && (
+                        <span className="hit-status__b hit-status__b--ok">
+                          ↑{s.ahead}
+                        </span>
+                      )}
+                      {s.behind !== null && s.behind > 0 && (
+                        <span className="hit-status__b hit-status__b--warn">
+                          ↓{s.behind}
+                        </span>
+                      )}
+                      {s.lastActivityAt !== null && (
+                        <span
+                          className="hit-status__age"
+                          {...hoverTooltip(tip, `Last commit ${s.lastActivityAt}`)}
+                        >
+                          {shortWhen(s.lastActivityAt, now)}
+                        </span>
+                      )}
+                    </span>
+                  );
+                })()}
+                <span className="overlay-result__meta">
+                  {fetchingPr === hitKey(r)
+                    ? "fetching…"
+                    : r.kind === "remote_branch"
+                    ? `${r.repoName ?? ""} · ${r.remoteName ?? "remote"}`
+                    : r.kind === "local_branch"
+                    ? `${r.repoName ?? ""} · no worktree`
+                    : r.kind === "change_request"
+                    ? `${r.repoName ?? ""} · ${r.pr?.headRepoPath !== undefined ? "fork" : "not fetched"}`
+                    : r.kind === "worktree"
+                    ? (r.repoName ?? "")
+                    : `${r.worktreeCount} ${r.worktreeCount === 1 ? "wt" : "wts"}`}
+                </span>
+                <span className="overlay-result__profile" {...hoverTooltip(tip, r.profileName)}>
+                  {r.profileName}
+                </span>
+              </div>
               {canPin(r) && (
                 <button
                   type="button"
@@ -1348,7 +1350,6 @@ export function RepoSwitcherOverlay({
                 </button>
               )}
               {r.pr !== undefined && <PrChip pr={r.pr} />}
-              <span className="overlay-result__profile">{r.profileName}</span>
               {rowActions(item)}
               </div>
             );
