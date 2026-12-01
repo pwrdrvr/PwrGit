@@ -27,18 +27,22 @@ export type ParsedDiff = {
   deletions: number;
 };
 
-const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
+const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
 const stripPrefix = (p: string): string =>
   p.replace(/^[ab]\//, "").replace(/\t.*$/, "");
 
 export function parseUnifiedDiff(patch: string): ParsedDiff {
   const lines = patch.replace(/\r\n/g, "\n").split("\n");
+  // Discard the split artifact after the last newline, even in a partial patch.
+  if (lines.at(-1) === "") lines.pop();
   const files: DiffFile[] = [];
   let file: DiffFile | null = null;
   let hunk: DiffHunk | null = null;
   let oldNo = 0;
   let newNo = 0;
+  let oldEnd = 0;
+  let newEnd = 0;
 
   const startFile = (path: string): DiffFile => {
     const f: DiffFile = {
@@ -60,16 +64,18 @@ export function parseUnifiedDiff(patch: string): ParsedDiff {
       file = startFile(m?.[2] ?? "");
       continue;
     }
+    const header = HUNK.exec(line);
     if (file === null) {
-      if (line.startsWith("--- ") || HUNK.test(line)) file = startFile("");
+      if (line.startsWith("--- ") || header !== null) file = startFile("");
       else continue;
     }
     const f = file;
 
-    if (HUNK.test(line)) {
-      const m = HUNK.exec(line) as RegExpExecArray;
-      oldNo = Number(m[1]);
-      newNo = Number(m[2]);
+    if (header !== null) {
+      oldNo = Number(header[1]);
+      newNo = Number(header[3]);
+      oldEnd = oldNo + Number(header[2] ?? 1);
+      newEnd = newNo + Number(header[4] ?? 1);
       hunk = { header: line, lines: [] };
       f.hunks.push(hunk);
       continue;
@@ -93,7 +99,9 @@ export function parseUnifiedDiff(patch: string): ParsedDiff {
         f.deletions += 1;
         continue;
       }
-      if (line.startsWith(" ")) {
+      // diff.suppressBlankEmpty omits the prefix on empty context rows.
+      // Such a row consumes one line on each side of the hunk.
+      if (line.startsWith(" ") || (line === "" && oldNo < oldEnd && newNo < newEnd)) {
         hunk.lines.push({
           kind: "ctx",
           oldNo,
@@ -104,7 +112,7 @@ export function parseUnifiedDiff(patch: string): ParsedDiff {
         newNo += 1;
         continue;
       }
-      // Empty split-tail and the next file's metadata are not context rows.
+      // A separator or the next file's metadata ends the hunk.
       hunk = null;
       if (line === "") continue;
     }
