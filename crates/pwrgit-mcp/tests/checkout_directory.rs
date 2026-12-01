@@ -135,6 +135,8 @@ fn git_transfer_and_remote_setup_use_the_claimed_working_directory() {
             cmd.env_remove(key);
         }
         cmd.stdin(Stdio::null())
+            .env("GIT_TRACE_SETUP", "1")
+            .env("GIT_TRACE", "1")
             .env("GIT_ALLOW_PROTOCOL", "file")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", fixture.path().join("empty.gitconfig"))

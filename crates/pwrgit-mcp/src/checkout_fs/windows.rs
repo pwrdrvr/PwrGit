@@ -121,15 +121,7 @@ impl Directory {
         let status = unsafe {
             NtCreateFile(
                 &mut handle,
-                FILE_LIST_DIRECTORY
-                    | FILE_READ_ATTRIBUTES
-                    | FILE_TRAVERSE
-                    | SYNCHRONIZE
-                    | if disposition == FILE_CREATE {
-                        DELETE
-                    } else {
-                        0
-                    },
+                FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | FILE_TRAVERSE | SYNCHRONIZE,
                 &attributes,
                 &mut status_block,
                 ptr::null(),
@@ -184,10 +176,33 @@ impl Directory {
                 fs::remove_dir_all(path).map_err(|e| context("remove partial subtree", e))?;
             }
         }
+        // Keep a reference to the inode across the sharing-mode transition.
+        // Git needs ordinary read sharing for its cwd. DELETE access is
+        // acquired only after all path-based use of the checkout has ended.
+        let flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
+        let identity = OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(flags)
+            .open(&self.path)?;
+        let expected = file_id(&self.file)?;
+        if file_id(&identity)? != expected {
+            return Err(invalid("checkout identity changed"));
+        }
+        drop(self.file);
+        let delete = OpenOptions::new()
+            .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+            .custom_flags(flags)
+            .open(&self.path)?;
+        if file_id(&delete)? != expected {
+            return Err(invalid("checkout identity changed"));
+        }
+        // Disposition acts on the handle whose ID we just matched.
         let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
         let ok = unsafe {
             SetFileInformationByHandle(
-                self.file.as_raw_handle(),
+                delete.as_raw_handle(),
                 FileDispositionInfo,
                 (&raw const disposition).cast(),
                 size_of::<FILE_DISPOSITION_INFO>() as u32,
@@ -202,4 +217,20 @@ impl Directory {
 
 fn context(operation: &str, error: io::Error) -> io::Error {
     io::Error::new(error.kind(), format!("{operation}: {error}"))
+}
+
+fn file_id(file: &File) -> io::Result<(u64, [u8; 16])> {
+    let mut info = FILE_ID_INFO::default();
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileIdInfo,
+            (&raw mut info).cast(),
+            size_of::<FILE_ID_INFO>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((info.VolumeSerialNumber, info.FileId.Identifier))
 }
