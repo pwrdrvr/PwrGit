@@ -145,6 +145,7 @@ function statuses(world: World, hosts: ForgeHosts): ForgeStatus[] {
 }
 
 let world = VIEWS["cross-cli"];
+let cliWorld = world;
 let theme: "light" | "dark" = "light";
 const read = () => {
   const found = discovered(world);
@@ -168,7 +169,7 @@ const bridge = {
   runWindowControl: async () => undefined,
   readWindowFrameState: async () => null,
   onWindowFrameState: () => () => undefined,
-  dispatch: async (name: string) => {
+  dispatch: async (name: string, req: unknown) => {
     if (name === "settings:read") return ok(snapshot);
     if (name === "appearance:read") return ok({ theme, resolvedTheme: theme });
     if (name === "profile:list") {
@@ -182,6 +183,7 @@ const bridge = {
       return ok({ forges: statuses(world, hosts) });
     }
     if (name === "forge:hosts") {
+      if ((req as { refresh?: boolean }).refresh === true) world = cliWorld;
       const { view } = read();
       return ok({ hosts: view.rows(), overrides: view.overrides() });
     }
@@ -206,11 +208,21 @@ const harness = {
   mount(view: View, nextTheme: "light" | "dark" = "light"): void {
     root?.unmount();
     world = VIEWS[view];
+    cliWorld = world;
     theme = nextTheme;
     document.documentElement.dataset["theme"] = nextTheme;
     window.location.hash = "#settings?page=forges";
     root = createRoot(document.getElementById("root")!);
     root.render(<SettingsWindow />);
+  },
+  signInToEnterprise(): void {
+    cliWorld = {
+      ...world,
+      signedIn: {
+        ...world.signedIn,
+        github: { ...world.signedIn.github, "github.northwind-labs.net": "northwind-dev" }
+      }
+    };
   }
 };
 (window as unknown as { __harness: typeof harness }).__harness = harness;

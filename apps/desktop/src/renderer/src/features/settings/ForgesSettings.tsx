@@ -21,7 +21,7 @@ import {
   forgeStateSentence,
   signInCommand
 } from "./ForgeProductSection";
-import { FORGE_RECHECK_MS } from "./useForgeStatuses";
+import { FORGE_FOCUS_RECHECK_MIN_MS, FORGE_RECHECK_MS } from "./useForgeStatuses";
 
 /**
  * Settings → Forges: one section per hosting product.
@@ -68,7 +68,6 @@ export function ForgesSettings(props: {
   const mounted = useRef(false);
   const hostsRequest = useRef(0);
   const statusRequest = useRef(0);
-  const pushRef = useRef(0);
   /**
    * In-flight, read synchronously.
    *
@@ -80,16 +79,14 @@ export function ForgesSettings(props: {
    */
   const writing = useRef(false);
 
-  const readHosts = useCallback(async (refresh: boolean): Promise<void> => {
-    // Reads DO overlap — StrictMode mounts twice, a write re-reads, and
-    // Re-check can land on top of either — and a plain `mounted` ref does not
-    // order them. Without this token the slower response wins and repaints a
-    // stale list over a fresh one.
+  const readHosts = useCallback(async (refresh: boolean, background = false): Promise<boolean> => {
+    // Returning to the window can overlap the pane's first read or a write's
+    // re-read. Only the latest request can update the list.
     const request = ++hostsRequest.current;
-    setBusy(true);
+    if (!background) setBusy(true);
     try {
       const result = await dispatch("forge:hosts", refresh ? { refresh } : {});
-      if (!mounted.current || request !== hostsRequest.current) return;
+      if (!mounted.current || request !== hostsRequest.current) return false;
       if (result.ok) {
         setHosts(result.value.hosts);
         // A latched "Copied" belongs to the row it was clicked on. Rows can be
@@ -109,48 +106,74 @@ export function ForgesSettings(props: {
     } finally {
       if (mounted.current && request === hostsRequest.current) setBusy(false);
     }
+    return mounted.current && request === hostsRequest.current;
   }, []);
 
   const readStatus = useCallback(async (): Promise<void> => {
     const request = ++statusRequest.current;
-    const startedAfterPush = pushRef.current;
-    const result = await dispatch("forge:status", undefined);
-    if (
-      !mounted.current ||
-      request !== statusRequest.current ||
-      pushRef.current !== startedAfterPush
-    ) {
-      return;
-    }
-    if (result.ok) {
-      setForges(result.value.forges);
-      setStatusError(undefined);
-    } else {
-      setStatusError(result.error.message);
+    try {
+      const result = await dispatch("forge:status", undefined);
+      if (!mounted.current || request !== statusRequest.current) return;
+      if (result.ok) {
+        setForges(result.value.forges);
+        setStatusError(undefined);
+      } else {
+        setStatusError(result.error.message);
+      }
+    } catch (cause) {
+      if (mounted.current && request === statusRequest.current) {
+        setStatusError(cause instanceof Error ? cause.message : String(cause));
+      }
     }
   }, []);
 
+  const recheck = useCallback(async (background = false): Promise<void> => {
+    // Main finishes enumeration and refreshes credentials before replying.
+    // Reading status in parallel can return the old cache before either step.
+    if (await readHosts(true, background)) await readStatus();
+  }, [readHosts, readStatus]);
+
   useEffect(() => {
     mounted.current = true;
+    let active = true;
     const unsubscribe = subscribe("forge:statusChanged", ({ forges: next }) => {
       // A push is newer than every read currently in flight. Invalidating the
       // request also prevents a late failure from replacing this success.
-      pushRef.current += 1;
       statusRequest.current += 1;
       setForges(next);
       setStatusError(undefined);
     });
-    void readHosts(false);
-    void readStatus();
+    // StrictMode tears down its trial effect synchronously. Only the effect
+    // that stays mounted should start an enumeration.
+    queueMicrotask(() => {
+      if (!active) return;
+      void readStatus();
+      // Show the cached rows while an external CLI finishes its check.
+      void readHosts(false).then((current) => {
+        if (active && current) void recheck(true);
+      });
+    });
+    let lastFocus = Number.NEGATIVE_INFINITY;
+    let focusCheckRunning = false;
+    const onFocus = () => {
+      const now = Date.now();
+      if (focusCheckRunning || now - lastFocus < FORGE_FOCUS_RECHECK_MIN_MS) return;
+      lastFocus = now;
+      focusCheckRunning = true;
+      void recheck(true).finally(() => { focusCheckRunning = false; });
+    };
+    window.addEventListener("focus", onFocus);
     const timer = window.setInterval(() => void readStatus(), FORGE_RECHECK_MS);
     return () => {
+      active = false;
       mounted.current = false;
       hostsRequest.current += 1;
       statusRequest.current += 1;
+      window.removeEventListener("focus", onFocus);
       window.clearInterval(timer);
       unsubscribe();
     };
-  }, [readHosts, readStatus]);
+  }, [recheck, readHosts, readStatus]);
 
   // "Copied" is feedback, not a state the row is in. Left latched it never
   // reverts, so a second copy of the same command confirms nothing.
@@ -261,8 +284,7 @@ export function ForgesSettings(props: {
             type="button"
             onClick={() => {
               if (busy) return;
-              void readHosts(true);
-              void readStatus();
+              void recheck();
             }}
           >
             <RefreshGlyph />
