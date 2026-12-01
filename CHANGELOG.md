@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.68.0 - 2026-12-01
+
+- Clone and history - Added an opt-in Recent history only option. Lineage marks where shallow history ends, and you can fetch more commits or retrieve the full history later.
+- Diff and submodules - Preserved blank context lines in Git patches and fixed submodule inspection when the checkout is nested inside another repository.
+- Forges - Refreshed credentials when returning to Settings and fixed stale pull request data when repositories are removed and re-added.
+- Desktop - Kept command palette controls steady while status loads, refreshed profile initials after renames, and wrapped long Maintenance receipt paths.
+- Setup - Refined Clone and Fork dialogs, forge host controls, and profile form layout.
+
 ## v0.67.1 - 2026-11-29
 
 - Changes - Fixed the view staying on an empty diff after the last change was discarded. PwrGit now returns to the branch view in Lineage.
