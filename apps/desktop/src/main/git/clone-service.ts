@@ -45,6 +45,7 @@ import {
   type Result
 } from "@pwrgit/shared";
 import type { DB } from "../persistence/db";
+import type { CommandContext } from "../command-bus";
 import type { ProfileService } from "../profiles/profile-service";
 import type {
   ForgeRepoProvider,
@@ -458,7 +459,13 @@ export function operationWasCanceled(
 
 /** Git can clone into an empty directory. Claim it atomically before the
  * transfer so a second caller cannot enter the first transfer's cleanup. */
-export function claimCheckoutDestination(destination: string, parentUnchanged: () => boolean): Result<() => boolean> {
+export function claimCheckoutDestination(
+  destination: string,
+  parentUnchanged: () => boolean,
+  checkCheckoutRoot?: CommandContext["checkCheckoutRoot"]
+): Result<() => boolean> {
+  const denied = checkCheckoutRoot?.(dirname(destination));
+  if (denied) return denied;
   if (!parentUnchanged()) return checkoutDirectoryChanged();
   try {
     mkdirSync(destination);
@@ -786,7 +793,8 @@ export class CloneService {
       history?: CloneHistoryLimit;
     },
     onProgress: (progress: CloneProgress) => void = () => undefined,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    checkCheckoutRoot?: CommandContext["checkCheckoutRoot"]
   ): Promise<Result<ClonedRepo>> {
     const profile = this.profiles.get(input.profileId);
     if (profile === null) {
@@ -878,7 +886,7 @@ export class CloneService {
     }
 
     onProgress({ phase: "starting", percent: null });
-    const claimed = claimCheckoutDestination(destination, resolved.value.parentUnchanged);
+    const claimed = claimCheckoutDestination(destination, resolved.value.parentUnchanged, checkCheckoutRoot);
     if (!claimed.ok) return claimed;
     const cloned = await this.runClone(
       {

@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import checkoutSkill from "../../../../../packages/mcp-server/skills/pwrgit-checkouts/SKILL.md?raw";
-import { forgeAllowsPathDepth, forgeCapabilities, isSafeProjectPath, type ForgeKind, type ClonedRepo, type PwrGitError, type Result } from "@pwrgit/shared";
+import { err, forgeAllowsPathDepth, forgeCapabilities, isSafeProjectPath, type ForgeKind, type ClonedRepo, type PwrGitError, type Result } from "@pwrgit/shared";
 import type { AppBackend } from "@pwrgit/mcp-server";
-import type { CommandBus } from "../command-bus";
+import type { CommandBus, CommandContext } from "../command-bus";
+import type { ProfileService } from "../profiles/profile-service";
 
 function checkoutError(error: Pick<PwrGitError, "code" | "checkoutState">): Error {
   // Git and forge helpers may put credentials anywhere in stderr. Only send
@@ -27,8 +30,30 @@ function checkoutResult(result: Result<ClonedRepo>, hostname: string, repository
 
 export function createCheckoutBackend(
   bus: CommandBus,
+  profiles: Pick<ProfileService, "get">,
   forgeForHostname: (hostname: string) => { kind: ForgeKind | null; enabled: boolean } | null
 ): NonNullable<AppBackend["checkouts"]> {
+  function checkoutContext(profileId: string, parentPath: string, signal: AbortSignal): CommandContext {
+    // MCP has authorized this canonical parent. Consult the live profile again
+    // before the remote fork and directory creation after forge I/O.
+    const checkCheckoutRoot = (parent: string) => {
+      const allowed = parent === parentPath && profiles.get(profileId)?.roots.some(root => {
+        try {
+          return isAbsolute(root) && realpathSync.native(root) === parent;
+        } catch {
+          return false;
+        }
+      });
+      if (!allowed) return err<PwrGitError>({
+        kind: "validation",
+        code: "checkout_root_required",
+        message: "Choose a registered repository folder from the selected PwrGit profile."
+      });
+    };
+    const denied = checkCheckoutRoot(parentPath);
+    if (denied) throw new Error(`${denied.error.code}: ${denied.error.message}`);
+    return { signal, checkCheckoutRoot };
+  }
   const resolveKind = (hostname: string, hint: ForgeKind | undefined, needsCli: boolean): ForgeKind => {
     const forge = forgeForHostname(hostname);
     const known = forge?.kind;
@@ -45,17 +70,19 @@ export function createCheckoutBackend(
     skill: checkoutSkill,
     async clone({ repository, history, upstream, host, ...destination }, signal) {
       signal.throwIfAborted();
+      const context = checkoutContext(destination.profileId, destination.parentPath, signal);
       const kind = resolveKind(destination.hostname, host, destination.protocol === "cli" || upstream !== undefined);
       validatePath(kind, repository);
       if (upstream) validatePath(kind, upstream);
       return checkoutResult(await bus.dispatch("repo:clone", {
         ...destination, host: kind, operationId: randomUUID(), nameWithOwner: repository,
         ...(history ? { history } : {}), ...(upstream ? { upstream } : {})
-      }, { signal }), destination.hostname, repository.replace(/\.git$/i, ""));
+      }, context), destination.hostname, repository.replace(/\.git$/i, ""));
     },
     async fork({ repository, targetOwner, targetName, host: hint, ...destination }, signal, authorizeWrite) {
       signal.throwIfAborted();
       const { hostname, profileId } = destination;
+      const context = checkoutContext(profileId, destination.parentPath, signal);
       const host = resolveKind(hostname, hint, true);
       validatePath(host, repository);
       if (targetOwner) validatePath(host, targetOwner + "/" + (targetName ?? repository.split("/").at(-1)));
@@ -77,12 +104,15 @@ export function createCheckoutBackend(
       const source = preflight.value.source.nameWithOwner;
       validatePath(host, source);
       validatePath(host, preflight.value.target.nameWithOwner);
+      if (preflight.value.target.name !== preflight.value.target.nameWithOwner.split("/").at(-1)) {
+        throw new Error("invalid_repository: The fork name must be one directory name.");
+      }
       signal.throwIfAborted();
       return checkoutResult(await bus.dispatch("repo:fork", {
         ...destination, host, operationId: randomUUID(), source, upstream: source,
         targetName: preflight.value.target.name,
         targetOwner: owner.login, targetOwnerKind: owner.kind
-      }, { signal, authorizeFork: async () => {
+      }, { ...context, authorizeFork: async () => {
         await authorizeWrite();
         resolveKind(hostname, host, true);
         signal.throwIfAborted();

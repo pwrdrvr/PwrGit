@@ -138,7 +138,13 @@ it.each(cases)("clones and forks a private $kind project on $hostname through MC
   });
   const db = openDatabase(":memory:");
   const profiles = new ProfileService(db);
-  const profile = profiles.create({ name: "Archives", email: "tester@example.org", roots: [parentPath] });
+  const recoveryParent = join(parentPath, "recovery");
+  const indexParent = join(parentPath, "indexing");
+  const movingParent = join(parentPath, "moving");
+  const cleanupParent = join(parentPath, "cleanup");
+  const revokedParent = join(parentPath, "revoked");
+  const roots = [parentPath, cliParent, recoveryParent, indexParent, movingParent, cleanupParent, revokedParent];
+  const profile = profiles.create({ name: "Archives", email: "tester@example.org", roots });
   const other = profiles.create({ name: "Other", email: "other@example.org", roots: [seed] });
   const indexer = new RepoIndexer(db, git);
   const hosts = () => ({ [hostname]: kind });
@@ -152,7 +158,7 @@ it.each(cases)("clones and forks a private $kind project on $hostname through MC
   policy.initialize();
   const grant = policy.createNativeSession("Test", "builtin.workspace-manager");
   const appBackend = createAppBackend(db, profiles, indexer, bus);
-  appBackend.checkouts = createCheckoutBackend(bus, host => host === hostname ? { kind, enabled: true } : null);
+  appBackend.checkouts = createCheckoutBackend(bus, profiles, host => host === hostname ? { kind, enabled: true } : null);
   const server = await createPwrGitMcpServer({ appBackend, authorizer: new PolicyFileAuthorizer(policy.filePath, grant.token) });
   const client = new Client({ name: "fixture", version: "1" });
   const [c, s] = InMemoryTransport.createLinkedPair();
@@ -164,6 +170,16 @@ it.each(cases)("clones and forks a private $kind project on $hostname through MC
     expect((await call("pwrgit_app_clone", { host: kind === "gitcafe" ? "github" : "gitcafe" })).isError).toBe(true);
     expect((await call("pwrgit_app_fork", { targetOwner: target, profileId: other.id })).isError).toBe(true);
     expect(writes).toBe(0);
+    const unregistered = join(parentPath, "unregistered");
+    mkdirSync(unregistered);
+    for (const name of ["pwrgit_app_clone", "pwrgit_app_fork"]) {
+      for (const folder of [unregistered, seed]) {
+        const denied = await call(name, { parentPath: folder });
+        expect(JSON.stringify(denied.content)).toContain("checkout_root_required");
+      }
+    }
+    expect(writes).toBe(0);
+    expect(readdirSync(unregistered)).toEqual([]);
     const unknown = { hostname: "islet.copper-cloud.example", host: kind };
     for (const name of ["pwrgit_app_clone", "pwrgit_app_fork"]) {
       const denied = await call(name, { ...unknown, protocol: "cli" });
@@ -198,7 +214,6 @@ it.each(cases)("clones and forks a private $kind project on $hostname through MC
       expect(fixtureGit(join(cliParent, "atlas"), "rev-list", "--all", "--count")).toBe("1");
     }
 
-    const recoveryParent = join(parentPath, "recovery");
     mkdirSync(recoveryParent);
     const targetArgs = { targetOwner: target, targetName: "my-atlas", parentPath: recoveryParent };
     const syntheticDiagnostic = "private diagnostic sentinel";
@@ -211,14 +226,12 @@ it.each(cases)("clones and forks a private $kind project on $hostname through MC
     expect(recovered.isError, JSON.stringify(recovered.content)).not.toBe(true);
     expect(fixtureGit(join(recoveryParent, "my-atlas"), "remote", "get-url", "upstream")).toBe(remote(repository));
 
-    const indexParent = join(parentPath, "indexing");
     mkdirSync(indexParent);
     vi.spyOn(indexer, "indexRepoAt").mockResolvedValueOnce(err({ kind: "repo", code: "index_failed", message: syntheticDiagnostic }));
     const unindexed = await call("pwrgit_app_fork", { ...targetArgs, parentPath: indexParent });
     expect(JSON.stringify(unindexed.content)).toContain("clone_index_failed: The checkout exists");
     expect(fixtureGit(join(indexParent, "my-atlas"), "remote", "get-url", "upstream")).toBe(remote(repository));
 
-    const movingParent = join(parentPath, "moving");
     mkdirSync(movingParent);
     const provider = registry.get(kind, hostname)!;
     const createFork = provider.fork.bind(provider);
@@ -234,7 +247,6 @@ it.each(cases)("clones and forks a private $kind project on $hostname through MC
 
     // A failed transfer can finish after the caller has moved its folder.
     // Cleanup owns only the checkout it created.
-    const cleanupParent = join(parentPath, "cleanup");
     mkdirSync(cleanupParent);
     vi.spyOn(clones, "runClone").mockImplementationOnce(async (_source, destination) => {
       renameSync(destination, destination + "-moved");
@@ -246,8 +258,43 @@ it.each(cases)("clones and forks a private $kind project on $hostname through MC
     expect(replaced.isError).toBe(true);
     expect(readdirSync(join(cleanupParent, "my-atlas"))).toEqual(["keep"]);
 
-    const writesBeforeRevocation = writes;
+    mkdirSync(revokedParent);
+    const removeRoot = () => profiles.setRoots(profile.id, roots.filter(root => root !== revokedParent));
+    const checkSource = clones.checkSource.bind(clones);
+    vi.spyOn(clones, "checkSource").mockImplementationOnce(async (...args) => {
+      const result = await checkSource(...args);
+      removeRoot();
+      return result;
+    });
+    const beforeClone = await call("pwrgit_app_clone", { repository: fork, upstream: repository, parentPath: revokedParent });
+    expect(JSON.stringify(beforeClone.content)).toContain("checkout_root_required");
+    expect(readdirSync(revokedParent)).toEqual([]);
+
+    profiles.setRoots(profile.id, roots);
     const preflight = forks.preflight.bind(forks);
+    const writesBeforeRootRemoval = writes;
+    vi.spyOn(forks, "preflight").mockImplementationOnce(async input => {
+      const result = await preflight(input);
+      removeRoot();
+      return result;
+    });
+    const beforeFork = await call("pwrgit_app_fork", { ...targetArgs, parentPath: revokedParent });
+    expect(JSON.stringify(beforeFork.content)).toContain("checkout_root_required");
+    expect(writes).toBe(writesBeforeRootRemoval);
+    expect(readdirSync(revokedParent)).toEqual([]);
+
+    profiles.setRoots(profile.id, roots);
+    vi.spyOn(provider, "fork").mockImplementationOnce(async input => {
+      const created = await createFork(input);
+      removeRoot();
+      return created;
+    });
+    const afterFork = await call("pwrgit_app_fork", { ...targetArgs, parentPath: revokedParent });
+    expect(JSON.stringify(afterFork.content)).toContain("checkout_root_required: The remote fork exists");
+    expect(writes).toBe(writesBeforeRootRemoval + 1);
+    expect(readdirSync(revokedParent)).toEqual([]);
+
+    const writesBeforeRevocation = writes;
     vi.spyOn(forks, "preflight").mockImplementationOnce(async input => {
       const result = await preflight(input);
       policy.revokeSession(grant.session.id);

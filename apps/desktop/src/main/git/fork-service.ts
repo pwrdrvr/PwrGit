@@ -22,6 +22,7 @@ import {
   type Result
 } from "@pwrgit/shared";
 import type { ProfileService } from "../profiles/profile-service";
+import type { CommandContext } from "../command-bus";
 import type { ForgeRepoRegistry } from "../forge/repo-provider";
 import type { ForgeStatusService } from "../forge/status";
 import type { GitExec } from "./dugite";
@@ -611,7 +612,8 @@ export class ForkService {
     input: ForkRequest,
     onProgress: (progress: ForkProgress) => void = () => undefined,
     signal?: AbortSignal,
-    authorizeWrite?: () => Promise<void>
+    authorizeWrite?: () => Promise<void>,
+    checkCheckoutRoot?: CommandContext["checkCheckoutRoot"]
   ): Promise<Result<Repo>> {
     const profile = this.profiles.get(input.profileId);
     if (profile === null) {
@@ -676,6 +678,8 @@ export class ForkService {
       catch { return err({ kind: "validation", code: "fork_authorization_changed", message: "The fork grant or destination changed." }); }
     }
     if (!destinationCheck.value.parentUnchanged()) return checkoutDirectoryChanged();
+    const denied = checkCheckoutRoot?.(parentPath);
+    if (denied) return denied;
     if (operationWasCanceled(signal)) return this.canceled(signal);
     let remoteCreated = false;
     let fork: CloneRepository;
@@ -730,7 +734,7 @@ export class ForkService {
       if (invalid !== null) return err({ ...invalid.error, checkoutState: "remote_created" });
     }
 
-    const claimed = claimCheckoutDestination(destination, destinationCheck.value.parentUnchanged);
+    const claimed = claimCheckoutDestination(destination, destinationCheck.value.parentUnchanged, checkCheckoutRoot);
     if (!claimed.ok) {
       return err({ ...claimed.error, checkoutState: "remote_created", message: `Forked to ${fork.nameWithOwner}, but the checkout failed: ${claimed.error.message}` });
     }
