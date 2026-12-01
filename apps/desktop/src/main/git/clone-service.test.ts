@@ -421,6 +421,63 @@ describe("CloneService", () => {
     ).toEqual(["--owner=pwrdrvr"]);
   });
 
+  it.each([1, 2, 4])("searches each enabled, signed-in instance once with %i enterprise hosts", async (count) => {
+    const instances = Array.from({ length: count }, (_, i) => `code-${i}.example`);
+    const db = openDatabase(":memory:");
+    const profiles = new ProfileService(db);
+    const profile = profiles.create({ name: "Studio", email: "dev@example.org", roots: [] });
+    const indexer = new RepoIndexer(db, systemGit);
+    const scans = vi.spyOn(indexer, "listRepos");
+    const calls: string[] = [];
+    const provider = (hostname: string) => new GitHubRepoProvider(async (args, options) => {
+      expect(args.slice(0, 2)).toEqual(["search", "repos"]);
+      expect(args).toContain("--owner=paper");
+      calls.push(options?.env?.["GH_HOST"] ?? "github.com");
+      return JSON.stringify([{ fullName: "paper/kite", name: "kite", visibility: "private" }]);
+    }, hostname);
+    const registry = new ForgeRepoRegistry();
+    registry.register(provider("github.com"), provider);
+    const status = new ForgeStatusService({
+      probes: [{ kind: "github", cli: "gh", installed: async () => true,
+        loggedIn: async (host) => host !== "signed-out.example" }],
+      hosts: () => [...instances, "disabled.example", "signed-out.example"].map((host) => ({
+        kind: "github", host, enabled: host !== "disabled.example"
+      }))
+    });
+    const service = new CloneService(db, systemGit, indexer, profiles, registry, status);
+    const search = await service.searchSources(profile.id, "paper/kite", "all");
+    expect(calls.sort()).toEqual(instances);
+    expect(search.ok && search.value.map((row) => row.hostname).sort()).toEqual(instances);
+    expect(scans).toHaveBeenCalledTimes(1);
+
+    calls.length = 0;
+    await service.searchSources(profile.id, "paper/ki", "github", instances[0]);
+    expect(calls).toEqual([instances[0]]);
+    db.close();
+  });
+
+  it("finds a readable exact slug when search omits it and another instance is offline", async () => {
+    const db = openDatabase(":memory:");
+    const profiles = new ProfileService(db);
+    const profile = profiles.create({ name: "Studio", email: "dev@example.org", roots: [] });
+    const registry = new ForgeRepoRegistry();
+    const build = (hostname: string) => new GitHubRepoProvider(async (args) => {
+      if (hostname !== "archive.example") throw new Error("network unavailable");
+      if (args[0] === "search") return "[]";
+      expect(args).toContain("repos/paper/kite");
+      return JSON.stringify({ full_name: "paper/kite", name: "kite", visibility: "private" });
+    }, hostname);
+    registry.register(build("github.com"), build);
+    const statuses = new ForgeStatusService({
+      probes: [{ kind: "github", cli: "gh", installed: async () => true, loggedIn: async () => true }],
+      hosts: () => ["github.com", "archive.example"].map((host) => ({ kind: "github", host, enabled: true }))
+    });
+    const service = new CloneService(db, systemGit, new RepoIndexer(db, systemGit), profiles, registry, statuses);
+    const result = await service.searchSources(profile.id, "paper/kite", "all");
+    expect(result).toMatchObject({ ok: true, value: [{ nameWithOwner: "paper/kite", hostname: "archive.example" }] });
+    db.close();
+  });
+
   it("does not attach an Enterprise checkout to the SaaS repo of the same slug", async () => {
     // `acme/api` on `ghe.acme.example` and `acme/api` on github.com are
     // different repositories that happen to share a slug. The local-checkout

@@ -2,12 +2,14 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import fc from "fast-check";
 import { ok, type CloneRepository, type ForkPreflight } from "@pwrgit/shared";
 
 const dispatchMock = vi.hoisted(() => vi.fn());
+const subscribeMock = vi.hoisted(() => vi.fn<(channel: string, listener: (event: unknown) => void) => () => void>());
 vi.mock("../../lib/pwrgit", () => ({
   dispatch: dispatchMock,
-  subscribe: () => () => undefined
+  subscribe: subscribeMock
 }));
 import { CloneRepoDialog } from "./CloneRepoDialog";
 
@@ -86,6 +88,7 @@ let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  subscribeMock.mockImplementation(() => () => undefined);
   // "Will create" joins the path in the platform's own spelling.
   (window as unknown as { pwrgit: { platform: string } }).pwrgit = { platform: "darwin" };
   container = document.createElement("div");
@@ -99,7 +102,7 @@ afterEach(async () => {
   vi.resetAllMocks();
 });
 
-async function openAndPick(onReveal = vi.fn(), roots: string[] = ["/src"]): Promise<void> {
+async function openDialog(onReveal = vi.fn(), roots: string[] = ["/src"]): Promise<void> {
   await act(async () => root.render(
     <CloneRepoDialog
       profile={{
@@ -112,6 +115,10 @@ async function openAndPick(onReveal = vi.fn(), roots: string[] = ["/src"]): Prom
       onClose={() => undefined}
     />
   ));
+}
+
+async function openAndPick(onReveal = vi.fn(), roots: string[] = ["/src"]): Promise<void> {
+  await openDialog(onReveal, roots);
   const input = container.querySelector<HTMLInputElement>("#clone-source")!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!
@@ -685,4 +692,169 @@ it("does not offer recent history only while cloning your fork, and never sends 
   await act(async () => submit().click());
   const request = dispatchMock.mock.calls.find(([channel]) => channel === "repo:fork")?.[1];
   expect(request).not.toHaveProperty("history");
+});
+
+it("searches the latest CLI inventory even when discovery finishes after the dialog opens", async () => {
+  mockForge(preflight());
+  const base = dispatchMock.getMockImplementation()!;
+  const catalog = (hosts: string[]) => ok({
+    owners: [],
+    forges: [{ kind: "gitlab", cli: "glab", installed: true, loggedIn: true,
+      hosts: hosts.map((host) => ({ host, enabled: true, loggedIn: true })) }]
+  });
+  const initial = ["gitlab.com", "studio.example"];
+  let hosts = initial;
+  dispatchMock.mockImplementation((channel: string, ...args: unknown[]) =>
+    channel === "repo:cloneCatalog" ? Promise.resolve(catalog(hosts)) : base(channel, ...args));
+  await openDialog();
+  const input = container.querySelector<HTMLInputElement>("#clone-source")!;
+  await setValue(input, "glider");
+  const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
+  await settle();
+  const searches = () => dispatchMock.mock.calls.filter(([channel]) => channel === "repo:searchCloneSources");
+  expect(searches()).toHaveLength(1);
+
+  const publish = async (next: string[]) => {
+    hosts = next;
+    await act(async () => {
+      for (const [channel, listener] of subscribeMock.mock.calls) {
+        if (channel === "forge:statusChanged") listener({ forges: catalog(hosts).value.forges });
+      }
+    });
+    await settle();
+  };
+  await publish([...initial, "lab.example"]);
+  const scope = container.querySelector<HTMLSelectElement>(".clone-search-scope select")!;
+  expect([...scope.options].map((option) => option.value)).toEqual(["", ...hosts]);
+  expect(searches()).toHaveLength(2);
+  await setValue(scope, "lab.example");
+  await settle();
+  expect(searches().at(-1)?.[1]).toMatchObject({ host: "gitlab", hostname: "lab.example" });
+  await publish(initial);
+  expect(searches()).toHaveLength(3);
+  expect(scope.value).toBe("lab.example");
+});
+
+// ── Search results hold still ─────────────────────────────────────────────
+// Two instances, so a bare slug searches both and the list can hold the same
+// owner/name twice. Every search answer is held until the test releases it.
+const LAB_HOST = "github.northwind-labs.net";
+function mockTwoInstances(): { answer: (rows: CloneRepository[]) => Promise<void>; searches: () => unknown[] } {
+  mockForge(preflight());
+  const base = dispatchMock.getMockImplementation()!;
+  const held: ((value: unknown) => void)[] = [];
+  dispatchMock.mockImplementation((channel: string, ...args: unknown[]) => {
+    if (channel === "repo:cloneCatalog") {
+      return Promise.resolve(ok({ owners: [], forges: [{
+        kind: "github", cli: "gh", installed: true, loggedIn: true,
+        hosts: [
+          { host: "github.com", enabled: true, loggedIn: true },
+          { host: LAB_HOST, enabled: true, loggedIn: true },
+          { host: "github.quarry.example", enabled: true, loggedIn: false }
+        ]
+      }] }));
+    }
+    if (channel === "repo:searchCloneSources") return new Promise((resolve) => held.push(resolve));
+    return base(channel, ...args);
+  });
+  return {
+    answer: async (rows) => {
+      await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+      await act(async () => { for (const resolve of held.splice(0)) resolve(ok(rows)); });
+    },
+    searches: () => dispatchMock.mock.calls.filter(([channel]) => channel === "repo:searchCloneSources").map(([, r]) => r)
+  };
+}
+const row = (nameWithOwner: string, hostname: string): CloneRepository => ({
+  ...source,
+  name: nameWithOwner.split("/")[1]!,
+  owner: nameWithOwner.split("/")[0]!,
+  nameWithOwner,
+  hostname,
+  sshUrl: `git@${hostname}:${nameWithOwner}.git`,
+  httpsUrl: `https://${hostname}/${nameWithOwner}.git`
+});
+const listed = (): string[] =>
+  [...container.querySelectorAll<HTMLElement>(".clone-source-row")].map((r) =>
+    `${r.querySelector(".clone-source-row__copy strong")?.textContent}@${r.querySelector(".clone-source-row__host")?.textContent}`);
+
+it("lists every instance before anything is typed, the skipped ones with the reason", async () => {
+  mockTwoInstances();
+  await openDialog();
+  const preview = container.querySelector<HTMLElement>(".clone-scope-preview")!;
+  expect(preview.querySelector(".clone-scope-preview__lead")?.textContent).toBe("Searches 2 signed-in instances");
+  expect([...preview.querySelectorAll(".clone-instance.is-searched")].map((n) => n.textContent))
+    .toEqual(["GitHubgithub.com", `GitHub${LAB_HOST}`]);
+  expect([...preview.querySelectorAll(".clone-instance:not(.is-searched)")].map((n) => n.textContent))
+    .toEqual(["GitHubgithub.quarry.example · signed out"]);
+  const scope = container.querySelector<HTMLSelectElement>("[data-clone-scope]")!;
+  await setValue(scope, LAB_HOST);
+  expect(preview.querySelector(".clone-scope-preview__lead")?.textContent).toBe(`Searches ${LAB_HOST} only`);
+  expect([...preview.querySelectorAll(".clone-instance.is-searched")].map((n) => n.textContent))
+    .toEqual([`GitHub${LAB_HOST}`]);
+});
+
+it("keeps the last rows, in their order, while the next search runs", async () => {
+  const forge = mockTwoInstances();
+  await openDialog();
+  const input = container.querySelector<HTMLInputElement>("#clone-source")!;
+  await setValue(input, "kite");
+  await forge.answer([row("paper/kite", "github.com"), row("paper/kite", LAB_HOST), row("glide/kite-docs", LAB_HOST)]);
+  const first = listed();
+  expect(first).toHaveLength(3);
+  // "paper/kite" would rank the rows differently; they answered "kite".
+  await setValue(input, "paper/kite");
+  expect(listed()).toEqual(first);
+  expect(container.querySelector(".clone-source-results")!.classList.contains("is-stale")).toBe(true);
+  await forge.answer([row("paper/kite", LAB_HOST)]);
+  expect(listed()).toEqual([`paper/kite@${LAB_HOST}`]);
+  expect(container.querySelector(".clone-source-results")!.classList.contains("is-stale")).toBe(false);
+});
+
+it("a pick never reorders, drops, or relabels the rows it was picked from", async () => {
+  const hosts = ["github.com", LAB_HOST];
+  const slugs = ["paper/kite", "paper/kite-docs", "glide/kite"];
+  await fc.assert(fc.asyncProperty(
+    fc.uniqueArray(fc.tuple(fc.constantFrom(...slugs), fc.constantFrom(...hosts)), {
+      minLength: 1, maxLength: 4, selector: ([slug, host]) => `${slug}@${host}`
+    }),
+    fc.nat(),
+    fc.constantFrom("kite", "paper/kite"),
+    async (rows, pickSeed, query) => {
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      vi.resetAllMocks();
+      subscribeMock.mockImplementation(() => () => undefined);
+      const forge = mockTwoInstances();
+      await openDialog();
+      await setValue(container.querySelector<HTMLInputElement>("#clone-source")!, query);
+      await forge.answer(rows.map(([slug, host]) => row(slug, host)));
+      const before = listed();
+      const index = pickSeed % before.length;
+      await act(async () => container.querySelectorAll<HTMLButtonElement>(".clone-source-row")[index]!.click());
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      expect(listed()).toEqual(before);
+      const picked = [...container.querySelectorAll(".clone-source-row")].findIndex((r) => r.classList.contains("is-picked"));
+      expect(picked).toBe(index);
+      expect(container.querySelector(".clone-input-host")?.textContent).toBe(before[index]!.split("@")[1]);
+    }
+  ), { numRuns: 15 });
+});
+
+// Tab out of the source field after a pick picked the same row again, which
+// reset a "Clone from" choice the user had already made below it.
+it("tabbing through the source field after a pick keeps the Clone from choice", async () => {
+  mockForge(preflight());
+  await openAndPick();
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  expect(card("Your fork").getAttribute("aria-pressed")).toBe("false");
+  await act(async () => card("Your fork").click());
+  expect(card("Your fork").getAttribute("aria-pressed")).toBe("true");
+  const input = container.querySelector<HTMLInputElement>("#clone-source")!;
+  input.focus();
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+  });
+  expect(card("Your fork").getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement?.id).toBe("clone-destination");
 });

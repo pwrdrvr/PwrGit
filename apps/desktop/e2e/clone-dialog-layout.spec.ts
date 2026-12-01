@@ -19,22 +19,32 @@ import type { CheckOutcome } from "./harness/clone-dialog/main";
  *    anything wider than the column is a layout bug, even when invisible (a
  *    held "Fork into" line once pushed 12 hidden account pills ~1,000px past
  *    the edge).
- * 2. **The results box is one row tall whenever it holds at most one row** —
- *    while a check or search is in flight, after a 404, after a failed lookup,
- *    and with the one row it confirms. It once collapsed to a 10px sliver
- *    while checking, then grew to fit main's three-sentence 404, moving every
- *    section below it twice.
+ * 2. **The results box keeps one height at a given window size** — before
+ *    anything is typed, while a check or search is in flight, after a 404,
+ *    with one row or many, and through a pick. It once collapsed to a 10px
+ *    sliver while checking, grew to fit main's three-sentence 404, and
+ *    collapsed and regrew on every keystroke as rows were cleared and
+ *    answered, moving every section below it twice per request.
+ * 3. **The scope select and the search field never move**, including when a
+ *    second instance is discovered while the dialog is open (the select used
+ *    to appear then, pushing the focused field down 12px) and when the pick
+ *    makes the body scroll (its scrollbar narrowed every control by 9px).
+ * 4. **An answer never moves what is below the results box.** Search rows,
+ *    exact-name checks and discovery land inside the box; only the user's own
+ *    pick, card choice, edit or scope change may add or remove a section.
  *
  * `MBT_RUNS` widens the search locally (`MBT_RUNS=200`).
  * `PWRGIT_HARNESS_SHOTS=<dir>` writes the pinned cases as PNGs.
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ENTERPRISE_SLUG_URL = "https://github.northwind-labs.net/web/next-web";
+const ENTERPRISE_HOST = "github.northwind-labs.net";
+const ENTERPRISE_SLUG_URL = `https://${ENTERPRISE_HOST}/web/next-web`;
 
 type Harness = {
   ready: Promise<void>;
-  mount: (options: { extraOrgs?: number }) => void;
+  mount: (options: { extraOrgs?: number; lateDiscovery?: boolean; holdFork?: boolean }) => void;
+  discover: () => void;
   pending: () => { name: string; request: unknown }[];
   settle: (name: string, answer: unknown) => number;
   repository: (nameWithOwner: string, hostname?: string, extra?: object) => unknown;
@@ -49,7 +59,12 @@ type Frame = {
   resultsHeight: number;
   rows: number;
   resultsText: string;
+  belowTop: number | null;
+  scope: Rect | null;
+  input: Rect | null;
+  bodyScrollTop: number;
 };
+type Rect = { x: number; y: number; w: number; h: number };
 
 type Command =
   | { kind: "type"; text: string }
@@ -57,9 +72,18 @@ type Command =
   | { kind: "answerSearch"; rows: 0 | 1 | 3 }
   | { kind: "pick" }
   | { kind: "cloneFrom"; card: "The original" | "Your fork"; required?: true }
-  | { kind: "resize"; width: number };
+  | { kind: "resize"; width: number; height: number }
+  | { kind: "discover" }
+  | { kind: "scope"; hostname: "" | "github.com" | typeof ENTERPRISE_HOST };
 
-type Scenario = { extraOrgs: number; width: number; commands: Command[] };
+type Scenario = {
+  extraOrgs: number;
+  width: number;
+  height?: number;
+  /** The Enterprise instance arrives only on a `discover` command. */
+  lateDiscovery?: boolean;
+  commands: Command[];
+};
 
 const TEXTS = [
   "northwind/next-web",
@@ -68,7 +92,10 @@ const TEXTS = [
   "web/no-such-repo",
   ""
 ];
-const WIDTHS = [1360, 900];
+// 940 is the main window's minimum width; 700 tall crosses the dialog's
+// short-window rules (`max-height: 720px`).
+const WIDTHS = [1360, 940];
+const HEIGHTS = [860, 700];
 
 const command: fc.Arbitrary<Command> = fc.oneof(
   fc.record({ kind: fc.constant("type" as const), text: fc.constantFrom(...TEXTS) }),
@@ -82,12 +109,23 @@ const command: fc.Arbitrary<Command> = fc.oneof(
     kind: fc.constant("cloneFrom" as const),
     card: fc.constantFrom("The original" as const, "Your fork" as const)
   }),
-  fc.record({ kind: fc.constant("resize" as const), width: fc.constantFrom(...WIDTHS) })
+  fc.record({
+    kind: fc.constant("resize" as const),
+    width: fc.constantFrom(...WIDTHS),
+    height: fc.constantFrom(...HEIGHTS)
+  }),
+  fc.constant({ kind: "discover" as const }),
+  fc.record({
+    kind: fc.constant("scope" as const),
+    hostname: fc.constantFrom("" as const, "github.com" as const, ENTERPRISE_HOST)
+  })
 );
 const scenario: fc.Arbitrary<Scenario> = fc.record({
   extraOrgs: fc.constantFrom(0, 2, 12),
   width: fc.constantFrom(...WIDTHS),
-  commands: fc.array(command, { minLength: 1, maxLength: 10 })
+  height: fc.constantFrom(...HEIGHTS),
+  lateDiscovery: fc.boolean(),
+  commands: fc.array(command, { minLength: 1, maxLength: 12 })
 });
 
 const harness = <T,>(page: Page, run: (h: Harness, arg: unknown) => T, arg?: unknown): Promise<T> =>
@@ -107,21 +145,46 @@ async function frames(page: Page): Promise<void> {
   );
 }
 
-async function resize(app: ElectronApplication, page: Page, width: number): Promise<void> {
-  await app.evaluate(({ BrowserWindow }, w) => {
-    BrowserWindow.getAllWindows()[0]!.setContentSize(w, 860);
-  }, width);
-  await page.waitForFunction((w) => window.innerWidth === w, width);
+async function resize(app: ElectronApplication, page: Page, width: number, height = 860): Promise<void> {
+  await app.evaluate(({ BrowserWindow }, [w, h]) => {
+    BrowserWindow.getAllWindows()[0]!.setContentSize(w!, h!);
+  }, [width, height]);
+  await page.waitForFunction(([w, h]) => window.innerWidth === w && window.innerHeight === h, [width, height], {
+    polling: POLL_MS
+  });
   await frames(page);
 }
 
-/** Waits up to the dialog's 300ms debounce (plus slack) for a request. */
-async function waitForPending(page: Page, name: string): Promise<boolean> {
+/** Waits out the dialog's 120ms open animation (`pg-fade` slides it 4px), so
+ *  the first measurement is of the frame, not of the slide. */
+async function settled(page: Page): Promise<void> {
+  await page.waitForFunction(() =>
+    document.querySelector(".clone-backdrop")?.getAnimations().every((a) => a.playState === "finished") ?? false,
+  undefined, { polling: POLL_MS });
+  await frames(page);
+}
+
+/** Where a control sits in the body's content, so a scroll the user caused
+ *  (focus moving to the destination) is not read as the control moving. */
+const inContent = (rect: Rect | null, scrollTop: number) =>
+  rect === null ? null : { ...rect, y: rect.y + scrollTop };
+
+/** Polls on a timer, never on frames. The harness window is never shown,
+ *  and on Linux and Windows CI its animation frames arrive about once a
+ *  second despite `backgroundThrottling: false` (a pinned case took 0.7s on
+ *  macOS and 13–23s there). `waitForFunction` polls on frames by default, so
+ *  a 900ms wait often got one look and timed out. */
+const POLL_MS = 25;
+
+/** Waits past the dialog's 300ms debounce for a request. A model step that
+ *  only answers what is pending gives up sooner; a test that requires the
+ *  request (`required`) waits long enough to fail only when it never comes. */
+async function waitForPending(page: Page, name: string, required = false): Promise<boolean> {
   try {
     await page.waitForFunction(
       (n) => (window as unknown as { __harness: Harness }).__harness.pending().some((p) => p.name === n),
       name,
-      { timeout: 900 }
+      { timeout: required ? 5_000 : 900, polling: POLL_MS }
     );
     return true;
   } catch {
@@ -141,16 +204,26 @@ function checkAnswer(outcome: "found" | "notFound" | "failed", nameWithOwner: st
   };
 }
 
-async function replay(app: ElectronApplication, page: Page, { extraOrgs, width, commands }: Scenario): Promise<void> {
-  await resize(app, page, width);
-  await harness(page, (h, arg) => h.mount({ extraOrgs: arg as number }), extraOrgs);
+async function replay(
+  app: ElectronApplication,
+  page: Page,
+  { extraOrgs, width, height = 860, lateDiscovery = false, commands }: Scenario
+): Promise<void> {
+  await resize(app, page, width, height);
+  await harness(page, (h, arg) => h.mount(arg as object), { extraOrgs, lateDiscovery });
   await expect(page.locator("#clone-source")).toBeFocused();
-  // One-row height per window width, learned from the first frame that holds
-  // at most one row. Every later such frame must match it.
-  const slot = new Map<number, number>();
-  let currentWidth = width;
+  await settled(page);
+  const scopeSelect = page.getByRole("combobox", { name: "Search in" });
+  // This model drives the exact-name checker as well as search, which needs
+  // one named instance. Until discovery there is only one, and it is the scope.
+  if (!lateDiscovery) await scopeSelect.selectOption("github.com");
+  // Results-box height per window size, learned from its first frame there.
+  const slot = new Map<string, number>();
+  let size = `${width}x${height}`;
+  let anchors: { scope: Rect | null; input: Rect | null } | null = null;
+  let belowTop: number | null = null;
 
-  const check = async (label: string): Promise<void> => {
+  const check = async (label: string, cmd: Command | null): Promise<void> => {
     await frames(page);
     const frame = await harness(page, (h) => h.measure());
     expect(frame, label).not.toBeNull();
@@ -160,20 +233,31 @@ async function replay(app: ElectronApplication, page: Page, { extraOrgs, width, 
       "the dialog body must never scroll sideways"
     ).toEqual({ label, scrollWidth: f.bodyClientWidth });
     expect(f.dialogRight, `${label}: dialog inside the window`).toBeLessThanOrEqual(f.viewportWidth);
-    if (f.rows <= 1) {
-      const known = slot.get(currentWidth);
-      if (known === undefined) slot.set(currentWidth, f.resultsHeight);
-      else {
-        expect(
-          { label, rows: f.rows, text: f.resultsText.slice(0, 80), height: f.resultsHeight },
-          "a results box holding at most one row is one row tall"
-        ).toEqual({ label, rows: f.rows, text: f.resultsText.slice(0, 80), height: known });
-      }
+
+    const known = slot.get(size);
+    if (known === undefined) slot.set(size, f.resultsHeight);
+    else {
+      expect(
+        { label, rows: f.rows, text: f.resultsText.slice(0, 80), height: f.resultsHeight },
+        "the results box keeps one height"
+      ).toEqual({ label, rows: f.rows, text: f.resultsText.slice(0, 80), height: known });
     }
+
+    const now = { scope: inContent(f.scope, f.bodyScrollTop), input: inContent(f.input, f.bodyScrollTop) };
+    if (cmd?.kind === "resize" || anchors === null) anchors = now;
+    else expect({ label, ...now }, "the scope select and search field stay put").toEqual({ label, ...anchors });
+
+    const below = f.belowTop === null ? null : f.belowTop + f.bodyScrollTop;
+    const answered = cmd !== null && ["answerCheck", "answerSearch", "discover"].includes(cmd.kind);
+    if (answered && belowTop !== null) {
+      expect({ label, belowTop: below }, "an answer never moves what is below the results box")
+        .toEqual({ label, belowTop });
+    }
+    belowTop = below;
   };
 
-  // The first frame holds a prompt, which is held to the same height.
-  await check("open");
+  // The first frame holds the instance list, which is held to the same height.
+  await check("open", null);
   for (const [step, cmd] of commands.entries()) {
     const label = `${step}: ${JSON.stringify(cmd)}`;
     switch (cmd.kind) {
@@ -194,11 +278,13 @@ async function replay(app: ElectronApplication, page: Page, { extraOrgs, width, 
         if (!(await waitForPending(page, "repo:searchCloneSources"))) continue;
         const rows = await harness(
           page,
-          (h, n) =>
-            ["northwind/next-web", "northwind/next-docs", "o-dev/next-sandbox"]
-              .slice(0, n as number)
-              .map((slug) => h.repository(slug)),
-          cmd.rows
+          (h, arg) => {
+            const [n, host] = arg as [number, string];
+            return [["northwind/next-web", "github.com"], ["northwind/next-web", host], ["o-dev/next-sandbox", "github.com"]]
+              .slice(0, n)
+              .map(([slug, hostname]) => h.repository(slug!, hostname));
+          },
+          [cmd.rows, ENTERPRISE_HOST]
         );
         await harness(page, (h, r) => h.settle("repo:searchCloneSources", r), rows);
         break;
@@ -218,11 +304,23 @@ async function replay(app: ElectronApplication, page: Page, { extraOrgs, width, 
         break;
       }
       case "resize":
-        currentWidth = cmd.width;
-        await resize(app, page, cmd.width);
+        size = `${cmd.width}x${cmd.height}`;
+        await resize(app, page, cmd.width, cmd.height);
         break;
+      case "discover":
+        await harness(page, (h) => h.discover());
+        break;
+      case "scope": {
+        if (await scopeSelect.isDisabled()) continue;
+        const values = await scopeSelect.locator("option:not([disabled])").evaluateAll(
+          (options) => options.map((o) => (o as HTMLOptionElement).value)
+        );
+        if (!values.includes(cmd.hostname)) continue;
+        await scopeSelect.selectOption(cmd.hostname);
+        break;
+      }
     }
-    await check(label);
+    await check(label, cmd);
   }
 }
 
@@ -249,6 +347,34 @@ const PINNED: Record<string, Scenario> = {
       { kind: "type", text: "web/no-such-repo" },
       { kind: "answerSearch", rows: 0 },
       { kind: "answerCheck", outcome: "notFound" }
+    ]
+  },
+  // Discovery while the dialog was open drew the scope select, which pushed
+  // the focused search field down 12px.
+  "late discovery moves nothing": {
+    extraOrgs: 0,
+    width: 1360,
+    lateDiscovery: true,
+    commands: [
+      { kind: "discover" },
+      { kind: "type", text: "next" },
+      { kind: "answerSearch", rows: 3 }
+    ]
+  },
+  // Every keystroke cleared the rows: the box collapsed to one row, then grew
+  // to three when the answer came, and Clone with moved 83px each way.
+  "rows arriving and re-searching keep the box's height": {
+    extraOrgs: 0,
+    width: 940,
+    height: 700,
+    commands: [
+      { kind: "scope", hostname: "" },
+      { kind: "type", text: "next" },
+      { kind: "answerSearch", rows: 3 },
+      { kind: "type", text: "northwind/next-web" },
+      { kind: "answerSearch", rows: 1 },
+      { kind: "scope", hostname: ENTERPRISE_HOST },
+      { kind: "answerSearch", rows: 0 }
     ]
   },
   // Twelve organizations' "Fork into" pills, hidden while the original is
@@ -284,12 +410,111 @@ test.describe("Clone dialog layout", () => {
       env: cleanEnv({ PWRGIT_HARNESS_HTML: html, PWRGIT_HARNESS_WIDTH: "1360", PWRGIT_HARNESS_HEIGHT: "860" })
     });
     page = await app.firstWindow();
-    await page.waitForFunction(() => "__harness" in window);
+    await page.waitForFunction(() => "__harness" in window, undefined, { polling: POLL_MS });
     await page.evaluate(() => (window as unknown as { __harness: Harness }).__harness.ready);
   });
 
   test.afterAll(async () => {
     await app?.close();
+  });
+
+  test("a bare slug searches all instances and keeps same-named results distinct", async () => {
+    const hostname = ENTERPRISE_HOST;
+    const slug = "paper/kite";
+    await resize(app, page, 1360);
+    await harness(page, (h) => h.mount({}));
+    await settled(page);
+    const scope = page.getByRole("combobox", { name: "Search in" });
+    await expect(scope).toHaveValue("");
+    // Before anything is typed, the box names every instance "All" asks.
+    const preview = page.locator(".clone-scope-preview");
+    await expect(preview).toContainText("Searches 2 signed-in instances");
+    await expect(preview.locator(".clone-instance.is-searched")).toHaveText([
+      /github\.com$/,
+      new RegExp(`${hostname.replaceAll(".", "\\.")}$`)
+    ]);
+    const shots = process.env["PWRGIT_HARNESS_SHOTS"];
+    if (shots) {
+      mkdirSync(shots, { recursive: true });
+      await page.locator(".clone-dialog").screenshot({ path: join(shots, "clone-instances-before-typing.png") });
+    }
+
+    await page.locator("#clone-source").fill(slug);
+    expect(await waitForPending(page, "repo:searchCloneSources", true)).toBe(true);
+    const requests = await harness(page, (h) => h.pending());
+    expect(requests).toEqual([{ name: "repo:searchCloneSources", request: {
+      profileId: "demo", query: slug, host: "all"
+    } }]);
+    await harness(page, (h, host) => h.settle("repo:searchCloneSources", [
+      h.repository("paper/kite", "github.com", { description: "Public flight simulator" }),
+      h.repository("paper/kite", host as string, { description: "Flight recorder for test gliders" })
+    ]), hostname);
+    const rows = page.locator(".clone-source-row");
+    await expect(rows).toHaveCount(2);
+    // The hostname leads each row's second line, louder where slugs collide.
+    await expect(rows.locator(".clone-source-row__host.is-ambiguous")).toHaveText(["github.com", hostname]);
+    if (shots) await page.locator(".clone-dialog").screenshot({ path: join(shots, "clone-search.png") });
+
+    await rows.filter({ hasText: hostname }).click();
+    await expect(page.locator(".clone-protocol").first()).toContainText(`git@${hostname}:${slug}.git`);
+    // The pick stays where it was clicked, the other row stays beside it, and
+    // the field names the instance the bare slug now means.
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(1)).toHaveClass(/is-picked/);
+    await expect(page.locator(".clone-input-host")).toHaveText(hostname);
+    expect(await waitForPending(page, "repo:checkCloneSource", true)).toBe(true);
+    expect((await harness(page, (h) => h.pending())).find((p) => p.name === "repo:checkCloneSource")?.request)
+      .toMatchObject({ hostname });
+    await harness(page, (h) => h.settle("repo:checkCloneSource", { kind: "found", repository: {} }));
+    if (shots) {
+      await page.mouse.move(0, 0);
+      await page.locator(".clone-dialog").screenshot({ path: join(shots, "clone-picked.png") });
+    }
+
+    // Narrowing keeps that instance's rows while it asks again.
+    await scope.selectOption("github.com");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("github.com");
+    expect(await waitForPending(page, "repo:searchCloneSources", true)).toBe(true);
+    expect(await harness(page, (h) => h.pending())).toContainEqual({
+      name: "repo:searchCloneSources",
+      request: { profileId: "demo", query: slug, host: "github", hostname: "github.com" }
+    });
+  });
+
+  test("arrowing onto a row asks for its instance's accounts before the pick", async () => {
+    await resize(app, page, 1360);
+    await harness(page, (h) => h.mount({ holdFork: true }));
+    await settled(page);
+    await page.locator("#clone-source").fill("paper/kite");
+    expect(await waitForPending(page, "repo:searchCloneSources", true)).toBe(true);
+    await harness(page, (h, host) => h.settle("repo:searchCloneSources", [
+      h.repository("paper/kite", "github.com"),
+      h.repository("paper/kite", host as string)
+    ]), ENTERPRISE_HOST);
+    await page.keyboard.press("ArrowDown");
+    expect(await waitForPending(page, "repo:forkTargets", true)).toBe(true);
+    expect((await harness(page, (h) => h.pending())).filter((p) => p.name === "repo:forkTargets"))
+      .toEqual([{ name: "repo:forkTargets", request: { host: "github", hostname: ENTERPRISE_HOST } }]);
+    await harness(page, (h) => h.settle("repo:forkTargets", undefined));
+    await frames(page);
+    const before = await harness(page, (h) => h.measure());
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".clone-from")).toBeVisible();
+    await expect(page.locator("#clone-destination")).toBeFocused();
+    // Everything after the pick lands inside sections already drawn.
+    await frames(page);
+    const atPick = (await harness(page, (h) => h.measure()))!;
+    expect(atPick.resultsHeight).toBe(before!.resultsHeight);
+    if (await waitForPending(page, "repo:forkPreflight")) {
+      await harness(page, (h) => h.settle("repo:forkPreflight", undefined));
+    }
+    if (await waitForPending(page, "repo:checkCloneSource")) {
+      await harness(page, (h) => h.settle("repo:checkCloneSource", { kind: "found", repository: {} }));
+    }
+    await frames(page);
+    const after = (await harness(page, (h) => h.measure()))!;
+    expect(after.belowTop! + after.bodyScrollTop).toBe(atPick.belowTop! + atPick.bodyScrollTop);
   });
 
   for (const [name, pinned] of Object.entries(PINNED)) {
@@ -304,9 +529,9 @@ test.describe("Clone dialog layout", () => {
     });
   }
 
-  test("never scrolls sideways, and one row is always one row tall", async () => {
+  test("never scrolls sideways, and only the user moves the frame", async () => {
     const runs = Number(process.env["MBT_RUNS"] ?? 4);
-    test.setTimeout(30_000 + runs * 12_000);
+    test.setTimeout(30_000 + runs * 15_000);
     await fc.assert(
       fc.asyncProperty(scenario, (s) => replay(app, page, s)),
       { numRuns: runs }

@@ -47,10 +47,9 @@ Code paths in backticks are relative to [apps/desktop/src/main/forge](../../../a
   - `repo:checkCloneSource`, `repo:forkPreflight`, `repo:forkTargets` and
     `repo:clone`/`repo:fork` carry `hostname`, and every provider lookup on
     those paths passes it.
-  - **`repo:searchCloneSources` does not.** Search runs against the SaaS
-    instance only. A user signed in only to a company host can paste a URL and
-    clone, but a partial name finds nothing. To fix it, add `hostname` to that
-    channel and to `knownOwners` (its `ForgeOwner` has no hostname field).
+  - Clone search derives the picker and the All forges targets from
+    `searchableForgeInstances`. Indexed owner names and results belong to
+    their hostname, including when two instances host the same slug.
   - `ForgeRepoRegistry.get` canonicalizes the hostname and refuses anything
     but a bare host. So a renderer string cannot reach `gh --hostname` as an
     option or a URL.

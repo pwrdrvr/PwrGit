@@ -204,6 +204,7 @@ export function ownersPhrase(owners: string[]): string {
  *  search in flight says so rather than leaving the previous "no matches"
  *  standing for the length of the round trip. */
 export function sourceEmptyMessage(input: {
+  hostname?: string | undefined;
   catalogLoaded: boolean;
   catalogError: string | null;
   status: ForgeStatus | undefined;
@@ -216,9 +217,9 @@ export function sourceEmptyMessage(input: {
 }): string | null {
   if (input.catalogError !== null) return input.catalogError;
   if (!input.catalogLoaded) return "Checking which forges are signed in…";
-  // The SaaS instance specifically: that is the provider this search runs
-  // against, and a self-managed sign-in does not make it answerable.
-  const block = forgeSaasBlock(input.status);
+  const block = input.hostname === undefined
+    ? forgeSaasBlock(input.status)
+    : forgeBlockAt(input.status, input.hostname);
   if (block === "cli_missing") return `Install the ${input.cliLabel} to search.`;
   if (block === "host_off") {
     // They are signed in; they switched the host off. "Sign in" would name a

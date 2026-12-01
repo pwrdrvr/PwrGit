@@ -118,6 +118,8 @@ export function ForkRepoDialog({
     initialSource?.nameWithOwner ?? ""
   );
   const [sourceSelection, setSourceSelection] = useState(0);
+  /** Arrowed or hovered since the last edit. */
+  const [sourceSteered, setSourceSteered] = useState(false);
   const [host, setHost] = useState<ForgeKind>(
     // The seed's own forge, so the picker does not open on a tab that cannot
     // fork it. `other` is not a ForgeKind and falls back like an empty open.
@@ -316,7 +318,10 @@ export function ForkRepoDialog({
       (selectedSource === null || sourceQuery !== selectedSource.nameWithOwner)
   });
 
-  useEffect(() => setSourceSelection(0), [sourceQuery]);
+  useEffect(() => {
+    setSourceSelection(0);
+    setSourceSteered(false);
+  }, [sourceQuery]);
 
   // The seed is still the source: forking it is forking the checkout it came
   // from. `nameWithOwner` and `hostname` because a same-named project on
@@ -471,7 +476,9 @@ export function ForkRepoDialog({
     // be created.
     const rows = rankCloneRepositories(
       repositoriesOnHost(search.repositories, host),
-      sourceQuery
+      // The query these rows answered: rows held while the next search runs
+      // keep their order rather than reshuffling per keystroke.
+      search.query || sourceQuery
     );
     if (exact !== null && !rows.some((r) => r.nameWithOwner === exact.nameWithOwner)) {
       rows.unshift({
@@ -487,7 +494,7 @@ export function ForkRepoDialog({
       });
     }
     return rows;
-  }, [search.repositories, host, sourceQuery, exact?.nameWithOwner, exact?.host]);
+  }, [search.repositories, search.query, host, sourceQuery, exact?.nameWithOwner, exact?.host]);
 
   const destinationResults = useMemo(
     () => filterCloneDestinations(destinations, destinationQuery),
@@ -669,7 +676,7 @@ export function ForkRepoDialog({
     searching: search.searching,
     searchError: search.error,
     owners: (catalog?.owners ?? [])
-      .filter((owner) => owner.host === host)
+      .filter((owner) => owner.host === host && owner.hostname === defaultHostname(host))
       .map((owner) => owner.login)
   });
   /** Sections that only exist to make a second copy. */
@@ -752,11 +759,13 @@ export function ForkRepoDialog({
                 onKeyDown={(event) => {
                   if (event.key === "ArrowDown") {
                     event.preventDefault();
+                    setSourceSteered(true);
                     setSourceSelection((selection) =>
                       moveCloneSelection(selection, 1, sourceResults.length)
                     );
                   } else if (event.key === "ArrowUp") {
                     event.preventDefault();
+                    setSourceSteered(true);
                     setSourceSelection((selection) =>
                       moveCloneSelection(selection, -1, sourceResults.length)
                     );
@@ -765,7 +774,15 @@ export function ForkRepoDialog({
                       sourceResults,
                       sourceSelection
                     );
-                    if (repository !== undefined) {
+                    // Rows are held while the next query is asked; Enter
+                    // takes one only if it answers what is typed, or is the
+                    // exact name, or the user arrowed onto it.
+                    const answersQuery = search.query === "" || search.query === sourceQuery.trim();
+                    const pickable = repository !== undefined && (
+                      answersQuery || sourceSteered ||
+                      repository.nameWithOwner === exact?.nameWithOwner
+                    );
+                    if (repository !== undefined && pickable) {
                       event.preventDefault();
                       chooseSource(repository);
                     }
@@ -790,7 +807,10 @@ export function ForkRepoDialog({
                       : ""
                   }`}
                   disabled={busy}
-                  onMouseEnter={() => setSourceSelection(index)}
+                  onMouseEnter={() => {
+                    setSourceSelection(index);
+                    setSourceSteered(true);
+                  }}
                   onClick={() => chooseSource(repository)}
                 >
                   <span className="clone-source-row__mark" />

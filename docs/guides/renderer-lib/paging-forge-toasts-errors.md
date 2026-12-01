@@ -70,15 +70,12 @@ which forge runs on it. Without the map, every self-managed instance reads as
 - Reads are sequence-numbered. Replies arrive in bursts, out of order, and a
   stale empty reply arriving last kept the degraded state.
 
-The renderer picks the forge, **not** the instance. So
+Clone search accepts All forges or a specific instance. After a pick,
 `repo:checkCloneSource`, `repo:forkPreflight`, `repo:forkTargets` and
-`repo:clone`/`repo:fork` carry `hostname` with the kind. Otherwise main answers
-from github.com/gitlab.com. `repo:searchCloneSources` is still SaaS-only.
+`repo:clone`/`repo:fork` carry the selected hostname with its forge kind.
 
-A slug carries no host. `chooseRepository` rewrites the query to `owner/name`,
-which `exactRepository` resolves only against the SaaS hostname. So the dialog
-remembers the picked instance and resolves the slug against it. Checking an
-Enterprise repository against github.com gives a wrong answer.
+A bare slug takes its instance from the search scope or the picked result.
+Pasting a full URL supplies its own hostname.
 
 ## A vendor's logo is not an icon — it does not take `currentColor`
 

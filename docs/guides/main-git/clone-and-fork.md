@@ -11,8 +11,8 @@ Code paths in backticks are relative to [apps/desktop/src/main/git](../../../app
 `CloneService` and `ForkService` call `ForgeRepoRegistry.get(kind, hostname)`.
 With only the kind it returns the **SaaS** provider, so github.com answers for
 `ghe.acme.example`. A slug on both then confirms, clones or forks the wrong
-repository, silently. `repo:searchCloneSources` is the one channel that still
-cannot pass the hostname.
+repository, silently. Clone search passes the selected hostname or searches
+each enabled, signed-in instance when the user chooses All forges.
 
 - Resolving an instance is not permission to use it. Anything that spawns a
   CLI also calls `forgeBlockAt(status, provider.hostname)`, including

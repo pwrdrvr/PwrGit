@@ -3900,6 +3900,10 @@ a.forge-chip:focus-visible {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* The body starts short enough not to scroll and the pick can make it long
+     enough to. Without the gutter the scrollbar's arrival narrowed every
+     control by its width at that moment, the scope select included. */
+  scrollbar-gutter: stable;
   padding: 16px 18px 14px;
 }
 .clone-section + .clone-section {
@@ -3924,6 +3928,44 @@ a.forge-chip:focus-visible {
   font: 500 10px/1 var(--font-mono);
   letter-spacing: 0;
   text-transform: none;
+}
+.clone-search-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The source label carries the scope select from the first frame, so its line
+   is the select's height whether or not discovery has finished. */
+.clone-label--source {
+  min-height: 24px;
+  align-items: center;
+}
+/* Never shrinks: the owners hint beside it changes with the scope and is the
+   one that gives way (it ellipsises). Shrinking here moved the select 20px
+   whenever the scope changed which accounts the hint names. */
+.clone-search-scope {
+  flex: 0 0 auto;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+/* A fixed width: a select sizes to its longest option, so an instance found
+   while the dialog is open would otherwise widen it under the pointer. */
+.clone-search-scope select {
+  box-sizing: border-box;
+  width: 30ch;
+  min-width: 0;
+  height: 24px;
+  text-overflow: ellipsis;
+  padding: 3px 5px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font: 500 11px/1.3 var(--font-sans);
 }
 .clone-input-wrap {
   display: flex;
@@ -3967,6 +4009,20 @@ a.forge-chip:focus-visible {
 .clone-input-status {
   color: var(--accent);
   font: 500 9.5px/1 var(--font-mono);
+}
+/* Which instance the picked owner/name comes from. */
+.clone-input-host {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 3px 7px;
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  color: var(--accent);
+  font: 600 9.5px/1 var(--font-mono);
 }
 .clone-source-results,
 .clone-destination-results {
@@ -4047,6 +4103,19 @@ a.forge-chip:focus-visible {
   color: var(--text-muted);
   font: 500 10.5px/1.1 var(--font-sans);
 }
+/* The instance leads the second line: same-named repositories on two
+   instances differ only here. Inline and first, so the line's ellipsis cuts
+   the description, never the hostname. */
+.clone-source-row__host {
+  margin-right: 7px;
+  color: var(--text-subtle);
+  font: 500 10px/1.1 var(--font-mono);
+}
+.clone-source-row__host.is-ambiguous {
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .clone-chip {
   flex: 0 0 auto;
   height: 19px;
@@ -5208,7 +5277,7 @@ a.forge-chip:focus-visible {
   text-align: center;
   font: 500 10.5px/1.35 var(--font-sans);
 }
-/* The source box is one row tall whatever it holds. A row's height is its
+/* The source box keeps one height whatever it holds. A row's height is its
    two lines of copy (`.clone-source-row__copy`: 11.5px and 10.5px at 1.1,
    3px apart) plus 6px padding and a 1px border each side; written out here so
    the row and the message that stands in for it are the same height by
@@ -5219,14 +5288,84 @@ a.forge-chip:focus-visible {
   );
   min-height: calc(var(--clone-source-row-height) + 2 * 4px + 2 * 1px);
 }
+/* Clone's box keeps one height whatever it holds — the instance list, a
+   prompt, a check in flight, a 404, one row or many. Rows arriving, a search
+   narrowing, and a pick all used to resize it and move every section below.
+   Fork… shares the row styles but keeps its own box. */
+.clone-source-results--fixed {
+  --clone-source-rows: 3;
+  box-sizing: border-box;
+  height: calc(var(--clone-source-rows) * var(--clone-source-row-height) + 2 * 4px + 2 * 1px);
+  min-height: 0;
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+}
 .clone-source-results .clone-source-row {
+  flex: 0 0 auto;
   min-height: var(--clone-source-row-height);
+  transition: opacity 120ms ease;
+}
+/* Rows held while the next answer is on its way. */
+.clone-source-results.is-stale .clone-source-row:not(.is-picked) {
+  opacity: 0.55;
+}
+.clone-scope-preview {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 6px 12px;
+  text-align: center;
+}
+.clone-scope-preview__lead {
+  color: var(--text-secondary);
+  font: 600 11px/1.2 var(--font-sans);
+}
+.clone-scope-preview__hint {
+  color: var(--text-subtle);
+  font: 500 10.5px/1.3 var(--font-sans);
+}
+.clone-scope-preview__list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  max-width: 100%;
+}
+.clone-instance {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 3px 8px;
+  border: 1px dashed var(--border-default);
+  border-radius: 999px;
+  color: var(--text-subtle);
+  font: 500 10px/1.2 var(--font-mono);
+}
+.clone-instance.is-searched {
+  border-style: solid;
+  border-color: var(--accent-border);
+  color: var(--text-primary);
+}
+.clone-instance__forge {
+  color: var(--text-muted);
+  font: 600 9px/1 var(--font-sans);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 /* The message stands in for a row: centred, and clamped to two lines so a
    long forge answer cannot grow the box and move every section below it. The
    clamp is on the inner span; the full text stays in the DOM, and the dialog
    opens a tooltip when the clamp cut it. */
 .clone-empty--slot {
+  flex: 1 0 auto;
   min-height: var(--clone-source-row-height);
   display: flex;
   align-items: center;
@@ -5804,8 +5943,13 @@ a.forge-chip:focus-visible {
   .clone-dialog {
     max-height: 96vh;
   }
-  .clone-source-results,
   .clone-destination-results {
+    max-height: 118px;
+  }
+  .clone-source-results--fixed {
+    --clone-source-rows: 2;
+  }
+  .clone-source-results:not(.clone-source-results--fixed) {
     max-height: 118px;
   }
 }

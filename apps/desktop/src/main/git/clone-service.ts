@@ -14,7 +14,8 @@ import {
 import {
   err,
   forgeCloneUrls,
-  forgeLoggedInAtSaas,
+  searchableForgeInstances,
+  canonicalForgeHostname,
   forgeBlockAt,
   forgeCliNames,
   forgeProductOrAssumed,
@@ -36,7 +37,6 @@ import {
   type ClonedRepo,
   type ForgeHost,
   type ForgeHostMap,
-  type ForgeOwner,
   type ForgeStatus,
   type Err,
   type Profile,
@@ -44,9 +44,11 @@ import {
   type Repo,
   type Result
 } from "@pwrgit/shared";
+import { mapLimit } from "../util/map-limit";
 import type { DB } from "../persistence/db";
 import type { ProfileService } from "../profiles/profile-service";
 import type {
+  RepoSearch,
   ForgeRepoProvider,
   ForgeRepoRegistry
 } from "../forge/repo-provider";
@@ -63,7 +65,7 @@ import type { RepoIndexer } from "./repo-indexer";
 const SEARCH_LIMIT = 40;
 
 type LocalForgeState = {
-  owners: ForgeOwner[];
+  owners: Map<string, Map<string, string>>;
   /** Keyed `hostname:nameWithOwner`, lowercased — two forges can host the same
    *  slug, and merging them would attach the wrong checkout to a repository. */
   pathsByRepo: Map<string, string[]>;
@@ -529,7 +531,12 @@ export class CloneService {
     }
     const forges = await this.statuses();
     const local = localForgeState(this.indexer.listRepos(profileId, { includeHidden: true }));
-    return ok({ owners: knownOwners(profile, forges, local), forges });
+    const owners = searchableForgeInstances(forges).flatMap(({ host, hostname }) =>
+      ownerLogins(profile, local, hostname).map((login) => ({
+        host, hostname, login, kind: "organization" as const
+      }))
+    );
+    return ok({ owners, forges });
   }
 
   /**
@@ -543,7 +550,8 @@ export class CloneService {
   async searchSources(
     profileId: string,
     input: string,
-    host: ForgeHost = "github"
+    host: ForgeHost | "all" = "github",
+    hostname?: string
   ): Promise<Result<CloneRepository[]>> {
     const profile = this.profiles.get(profileId);
     if (profile === null) {
@@ -553,61 +561,44 @@ export class CloneService {
         message: `No profile "${profileId}"`
       });
     }
-    const provider = this.forges.get(host);
-    if (provider === null) {
-      return err({
-        kind: "remote",
-        code: "unsupported_host",
-        message: unsupportedHostMessage("search")
-      });
-    }
-    const forges = await this.statuses();
-    const unavailable = forgeUnavailable(forges, host);
-    if (unavailable !== null) return unavailable;
-
     const parsed = parseSearchInput(input);
     if (parsed === null) return ok([]);
-    // Read once and used twice — for the owners a bare term is scoped to, and
-    // for the checkouts each result is marked with. `listRepos` is two queries
-    // plus an ownership pass over every worktree, and this runs on every
-    // settled keystroke.
+    const forges = await this.statuses();
+    if (host !== "all" && host !== "other") {
+      const unavailable = forgeUnavailable(forges, host, hostname);
+      if (unavailable !== null) return unavailable;
+    }
+    const exact = host === "all" ? normalizeRepositoryPath(input) : null;
+    const targets = host === "all"
+      ? searchableForgeInstances(forges)
+      : [{ host, hostname: hostname ?? defaultHostname(host) }];
     const local = localForgeState(this.indexer.listRepos(profileId, { includeHidden: true }));
-    const owners =
-      parsed.owner !== null
-        ? [parsed.owner]
-        : knownOwners(profile, forges, local)
-            .filter((owner) => owner.host === host)
-            .map((owner) => owner.login);
-
-    try {
-      const found = await provider.searchRepos({
-        query: parsed.term,
-        owners,
-        limit: SEARCH_LIMIT
-      });
-      return ok(
-        found.map((repository) => ({
+    const answers = await mapLimit(targets, 3, async (target): Promise<Result<CloneRepository[]>> => {
+      const provider = this.forges.get(target.host, target.hostname);
+      if (provider === null) {
+        return err({ kind: "remote", code: "unsupported_host", message: unsupportedHostMessage("search") });
+      }
+      try {
+        const found = await searchInstance(provider, {
+          query: parsed.term,
+          owners: parsed.owner === null ? ownerLogins(profile, local, provider.hostname) : [parsed.owner],
+          limit: SEARCH_LIMIT
+        }, exact);
+        return ok(found.map((repository) => ({
           ...repository,
-          localPaths:
-            local.pathsByRepo.get(
-              repoKey(repository.hostname, repository.nameWithOwner)
-            ) ?? []
-        }))
-      );
-    } catch (cause) {
-      if (provider.isAuthError(cause)) {
+          localPaths: local.pathsByRepo.get(repoKey(repository.hostname, repository.nameWithOwner)) ?? []
+        })));
+      } catch (cause) {
         return err({
           kind: "remote",
-          code: "forge_login_required",
-          message: provider.errorMessage(cause)
+          code: provider.isAuthError(cause) ? "forge_login_required" : "search_failed",
+          message: messageFromUnknown(provider, cause)
         });
       }
-      return err({
-        kind: "remote",
-        code: "search_failed",
-        message: messageFromUnknown(provider, cause)
-      });
-    }
+    });
+    const repositories = answers.flatMap((answer) => answer.ok ? answer.value : []);
+    const failure = answers.find((answer) => !answer.ok);
+    return repositories.length === 0 && failure ? failure : ok(repositories);
   }
 
   destinations(
@@ -1166,43 +1157,44 @@ export class CloneService {
   }
 }
 
-/** Accounts this profile has already used, plus its configured default org.
- *
- *  Read entirely from what `repo:list` already carries — `repo_identity`,
- *  joined on in SQLite — so it costs one query the indexer has run anyway.
- *  Takes the local state rather than reading it, so a caller that also needs
- *  `pathsByRepo` pays for the pass once.
- *
- *  Fork parents count: a checkout of your fork of `openai/codex` is how you
- *  came to care about `openai`, and the old owner scan saw the same account
- *  through that checkout's `upstream` remote. */
-function knownOwners(
-  profile: Profile,
-  forges: ForgeStatus[],
-  local: LocalForgeState
-): ForgeOwner[] {
-  // Owners exist to scope a search, and search runs against the SaaS instance
-  // (`registry.get(kind)`), so that is the host whose credential decides.
-  const usable = new Set(
-    forges
-      .filter((status) => status.installed && forgeLoggedInAtSaas(status))
-      .map((status) => status.kind)
-  );
-  return dedupeOwners([
-    ...local.owners,
-    // The profile's default org is a guess about every signed-in forge: it
-    // was a GitHub-only setting, and a person with both CLIs signed in
-    // usually means the same org name on whichever one has it.
-    ...(profile.org?.trim()
-      ? [...usable].map(
-          (candidate): ForgeOwner => ({
-            login: profile.org!.trim(),
-            kind: "organization",
-            host: candidate
-          })
-        )
-      : [])
-  ]).filter((owner) => usable.has(owner.host));
+/** Some providers omit forks or return only a bounded page. In All forges
+ * there is no one instance for the dialog's exact check, so fill a missing
+ * exact match here. Keep partial matches when the exact path is absent. */
+async function searchInstance(
+  provider: ForgeRepoProvider,
+  search: RepoSearch,
+  exact: string | null
+): Promise<CloneRepository[]> {
+  let rows: CloneRepository[];
+  try {
+    rows = await provider.searchRepos(search);
+  } catch (cause) {
+    if (exact === null || provider.isAuthError(cause)) throw cause;
+    // A lookup can still succeed when the search endpoint is unavailable.
+    try {
+      return [await provider.viewRepo(exact)];
+    } catch {
+      throw cause;
+    }
+  }
+  if (exact === null || rows.some((row) => row.nameWithOwner.toLowerCase() === exact.toLowerCase())) {
+    return rows;
+  }
+  try {
+    return [await provider.viewRepo(exact), ...rows];
+  } catch (cause) {
+    if (rows.length === 0 && !provider.isNotFoundError(cause)) throw cause;
+    return rows;
+  }
+}
+
+/** A bare term searches the owners used on this instance and the profile's default org. */
+function ownerLogins(profile: Profile, local: LocalForgeState, hostname: string): string[] {
+  const owners = local.owners.get(hostname);
+  const logins = [...(owners?.values() ?? [])];
+  const org = profile.org?.trim();
+  if (org && !owners?.has(org.toLowerCase())) logins.push(org);
+  return logins;
 }
 
 /** Split what is in the search box into an optional owner and a term.
@@ -1241,18 +1233,6 @@ function forgeUnavailable(
 ): Err<PwrGitError> | null {
   const status = statuses.find((candidate) => candidate.kind === host);
   const label = forgeProductOrAssumed(host).label;
-  // Per instance, never the forge-wide `loggedIn`: asking the summary let a
-  // self-managed-only sign-in pass this gate and run an unauthenticated
-  // gitlab.com lookup, which answers 404 — so the dialog reported "couldn't
-  // find it" instead of falling back to an unverified row, blaming the query
-  // for a missing credential. The mirror of that mistake is asking the SaaS
-  // question about a caller that resolved a self-managed provider, which
-  // reports "sign in to gitlab.com" about a credential it does not need —
-  // hence `hostname`. `knownOwners` below still asks the SaaS question, and
-  // correctly: search reaches `registry.get(kind)` with no hostname, and
-  // `ForgeOwner` has no hostname field to carry one. They agree today only
-  // because the single path that calls both — `searchSources` — omits the
-  // hostname here too. Widen search and these two move together or not at all.
   const instance = hostname ?? defaultHostname(host);
   switch (forgeBlockAt(status, instance)) {
     case "cli_missing":
@@ -1294,34 +1274,19 @@ function forgeUnavailable(
  *  through the same checkout's `upstream`. */
 function localForgeState(repos: Repo[]): LocalForgeState {
   const pathsByRepo = new Map<string, string[]>();
-  const owners: ForgeOwner[] = [];
-  const addOwner = (host: ForgeHost, login: string): void => {
-    // `other` hosts have no provider, so offering their owners would scope a
-    // search to accounts nothing can search.
-    if (host === "other" || login === "") return;
-    if (
-      !owners.some(
-        (owner) =>
-          owner.host === host &&
-          owner.login.toLowerCase() === login.toLowerCase()
-      )
-    ) {
-      // A stored identity cannot tell a user apart from an organization, and
-      // nothing downstream needs the distinction for searching.
-      owners.push({ login, kind: "organization", host });
-    }
-  };
-
+  const owners: LocalForgeState["owners"] = new Map();
   for (const repo of repos) {
     const identity = repo.identity;
-    if (identity === undefined) continue;
-    addOwner(identity.host, identity.owner);
+    if (identity === undefined || identity.host === "other") continue;
+    const hostname = canonicalForgeHostname(identity.hostname) ?? identity.hostname;
+    const logins = owners.get(hostname) ?? new Map<string, string>();
+    owners.set(hostname, logins);
+    logins.set(identity.owner.toLowerCase(), identity.owner);
     for (const related of [identity.parent, identity.root]) {
       if (related === undefined) continue;
       const split = splitOwner(related.nameWithOwner);
-      if (split !== null) addOwner(identity.host, split);
+      if (split !== null) logins.set(split.toLowerCase(), split);
     }
-    if (identity.host === "other") continue;
     const key = repoKey(identity.hostname, identity.nameWithOwner);
     const paths = pathsByRepo.get(key) ?? [];
     const path = canonicalExistingPath(repo.path);
@@ -1338,15 +1303,4 @@ function splitOwner(nameWithOwner: string): string | null {
 
 function defaultHostname(host: ForgeHost): string {
   return forgeSaasHost(host);
-}
-
-function dedupeOwners(owners: ForgeOwner[]): ForgeOwner[] {
-  return owners.filter(
-    (owner, index, all) =>
-      all.findIndex(
-        (candidate) =>
-          candidate.host === owner.host &&
-          candidate.login.toLowerCase() === owner.login.toLowerCase()
-      ) === index
-  );
 }
