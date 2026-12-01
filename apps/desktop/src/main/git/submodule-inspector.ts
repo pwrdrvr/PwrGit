@@ -187,17 +187,14 @@ function relationFromCounts(stdout: string): SubmoduleRelation | null {
   return "diverged_from_pin";
 }
 
-function childGitOptions(parentPath: string): GitExecOptions {
-  return {
-    env: {
-      ...NO_OPTIONAL_LOCKS.env,
-      // An empty, uninitialized submodule directory sits inside the parent.
-      // Without a ceiling, Git walks upward and reports the PARENT as though it
-      // were the child checkout.
-      GIT_CEILING_DIRECTORIES: parentPath
-    }
-  };
-}
+const CHILD_GIT_OPTIONS = {
+  env: {
+    ...NO_OPTIONAL_LOCKS.env,
+    // Resolve the checkout's own .git directory or gitfile. Discovery from an
+    // empty submodule directory can otherwise find an enclosing repository.
+    GIT_DIR: ".git"
+  }
+} satisfies GitExecOptions;
 
 function localModuleGitDir(
   modulesGitDir: string | null,
@@ -568,7 +565,7 @@ async function inspectChild(
         "--ignore-submodules=all"
       ],
       path,
-      childGitOptions(parent.path)
+      CHILD_GIT_OPTIONS
     );
     if (status.ok && status.value.exitCode === 0) {
       checkoutState = "checked_out";
@@ -626,7 +623,7 @@ async function inspectChild(
           `${expectedCommit}...${checkedOutCommit}`
         ],
         path,
-        childGitOptions(parent.path)
+        CHILD_GIT_OPTIONS
       );
       relation =
         counts === null
@@ -657,7 +654,7 @@ async function inspectChild(
         "refs/tags"
       ],
       path,
-      childGitOptions(parent.path)
+      CHILD_GIT_OPTIONS
     );
     if (tags !== null) {
       pinnedTags = tags
