@@ -111,3 +111,66 @@ fn cleanup_of_a_failed_claim_cannot_remove_another_checkout() {
     });
     assert_eq!(fs::read(target.join("keep")).unwrap(), b"untouched");
 }
+
+#[test]
+fn git_transfer_and_remote_setup_use_the_claimed_working_directory() {
+    use std::process::Stdio;
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    let git = env::split_paths(&env::var_os("PATH").unwrap())
+        .map(|p| p.join(if cfg!(windows) { "git.exe" } else { "git" }))
+        .find(|p| p.is_absolute() && p.is_file())
+        .unwrap();
+    let seed = root.join("source.git");
+    let command = || {
+        let mut cmd = Command::new(&git);
+        for key in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_EXEC_PATH",
+            "GIT_CONFIG_SYSTEM",
+        ] {
+            cmd.env_remove(key);
+        }
+        cmd
+    };
+    assert!(
+        command()
+            .args(["init", "--bare"])
+            .arg(&seed)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let parent = HeldDirectory::open(&root).unwrap();
+    let name = OsStr::new("checkout");
+    #[cfg(windows)]
+    let owned = parent.create_checkout(name).unwrap();
+    #[cfg(windows)]
+    let checkout = owned.directory();
+    #[cfg(unix)]
+    let checkout = {
+        // The Unix primitive currently binds an already-open directory.
+        fs::create_dir(root.join(name)).unwrap();
+        parent.open_child(name).unwrap()
+    };
+    let mut clone = command();
+    clone.args(["clone", "--"]).arg(&seed).arg(".");
+    assert!(checkout.spawn(clone).unwrap().wait().unwrap().success());
+    let mut remote = command();
+    remote.args(["remote", "add", "upstream"]).arg(&seed);
+    assert!(checkout.spawn(remote).unwrap().wait().unwrap().success());
+    let mut inspect = command();
+    inspect
+        .args(["remote", "get-url", "upstream"])
+        .stdout(Stdio::piped());
+    let result = checkout.spawn(inspect).unwrap().wait_with_output().unwrap();
+    assert!(result.status.success());
+    let url = String::from_utf8(result.stdout).unwrap();
+    assert_eq!(
+        std::path::Path::new(url.trim()).canonicalize().unwrap(),
+        seed
+    );
+    #[cfg(windows)]
+    owned.cleanup().unwrap();
+}

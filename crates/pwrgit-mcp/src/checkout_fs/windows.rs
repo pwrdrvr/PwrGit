@@ -15,8 +15,7 @@ use windows_sys::{
     Wdk::{Foundation::OBJECT_ATTRIBUTES, Storage::FileSystem::*},
     Win32::{
         Foundation::{
-            INVALID_HANDLE_VALUE, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, RtlNtStatusToDosError,
-            UNICODE_STRING,
+            OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, RtlNtStatusToDosError, UNICODE_STRING,
         },
         Storage::FileSystem::*,
         System::IO::IO_STATUS_BLOCK,
@@ -122,7 +121,15 @@ impl Directory {
         let status = unsafe {
             NtCreateFile(
                 &mut handle,
-                FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | FILE_TRAVERSE | SYNCHRONIZE,
+                FILE_LIST_DIRECTORY
+                    | FILE_READ_ATTRIBUTES
+                    | FILE_TRAVERSE
+                    | SYNCHRONIZE
+                    | if disposition == FILE_CREATE {
+                        DELETE
+                    } else {
+                        0
+                    },
                 &attributes,
                 &mut status_block,
                 ptr::null(),
@@ -163,56 +170,36 @@ impl Directory {
     }
 
     pub fn cleanup(self) -> io::Result<()> {
-        // Pin this identity across the change in sharing modes. ReOpenFile
-        // addresses the object by handle, even if its former name is reused.
-        let handoff = reopen(
-            &self.file,
-            FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-        )?;
-        for entry in fs::read_dir(&self.path)? {
+        for entry in fs::read_dir(&self.path).map_err(|e| context("list checkout", e))? {
             let entry = entry?;
             let path = entry.path();
             let meta = fs::symlink_metadata(&path)?;
             if meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY == 0 {
-                fs::remove_file(path)?;
+                fs::remove_file(path).map_err(|e| context("unlink file", e))?;
             } else if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-                fs::remove_dir(path)?;
+                fs::remove_dir(path).map_err(|e| context("unlink directory reparse point", e))?;
             } else {
                 // Rust's Windows remove_dir_all opens the subtree root with
                 // OPEN_REPARSE_POINT and descends relative to directory handles.
-                fs::remove_dir_all(path)?;
+                fs::remove_dir_all(path).map_err(|e| context("remove partial subtree", e))?;
             }
         }
-        drop(self.file);
-        let delete = reopen(&handoff, DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE)?;
         let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
         let ok = unsafe {
             SetFileInformationByHandle(
-                delete.as_raw_handle(),
+                self.file.as_raw_handle(),
                 FileDispositionInfo,
                 (&raw const disposition).cast(),
                 size_of::<FILE_DISPOSITION_INFO>() as u32,
             )
         };
         if ok == 0 {
-            return Err(io::Error::last_os_error());
+            return Err(context("dispose checkout", io::Error::last_os_error()));
         }
         Ok(())
     }
 }
 
-fn reopen(file: &File, access: u32, share: u32) -> io::Result<File> {
-    let handle = unsafe {
-        ReOpenFile(
-            file.as_raw_handle(),
-            access,
-            share,
-            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-        )
-    };
-    if handle == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(unsafe { File::from_raw_handle(handle) })
+fn context(operation: &str, error: io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{operation}: {error}"))
 }
