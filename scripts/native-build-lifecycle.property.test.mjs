@@ -70,3 +70,15 @@ it("CI compiles the helper explicitly before suites that use it", () => {
   }
   for (const file of ["release.yml", "docs-screenshots.yml"]) expect(read(`.github/workflows/${file}`)).toContain("pnpm build:native");
 });
+
+it("every pnpm staging command consumes the prepared tree without an implicit install", () => {
+  const steps = read(".github/actions/stage-ci-build/action.yml").split(/^    - /m)
+    .filter((step) => step.includes("run: pnpm"));
+  expect(steps.length).toBeGreaterThan(0);
+  for (const step of steps) expect(step).toContain('PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false"');
+});
+
+it("retains the shared platform build through the 30-day failed-job rerun window", () => {
+  const upload = read(".github/actions/stage-ci-build/action.yml").split("uses: actions/upload-artifact@")[1];
+  expect(Number(upload.match(/retention-days: (\d+)/)?.[1])).toBeGreaterThanOrEqual(30);
+});

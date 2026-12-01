@@ -1,5 +1,6 @@
 import path from "node:path";
 import { BaseSequencer } from "vitest/node";
+import { reporterContract } from "./test-plan.mjs";
 import costs from "./windows-unit-costs.json" with { type: "json" };
 
 // The two full Windows lanes spend most of their time in real-Git and
@@ -14,7 +15,15 @@ export default class WindowsUnitSequencer extends BaseSequencer {
       return { spec, file, ms: costs.files[file] ?? costs.fallbackMs };
     });
     entries.sort((a, b) => b.ms - a.ms || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
-    for (const { spec, ms } of entries) {
+    const plan = process.env.PWRGIT_TEST_PLAN;
+    const narrowed = plan && JSON.parse(plan).unitFiles.length > 0;
+    for (const { spec, file, ms } of entries) {
+      // Edited suites may all be platform-skipped. The completion verifier
+      // needs one observed pass per lane, so replicate just the contract.
+      if (narrowed && file === reporterContract) {
+        for (const lane of lanes) lane.specs.push(spec);
+        continue;
+      }
       const lane = lanes.reduce((best, next) => next.time < best.time ? next : best);
       lane.time += ms;
       lane.specs.push(spec);

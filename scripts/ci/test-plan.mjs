@@ -2,6 +2,8 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { isCliEntrypoint } from "../lib/cli-entrypoint.mjs";
 
+export const reporterContract = "scripts/ci/ci-reporters.test.mjs";
+
 const portableRenderer = /^apps\/desktop\/src\/renderer\/(?:src\/.*\.(?:tsx?|css)|index\.html)$/;
 const unit = /^(?:apps\/desktop\/src\/.+\.test\.tsx?|packages\/[^/]+\/src\/.+\.test\.ts|scripts\/.+\.test\.mjs|apps\/desktop\/(?:scripts\/.+\.test\.(?:ts|mjs)|test-support\/.+\.test\.mjs))$/;
 const spec = /^apps\/desktop\/e2e\/[\w.-]+\.spec\.ts$/;
@@ -42,7 +44,7 @@ export function planChanges(records) {
     return { ...full, reason: "Changed desktop specs", windowsUnit: [], linuxE2e: [1], nativeE2e: [1],
       linuxSpecs: [...new Set([nativeSmoke[0], ...specs])], nativeSpecs: [...new Set([nativeSmoke[0], ...specs])] };
   }
-  if (paths.every((path) => portableRenderer.test(path) || spec.test(path))) {
+  if (paths.every((path) => (portableRenderer.test(path) && !unit.test(path)) || spec.test(path))) {
     return { ...full, reason: "Renderer change with native window and input coverage", windowsUnit: [],
       nativeE2e: [1], nativeSpecs: [...new Set([...nativeSmoke, ...specs])] };
   }

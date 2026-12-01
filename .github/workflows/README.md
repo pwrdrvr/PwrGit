@@ -63,7 +63,7 @@ includes the selected files and shard counts.
 
 | Change | Unit tests | Desktop E2E |
 |---|---|---|
-| Added or edited unit suites only | Changed suites on Linux and Windows, plus the reporter contract. Windows uses one lane through 25 changed suites, then two. | Skip |
+| Added or edited unit suites only | Changed suites on Linux and Windows, plus the reporter contract in each lane. Windows uses one lane through 25 changed suites, then two. | Skip |
 | Added or edited desktop specs only | Full Linux | Changed specs and the real-platform affordances smoke test on each OS |
 | Renderer TypeScript, CSS or entry HTML, optionally with edited desktop specs | Full Linux | Full Linux plus one native window, keyboard and platform lane on each of macOS and Windows, including the edited specs |
 | Other product changes, deleted tests, dependency and workflow changes | Full Linux and two Windows shards | Two Linux shards and four each on macOS and Windows |

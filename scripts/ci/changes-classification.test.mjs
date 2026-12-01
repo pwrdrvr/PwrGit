@@ -21,6 +21,8 @@ it("matches the lane inventory for every mixed pair, independent of order", () =
   const cases = [
     ["docs/operator.json", "docs"], ["README.MD", "docs"], [".agents/skills/example/tool.py", "docs"],
     [".github/dependabot.yml", "docs"], [unit, "unit"], [spec, "spec"], [renderer, "renderer"],
+    ["apps/desktop/src/renderer/src/lib/platform.test.ts", "unit"],
+    ["apps/desktop/src/renderer/src/App.test.tsx", "unit"],
     [main, "full"], [".github/workflows/ci.yml", "full"], [".agents/skills-other/tool.py", "full"],
     ["package.json", "full"], ["apps/desktop/e2e/harness/build.ts", "full"],
   ];

@@ -4,8 +4,12 @@ runs:
   using: composite
   steps:
     - shell: bash
+      env:
+        PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false"
       run: pnpm run build
     - shell: bash
+      env:
+        PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false"
       run: pnpm build:native
     # tar preserves the POSIX helper's executable bit across artifact upload.
     - shell: bash
@@ -16,4 +20,4 @@ runs:
         path: ci-build.tar
         if-no-files-found: error
         overwrite: true
-        retention-days: 7
+        retention-days: 30
