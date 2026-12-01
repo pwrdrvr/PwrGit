@@ -134,6 +134,11 @@ fn git_transfer_and_remote_setup_use_the_claimed_working_directory() {
         ] {
             cmd.env_remove(key);
         }
+        cmd.stdin(Stdio::null())
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", fixture.path().join("empty.gitconfig"))
+            .env("GIT_TERMINAL_PROMPT", "0");
         cmd
     };
     assert!(
@@ -156,19 +161,34 @@ fn git_transfer_and_remote_setup_use_the_claimed_working_directory() {
         fs::create_dir(root.join(name)).unwrap();
         parent.open_child(name).unwrap()
     };
+    // A platform launcher or credential helper can stall. Bound each fixture
+    // stage and name it in the failure instead of timing out the entire job.
+    let run = |stage: &str, mut cmd: Command| {
+        use std::time::{Duration, Instant};
+        let capture = root.join("output");
+        cmd.stdout(fs::File::create(&capture).unwrap());
+        let mut child = checkout.spawn(cmd).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("Git {stage} did not exit");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(child.wait().unwrap().success(), "Git {stage} failed");
+        fs::read(capture).unwrap()
+    };
     let mut clone = command();
     clone.args(["clone", "--"]).arg(&seed).arg(".");
-    assert!(checkout.spawn(clone).unwrap().wait().unwrap().success());
+    run("clone", clone);
     let mut remote = command();
     remote.args(["remote", "add", "upstream"]).arg(&seed);
-    assert!(checkout.spawn(remote).unwrap().wait().unwrap().success());
+    run("remote add", remote);
     let mut inspect = command();
-    inspect
-        .args(["remote", "get-url", "upstream"])
-        .stdout(Stdio::piped());
-    let result = checkout.spawn(inspect).unwrap().wait_with_output().unwrap();
-    assert!(result.status.success());
-    let url = String::from_utf8(result.stdout).unwrap();
+    inspect.args(["remote", "get-url", "upstream"]);
+    let url = String::from_utf8(run("remote get-url", inspect)).unwrap();
     assert_eq!(
         std::path::Path::new(url.trim()).canonicalize().unwrap(),
         seed.canonicalize().unwrap()
