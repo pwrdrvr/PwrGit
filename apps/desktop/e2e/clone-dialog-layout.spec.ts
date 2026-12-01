@@ -56,7 +56,7 @@ type Command =
   | { kind: "answerCheck"; outcome: "found" | "notFound" | "failed" }
   | { kind: "answerSearch"; rows: 0 | 1 | 3 }
   | { kind: "pick" }
-  | { kind: "cloneFrom"; card: "The original" | "Your fork" }
+  | { kind: "cloneFrom"; card: "The original" | "Your fork"; required?: true }
   | { kind: "resize"; width: number };
 
 type Scenario = { extraOrgs: number; width: number; commands: Command[] };
@@ -210,9 +210,11 @@ async function replay(app: ElectronApplication, page: Page, { extraOrgs, width, 
         break;
       }
       case "cloneFrom": {
-        const card = page.locator(".clone-from__card", { hasText: cmd.card });
-        if ((await card.count()) === 0 || (await card.isDisabled())) continue;
+        const card = page.locator(".clone-from__card").filter({ has: page.getByText(cmd.card, { exact: true }) });
+        if (cmd.required) await expect(card).toBeEnabled();
+        else if ((await card.count()) === 0 || (await card.isDisabled())) continue;
         await card.click();
+        await expect(card).toHaveAttribute("aria-pressed", "true");
         break;
       }
       case "resize":
@@ -258,7 +260,9 @@ const PINNED: Record<string, Scenario> = {
       { kind: "type", text: ENTERPRISE_SLUG_URL },
       { kind: "answerCheck", outcome: "found" },
       { kind: "pick" },
-      { kind: "cloneFrom", card: "Your fork" }
+      // The fork card's description can also mention "The original".
+      { kind: "cloneFrom", card: "The original", required: true },
+      { kind: "cloneFrom", card: "Your fork", required: true }
     ]
   }
 };
