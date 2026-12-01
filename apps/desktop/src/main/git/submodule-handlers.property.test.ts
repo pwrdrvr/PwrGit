@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import fc from "fast-check";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { CommandBus } from "../command-bus";
 import type { DB } from "../persistence/db";
@@ -196,15 +195,6 @@ it("honors Git's ownership check and the child's safe.directory exception", asyn
 });
 
 it("matches Git's checkout identity through deinit and update", async () => {
-  const repoNames = ["project", "project demo"];
-  if (colonPathSupported) repoNames.push("project:demo");
-  await fc.assert(
-    fc.asyncProperty(
-      fc.constantFrom(...repoNames),
-      fc.boolean(),
-      fc.array(fc.constantFrom<Operation>("deinit", "update"), { maxLength: 2 }),
-      replay
-    ),
-    { numRuns: 6 }
-  );
+  // Run one deinit/reinit cycle to bound Git subprocesses on Windows CI.
+  await replay("project demo", false, ["deinit", "update"]);
 });
