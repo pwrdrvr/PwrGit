@@ -1,5 +1,8 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { discoverForgeHosts, ForgeHostDirectory } from "../cli-hosts";
+import { ForgeHosts } from "../hosts";
+import { ForgeStatusService } from "../status";
 
 const childProcess = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", () => childProcess);
@@ -45,7 +48,7 @@ function settle(stdout: string, exitCode = 0, stderr = ""): void {
 const previousToken = process.env.GITLAB_TOKEN;
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  childProcess.spawn.mockReset();
   clearGitLabTokenCache();
   delete process.env.GITLAB_TOKEN;
 });
@@ -205,5 +208,87 @@ describe("getGitLabToken", () => {
     clearGitLabTokenCache();
     settle("\n");
     await expect(getGitLabToken("gitlab.com")).resolves.toBeNull();
+  });
+});
+
+describe("refreshing GitLab authentication", () => {
+  const host = "gitlab.northwind.test";
+
+  it("reports a configured host signed out after refreshing cached credentials", async () => {
+    const status = new ForgeStatusService({
+      hosts: () => [{ host, kind: "gitlab", enabled: true }],
+      probes: [{
+        kind: "gitlab",
+        cli: "glab",
+        installed: async () => true,
+        loggedIn: async () => (await getGitLabToken(host)) !== null
+      }]
+    });
+    settle("fixture-token\n");
+    expect((await status.list())[0]?.hosts[0]?.loggedIn).toBe(true);
+
+    // The CLI no longer holds a token, but the application's cached token
+    // has not expired. A fresh credential check must consult the CLI again.
+    settle("\n");
+    const refresh = { force: true, refreshCredentials: true };
+    expect((await status.list(refresh))[0]?.hosts[0]?.loggedIn).toBe(false);
+    expect(childProcess.spawn).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not cache a token from a read that completed after invalidation", async () => {
+    const child = fakeChild();
+    childProcess.spawn.mockReturnValueOnce(child);
+    const oldRead = getGitLabToken(host);
+    clearGitLabTokenCache();
+    child.stdout.emit("data", "old-fixture-token\n");
+    child.emit("close", 0, null);
+    expect(await oldRead).toBe("old-fixture-token");
+
+    settle("\n");
+    await expect(getGitLabToken(host)).resolves.toBeNull();
+    expect(childProcess.spawn).toHaveBeenCalledTimes(2);
+  });
+
+  it("retains a CLI-discovered host across a timeout and removes it on a completed logout scan", async () => {
+    vi.useFakeTimers();
+    try {
+      let githubAccount = "before";
+      const directory = new ForgeHostDirectory({
+        discover: (previous = []) => discoverForgeHosts({
+          cafe: async () => "",
+          gh: async () => JSON.stringify({ hosts: { "github.com": [{ login: githubAccount }] } })
+        }, previous)
+      });
+      const hosts = new ForgeHosts({
+        readSettings: () => ({ hosts: {} }),
+        discovered: () => directory.current(),
+        env: {}
+      });
+      settle("", 0, `${host}\n  ✓ Logged in to ${host} as northwind-dev (keyring)\n`);
+      await directory.refresh();
+      expect(hosts.kindFor(host).kind).toBe("gitlab");
+
+      githubAccount = "after";
+      childProcess.spawn.mockImplementationOnce(() => {
+        const child = fakeChild();
+        child.kill.mockImplementation(() => {
+          child.emit("close", null, "SIGTERM");
+        });
+        return child;
+      });
+      const refreshing = directory.refresh({ force: true });
+      await vi.advanceTimersByTimeAsync(10_000);
+      await refreshing;
+      expect(hosts.kindFor(host).kind).toBe("gitlab");
+      expect(directory.current()).toContainEqual({ kind: "github", host: "github.com", account: "after", accounts: [
+        { host: "github.com", login: "after", active: true }
+      ] });
+
+      settle("", 1, "Run glab auth login to authenticate\n");
+      await directory.refresh({ force: true });
+      expect(hosts.kindFor(host).kind).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -3,7 +3,7 @@
 import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import fc from "fast-check";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { ok, type EventPayload, type Req } from "@pwrgit/shared";
 import { ForgeHostDirectory, parseGhHosts } from "../../../../main/forge/cli-hosts";
 import { ForgeHosts, ForgeHostsView } from "../../../../main/forge/hosts";
@@ -26,6 +26,8 @@ async function withForges(
     credentialReads: () => number;
     pane: () => string;
     delayStatusPushes: () => void;
+    pauseNextScan: () => () => Promise<void>;
+    saveShortName: (name: string) => Promise<void>;
   }) => Promise<void>,
   { initialLogin = null, enumerates = true, additionalHosts = 0 }: {
     initialLogin?: string | null;
@@ -37,19 +39,25 @@ async function withForges(
   let scans = 0;
   let credentialReads = 0;
   let holdPushes = false;
+  let shortName: string | undefined;
+  let scanGate: Promise<void> | undefined;
   const directory = new ForgeHostDirectory({
     discover: async () => {
       scans += 1;
       const account = (host: string, name: string) => [{ host, login: name, active: true }];
-      return parseGhHosts(JSON.stringify({ hosts: {
+      const found = parseGhHosts(JSON.stringify({ hosts: {
         [SAAS]: account(SAAS, "octo-dev"),
         ...(enumerates && login !== null ? { [GHE]: account(GHE, login) } : {})
       } }));
+      const gate = scanGate;
+      scanGate = undefined;
+      await gate;
+      return found;
     }
   });
   const hosts = new ForgeHosts({
     readSettings: () => ({ hosts: {
-      [GHE]: { kind: "github" },
+      [GHE]: { kind: "github", ...(shortName === undefined ? {} : { label: shortName }) },
       ...Object.fromEntries(Array.from({ length: additionalHosts }, (_, index) => [
         `code-${index}.northwind.test`, { kind: "github", enabled: index % 2 === 0 }
       ]))
@@ -86,6 +94,10 @@ async function withForges(
         if ((req as Req<"forge:hosts">).refresh === true) await view.refresh();
         return ok({ hosts: view.rows(), overrides: view.overrides() });
       }
+      if (channel === "settings:update") {
+        shortName = (req as Req<"settings:update">).patch.forgeHosts?.[GHE]?.label;
+        return ok({});
+      }
       throw new Error(`Unexpected command ${channel}`);
     },
     on: (channel, listener) => {
@@ -98,6 +110,7 @@ async function withForges(
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
+  const shortNameInput = () => container.querySelector<HTMLInputElement>(`[aria-label="Short name for ${GHE}"]`)!;
   const mount = () => root.render(<StrictMode><ForgesSettings saving={false} /></StrictMode>);
   try {
     await act(async () => mount());
@@ -122,15 +135,30 @@ async function withForges(
         }
       },
       row: () => {
-        const input = container.querySelector(`[aria-label="Short name for ${GHE}"]`);
-        const field = input?.closest(".settings-field");
+        const field = shortNameInput().closest(".settings-field");
         expect(field).not.toBeNull();
         return field?.textContent ?? "";
       },
       scans: () => scans,
       credentialReads: () => credentialReads,
       pane: () => container.textContent,
-      delayStatusPushes: () => { holdPushes = true; }
+      delayStatusPushes: () => { holdPushes = true; },
+      pauseNextScan: () => {
+        let resume!: () => void;
+        scanGate = new Promise<void>((resolve) => { resume = resolve; });
+        return async () => { await act(async () => resume()); };
+      },
+      saveShortName: async (name) => {
+        const input = shortNameInput();
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, name);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await act(async () => {
+          input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        });
+        expect(shortName).toBe(name);
+      }
     });
   } finally {
     await act(async () => root.unmount());
@@ -194,6 +222,62 @@ it("reads fresh status when the Re-check reply arrives before the status event",
     await fixture.enter("recheck");
     expect(fixture.pane()).toContain(`Reading pull requests from ${SAAS}, ${GHE}`);
   });
+});
+
+it("keeps the new account when a short-name save reads cached rows during a scan", async () => {
+  await withForges(async (fixture) => {
+    const resume = fixture.pauseNextScan();
+    fixture.setLogin("release-bot");
+    await fixture.enter("focus");
+    try {
+      await fixture.saveShortName("Northwind");
+      expect(fixture.row()).toContain("signed in as northwind-dev");
+    } finally {
+      await resume();
+    }
+    expect(fixture.row()).toContain("signed in as release-bot");
+  }, { initialLogin: "northwind-dev" });
+});
+
+it.each([false, true])("refreshes after another window return within the focus interval (scan running: %s)", async (running) => {
+  vi.useFakeTimers();
+  try {
+    await withForges(async (fixture) => {
+      const before = fixture.scans();
+      const resume = running ? fixture.pauseNextScan() : undefined;
+      await fixture.enter("focus");
+      try {
+        fixture.setLogin("release-bot");
+        await fixture.enter("focus", 8);
+        expect(fixture.scans() - before).toBe(1);
+      } finally {
+        await resume?.();
+      }
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(fixture.row()).toContain("signed in as release-bot");
+      expect(fixture.scans() - before).toBe(2);
+    }, { initialLogin: "northwind-dev" });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("joins Re-check to a pending background scan without duplicating host probes", async () => {
+  await withForges(async (fixture) => {
+    const before = fixture.scans();
+    const reads = fixture.credentialReads();
+    const resume = fixture.pauseNextScan();
+    fixture.setLogin("release-bot");
+    await fixture.enter("focus");
+    try {
+      await fixture.enter("recheck");
+    } finally {
+      await resume();
+    }
+    expect(fixture.row()).toContain("signed in as release-bot");
+    expect(fixture.scans() - before).toBe(1);
+    expect(fixture.credentialReads() - reads).toBe(2);
+  }, { initialLogin: "northwind-dev" });
 });
 
 it("shows the CLI account state after a return, with one scan per action or focus burst", async () => {

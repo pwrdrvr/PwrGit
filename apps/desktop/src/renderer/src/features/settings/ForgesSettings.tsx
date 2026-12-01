@@ -61,6 +61,7 @@ export function ForgesSettings(props: {
   const [hostsError, setHostsError] = useState<string | undefined>();
   const [statusError, setStatusError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [copied, setCopied] = useState<string | undefined>();
   const [rowError, setRowError] = useState<
     { host: string; message: string } | undefined
@@ -68,6 +69,7 @@ export function ForgesSettings(props: {
   const mounted = useRef(false);
   const hostsRequest = useRef(0);
   const statusRequest = useRef(0);
+  const refreshInFlight = useRef<Promise<void> | null>(null);
   /**
    * In-flight, read synchronously.
    *
@@ -127,10 +129,20 @@ export function ForgesSettings(props: {
     }
   }, []);
 
-  const recheck = useCallback(async (background = false): Promise<void> => {
-    // Main finishes enumeration and refreshes credentials before replying.
-    // Reading status in parallel can return the old cache before either step.
-    if (await readHosts(true, background)) await readStatus();
+  const recheck = useCallback((): Promise<void> => {
+    if (refreshInFlight.current !== null) return refreshInFlight.current;
+    const running = (async () => {
+      const current = await readHosts(true, true);
+      if (!mounted.current) return;
+      // A settings save can supersede the reply with a cached read. The
+      // directory has refreshed by now, so a cheap re-read gets both changes.
+      if (!current) await readHosts(false, true);
+      // Main refreshes credentials as part of the host request. A parallel
+      // status read can still return the pre-refresh answer.
+      if (mounted.current) await readStatus();
+    })().finally(() => { refreshInFlight.current = null; });
+    refreshInFlight.current = running;
+    return running;
   }, [readHosts, readStatus]);
 
   useEffect(() => {
@@ -150,17 +162,34 @@ export function ForgesSettings(props: {
       void readStatus();
       // Show the cached rows while an external CLI finishes its check.
       void readHosts(false).then((current) => {
-        if (active && current) void recheck(true);
+        if (active && current) void recheck();
       });
     });
-    let lastFocus = Number.NEGATIVE_INFINITY;
-    let focusCheckRunning = false;
-    const onFocus = () => {
-      const now = Date.now();
-      if (focusCheckRunning || now - lastFocus < FORGE_FOCUS_RECHECK_MIN_MS) return;
-      lastFocus = now;
-      focusCheckRunning = true;
-      void recheck(true).finally(() => { focusCheckRunning = false; });
+    let lastFocusCheck = Number.NEGATIVE_INFINITY;
+    let focusPending = false;
+    let focusTimer: number | undefined;
+    const flushFocus = (): void => {
+      if (!active) return;
+      const running = refreshInFlight.current;
+      if (running !== null) {
+        void running.then(flushFocus);
+        return;
+      }
+      const remaining = FORGE_FOCUS_RECHECK_MIN_MS - (Date.now() - lastFocusCheck);
+      if (remaining > 0) {
+        focusTimer = window.setTimeout(flushFocus, remaining);
+        return;
+      }
+      focusPending = false;
+      lastFocusCheck = Date.now();
+      void recheck();
+    };
+    const onFocus = (): void => {
+      // A burst shares one pending pass. A return during a scan still needs
+      // a later pass because the CLI may already have read the old account.
+      if (focusPending) return;
+      focusPending = true;
+      queueMicrotask(flushFocus);
     };
     window.addEventListener("focus", onFocus);
     const timer = window.setInterval(() => void readStatus(), FORGE_RECHECK_MS);
@@ -170,6 +199,7 @@ export function ForgesSettings(props: {
       hostsRequest.current += 1;
       statusRequest.current += 1;
       window.removeEventListener("focus", onFocus);
+      window.clearTimeout(focusTimer);
       window.clearInterval(timer);
       unsubscribe();
     };
@@ -257,7 +287,7 @@ export function ForgesSettings(props: {
    *  host from one already present until the list has loaded. */
   const loading = hosts === undefined;
   const listed = (hosts ?? []).map((row) => row.host);
-  const blocked = props.saving || busy;
+  const blocked = props.saving || busy || checking;
 
   return (
     <SettingsSectionStack
@@ -278,17 +308,20 @@ export function ForgesSettings(props: {
           // One control for the pane, not one per section: it asks every CLI,
           // so it was never a property of one product.
           <button
-            aria-busy={busy}
-            aria-disabled={busy}
+            aria-busy={busy || checking}
+            aria-disabled={busy || checking}
             className="settings-button"
             type="button"
             onClick={() => {
-              if (busy) return;
-              void recheck();
+              if (busy || checking) return;
+              setChecking(true);
+              void recheck().finally(() => {
+                if (mounted.current) setChecking(false);
+              });
             }}
           >
             <RefreshGlyph />
-            {busy ? "Checking…" : "Re-check"}
+            {busy || checking ? "Checking…" : "Re-check"}
           </button>
         }
       />
