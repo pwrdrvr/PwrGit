@@ -266,10 +266,11 @@ download feed.
 
 ## macOS architectures
 
-Release and preview packaging build universal and arm64 apps sequentially from
-one deploy stage. `PwrGit.dmg` remains universal; `PwrGit-arm64.dmg` is the
+Release builds universal and arm64 on separate protected runners from the same
+verified deploy stage. Preview builds both sequentially in one stage. `PwrGit.dmg` remains universal; `PwrGit-arm64.dmg` is the
 Apple Silicon alias. Both versioned DMGs, ZIPs and ZIP blockmaps ship together.
-`release.mjs` validates both apps before writing `latest-mac.yml` with both
+`release.mjs` verifies each app. Assembly combines the signed bytes into
+`latest-mac.yml` with both
 ZIP descriptors and a universal legacy fallback. The pinned updater chooses
 arm64 on Apple Silicon (including Rosetta) and universal on Intel.
 

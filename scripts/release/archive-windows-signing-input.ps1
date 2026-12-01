@@ -39,7 +39,16 @@ foreach ($archiveInput in $archiveInputs) {
   }
 }
 
-& tar.exe -czf $ArchivePath @archiveInputs
+# beforePack selects win32-x64. Keep the installed Windows Dugite runtime.
+$excludeInputs = @(
+  "--exclude", "apps/desktop/release-stage/src",
+  "--exclude", "apps/desktop/release-stage/e2e",
+  "--exclude", "apps/desktop/release-stage/test-support",
+  "--exclude", "*/better-sqlite3/prebuilds/darwin*",
+  "--exclude", "*/better-sqlite3/prebuilds/linux*",
+  "--exclude", "*/better-sqlite3/prebuilds/win32-arm64.node"
+)
+& tar.exe -czf $ArchivePath @excludeInputs @archiveInputs
 if ($LASTEXITCODE -ne 0) {
   throw "Failed to archive Windows signing input (exit code $LASTEXITCODE)."
 }

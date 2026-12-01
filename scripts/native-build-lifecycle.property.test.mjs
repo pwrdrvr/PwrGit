@@ -68,7 +68,19 @@ it("CI compiles the helper explicitly before suites that use it", () => {
       expect(restored).toBeLessThan(body.indexOf("id: " + (consumer.endsWith("test") ? "unit-tests" : "e2e-tests")));
     }
   }
-  for (const file of ["release.yml", "docs-screenshots.yml"]) expect(read(`.github/workflows/${file}`)).toContain("pnpm build:native");
+  expect(read(".github/workflows/docs-screenshots.yml")).toContain("pnpm build:native");
+  const release = read(".github/workflows/release.yml");
+  const prepare = release.split("\n  prepare:\n")[1].split(/\n  [\w-]+:\n/)[0];
+  const tests = release.split("\n  macos-test:\n")[1].split(/\n  [\w-]+:\n/)[0];
+  expect(prepare).toContain("if: hashFiles('scripts/release/mac-signing-paths.mjs') == ''");
+  expect(prepare).toContain("release.mjs --prepare-only");
+  expect(prepare.indexOf("--prepare-only")).toBeLessThan(prepare.indexOf("tar -cf"));
+  expect(prepare).toContain('tar -cf "$RUNNER_TEMP/mac-test-helper.tar" apps/desktop/build/mcp/pwrgit-mcp');
+  expect(tests).toContain("needs: prepare");
+  expect(tests).toContain("name: mac-test-helper");
+  expect(tests).toContain('tar -xf "$RUNNER_TEMP/mac-test-helper.tar"');
+  expect(tests).toContain("pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}");
+  expect(tests).not.toContain("pnpm build:native");
 });
 
 it("every pnpm staging command consumes the prepared tree without an implicit install", () => {
