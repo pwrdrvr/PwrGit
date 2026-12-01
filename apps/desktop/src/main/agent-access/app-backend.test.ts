@@ -19,7 +19,8 @@ it("persists imported visits and live selections and delegates actions through a
     const bus = new CommandBus();
     const open = vi.fn(() => ok(null));
     bus.register("profile:openWindow", open);
-    const backend = createAppBackend(db, profiles, indexer, bus, () => null);
+    const backend = createAppBackend(db, profiles, indexer, bus);
+    expect(backend.checkouts).toBeUndefined();
     expect((await backend.catalog()).repositories[0]!.worktrees[0]!.lastViewedAt).toBeNull();
     expect((await bus.dispatch("navigation:record", { profileId, selectedWorktreeId: null, visits: { wt: 1000, unknown: 2000 } })).ok).toBe(true);
     const imported = (await backend.catalog()).repositories[0]!;
@@ -27,7 +28,7 @@ it("persists imported visits and live selections and delegates actions through a
     expect(imported.worktrees[0]!.lastViewedAt).toBe("1970-01-01T00:00:01.000Z");
     expect(JSON.stringify(await backend.catalog())).not.toContain("private@example.com");
     expect((await bus.dispatch("navigation:record", { profileId, selectedWorktreeId: "wt" })).ok).toBe(true);
-    const recreated = createAppBackend(db, profiles, indexer, bus, () => null);
+    const recreated = createAppBackend(db, profiles, indexer, bus);
     expect((await recreated.catalog()).repositories[0]!.worktrees[0]!.selected).toBe(true);
     expect((await bus.dispatch("navigation:record", { profileId, selectedWorktreeId: "unknown" })).ok).toBe(false);
     await backend.open(imported, "wt");
@@ -46,7 +47,7 @@ it("returns indexed repositories from every profile, regardless of the active pr
       db.prepare("INSERT INTO repos(id, profile_id, name, path) VALUES (?, ?, ?, ?)").run(id, profileId, id, `/fixture/${id}`);
       db.prepare("INSERT INTO worktrees(id, repo_id, branch, path, is_primary) VALUES (?, ?, ?, ?, 1)").run(`${id}-wt`, id, "main", `/fixture/${id}`);
     }
-    const backend = createAppBackend(db, profiles, new RepoIndexer(db, vi.fn()), new CommandBus(), () => null);
+    const backend = createAppBackend(db, profiles, new RepoIndexer(db, vi.fn()), new CommandBus());
     expect((await backend.catalog()).repositories.map(repo => repo.profileId)).toEqual([first, second]);
     profiles.switch(second);
     expect((await backend.catalog()).repositories.map(repo => repo.profileId)).toEqual([first, second]);
