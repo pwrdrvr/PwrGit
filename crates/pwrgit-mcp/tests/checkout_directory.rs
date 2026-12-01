@@ -121,7 +121,9 @@ fn git_transfer_and_remote_setup_use_the_claimed_working_directory() {
         .map(|p| p.join(if cfg!(windows) { "git.exe" } else { "git" }))
         .find(|p| p.is_absolute() && p.is_file())
         .unwrap();
-    let seed = root.join("source.git");
+    // Git for Windows accepts the DOS path exposed to callers. Rust
+    // canonicalize adds a verbatim prefix for native filesystem calls.
+    let seed = fixture.path().join("source.git");
     let command = || {
         let mut cmd = Command::new(&git);
         for key in [
@@ -169,7 +171,7 @@ fn git_transfer_and_remote_setup_use_the_claimed_working_directory() {
     let url = String::from_utf8(result.stdout).unwrap();
     assert_eq!(
         std::path::Path::new(url.trim()).canonicalize().unwrap(),
-        seed
+        seed.canonicalize().unwrap()
     );
     #[cfg(windows)]
     owned.cleanup().unwrap();
