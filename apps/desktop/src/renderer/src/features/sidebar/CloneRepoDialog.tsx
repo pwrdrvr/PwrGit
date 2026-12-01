@@ -595,7 +595,9 @@ export function CloneRepoDialog({
     query: sourceQuery,
     host: scope?.host ?? "all",
     hostname: scope?.hostname,
-    instanceSet: scope === undefined ? instances.map((i) => `${i.host}|${i.hostname}`).join(",") : undefined,
+    // Always the instances this search asks, also while a pick holds the
+    // list, so a row from an instance that signed out meanwhile is dropped.
+    instanceSet: (scope === undefined ? instances : [scope]).map((i) => `${i.host}|${i.hostname}`).join(","),
     enabled: !scopeUnavailable && instances.length > 0 && localSourcePath === null && explicitRepo === null,
     hold: selectedRepository !== null
   });

@@ -62,7 +62,10 @@ two in a short window): the instance list before typing, a prompt, the check
 in flight, a 404, one row or many. A message clamps to two lines. Rows are
 held, dimmed, while the next search runs, ranked against the query they
 answered, and kept through a pick so a same-named row on another instance is
-one click away. A pick never reorders them.
+one click away. A pick never reorders them. Held rows from an instance that
+leaves the search (signed out or switched off mid-dialog) are dropped.
+`clone-search.model.test.tsx` models the box's rows, highlight and picks
+through late, out-of-order and failed answers (`MBT_RUNS=300` locally).
 
 **"Search in" is drawn from the first frame at a fixed width**, so CLI
 discovery that lands while the dialog is open changes its options, not the

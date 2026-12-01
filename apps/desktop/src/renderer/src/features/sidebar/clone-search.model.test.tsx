@@ -1,0 +1,325 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import fc from "fast-check";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ok, type CloneRepository } from "@pwrgit/shared";
+
+const dispatchMock = vi.hoisted(() => vi.fn());
+const listeners = vi.hoisted(() => new Map<string, Set<(event: unknown) => void>>());
+vi.mock("../../lib/pwrgit", () => ({
+  dispatch: dispatchMock,
+  subscribe: (channel: string, listener: (event: unknown) => void) => {
+    const set = listeners.get(channel) ?? new Set();
+    set.add(listener);
+    listeners.set(channel, set);
+    return () => set.delete(listener);
+  }
+}));
+import { CloneRepoDialog } from "./CloneRepoDialog";
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/**
+ * The Clone dialog's source box, driven through everything it can see:
+ * typing, debounced searches answered late, out of order or never, an
+ * instance discovered or signed out while the dialog is open, scope changes,
+ * arrows, hover, Enter and clicks. Main is faked at the dispatch boundary and
+ * answers a search only from the instances that request asked.
+ *
+ * Promises, checked after every step:
+ *  P1. Every unpicked row is from an instance the current search asks,
+ *      except the confirmed row of a pasted URL, which names its own.
+ *  P2. Replacing the rows keeps a highlight the user steered (arrow or
+ *      hover since their last edit) on the same repository when it is
+ *      still listed. An edit resets the highlight to the top row, and a
+ *      fresh answer's top row taking it then is correct.
+ *  P3. Enter picks exactly the highlighted row.
+ *  P4. Once nothing is in flight, the list is the latest answer (plus the
+ *      confirmed exact name, if any).
+ *
+ * Every host, account and repository is contrived. `MBT_RUNS` widens it.
+ */
+
+const GH = "github.com";
+const LAB = "github.northwind-labs.net";
+const SLUGS = ["paper/kite", "paper/kite-docs", "glide/kite", "o-dev/kite-sim"];
+const TEXTS = ["kite", "paper/kite", "glide", "", "kite-", "https://github.northwind-labs.net/glide/kite"];
+
+type Req = { id: number; query: string; host: string; hostname?: string; asked: string[] };
+type World = {
+  labPresent: boolean;
+  pending: (Req & { resolve: (value: unknown) => void })[];
+  latest: { query: string; scope: string; rows: string[] } | null;
+  nextId: number;
+};
+let world: World;
+
+const repo = (slug: string, hostname: string): CloneRepository => {
+  const [owner = "", name = ""] = slug.split("/");
+  return {
+    name, owner, nameWithOwner: slug, visibility: "public", host: "github", hostname,
+    sshUrl: `git@${hostname}:${slug}.git`, httpsUrl: `https://${hostname}/${slug}.git`, localPaths: []
+  };
+};
+const catalog = () => ok({ owners: [], forges: [{
+  kind: "github", cli: "gh", installed: true, loggedIn: true,
+  hosts: [
+    { host: GH, enabled: true, loggedIn: true },
+    ...(world.labPresent ? [{ host: LAB, enabled: true, loggedIn: true }] : [])
+  ]
+}] });
+
+function install(): void {
+  dispatchMock.mockImplementation((channel: string, request: Record<string, unknown>) => {
+    switch (channel) {
+      case "repo:cloneCatalog": return Promise.resolve(catalog());
+      case "forge:hosts": return Promise.resolve(ok({ overrides: { [LAB]: "github" } }));
+      case "repo:cloneDestinations":
+        return Promise.resolve(ok([{ path: "/src/code", root: "/src", relativePath: "code", repoCount: 1 }]));
+      case "repo:checkCloneSource":
+        return Promise.resolve(ok(repo(request["nameWithOwner"] as string, (request["hostname"] as string) ?? GH)));
+      case "repo:forkTargets": return Promise.resolve(ok([{ login: "o-dev", kind: "user", host: "github" }]));
+      case "repo:forkPreflight": return new Promise(() => undefined);
+      case "repo:searchCloneSources": {
+        const hostname = request["hostname"] as string | undefined;
+        const asked = hostname !== undefined ? [hostname] : [GH, ...(world.labPresent ? [LAB] : [])];
+        return new Promise((resolve) => {
+          world.pending.push({
+            id: world.nextId++, query: request["query"] as string, host: request["host"] as string,
+            ...(hostname === undefined ? {} : { hostname }), asked, resolve
+          });
+        });
+      }
+      default: return Promise.resolve(ok([]));
+    }
+  });
+}
+
+let container: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  vi.useFakeTimers();
+  (window as unknown as { pwrgit: { platform: string } }).pwrgit = { platform: "darwin" };
+});
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  container?.remove();
+  vi.useRealTimers();
+  vi.resetAllMocks();
+});
+
+const flush = async (ms = 0) => {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+};
+const input = () => container.querySelector<HTMLInputElement>("#clone-source")!;
+const scopeSelect = () => container.querySelector<HTMLSelectElement>("[data-clone-scope]")!;
+const rowEls = () => [...container.querySelectorAll<HTMLButtonElement>(".clone-source-row")];
+const keyOf = (el: Element) =>
+  `${el.querySelector(".clone-source-row__copy strong")?.textContent}@${el.querySelector(".clone-source-row__host")?.textContent}`;
+const listed = () => rowEls().map(keyOf);
+const highlighted = () => rowEls().find((el) => el.getAttribute("aria-selected") === "true");
+const picked = () => rowEls().find((el) => el.classList.contains("is-picked"));
+const searching = () => container.querySelector(".clone-source-results")?.getAttribute("aria-busy") === "true";
+async function setValue(element: HTMLInputElement | HTMLSelectElement, value: string): Promise<void> {
+  const proto = element instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(element, value);
+    element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
+  });
+}
+const key = (code: string) => act(async () => {
+  input().dispatchEvent(new KeyboardEvent("keydown", { key: code, bubbles: true, cancelable: true }));
+});
+
+/** The instances the dialog's current search asks, read from its own select. */
+function askedNow(): string[] {
+  const value = scopeSelect().value;
+  const enabled = [GH, ...(world.labPresent ? [LAB] : [])];
+  if (value === "") return enabled;
+  return enabled.includes(value) ? [value] : [];
+}
+
+type Cmd =
+  | { kind: "type"; text: string }
+  | { kind: "answer"; which: "latest" | "oldest"; mask: number; fail?: boolean }
+  | { kind: "arrow"; dir: 1 | -1 }
+  | { kind: "hover"; index: number }
+  | { kind: "enter" }
+  | { kind: "click"; index: number }
+  | { kind: "lab"; present: boolean }
+  | { kind: "scope"; value: "" | typeof GH | typeof LAB }
+  | { kind: "wait" };
+
+const cmd: fc.Arbitrary<Cmd> = fc.oneof(
+  { weight: 3, arbitrary: fc.record({ kind: fc.constant("type" as const), text: fc.constantFrom(...TEXTS) }) },
+  { weight: 4, arbitrary: fc.record({
+    kind: fc.constant("answer" as const), which: fc.constantFrom("latest" as const, "oldest" as const), mask: fc.nat(255),
+    fail: fc.boolean()
+  }) },
+  { weight: 2, arbitrary: fc.record({ kind: fc.constant("arrow" as const), dir: fc.constantFrom(1 as const, -1 as const) }) },
+  fc.record({ kind: fc.constant("hover" as const), index: fc.nat(5) }),
+  fc.constant({ kind: "enter" as const }),
+  fc.record({ kind: fc.constant("click" as const), index: fc.nat(5) }),
+  fc.record({ kind: fc.constant("lab" as const), present: fc.boolean() }),
+  fc.record({ kind: fc.constant("scope" as const), value: fc.constantFrom("" as const, GH, LAB) }),
+  fc.constant({ kind: "wait" as const })
+);
+
+async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
+  world = { labPresent, pending: [], latest: null, nextId: 0 };
+  vi.resetAllMocks();
+  install();
+  if (root !== undefined) await act(async () => root.unmount());
+  container?.remove();
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root.render(
+    <CloneRepoDialog
+      profile={{ id: "p", name: "Demo", email: "o-dev@northwind-labs.net", mono: "D", roots: ["/src"],
+        onboardingCompleted: true, showInMenu: true }}
+      onCloned={() => undefined} onReveal={() => undefined} onClose={() => undefined}
+    />
+  ));
+  await flush();
+
+  let steered = false;
+  for (const [step, c] of commands.entries()) {
+    const label = `${step}: ${JSON.stringify(c)}`;
+    const beforeRows = listed();
+    const beforeHighlight = highlighted();
+    const beforeHighlightKey = beforeHighlight === undefined ? null : keyOf(beforeHighlight);
+    let expectPick: string | null | undefined;
+    switch (c.kind) {
+      case "type":
+        await setValue(input(), c.text);
+        steered = false;
+        break;
+      case "answer": {
+        if (world.pending.length === 0) continue;
+        const req = c.which === "latest" ? world.pending.at(-1)! : world.pending[0]!;
+        world.pending.splice(world.pending.indexOf(req), 1);
+        // Main answers only from the instances this request asked.
+        const pool = SLUGS.flatMap((slug) => req.asked.map((host) => [slug, host] as const));
+        const rows = c.fail === true ? [] : pool.filter((_, i) => (c.mask >> i) & 1).slice(0, 6);
+        const isLatest = world.pending.every((p) => p.id < req.id);
+        if (isLatest) {
+          world.latest = { query: req.query, scope: req.hostname ?? "", rows: rows.map(([s, h]) => `${s}@${h}`) };
+        }
+        await act(async () => req.resolve(c.fail === true
+          ? { ok: false, error: { kind: "remote", code: "lookup_failed", message: "HTTP 502: Bad Gateway" } }
+          : ok(rows.map(([s, h]) => repo(s, h)))));
+        break;
+      }
+      case "arrow":
+        await key(c.dir === 1 ? "ArrowDown" : "ArrowUp");
+        steered = true;
+        break;
+      case "hover": {
+        const el = rowEls()[c.index];
+        if (el === undefined || el.disabled) continue;
+        await act(async () => { el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); });
+        steered = true;
+        break;
+      }
+      case "enter":
+        expectPick = beforeHighlightKey;
+        await key("Enter");
+        break;
+      case "click": {
+        const el = rowEls()[c.index];
+        if (el === undefined || el.disabled) continue;
+        expectPick = keyOf(el);
+        await act(async () => el.click());
+        break;
+      }
+      case "lab":
+        if (world.labPresent === c.present) continue;
+        world.labPresent = c.present;
+        await act(async () => {
+          for (const listener of listeners.get("forge:statusChanged") ?? []) listener({});
+        });
+        break;
+      case "scope": {
+        const select = scopeSelect();
+        if (select.disabled || ![...select.options].some((o) => o.value === c.value && !o.disabled)) continue;
+        await setValue(select, c.value);
+        steered = false;
+        break;
+      }
+      case "wait":
+        await flush(400);
+        break;
+    }
+    await flush();
+
+    // P3: Enter and click pick exactly the row that was highlighted / clicked.
+    if (expectPick !== undefined) {
+      const now = picked();
+      expect({ label, picked: now === undefined ? null : keyOf(now) }, "the pick is the highlighted row")
+        .toEqual({ label, picked: expectPick });
+    }
+
+    // P1: unpicked rows come from instances the current search asks.
+    const asked = askedNow();
+    // A pasted URL names its own instance, so its confirmed row is not a
+    // search result — exempt while the box still holds that URL.
+    const url = /^https:\/\/([^/]+)\/(.+)$/.exec(input().value.trim());
+    const urlRow = url === null ? null : `${url[2]}@${url[1]}`;
+    for (const el of rowEls()) {
+      if (el.classList.contains("is-picked") || keyOf(el) === urlRow) continue;
+      const host = el.querySelector(".clone-source-row__host")?.textContent ?? "";
+      expect({ label, row: keyOf(el), asked }, "every row is from an instance this search asks")
+        .toEqual({ label, row: keyOf(el), asked: asked.includes(host) ? asked : [...asked, `NOT ${host}`] });
+    }
+
+    // P2: replacing rows keeps the highlight on the same repository.
+    const afterRows = listed();
+    if (
+      c.kind === "answer" && steered && picked() === undefined && beforeHighlightKey !== null &&
+      afterRows.includes(beforeHighlightKey) && afterRows.join() !== beforeRows.join()
+    ) {
+      const h = highlighted();
+      expect({ label, highlight: h === undefined ? null : keyOf(h) }, "the highlight follows its repository")
+        .toEqual({ label, highlight: beforeHighlightKey });
+    }
+
+    // P4: settled and unpicked, the list is the latest answer.
+    if (
+      world.pending.length === 0 && !searching() && picked() === undefined && world.latest !== null &&
+      input().value.trim() === world.latest.query && scopeSelect().value === world.latest.scope
+    ) {
+      const extra = afterRows.filter((r) => !world.latest!.rows.includes(r));
+      expect({ label, missing: world.latest.rows.filter((r) => !afterRows.includes(r)) }, "every answered row is listed")
+        .toEqual({ label, missing: [] });
+      // At most the confirmed exact name, which leads the list.
+      expect({ label, extra: extra.filter((r) => r !== afterRows[0] || r.split("@")[0] !== world.latest!.query) },
+        "nothing beyond the answer is listed").toEqual({ label, extra: [] });
+    }
+  }
+}
+
+it("the source box keeps its promises through any sequence the dialog can see", async () => {
+  await fc.assert(
+    fc.asyncProperty(fc.boolean(), fc.array(cmd, { minLength: 1, maxLength: 18 }), (lab, commands) => replay(lab, commands)),
+    { numRuns: Number(process.env["MBT_RUNS"] ?? 30) }
+  );
+}, 120_000);
+
+
+// Shrunk by the sweep above. Rows from an instance that signed out while the
+// dialog was open stayed listed, held through the pick and then through the
+// next search, and could be picked although nothing asks that instance.
+it("rows from an instance that signs out mid-dialog are dropped", async () => {
+  await replay(false, [
+    { kind: "lab", present: true },
+    { kind: "type", text: "kite" },
+    { kind: "wait" },
+    { kind: "answer", which: "latest", mask: 38 },
+    { kind: "enter" },
+    { kind: "lab", present: false },
+    { kind: "type", text: "kite" }
+  ]);
+});

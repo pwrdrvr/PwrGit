@@ -81,6 +81,11 @@ const IDLE: CloneSearch = { repositories: [], query: "", searching: false, error
  * moved every section below it twice per request. A scope narrowed to one
  * instance keeps only that instance's rows, which are still true answers.
  *
+ * `instanceSet` is every instance an All search asks, as `host|hostname`
+ * joined by commas. Held rows from an instance that has left it (signed out
+ * or switched off while the dialog was open) are dropped, held or not: a row
+ * nothing would answer for again is not a result.
+ *
  * `hold` keeps the last answer and asks nothing: the user picked a row, and
  * the rows beside it stay so a wrong pick between two same-named
  * repositories is one click away rather than a fresh search.
@@ -99,8 +104,20 @@ export function useCloneSearch(input: {
 
   useEffect(() => {
     const trimmed = query.trim();
+    const asked = hostname !== undefined
+      ? new Set([hostname])
+      : instanceSet === undefined
+        ? null
+        : new Set(instanceSet.split(",").filter(Boolean).map((entry) => entry.slice(entry.indexOf("|") + 1)));
+    const keep = (rows: CloneRepository[]) =>
+      asked === null ? rows : rows.filter((row) => asked.has(row.hostname));
     if (hold && trimmed !== "") {
-      setState((current) => (current.searching ? { ...current, searching: false } : current));
+      setState((current) => {
+        const rows = keep(current.repositories);
+        return !current.searching && rows.length === current.repositories.length
+          ? current
+          : { ...current, repositories: rows, searching: false };
+      });
       return;
     }
     if (!enabled || trimmed === "") {
@@ -108,9 +125,7 @@ export function useCloneSearch(input: {
       return;
     }
     setState((current) => ({
-      repositories: hostname === undefined
-        ? current.repositories
-        : current.repositories.filter((row) => row.hostname === hostname),
+      repositories: keep(current.repositories),
       query: current.query,
       searching: true,
       error: null
