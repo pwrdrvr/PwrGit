@@ -656,6 +656,7 @@ jobs:
       group: desktop-release-${{ github.event.inputs.tag || github.ref_name }}
       cancel-in-progress: false
     permissions:
+      actions: read
       contents: write
       id-token: none
     steps:
@@ -687,15 +688,37 @@ jobs:
           writeFileSync("mac-dist/latest-mac.yml", JSON.stringify(manifest, null, 2) + "\n");
           NODE
 
+      - name: Check for an existing macOS recovery bundle on retry
+        id: recovery
+        if: github.run_attempt != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bundle=desktop-release-macos-artifacts
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$bundle" --jq .total_count)
+          case "$count" in
+            0) echo "missing=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
+            1) ;;
+            *) echo "::error::Unexpected number of retained macOS bundles: $count"; exit 1 ;;
+          esac
+          retained=$(mktemp -d "$RUNNER_TEMP/mac-recovery.XXXXXXXX")
+          trap 'rm -rf "$retained"' EXIT
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$bundle" --dir "$retained"
+          if ! diff -qr mac-dist "$retained"; then
+            echo "::error::Retained macOS assets differ from the current signing outputs. Publication stopped."
+            exit 1
+          fi
+
       # Preserve the artifact consumed by release recovery and the Homebrew tap.
       - name: Retain assembled macOS release assets
+        if: github.run_attempt == '1' || steps.recovery.outputs.missing == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: desktop-release-macos-artifacts
           compression-level: 0
           path: mac-dist/
           if-no-files-found: error
-          overwrite: true
           retention-days: 90
 
       - name: Require successful Linux and Windows release jobs

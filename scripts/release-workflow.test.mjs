@@ -1,9 +1,9 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 const workflow = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
 
@@ -116,14 +116,66 @@ test("publication downloads signed macOS targets once and publishes the same dir
   ]);
   expect(transfers[0]).toContain("merge-multiple: true");
   expect(transfers[1]).toContain("retention-days: 90");
+  expect(transfers[1]).not.toContain("overwrite: true");
   expect(workflow.match(/pattern: signed-macos-\*/g)).toHaveLength(1);
   expect(publicationSteps.at(-1)).toContain('publish-desktop-release.mjs "$RELEASE_TAG" mac-dist');
+});
+
+// The retry step runs on Ubuntu. Stub only GitHub's read APIs and compare
+// actual directories so missing files and same-length byte changes are visible.
+test.skipIf(process.platform === "win32")("publication retries retain the original recovery bundle", () => {
+  const lookup = publicationSteps.find(step => step.includes("id: recovery"));
+  const upload = publicationSteps.find(step => step.includes("name: desktop-release-macos-artifacts"));
+  expect(publicationSteps.indexOf(lookup)).toBeLessThan(publicationSteps.indexOf(upload));
+  expect(lookup).toContain("if: github.run_attempt != '1'");
+  expect(upload).toContain("if: github.run_attempt == '1' || steps.recovery.outputs.missing == 'true'");
+  const run = lookup.split("        run: |\n")[1];
+  const ghStub = `gh() {
+    case "$1" in
+      api) [[ "$2" == "repos/fixture/repo/actions/runs/42/artifacts?name=desktop-release-macos-artifacts" ]] || return 2
+           [[ "$COUNT" != unavailable ]] || return 1
+           echo "$COUNT" ;;
+      run) [[ "$2 $3 $4 $5 $6 $7 $8" == "download 42 --repo fixture/repo --name desktop-release-macos-artifacts --dir" ]] || return 2
+           cp -R original/. "$9/" || return 1
+           return "$DOWNLOAD_STATUS" ;;
+      *) return 2 ;;
+    esac
+  }`;
+  const root = mkdtempSync(join(tmpdir(), "pwrgit-retained-mac-"));
+  try {
+    mkdirSync(join(root, "original"));
+    mkdirSync(join(root, "mac-dist"));
+    writeFileSync(join(root, "original", "signed.dmg"), "signed");
+    const output = join(root, "output");
+    for (const [count, bytes, success, shouldUpload, downloadStatus = 0] of [
+      ["0", "signed", true, true],
+      ["1", "signed", true, false],
+      ["1", "edited", false, false],
+      ["1", null, false, false],
+      ["unavailable", "signed", false, false],
+      ["1", "signed", false, false, 1],
+      ["2", "signed", false, false],
+    ]) {
+      writeFileSync(output, "");
+      const asset = join(root, "mac-dist", "signed.dmg");
+      if (bytes === null) rmSync(asset);
+      else writeFileSync(asset, bytes);
+      const step = spawnSync("bash", ["-ec", ghStub + "\n" + run], { cwd: root, encoding: "utf8",
+        env: { ...process.env, COUNT: count, DOWNLOAD_STATUS: String(downloadStatus), RUNNER_TEMP: root, GITHUB_OUTPUT: output,
+          GITHUB_RUN_ID: "42", GITHUB_REPOSITORY: "fixture/repo" } });
+      expect(step.status === 0, step.stderr + step.stdout).toBe(success);
+      expect(readFileSync(output, "utf8").trim()).toBe(shouldUpload ? "missing=true" : "");
+      expect(readFileSync(join(root, "original", "signed.dmg"), "utf8")).toBe("signed");
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("only a fully green release can publish, and successful Mac signers keep a recovery bundle", () => {
   const gate = publicationSteps.findIndex(step => step.includes("exit 1") && step.includes("needs."));
   const retain = publicationSteps.findIndex(step => step.includes("name: desktop-release-macos-artifacts"));
-  const publish = publicationSteps.findIndex(step => step.includes("GH_TOKEN:"));
+  const publish = publicationSteps.findIndex(step => step.includes("secrets.RELEASES_PAT"));
   expect(retain).toBeGreaterThanOrEqual(0);
   expect(gate).toBeGreaterThan(retain);
   expect(gate).toBeLessThan(publish);
@@ -164,7 +216,14 @@ test("retrying the publication step reproduces the manifest and stable aliases f
     copyFileSync(new URL("../apps/desktop/scripts/mac-release-artifacts.mjs", import.meta.url),
       join(root, "apps/desktop/scripts/mac-release-artifacts.mjs"));
     writeFileSync(join(root, "apps/desktop/package.json"), '{"version":"1.2.3"}');
-    const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" });
+    // Simulate invocation from a Git hook. An inherited GIT_DIR would direct
+    // both the fixture commit and the workflow's nested git show elsewhere.
+    vi.stubEnv("GIT_DIR", join(root, "apps/desktop/package.json"));
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+    env.GIT_CONFIG_GLOBAL = join(root, "empty.gitconfig");
+    env.GIT_CONFIG_NOSYSTEM = "1";
+    const options = { cwd: root, env, encoding: "utf8" };
+    const git = (...args) => execFileSync("git", args, options);
     git("init", "--quiet");
     git("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false",
       "commit", "--allow-empty", "-qm", "Release source");
@@ -177,7 +236,7 @@ test("retrying the publication step reproduces the manifest and stable aliases f
       }
     }
     function assemble() {
-      execFileSync(process.execPath, ["--input-type=module", "-e", script], { cwd: root });
+      execFileSync(process.execPath, ["--input-type=module", "-e", script], options);
       return readFileSync(join(dist, "latest-mac.yml"), "utf8");
     }
     const first = assemble();
@@ -186,6 +245,7 @@ test("retrying the publication step reproduces the manifest and stable aliases f
     expect(readFileSync(join(dist, "PwrGit.dmg"), "utf8")).toBe("universal.dmg");
     expect(readFileSync(join(dist, "PwrGit-arm64.dmg"), "utf8")).toBe("arm64.dmg");
   } finally {
+    vi.unstubAllEnvs();
     rmSync(root, { recursive: true, force: true });
   }
 });

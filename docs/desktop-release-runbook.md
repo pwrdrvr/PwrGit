@@ -155,6 +155,9 @@ follow-up, not republishing. Signing and publication keep their existing credent
    targets, writes the updater manifest and stable DMG aliases, and retains
    the complete macOS directory for 90 days for recovery and Homebrew. The
    manifest uses the source commit date so a retry produces identical bytes.
+   On a retry, the publisher downloads any existing recovery bundle from the
+   same run and compares every file with the assembled assets. A mismatch
+   stops publication and preserves the original bundle for inspection.
    If Windows or Linux failed, the job stops after retaining the macOS assets.
    With all gates passed, it creates a draft with changelog-derived notes and
    publishes from the same local directory. It uploads the signed
