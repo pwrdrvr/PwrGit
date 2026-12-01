@@ -252,21 +252,18 @@ export function checkReleaseMetadata(tag, sources) {
     assertExcludes(macSignJob, ".github/workflows/release.yml sign", unexpected, fail);
   }
 
-  const assembly = workflowJobBody(releaseWorkflow, "assemble-macos", fail);
-  for (const expected of [
-    "needs: [prepare, sign]",
-    'writeMacReleaseArtifacts("mac-dist", version)',
-    "name: desktop-release-macos-artifacts",
-  ]) {
-    assertContains(assembly, ".github/workflows/release.yml assemble-macos", expected, fail);
-  }
-
   const publishJob = workflowJobBody(releaseWorkflow, "publish-release-assets", fail);
   for (const expected of [
     "- linux-build",
-    "- assemble-macos",
+    "- prepare",
+    "- sign",
     "- windows-sign",
-    "Download macOS release artifacts",
+    "needs.prepare.outputs.source-sha",
+    "needs.sign.result == 'success'",
+    "needs.linux-build.result != 'success' || needs.windows-sign.result != 'success'",
+    "pattern: signed-macos-*",
+    'writeMacReleaseArtifacts("mac-dist", version)',
+    "name: desktop-release-macos-artifacts",
     "Download Windows installer artifact",
     "Name Windows checksum manifest",
     'node scripts/publish-desktop-release.mjs "$RELEASE_TAG" mac-dist windows-dist linux-dist "$notes"',

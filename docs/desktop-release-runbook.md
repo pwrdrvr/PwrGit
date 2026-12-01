@@ -138,9 +138,8 @@ follow-up, not republishing. Signing and publication keep their existing credent
    The archive includes the production stage and the installed dependency trees
    of electron-builder and the ASAR verifier. The packaging hook supplies the
    pinned POSIX Git runtime. Older manual dispatch tags retain their combined
-   signing job and original toolchain. An Ubuntu job assembles both verified
-   targets into the updater manifest and stable aliases and retains the complete
-   set for 90 days. Publication retries download the same manifest bytes.
+   signing job and original toolchain. The signed targets are retained for
+   30 days so the publisher can also use them on a failed-job rerun.
 3. Linux builds on native Ubuntu x64 and arm64 runners. Each format gets a
    separate electron-builder pass so its `resources/package-type` marker is
    correct and archives have none. Package validation checks package metadata,
@@ -152,8 +151,13 @@ follow-up, not republishing. Signing and publication keep their existing credent
 5. `windows-signing` uses Azure Artifact Signing during NSIS packaging and
    verifies Authenticode on both the app executable and installer, then copies
    the verified installer to the stable `PwrGit.Setup.exe` alias.
-6. The publication job waits for macOS, Windows, and the Linux package gates,
-   then creates a draft with changelog-derived notes. It uploads the signed
+6. Once the platform jobs finish, the publisher downloads the verified macOS
+   targets, writes the updater manifest and stable DMG aliases, and retains
+   the complete macOS directory for 90 days for recovery and Homebrew. The
+   manifest uses the source commit date so a retry produces identical bytes.
+   If Windows or Linux failed, the job stops after retaining the macOS assets.
+   With all gates passed, it creates a draft with changelog-derived notes and
+   publishes from the same local directory. It uploads the signed
    assets, checks their digests and the complete inventory, and publishes one
    GitHub Pre-release. A retry resumes a matching draft without replacing
    already verified assets.
@@ -169,7 +173,8 @@ run logs and artifact retention dates. Confirm the tag still points to the
 run's head commit, all guarded platform jobs succeeded, and no release exists
 or any existing release is a matching draft. Do not delete or move the tag.
 After the publication fix lands on `main`, use the already signed artifacts
-from that run before the Windows artifact's seven-day retention ends:
+from that run while all required artifacts are available. The Linux package
+artifacts expire after seven days:
 
 ```bash
 gh run view <run-id> --repo pwrdrvr/PwrGit --json headSha,jobs
