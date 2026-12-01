@@ -13,7 +13,7 @@ function dependencySetupJobs(source) {
 }
 
 test.each([
-  ["release", workflow, 3, 45],
+  ["release", workflow, 4, 45],
   ["preview", previewWorkflow, 2, 30],
 ])("%s dependency setup is bounded without shrinking the job budget", (_name, source, count, minimumJobMinutes) => {
   const ciMacJob = ciWorkflow.split("\n  macos-e2e:\n")[1].split(/\n  [\w-]+:\n/)[0];

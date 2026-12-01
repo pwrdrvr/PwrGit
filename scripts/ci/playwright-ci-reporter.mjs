@@ -12,7 +12,17 @@ export default class CiRetryReporter {
 
   onBegin(_config, suite) {
     this.suite = suite;
-    this.selectedIds = suite.allTests().map((test) => test.id);
+    const tests = suite.allTests();
+    this.selectedIds = tests.map((test) => test.id);
+    if (process.env.PWRGIT_PLAN_REPORT && process.env.PWRGIT_CI_TEST_REPORT === process.env.PWRGIT_PLAN_REPORT) {
+      const plan = JSON.parse(process.env.PWRGIT_TEST_PLAN);
+      const required = process.platform === "linux" ? plan.linuxSpecs : plan.nativeSpecs;
+      // Filtered Playwright runs use one shard. A smoke test alone must
+      // never clear a lane whose requested spec was absent from discovery.
+      const discovered = new Set(tests.map((test) => path.resolve(test.location.file)));
+      this.missingFiles = required.filter((file) => !discovered.has(path.resolve(process.env.GITHUB_WORKSPACE, file)));
+      if (this.missingFiles.length) console.error("Playwright did not collect requested specs:", this.missingFiles);
+    }
   }
 
   onError() {
@@ -37,7 +47,7 @@ export default class CiRetryReporter {
     })) ?? [];
     writeFileSync(destination, JSON.stringify({
       status: result.status,
-      complete: result.status !== "interrupted" && tests.length > 0
+      complete: !this.missingFiles?.length && result.status !== "interrupted" && tests.length > 0
         && sameTestIds(this.selectedIds, tests.map((test) => test.id))
         && tests.every((test) => test.completed),
       errors: this.errors,

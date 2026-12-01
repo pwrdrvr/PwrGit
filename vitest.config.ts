@@ -1,3 +1,4 @@
+import WindowsUnitSequencer from "./scripts/ci/windows-unit-sequencer.mjs";
 import { defineConfig } from "vitest/config";
 
 // Eleven main-process suites drive real `git` subprocesses against temp
@@ -28,6 +29,8 @@ const REAL_GIT_TIMEOUT_MS = 20_000;
 export default defineConfig({
   test: {
     environment: "node",
+    ...(process.platform === "win32" && process.env.PWRGIT_TEST_PLAN
+      ? { sequence: { sequencer: WindowsUnitSequencer } } : {}),
     runner: "apps/desktop/test-support/act-warning-runner.ts",
     // Discovery contract tests mock filesystem/process I/O. Transform the
     // dependency so those mocks also apply to its imports; externalized Node

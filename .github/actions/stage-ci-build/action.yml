@@ -1,0 +1,23 @@
+name: Stage platform build for CI
+description: Build this checkout once for consumers on the same runner platform
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false"
+      run: pnpm run build
+    - shell: bash
+      env:
+        PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false"
+      run: pnpm build:native
+    # tar preserves the POSIX helper's executable bit across artifact upload.
+    - shell: bash
+      run: tar -cf ci-build.tar packages/mcp-server/dist apps/desktop/out apps/desktop/build/mcp
+    - uses: actions/upload-artifact@v7
+      with:
+        name: ci-build-${{ runner.os }}-${{ runner.arch }}
+        path: ci-build.tar
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 30

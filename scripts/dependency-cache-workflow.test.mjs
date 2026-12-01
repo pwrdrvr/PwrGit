@@ -20,7 +20,10 @@ function job(name) {
 function setup(body) {
   const step = body.split(/^      - /m).find((part) => part.includes("uses: pwrdrvr/configure-nodejs@"));
   if (!step) throw new Error("Missing dependency setup");
-  return step;
+  // Resolve the two literal input mappings reused by Actions YAML anchors.
+  const alias = step.match(/with: \*(populate-tree|restore-tree)/)?.[1];
+  if (!alias) return step;
+  return step + ci.split(`with: &${alias}\n`)[1].split("\n\n")[0];
 }
 
 function input(step, name) {
@@ -97,6 +100,9 @@ test.each([
   const producerJob = job(producer);
   const producerSetup = setup(producerJob);
   expect(input(producerSetup, "cache-mode")).toBe("populate");
+  const warm = producerJob.split("- name: Restore build dependencies")[1];
+  expect(warm).toContain("if: hashFiles('node_modules/.modules.yaml') == ''");
+  expect(input(setup("- " + warm), "cache-mode")).toBe("restore");
   expect(producerJob).not.toContain("PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN");
   for (const consumer of consumers) {
     const consumerJob = job(consumer);
@@ -111,7 +117,7 @@ test.each([
     expect(consumerJob).toContain('PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false"');
     // The MCP prepare output lives outside node_modules and must be rebuilt
     // from this checkout, including on a cache hit after MCP-only source edits.
-    expect(consumerJob).toMatch(/run: pnpm (?:--filter @pwrgit\/mcp-server build|run build)/);
+    expect(consumerJob).toContain("uses: ./.github/actions/restore-ci-build");
     assertStrictConsumer(consumerJob, consumer);
   }
   expect(input(producerSetup, "dependency-cache")).toBe("node-modules");
@@ -174,7 +180,7 @@ test.each([
     ["", "success"], ["success", ""],
   ]) {
     const result = spawnSync("bash", ["-e", "-o", "pipefail", "-c", script], {
-      env: { ...process.env, LINUX_RESULT: linuxResult, WINDOWS_RESULT: windowsResult },
+      env: { ...process.env, LINUX_RESULT: linuxResult, WINDOWS_RESULT: windowsResult, WINDOWS_EXPECTED: "success" },
       encoding: "utf8",
     });
     expect(result.error).toBeUndefined();
@@ -208,4 +214,27 @@ test.each([
 ])("%s rejects a missing retry gate", (consumer, gate) => {
   expect(job(consumer)).toContain(gate);
   expect(() => assertStrictConsumer(job(consumer).replace(gate, "# removed gate"), consumer)).toThrow();
+});
+
+test("scoped gates accept a skipped platform only when the plan omitted it", () => {
+  const unit = job("test");
+  const desktop = job("desktop-e2e-result");
+  for (const [body, expected, field] of [
+    [unit, "WINDOWS_EXPECTED", "windowsUnit"], [desktop, "LINUX_EXPECTED", "linuxE2e"], [desktop, "NATIVE_EXPECTED", "nativeE2e"],
+  ]) expect(body).toContain(`${expected}: \${{ fromJSON(needs.changes.outputs.plan).${field}[0] == 1 && 'success' || 'skipped' }}`);
+
+  for (const expected of ["success", "skipped"]) {
+    for (const actual of ["success", "skipped", "failure", "cancelled", ""]) {
+      for (const [body, env] of [
+        [unit, { LINUX_RESULT: "success", WINDOWS_EXPECTED: expected, WINDOWS_RESULT: actual }],
+        [desktop, { LINUX_RESULT: "success", LINUX_EXPECTED: "success", NATIVE_EXPECTED: expected, MACOS_RESULT: actual, WINDOWS_RESULT: expected }],
+        [desktop, { LINUX_RESULT: actual, LINUX_EXPECTED: expected, NATIVE_EXPECTED: expected, MACOS_RESULT: expected, WINDOWS_RESULT: expected }],
+      ]) {
+        const result = spawnSync("bash", ["-e", "-o", "pipefail", "-c", body.split("        run: |\n")[1]], {
+          env: { ...process.env, ...env, GITHUB_STEP_SUMMARY: "/dev/null" }, encoding: "utf8",
+        });
+        expect(result.status, result.stderr).toBe(actual === expected ? 0 : 1);
+      }
+    }
+  }
 });

@@ -1,6 +1,6 @@
 const keyOf = ({ kind, platform, lane, sample }) => `${kind}-${platform}-lane-${lane}-sample-${sample}`;
 
-export function expectedSlices() {
+export function expectedSlices(plan) {
   const slices = [];
   const add = (kind, platform, lanes, count = 1) => {
     for (let lane = 1; lane <= lanes; lane++) {
@@ -8,10 +8,10 @@ export function expectedSlices() {
     }
   };
   add("unit", "linux", 1);
-  add("unit", "windows", 2);
-  add("e2e", "linux", 2);
-  add("e2e", "macos", 4);
-  add("e2e", "windows", 4);
+  add("unit", "windows", plan?.windowsUnit.length ?? 2);
+  add("e2e", "linux", plan?.linuxE2e.length ?? 2);
+  add("e2e", "macos", plan?.nativeE2e.length ?? 4);
+  add("e2e", "windows", plan?.nativeE2e.length ?? 4);
   return slices.map((slice) => ({ ...slice, key: keyOf(slice) }));
 }
 
@@ -53,8 +53,8 @@ export function createSlice({ kind, platform, lane, sample = 1, workspace, first
   };
 }
 
-export function aggregateSlices({ slices, runId, attempt, sha, headSha, warnings = [] }) {
-  const expected = expectedSlices();
+export function aggregateSlices({ slices, runId, attempt, sha, headSha, plan, warnings = [] }) {
+  const expected = expectedSlices(plan);
   const byKey = new Map();
   const allowed = new Set(expected.map((slice) => slice.key));
   for (const slice of slices) {

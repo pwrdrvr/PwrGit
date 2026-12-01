@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { markRetryableTestBody } from "./ci/vitest-test-body.ts";
 import { nodeHeapArguments } from "./tool-resource-policy.mjs";
 import {
-  BYTECODE_BUDGET, budgetFailures, discoverModules, enforceBudget, measureBytecode, transformedModules,
+  BYTECODE_BUDGET, budgetFailures, checkWithCache, discoverModules, enforceBudget, measureBytecode, transformedModules,
 } from "./check-renderer-bytecode.mjs";
 
 async function fixture(run, base = ".local") {
@@ -52,6 +52,23 @@ describe("renderer bytecode oracle", () => {
       } finally {
         vi.unstubAllEnvs();
       }
+    });
+  });
+  it("cached and cold checks reject the same changed transform and never record failed inputs", async () => {
+    await fixture(async (root) => {
+      const cache = resolve(root, "digests.json");
+      const modules = ["development", "production"].map((variant) => ({ file: "input.js", variant, code: "function small() {}" }));
+      expect(await checkWithCache(modules, cache)).toEqual({ reused: 0, total: 2 });
+      expect(await checkWithCache([...modules].reverse(), cache)).toEqual({ reused: 2, total: 2 });
+      const previous = await readFile(cache, "utf8");
+      for (const index of [0, 1]) {
+        const changed = modules.map((module, i) => i === index ? { ...module,
+          code: `function big(input) { ${"input.step(1);".repeat(3000)} }` } : module);
+        await expect(checkWithCache(changed, cache)).rejects.toThrow(/exceed/);
+        expect(await readFile(cache, "utf8")).toBe(previous);
+      }
+      await writeFile(cache, "truncated");
+      expect(await checkWithCache(modules, cache)).toEqual({ reused: 0, total: 2 });
     });
   });
   it("automatically discovers new modules and workers, excluding only test/declaration surfaces", async () => {

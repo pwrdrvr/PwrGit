@@ -57,21 +57,34 @@ repositories after rotation. See the distribution runbook for exact checks.
 
 ## CI jobs
 
-Linux runs build and the full lint/typecheck chain together in `Typecheck`,
-with one separate `Linux Test` job. Windows runs build, license checks and
-typecheck together, with two separate Vitest shards. Both platforms build
-before typecheck to produce the MCP workspace output once per job. Tests
-start after their platform's dependency install, independently of the build.
+Classify Changes compares the checked-out PR merge tree to its verified base
+parent. Git reports renames as a deletion and an addition. The job summary
+includes the selected files and shard counts.
 
-The required `Build` and `Test` checks are small result jobs without checkout
-or dependency restore. They require successful Linux and Windows builds or
-unit tests respectively, including both Windows test shards. Failed,
-cancelled or unexpectedly skipped dependencies fail the result check.
-`Typecheck`, `Build`, `Test` and `Desktop E2E` keep their required check names.
+| Change | Unit tests | Desktop E2E |
+|---|---|---|
+| Added or edited unit suites only | Changed suites on Linux and Windows, plus the reporter contract in each lane. Windows uses one lane through 25 changed suites, then two. | Skip |
+| Added or edited desktop specs only | Full Linux | Changed specs and the real-platform affordances smoke test on each OS |
+| Renderer TypeScript, CSS or entry HTML, optionally with edited desktop specs | Full Linux | Full Linux plus one native window, keyboard and platform lane on each of macOS and Windows, including the edited specs |
+| Other product changes, deleted tests, dependency and workflow changes | Full Linux and two Windows shards | Two Linux shards and four each on macOS and Windows |
+| Docs, agent skills or Dependabot configuration only | Skip | Skip |
 
-Desktop E2E remains two Linux shards and four shards each on Windows and
-macOS. macOS has no full unit-test or separate typecheck job in `ci.yml`;
-each E2E shard builds the app before running Playwright.
+Every code plan includes the Linux and Windows builds, full Linux lint and
+the Windows typecheck and license check. Every main push, a PR carrying
+`ci:full`, and an unavailable or ambiguous merge diff run the full suite.
+Rust transport tests run on all three OSes for PRs touching the Rust sources,
+Cargo configuration or the transport workflow/selection logic. Main and release
+branch pushes run the standalone transport workflow for exact-source release evidence.
+
+Each selected platform builds the MCP server, desktop bundles and host helper
+once. Its shards restore a tar artifact from the same workflow run, preserving
+the helper's executable bit. Windows unit lanes distribute the 100 most expensive
+suites first using mean timings from runs 46578982097 and 46582244867 and the
+remaining-suite mean for other files. Vitest controls ordering inside each lane.
+
+The ruleset requires `Typecheck`, `Build`, `Test` and `Desktop E2E`. The
+aggregate checks compare platform results with the classifier's plan. A failed
+install or skipped selected matrix fails the corresponding aggregate.
 
 ## Dependency caches
 
@@ -82,7 +95,7 @@ pipe-inheritance fix ([pnpm #16871](https://github.com/pnpm/pnpm/pull/16871)).
 
 | Jobs | Mode | Installation behavior |
 | --- | --- | --- |
-| Linux/Windows/macOS CI install gates | Completed tree, `populate` | Exact hit probes only; miss frozen-installs with lifecycle scripts, validates inputs/lock bytes and saves inline. |
+| Linux/Windows/macOS CI install gates | Completed tree, `populate` | A miss frozen-installs and saves inline. After a probe-only hit, the producer restores the tree before compiling. |
 | Linux/Windows/macOS CI lint, build, test and E2E | Completed tree, `restore` | Exact restore and Node ABI validation; missing/incompatible trees fail without installing. |
 | Release, preview, docs screenshots and opt-in check benchmark | Default download store | Frozen-installs with lifecycle scripts on every run; caches Electron downloads too. |
 
@@ -105,8 +118,7 @@ existing sources and internal targets after key/ABI checks; missing or changed
 links fail. No tar overrides or dependency installs are required.
 
 Consumers disable pnpm's implicit dependency verification/install before
-`pnpm run`. They rebuild the MCP server's `prepare` output from current sources
-because `packages/mcp-server/dist` is outside the archived dependency trees.
+`pnpm run`. They restore the MCP server output alongside the desktop build.
 The existing SQLite native guards remain in unit-test jobs. A producer still
 runs the full install lifecycle on a miss; no install uses `--ignore-scripts`.
 
@@ -115,23 +127,10 @@ repository. The self-hosted Tart pool shared with PwrAgnt is no longer used.
 
 ## macOS desktop E2E
 
-Four shards run on hosted `macos-26` (ARM64), restoring the completed tree
-that `macos-install-deps` produces, like the Windows lane. Hosted macOS
-runners have a logged-in desktop session.
-
-Mac jobs run on main pushes and every code-impacting PR, forks included.
-The required `Desktop E2E` check is the `desktop-e2e-result` aggregate, not
-any one platform job. It requires all Linux, macOS and Windows shards; any
-other result, a `skipped` from a broken install job included, fails the check.
-
-Adding a platform to the gate is a change to that job's `needs`, not to branch
-protection: the ruleset names only `Desktop E2E`, so the context stays valid.
-Do not add per-shard job names as required checks — they bind the ruleset to
-the matrix size, and a skipped job satisfies a required check, so a skipped
-lane would gate nothing.
-
-Each shard uses one Playwright worker and uploads its own artifacts. The Mac
-lane uses software rendering to avoid virtual GPU resets in the runner VM.
+Selected macOS shards run on hosted `macos-26` (ARM64) with a logged-in
+desktop session and software rendering. Each shard uses one Playwright worker.
+Keep the required `Desktop E2E` context on the aggregate so its name remains
+stable as the number of selected shards changes.
 
 ## macOS Icon Composer runner
 
@@ -145,17 +144,9 @@ to an incompatible runner.
 
 ## Docs/Dependabot-only PRs
 
-`ci.yml` classifies each pull request before the expensive jobs. If every
-changed path (and `previous_filename` on a rename) is under `docs/` or ends
-with `.md` (case-insensitive), or is exactly `.github/dependabot.yml`,
-Classify Changes sets `code_impacting=false`
-and these jobs skip: `install-deps`, `windows-install-deps`, `typecheck`,
-`macos-install-deps`, `macos-e2e`, `build`, `linux-test`, `windows-test`,
-`test`, `desktop-e2e`, `desktop-e2e-result`, `windows`,
-`windows-e2e`. Push/main events, API errors, and incomplete file lists still
-run full CI.
-
-Dependency manifests, lockfiles, and workflow changes still run full CI.
+The classifier checks agent instructions on every PR. Paths under `docs/`
+or `.agents/skills/`, files ending in `.md` (case-insensitive), and
+`.github/dependabot.yml` qualify for the documentation plan.
 
 Do not add `paths` or `paths-ignore` to the `pull_request` trigger. Required
 status checks (`Typecheck`, `Build`, `Test`, `Desktop E2E`) must still exist
@@ -180,6 +171,7 @@ Keep label names namespaced when they start, skip, or narrow CI work.
 
 | Label | Workflow | Effect |
 |---|---|---|
+| `ci:full` | `ci.yml` | Runs full unit, E2E and Rust transport matrices on the next PR push or reopen. |
 | `build-preview` | `preview-build.yml` | Builds the unsigned macOS DMG and Windows installer for the PR. Applied label triggers a run; later pushes to a labeled PR re-run it. |
 | `ci:windows-signing` | `release.yml` | For same-repo PRs, runs the release Windows prepare/build/Azure-sign/Authenticode-verification path and uploads the signed installer to the workflow run. It never creates a GitHub Release. |
 | `ci:linux-packages` | `release.yml` | For same-repo PRs, runs `linux-build` on x64 and arm64: native DEB/RPM/pacman/tar.gz packaging, manifest checks and the installed-DEB smoke test, uploading the packages to the workflow run. Use it on PRs that touch Linux packaging. It never creates a GitHub Release. |
@@ -274,10 +266,11 @@ download feed.
 
 ## macOS architectures
 
-Release and preview packaging build universal and arm64 apps sequentially from
-one deploy stage. `PwrGit.dmg` remains universal; `PwrGit-arm64.dmg` is the
+Release builds universal and arm64 on separate protected runners from the same
+verified deploy stage. Preview builds both sequentially in one stage. `PwrGit.dmg` remains universal; `PwrGit-arm64.dmg` is the
 Apple Silicon alias. Both versioned DMGs, ZIPs and ZIP blockmaps ship together.
-`release.mjs` validates both apps before writing `latest-mac.yml` with both
+`release.mjs` verifies each app. Assembly combines the signed bytes into
+`latest-mac.yml` with both
 ZIP descriptors and a universal legacy fallback. The pinned updater chooses
 arm64 on Apple Silicon (including Rosetta) and universal on Intel.
 
@@ -396,6 +389,5 @@ per-platform, per-slice initial failures and observed retry outcomes. Missing
 slices and incomplete or unavailable first reports are explicit; counts are
 not complete when any are missing. A partial workflow rerun produces a separate
 attempt report, and cancellation of the entire workflow can prevent aggregation.
-Raw retry reports, first-attempt Playwright diagnostics, and Git tripwires are
-retained separately. Test discovery is generated during each run; tests excluded
+Clean runs retain compact slices. Failed attempts retain raw retry reports and Playwright diagnostics, including recovered retries. Git tripwires are uploaded when present. Test discovery is generated during each run; tests excluded
 before runner discovery cannot be measured by the completion check.

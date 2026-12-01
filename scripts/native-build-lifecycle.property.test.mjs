@@ -48,12 +48,49 @@ it("explicit native build reaches the host builder and packaging requests univer
 
 it("CI compiles the helper explicitly before suites that use it", () => {
   const ci = read(".github/workflows/ci.yml");
-  for (const name of ["linux-test", "windows-test", "desktop-e2e", "macos-e2e", "windows-e2e"]) {
-    const job = ci.split(`\n  ${name}:\n`)[1]?.split(/\n  [\w-]+:\n/)[0];
-    expect(job, name).toBeDefined();
-    const native = job.indexOf("run: pnpm build:native");
-    expect(native, name).toBeGreaterThan(-1);
-    expect(native, name).toBeLessThan(job.indexOf("id: " + (name.endsWith("test") ? "unit-tests" : "e2e-tests")));
+  const job = (name) => ci.split(`\n  ${name}:\n`)[1]?.split(/\n  [\w-]+:\n/)[0];
+  const stage = read(".github/actions/stage-ci-build/action.yml");
+  const restore = read(".github/actions/restore-ci-build/action.yml");
+  expect(stage).toContain("run: pnpm build:native");
+  expect(stage).toContain("apps/desktop/build/mcp");
+  for (const action of [stage, restore]) expect(action).toContain("name: ci-build-${{ runner.os }}-${{ runner.arch }}");
+  for (const [producer, consumers] of [
+    ["install-deps", ["linux-test", "desktop-e2e"]],
+    ["windows-install-deps", ["windows-test", "windows-e2e"]],
+    ["macos-install-deps", ["macos-e2e"]],
+  ]) {
+    expect(job(producer)).toContain("uses: ./.github/actions/stage-ci-build");
+    for (const consumer of consumers) {
+      const body = job(consumer);
+      expect(body).toContain(`needs: [changes, ${producer}]`);
+      const restored = body.indexOf("uses: ./.github/actions/restore-ci-build");
+      expect(restored).toBeGreaterThan(-1);
+      expect(restored).toBeLessThan(body.indexOf("id: " + (consumer.endsWith("test") ? "unit-tests" : "e2e-tests")));
+    }
   }
-  for (const file of ["release.yml", "docs-screenshots.yml"]) expect(read(`.github/workflows/${file}`)).toContain("pnpm build:native");
+  expect(read(".github/workflows/docs-screenshots.yml")).toContain("pnpm build:native");
+  const release = read(".github/workflows/release.yml");
+  const prepare = release.split("\n  prepare:\n")[1].split(/\n  [\w-]+:\n/)[0];
+  const tests = release.split("\n  macos-test:\n")[1].split(/\n  [\w-]+:\n/)[0];
+  expect(prepare).toContain("if: hashFiles('scripts/release/mac-signing-paths.mjs') == ''");
+  expect(prepare).toContain("release.mjs --prepare-only");
+  expect(prepare.indexOf("--prepare-only")).toBeLessThan(prepare.indexOf("tar -cf"));
+  expect(prepare).toContain('tar -cf "$RUNNER_TEMP/mac-test-helper.tar" apps/desktop/build/mcp/pwrgit-mcp');
+  expect(tests).toContain("needs: prepare");
+  expect(tests).toContain("name: mac-test-helper");
+  expect(tests).toContain('tar -xf "$RUNNER_TEMP/mac-test-helper.tar"');
+  expect(tests).toContain("pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}");
+  expect(tests).not.toContain("pnpm build:native");
+});
+
+it("every pnpm staging command consumes the prepared tree without an implicit install", () => {
+  const steps = read(".github/actions/stage-ci-build/action.yml").split(/^    - /m)
+    .filter((step) => step.includes("run: pnpm"));
+  expect(steps.length).toBeGreaterThan(0);
+  for (const step of steps) expect(step).toContain('PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false"');
+});
+
+it("retains the shared platform build through the 30-day failed-job rerun window", () => {
+  const upload = read(".github/actions/stage-ci-build/action.yml").split("uses: actions/upload-artifact@")[1];
+  expect(Number(upload.match(/retention-days: (\d+)/)?.[1])).toBeGreaterThanOrEqual(30);
 });

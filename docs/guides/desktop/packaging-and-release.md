@@ -33,7 +33,7 @@ Ghostty (MIT) ships the same pair.
     lanes use `macos-26`.
   - `.github/actions/select-xcode-for-actool` checks the host, then returns
     the Developer directory of the newest stable Xcode with actool 26+.
-  - `release.yml` (both macOS jobs) and `preview-build.yml` set
+  - `release.yml` (unit and signing jobs) and `preview-build.yml` set
     `DEVELOPER_DIR` only on the actool steps: unit tests (so
     [scripts/branding-assets.test.ts](../../../apps/desktop/scripts/branding-assets.test.ts) does
     not skip its compile test) and electron-builder (so `build:native` keeps
@@ -73,15 +73,16 @@ Ghostty (MIT) ships the same pair.
 - DMG and ZIP targets build universal and arm64. Keep `concurrency.jobs: 1`:
   `beforePack` mutates the shared stage's Git and SQLite files per
   architecture.
-- On macOS and Linux, `beforePack` stages the pinned custom Git over
-  Dugite's non-empty `node_modules/dugite/git` with `stage-runtime.mjs`. Node
-  cannot rename over a non-empty directory, so that first pass swaps the two
-  through `python3` (`renamex_np` on macOS, `renameat2` on Linux): packaging
-  needs `python3` on `PATH`. Archives are cached in `~/.cache/pwrgit-runtime`
+- On macOS and Linux, `beforePack` stages the pinned custom Git into
+  `node_modules/dugite/git` with `stage-runtime.mjs`. Compact macOS signing
+  inputs omit the original Git payload. When the directory is already populated,
+  the first pass swaps the two through `python3` (`renamex_np` on macOS,
+  `renameat2` on Linux). Packaging needs `python3` on `PATH`. Archives are cached in `~/.cache/pwrgit-runtime`
   (`PWRGIT_RUNTIME_CACHE` overrides it), which nothing prunes; delete old
   archives there by hand. The stager is huntharo/git's file byte for byte
   (the pin's `consumer_sha256`), so change it upstream, never here.
-- `release.mjs` verifies both app trees. `mac-release-artifacts.mjs` then
+- `release.mjs` verifies both app trees, on independent protected runners for
+  a release or in sequence for a preview. `mac-release-artifacts.mjs` then
   writes one `latest-mac.yml` and the stable DMG aliases. Universal stays the
   legacy `path`/`sha512` fallback and the `PwrGit.dmg` alias.
 - Keep `arm64` in arm64 asset names. electron-updater selects the architecture

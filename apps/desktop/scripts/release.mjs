@@ -81,6 +81,11 @@ const signStageOnly = args.includes("--sign-stage-only");
 const win = args.includes("--win");
 const linux = args.includes("--linux");
 if (linux && (win || process.platform !== "linux")) throw new Error("--linux requires a native Linux host and cannot be combined with --win");
+// Matrix signing runs on private copies of the same verified stage.
+const macArch = args.find(arg => arg.startsWith("--mac-arch="))?.slice("--mac-arch=".length);
+if (macArch !== undefined && (process.platform !== "darwin" || !MAC_ARCHITECTURES.includes(macArch) || !signStageOnly || win || linux)) {
+  throw new Error("--mac-arch requires macOS --sign-stage-only and universal or arm64");
+}
 const explicitPublish = args.includes("--publish");
 const winPublish = win && explicitPublish;
 const requireSigning = args.includes("--require-signing") || winPublish;
@@ -557,7 +562,7 @@ if (win) {
     );
   }
 } else {
-  step(`electron-builder --mac (universal + arm64, ${dryrun ? "ad-hoc signed" : "signed"})`);
+  step(`electron-builder --mac (${macArch ?? "universal + arm64"}, ${dryrun ? "ad-hoc signed" : "signed"})`);
   maybeDecodeAppleApiKey();
   if (!dryrun) {
     maybeDecodeCscLink();
@@ -568,6 +573,7 @@ if (win) {
     }
   }
   builderArgs.push("--mac");
+  if (macArch) builderArgs.push("dmg", "zip", `--${macArch}`);
   if (dryrun) {
     // Use ad-hoc signing (identity=-) instead of no signing (identity=null).
     // electron-builder modifies the Electron binary to set fuses, which
@@ -634,7 +640,7 @@ if (win) {
   process.exit(0);
 }
 
-for (const arch of MAC_ARCHITECTURES) {
+for (const arch of macArch ? [macArch] : MAC_ARCHITECTURES) {
   const builtApp = join(dist, `mac-${arch}`, "PwrGit.app");
 
   step(`verify ${arch} binary slices`);
@@ -673,8 +679,10 @@ for (const arch of MAC_ARCHITECTURES) {
   runChecked("node", [join(desktopRoot, "scripts", "verify-embedded-git-notices.mjs"), builtApp]);
 }
 
-step("write architecture-aware macOS update metadata and stable download aliases");
-writeMacReleaseArtifacts(dist, JSON.parse(readFileSync(join(stageDir, "package.json"), "utf8")).version);
+if (!macArch) {
+  step("write architecture-aware macOS update metadata and stable download aliases");
+  writeMacReleaseArtifacts(dist, JSON.parse(readFileSync(join(stageDir, "package.json"), "utf8")).version);
+}
 
 step("done");
 console.log(`  artifacts: ${dist}`);

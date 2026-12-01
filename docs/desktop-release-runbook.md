@@ -127,14 +127,20 @@ before preparation and after GitHub publication. Retain both stage audit artifac
 A preflight blocker stops preparation; a post-publication blocker needs an owned
 follow-up, not republishing. Signing and publication keep their existing credentials.
 
-1. The macOS prepare job checks metadata, typechecks, selects an Xcode with
-   actool 26 for the icon compile (`.github/actions/select-xcode-for-actool`),
-   tests, checks license notices, builds, and creates a deploy stage. Before
-   signing, it requires the built app to open a visible profile window with
-   Agent Access enabled and a retained v0.61.3 policy. It also checks that an
-   unreadable policy leaves the desktop usable and reports a policy error.
-2. `apple-signing` signs, notarizes, and packages the universal and arm64 apps, then
-   stages both DMGs, updater ZIPs, blockmaps, and one `latest-mac.yml`.
+1. The macOS prepare job checks metadata and license notices, builds the app
+   and universal MCP helper once, and creates the deploy stage. It opens a
+   visible profile window with Agent Access enabled and a retained v0.61.3
+   policy, and checks that an unreadable policy leaves the desktop usable and
+   reports a policy error. Two macOS unit shards restore the prepared helper.
+   They run the full suite with actool 26 required, and one runs the typecheck.
+2. After both shards pass, the `apple-signing` jobs verify the same archive
+   digest and sign, notarize, and verify universal and arm64 on separate runners.
+   The archive includes the production stage and the installed dependency trees
+   of electron-builder and the ASAR verifier. The packaging hook supplies the
+   pinned POSIX Git runtime. Older manual dispatch tags retain their combined
+   signing job and original toolchain. An Ubuntu job assembles both verified
+   targets into the updater manifest and stable aliases and retains the complete
+   set for 90 days. Publication retries download the same manifest bytes.
 3. Linux builds on native Ubuntu x64 and arm64 runners. Each format gets a
    separate electron-builder pass so its `resources/package-type` marker is
    correct and archives have none. Package validation checks package metadata,

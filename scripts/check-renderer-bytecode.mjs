@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 
 // Adapted from pwrdrvr/PwrAgent#3756, using PwrGit's Vite 7/esbuild pipeline.
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { writeSync } from "node:fs";
-import { readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -171,10 +172,56 @@ export async function* transformedModules(sourceRoot, { productionInput } = {}) 
   }
 }
 
+// Reuse a passing measurement only for identical compiler inputs. Vite
+// still transforms every module and builds every production chunk. This
+// catches transitive/config changes without maintaining a source path list.
+export async function checkWithCache(modules, cachePath) {
+  const hash = (input) => createHash("sha256").update(input).digest("hex");
+  const version = hash(JSON.stringify([process.version, process.versions.v8, process.platform, process.arch,
+    await readFile(scriptPath, "utf8"), await readFile(new URL("./tool-resource-policy.mjs", import.meta.url), "utf8")]));
+  let passed = new Set();
+  try {
+    const cached = JSON.parse(await readFile(cachePath, "utf8"));
+    if (cached.version === version && Array.isArray(cached.digests)) passed = new Set(cached.digests);
+  } catch {
+    // A cold or unreadable cache runs the oracle.
+  }
+  const digests = [];
+  let reused = 0;
+  async function* misses() {
+    for await (const module of modules) {
+      const key = hash(JSON.stringify([module.file, module.variant, !!module.esm, module.code]));
+      digests.push(key);
+      if (passed.has(key)) reused++;
+      else yield module;
+    }
+  }
+  const pending = misses();
+  const first = await pending.next();
+  if (!digests.length) throw new Error("No bytecode inputs");
+  async function* remaining() {
+    yield first.value;
+    yield* pending;
+  }
+  const records = first.done ? [] : await measureBytecode(remaining());
+  enforceBudget(records);
+  await mkdir(dirname(cachePath), { recursive: true });
+  const temporary = `${cachePath}.${process.pid}.tmp`;
+  await writeFile(temporary, JSON.stringify({ version, digests }));
+  await rename(temporary, cachePath);
+  return { reused, total: digests.length };
+}
+
 export async function runCli(args = process.argv.slice(2)) {
   if (args[0] === "--compile") return compileModules();
   if (args.length && !(args.length === 2 && args[0] === "--json" && args[1])) throw new Error("Usage: check-renderer-bytecode.mjs [--json output.json]");
-  const records = await measureBytecode(transformedModules(resolve(repoRoot, "apps/desktop/src/renderer/src")));
+  const modules = transformedModules(resolve(repoRoot, "apps/desktop/src/renderer/src"));
+  if (!args.length && process.env.PWRGIT_BYTECODE_CACHE) {
+    const { reused, total } = await checkWithCache(modules, process.env.PWRGIT_BYTECODE_CACHE);
+    console.log(`Renderer bytecode passed: ${total} module/variants, ${reused} identical previous passes reused.`);
+    return;
+  }
+  const records = await measureBytecode(modules);
   if (args[0] === "--json" && args[1]) await writeFile(args[1], JSON.stringify(records, null, 2) + "\n");
   for (const record of [...records].sort((a, b) => b.bytes - a.bytes).slice(0, 12)) {
     console.log(`${record.file}: ${record.name} #${record.ordinal} (${record.variant}): ${record.bytes} bytes; limit ${BYTECODE_BUDGET}`);

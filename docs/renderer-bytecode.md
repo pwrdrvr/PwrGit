@@ -70,6 +70,13 @@ This work bound uses bytecode lengths, not elapsed time. Sentinel imports
 and top-level throws prove compilation never executes the fixture or its
 imports.
 
+In CI the oracle hashes each final transformed input, its file name, variant
+and compilation mode. The manifest records passes under the exact Node/V8,
+platform, architecture and compiler implementation. Linux lint restores a
+previous main manifest, measures every miss and publishes an updated manifest
+only after lint succeeds on main. Local runs and JSON reports measure all
+inputs by default.
+
 ## React development owner stacks
 
 React 19 development JSX captures `Error("react-stack-top-frame")` owner
