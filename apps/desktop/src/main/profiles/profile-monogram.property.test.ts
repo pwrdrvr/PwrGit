@@ -136,11 +136,22 @@ it("keeps profile lists, updates and folder reports in agreement after profile e
   ), { numRuns: Number(process.env["MBT_RUNS"] ?? 30) });
 });
 
-async function readAcrossRename(repoCount: number, readers: number, label: Label): Promise<void> {
+async function readAcrossRenames(
+  repoCount: number, readers: number, renames: Label[], scoped = false
+): Promise<void> {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
-  const probe = vi.fn<GitExec>(async (args) => {
+  const worktreePath = "/sample/repo-0-linked";
+  let activeRepoProbes = 0;
+  let peakRepoProbes = 0;
+  const probe = vi.fn<GitExec>(async (args, cwd) => {
+    const folderProbe = cwd !== worktreePath && args.includes("--get-regexp");
+    if (folderProbe) {
+      activeRepoProbes++;
+      peakRepoProbes = Math.max(peakRepoProbes, activeRepoProbes);
+    }
     await gate;
+    if (folderProbe) activeRepoProbes--;
     return args.includes("var")
       ? ok({ stdout: "Example Dev <dev@example.com> 1 +0000\n", stderr: "", exitCode: 0 })
       : ok({ stdout: "", stderr: "", exitCode: 1 });
@@ -152,34 +163,39 @@ async function readAcrossRename(repoCount: number, readers: number, label: Label
     const addRepo = db.prepare("INSERT INTO repos (id, profile_id, name, path) VALUES (?, ?, ?, ?)");
     for (let i = 0; i < repoCount; i++) addRepo.run(`repo-${i}`, primary.id, `repo-${i}`, `/sample/repo-${i}`);
     addRepo.run("side-repo", other.id, "side-repo", "/sample/side/repo");
-    db.prepare("INSERT INTO worktrees (id, repo_id, branch, path, is_primary) VALUES (?, ?, ?, ?, 1)")
-      .run("worktree", "repo-0", "main", "/sample/repo-0");
+    db.prepare("INSERT INTO worktrees (id, repo_id, branch, path) VALUES (?, ?, ?, ?)")
+      .run("worktree", "repo-0", "main", worktreePath);
 
-    const read = () => bus.dispatch("identity:folders", {});
+    const read = () => bus.dispatch("identity:folders", scoped ? { profileId: other.id } : {});
     const inspect = () => bus.dispatch("identity:inspect", { worktreeId: "worktree" });
     const oldFolders = read();
     const oldInspection = inspect();
     expect(probe).toHaveBeenCalled();
 
-    value(await bus.dispatch("profile:update", { profileId: primary.id, name: label.name }));
-    const newFolders = Array.from({ length: readers }, read);
-    const newInspection = inspect();
+    const reads = [{ label: { name: "Personal", mono: "P" }, folders: [oldFolders], inspection: oldInspection }];
+    for (const label of renames) {
+      value(await bus.dispatch("profile:update", { profileId: primary.id, name: label.name }));
+      reads.push({ label, folders: Array.from({ length: readers }, read), inspection: inspect() });
+    }
     release();
 
-    const [before, ...after] = (await Promise.all([oldFolders, ...newFolders])).map(value);
-    expect(before?.profiles[0], "read started before the rename").toMatchObject({ name: "Personal", mono: "P" });
-    for (const report of after) {
-      expect(report.profiles[0], "folder read started after the rename").toMatchObject(label);
-      expect(report.profiles[1], "the sibling's overlapping folder label").toMatchObject({
-        name: "Side", mono: "S", overlaps: [{ profileId: primary.id, profileName: label.name }]
-      });
+    for (const { label, folders, inspection } of reads) {
+      for (const report of (await Promise.all(folders)).map(value)) {
+        const sibling = {
+          profileId: other.id, name: "Side", mono: "S",
+          overlaps: [{ profileId: primary.id, profileName: label.name }]
+        };
+        expect(report.profiles, "profile and overlap labels at the time of the read").toMatchObject(
+          scoped ? [sibling] : [{ profileId: primary.id, ...label }, sibling]
+        );
+      }
+      expect(value(await inspection).profile.name, "commit identity popover").toBe(label.name);
     }
-    expect(value(await oldInspection).profile.name).toBe("Personal");
-    expect(value(await newInspection).profile.name, "commit identity popover").toBe(label.name);
 
     const repoReads = probe.mock.calls.filter(([args]) => args.includes("--show-origin") && args.includes("--get-regexp"));
-    // Each folder scan probes every repo once. The commit inspection shares its Git work across both names.
-    expect(repoReads).toHaveLength(2 * (repoCount + 1) + 1);
+    // One read per repository in the folder scan, plus one for the commit popover.
+    expect(repoReads, "config probes across all labels").toHaveLength(scoped ? 2 : repoCount + 2);
+    expect(peakRepoProbes, "concurrent folder repo probes").toBeLessThanOrEqual(6);
   } finally {
     release();
     vi.mocked(emitEvent).mockClear();
@@ -188,14 +204,19 @@ async function readAcrossRename(repoCount: number, readers: number, label: Label
 }
 
 it("refreshes folder and commit identity labels during an in-flight read", async () => {
-  await readAcrossRename(1, 2, alder);
+  await readAcrossRenames(1, 2, [alder]);
 });
 
-it("coalesces concurrent identity reads for the same profile data after a rename", async () => {
+it("shares one folder scan across four renames with 24 repositories", async () => {
+  await readAcrossRenames(23, 2, labels.slice(0, 4));
+});
+
+it("coalesces concurrent identity reads across profile renames", async () => {
   await fc.assert(fc.asyncProperty(
-    fc.constantFrom(1, 2, 4, 8),
+    fc.constantFrom(5, 11, 23, 47),
     fc.integer({ min: 2, max: 8 }),
-    fc.constantFrom(...labels),
-    readAcrossRename
+    fc.uniqueArray(fc.constantFrom(...labels), { minLength: 1, maxLength: 4 }),
+    fc.boolean(),
+    readAcrossRenames
   ), { numRuns: Number(process.env["MBT_RUNS"] ?? 20) });
 });

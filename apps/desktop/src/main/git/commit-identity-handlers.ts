@@ -20,6 +20,7 @@ import {
   inspectFolderIdentity,
   planFolderSync,
   planIsApplied,
+  withFolderProfileNames,
   type FolderProfileRow,
   type FolderRepoRow
 } from "./folder-identity";
@@ -181,18 +182,32 @@ export function registerCommitIdentityHandlers(
       )
       .all() as FolderRepoRow[];
 
-  // Share a scan across callers using the same scope and profile snapshot.
-  // Every scope can show cross-profile folder overlaps, so even a scoped read
-  // needs current names and roots for the other profiles. A Git config write
-  // uses `fresh` to start a new scan even when the profiles did not change.
-  const folderReads = new Map<string, { state: string; pending: Promise<FolderIdentityReport> }>();
+  // Share scans across label edits. The scan's inputs still include roots
+  // for every profile because even a scoped read reports overlaps. A Git
+  // config write uses `fresh` to start a new scan with the same profile data.
+  const folderReads = new Map<string, {
+    state: string;
+    profiles: readonly FolderProfileRow[];
+    pending: Promise<FolderIdentityReport>;
+  }>();
   const readFolders = (profileId?: string, fresh = false): Promise<FolderIdentityReport> => {
     const key = profileId ?? "*";
     const profiles = folderProfiles();
     const enabled = deps.folderSyncEnabled();
-    const state = JSON.stringify([enabled, profiles]);
+    const state = JSON.stringify([
+      enabled,
+      profiles.map(({ id, email, authorName, roots }) => [id, email, authorName, roots])
+    ]);
     const inFlight = folderReads.get(key);
-    if (!fresh && inFlight?.state === state) return inFlight.pending;
+    if (!fresh && inFlight?.state === state) {
+      const renamed = new Map<string, string>();
+      for (const [index, profile] of profiles.entries()) {
+        if (profile.name !== inFlight.profiles[index]?.name) renamed.set(profile.id, profile.name);
+      }
+      return renamed.size === 0
+        ? inFlight.pending
+        : inFlight.pending.then((report) => withFolderProfileNames(report, renamed));
+    }
     const pending: Promise<FolderIdentityReport> = inspectFolderIdentity(
       { git },
       {
@@ -204,7 +219,7 @@ export function registerCommitIdentityHandlers(
     ).finally(() => {
       if (folderReads.get(key)?.pending === pending) folderReads.delete(key);
     });
-    folderReads.set(key, { state, pending });
+    folderReads.set(key, { state, profiles, pending });
     return pending;
   };
 

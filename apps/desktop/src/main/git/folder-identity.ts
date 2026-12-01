@@ -474,6 +474,27 @@ export async function inspectFolderIdentity(
   return { enabled: input.enabled, globalFile, machine: await machinePromise, profiles };
 }
 
+/** Apply the caller's renamed labels to a shared scan result. */
+export function withFolderProfileNames(
+  report: FolderIdentityReport,
+  renamed: ReadonlyMap<string, string>
+): FolderIdentityReport {
+  return {
+    ...report,
+    profiles: report.profiles.map((profile) => {
+      const name = renamed.get(profile.profileId);
+      return {
+        ...profile,
+        ...(name === undefined ? {} : { name, mono: profileMonogram(name) }),
+        overlaps: profile.overlaps.map((overlap) => {
+          const profileName = renamed.get(overlap.profileId);
+          return profileName === undefined ? overlap : { ...overlap, profileName };
+        })
+      };
+    })
+  };
+}
+
 /**
  * Unset a repository's own identity so its profile's folder identity wins:
  * `user.email` and `author.email`, plus the names when the profile sets one.
