@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { McpAccessError, type McpAuthorizer } from "./access-policy.js";
+import { registerCheckoutTools, type AppCheckouts } from "./checkout-tools.js";
 
 export type AppWorktree = {
   id: string; path: string; branch: string; selected: boolean; lastViewedAt: string | null;
@@ -17,6 +18,7 @@ export type AppCatalog = {
 };
 /** App-owned state and explicit actions; never a generic command-bus proxy. */
 export type AppBackend = {
+  checkouts?: AppCheckouts;
   catalog(): AppCatalog | Promise<AppCatalog>;
   open(repo: AppRepository, worktreeId?: string): Promise<void>;
   refresh(repo: AppRepository): Promise<void>;
@@ -26,6 +28,7 @@ export type AppBackend = {
 };
 
 export function registerAppTools(mcp: McpServer, backend: AppBackend, authorizer: McpAuthorizer) {
+  if (backend.checkouts) registerCheckoutTools(mcp, backend.checkouts, authorizer);
   const permitted = async (path: string) => {
     try { await authorizer.authorize({ repositoryPaths: [path] }); return true; }
     catch (error) {

@@ -942,6 +942,39 @@ describe("CloneService", () => {
     ).toEqual({ path: services });
   });
 
+  it("only the transfer that claimed a destination can clean it up", async () => {
+    const parentPath = temporaryRoot();
+    const db = openDatabase(":memory:");
+    const profiles = new ProfileService(db);
+    const profile = profiles.create({ name: "Local", email: "test@example.com", roots: [parentPath] });
+    let enter!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>(resolve => { enter = resolve; });
+    const released = new Promise<void>(resolve => { release = resolve; });
+    let transfers = 0;
+    const git: GitExec = async () => {
+      transfers++;
+      if (transfers === 1) {
+        enter();
+        await released;
+      }
+      return ok({ stdout: "", stderr: "fixture transfer failure", exitCode: 1 });
+    };
+    const service = new CloneService(db, git, new RepoIndexer(db, git), profiles, githubOnly(fakeGh()), fakeForgeStatus());
+    const request = { profileId: profile.id, parentPath, nameWithOwner: "team/widget", protocol: "https" as const };
+    const first = service.clone(request);
+    try {
+      await entered;
+      expect(await service.clone(request)).toMatchObject({ ok: false, error: { code: "destination_exists" } });
+      expect(transfers).toBe(1);
+    } finally {
+      release();
+      await first;
+      db.close();
+    }
+    expect(existsSync(join(parentPath, "widget"))).toBe(false);
+  });
+
   it("removes a partial destination after a failed clone", async () => {
     const root = temporaryRoot();
     const sources = temporaryRoot();

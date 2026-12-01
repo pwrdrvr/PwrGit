@@ -1592,7 +1592,7 @@ if (!gotSingleInstanceLock) {
       ...(!app.isPackaged && process.env["PWRGIT_E2E_AGENT_ACCESS"] === "1" ? {
         endpoint: process.platform === "win32" ? `\\\\.\\pipe\\pwrgit-e2e-${process.pid}` : join(app.getPath("userData"), "mcp.sock")
       } : {}),
-      appBackend: createAppBackend(db, profiles, indexer, bus),
+      appBackend: createAppBackend(db, profiles, indexer, bus, hostname => forgeHosts.kindFor(hostname).kind),
       runner: createDesktopMcpRunner(execGit),
       policyFile: mcpPolicyFile,
       requestConsent: consent.request,

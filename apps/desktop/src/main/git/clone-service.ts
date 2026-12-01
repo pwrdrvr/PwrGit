@@ -1,4 +1,4 @@
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -442,8 +442,20 @@ export function operationWasCanceled(
   return signal?.aborted === true;
 }
 
-/** A validated clone destination did not exist before this operation, so a
- *  failed/canceled transfer owns everything now at that exact path. */
+/** Git can clone into an empty directory. Claim it atomically before the
+ * transfer so a second caller cannot enter the first transfer's cleanup. */
+export function claimCheckoutDestination(destination: string): Result<true> {
+  try {
+    mkdirSync(destination);
+    return ok(true);
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "EEXIST") {
+      return err({ kind: "validation", code: "destination_exists", message: `A file or folder already exists at ${destination}` });
+    }
+    return err({ kind: "repo", code: "destination_unavailable", message: `Cannot create checkout folder ${destination}: ${String(cause)}` });
+  }
+}
+
 export async function removePartialCheckout(
   destination: string
 ): Promise<boolean> {
@@ -848,6 +860,8 @@ export class CloneService {
     }
 
     onProgress({ phase: "starting", percent: null });
+    const claimed = claimCheckoutDestination(destination);
+    if (!claimed.ok) return claimed;
     const cloned = await this.runClone(
       {
         host,

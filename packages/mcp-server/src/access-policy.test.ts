@@ -45,7 +45,8 @@ describe("MCP access policy", () => {
       "builtin.discovery",
       "builtin.local-reader",
       "builtin.live-status",
-      "builtin.app-operator"
+      "builtin.app-operator",
+      "builtin.workspace-manager"
     ]);
     expect(created.token).toMatch(/^pgmcp_[A-Za-z0-9_-]{43}$/);
     expect(contents).not.toContain(created.token);

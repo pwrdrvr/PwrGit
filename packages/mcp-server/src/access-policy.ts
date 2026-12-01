@@ -34,7 +34,9 @@ export const MCP_AGENT_CAPABILITIES = [
   "repository.stack.read",
   "forge.status.read",
   "status.subscribe",
-  "app.navigate"
+  "app.navigate",
+  "repository.clone",
+  "forge.fork"
 ] as const;
 
 export type McpAgentCapability = (typeof MCP_AGENT_CAPABILITIES)[number];
@@ -44,6 +46,16 @@ export const MCP_AGENT_CAPABILITY_DETAILS: Record<
   McpAgentCapability,
   { label: string; detail: string; danger: McpAgentPermissionDanger }
 > = {
+  "repository.clone": {
+    label: "Clone repositories",
+    detail: "Create and index checkouts inside authorized repository folders.",
+    danger: "sensitive"
+  },
+  "forge.fork": {
+    label: "Create forks",
+    detail: "Create a remote fork using a signed-in forge account.",
+    danger: "sensitive"
+  },
   "repository.roots.read": {
     label: "Discover repository roots",
     detail: "Inspect bounded folders where repositories may be stored.",
@@ -222,7 +234,15 @@ export const BUILT_IN_MCP_ROLES = [
     repositoryRoots: null
   },
   LIVE_STATUS_ROLE,
-  APP_OPERATOR_ROLE
+  APP_OPERATOR_ROLE,
+  {
+    id: "builtin.workspace-manager",
+    name: "PwrGit Workspace Manager",
+    description: "Read status, open repositories, clone checkouts, and create forks on the forge.",
+    builtIn: true,
+    permissions: [...APP_OPERATOR_ROLE.permissions, "repository.clone", "forge.fork"],
+    repositoryRoots: null
+  }
 ] as const satisfies readonly McpAgentRole[];
 
 // A relay can reconnect by role id without a prompt. Keep the exact built-ins
@@ -244,7 +264,8 @@ const ACCEPTED_BUILT_IN_ROLES: readonly McpAgentRole[] = [
   PRE_STACK_APP_OPERATOR_ROLE
 ];
 
-const MAX_ROLES = 128;
+// Preserve room for the same number of custom roles when migrating a full policy.
+const MAX_ROLES = 124 + BUILT_IN_MCP_ROLES.length;
 const MAX_SESSIONS = 256;
 const MAX_ROOTS = 32;
 const ID_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
@@ -489,6 +510,10 @@ function parsePolicy(value: unknown): McpPolicyFile {
       // adding stack access to the default relay grant on those installations.
       if (canonical.id === "builtin.app-operator") {
         roles.push(cloneRole(PRE_STACK_APP_OPERATOR_ROLE));
+        continue;
+      }
+      if (canonical.id === "builtin.workspace-manager") {
+        roles.push(cloneRole(canonical));
         continue;
       }
       throw new McpAccessError("invalid_policy", `MCP policy is missing ${canonical.id}`);

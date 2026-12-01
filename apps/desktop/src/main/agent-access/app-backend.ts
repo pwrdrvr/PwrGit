@@ -1,12 +1,30 @@
-import { ok, err } from "@pwrgit/shared";
+import { randomUUID } from "node:crypto";
+import checkoutSkill from "../../../../../packages/mcp-server/skills/pwrgit-checkouts/SKILL.md?raw";
+import { ok, err, forgeCapabilities, type ForgeKind, type Repo, type Result } from "@pwrgit/shared";
 import type { AppBackend, AppCatalog } from "@pwrgit/mcp-server";
 import type { CommandBus } from "../command-bus";
 import type { DB } from "../persistence/db";
 import type { RepoIndexer } from "../git/repo-indexer";
 import type { ProfileService } from "../profiles/profile-service";
 
+function checkoutResult(result: Result<Repo>, hostname: string, repository: string) {
+  if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`);
+  const { id, profileId, path } = result.value;
+  return { id, profileId, path, hostname, repository };
+}
+
 type Navigation = { selectedWorktreeId: string | null; visits: Record<string, number> };
-export function createAppBackend(db: DB, profiles: ProfileService, indexer: RepoIndexer, bus: CommandBus): AppBackend {
+export function createAppBackend(
+  db: DB, profiles: ProfileService, indexer: RepoIndexer, bus: CommandBus,
+  kindForHostname: (hostname: string) => ForgeKind | null
+): AppBackend {
+  const resolveKind = (hostname: string, hint?: ForgeKind): ForgeKind => {
+    const known = kindForHostname(hostname);
+    if (known && hint && known !== hint) throw new Error(`PwrGit has ${hostname} configured as ${known}.`);
+    const kind = known ?? hint;
+    if (!kind) throw new Error(`Specify the forge product for ${hostname}, or configure it in Settings → Forges.`);
+    return kind;
+  };
   const key = (profileId: string) => `profile:${profileId}:navigation`;
   const read = (profileId: string): Navigation => {
     const row = db.prepare("SELECT value FROM app_meta WHERE key = ?").get(key(profileId)) as { value: string } | undefined;
@@ -30,6 +48,43 @@ export function createAppBackend(db: DB, profiles: ProfileService, indexer: Repo
     return ok(null);
   });
   return {
+    checkouts: {
+      skill: checkoutSkill,
+      async clone({ repository, history, host, ...destination }, signal) {
+        signal.throwIfAborted();
+        return checkoutResult(await bus.dispatch("repo:clone", {
+          ...destination, host: resolveKind(destination.hostname, host), operationId: randomUUID(), nameWithOwner: repository,
+          ...(history ? { history } : {})
+        }, { signal }), destination.hostname, repository.replace(/\.git$/i, ""));
+      },
+      async fork({ repository, targetOwner, targetName, host: hint, ...destination }, signal) {
+        signal.throwIfAborted();
+        const { hostname, profileId } = destination;
+        const host = resolveKind(hostname, hint);
+        if (destination.defaultBranchOnly && !forgeCapabilities(host).forkDefaultBranchOnly) {
+          throw new Error(`Forking only the default branch is unsupported on ${hostname}.`);
+        }
+        const owners = await bus.dispatch("repo:forkTargets", { host, hostname });
+        if (!owners.ok) throw new Error(owners.error.message);
+        const owner = owners.value.find(candidate => targetOwner === undefined
+          ? candidate.kind === "user" : candidate.login.toLowerCase() === targetOwner.toLowerCase());
+        if (!owner) throw new Error(`Fork target ${targetOwner ?? "(signed-in user)"} unavailable on ${hostname}. Check the account in Settings → Forges.`);
+        signal.throwIfAborted();
+        const preflight = await bus.dispatch("repo:forkPreflight", {
+          profileId, source: repository, host, hostname, targetOwner: owner.login,
+          ...(targetName ? { targetName } : {})
+        });
+        if (!preflight.ok) throw new Error(preflight.error.message);
+        if (preflight.value.blocked) throw new Error(preflight.value.blocked.message);
+        const source = preflight.value.source.nameWithOwner;
+        signal.throwIfAborted();
+        return checkoutResult(await bus.dispatch("repo:fork", {
+          ...destination, host, operationId: randomUUID(), source, upstream: source,
+          targetName: preflight.value.target.name,
+          targetOwner: owner.login, targetOwnerKind: owner.kind
+        }, { signal }), hostname, preflight.value.target.nameWithOwner);
+      }
+    },
     catalog(): AppCatalog {
       const snapshot = profiles.snapshot();
       return {

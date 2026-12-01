@@ -28,6 +28,7 @@ import {
   CloneService,
   normalizeRepositoryPath,
   operationWasCanceled,
+  claimCheckoutDestination,
   removePartialCheckout,
   unsupportedHostMessage,
   validateCheckoutDestination
@@ -719,6 +720,10 @@ export class ForkService {
       if (invalid !== null) return invalid;
     }
 
+    const claimed = claimCheckoutDestination(destination);
+    if (!claimed.ok) {
+      return err({ ...claimed.error, message: `Forked to ${fork.nameWithOwner}, but the checkout failed: ${claimed.error.message}` });
+    }
     const cloned = await this.clones.runClone(
       {
         host: fork.host,

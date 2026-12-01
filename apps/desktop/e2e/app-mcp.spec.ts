@@ -24,7 +24,7 @@ for (const fixture of [
       expect(status).toMatchObject({ ok: true, value: { enabled: true, listening: true } });
       const policy = await handle.window.evaluate(() => window.pwrgit.dispatch("localAgents:read", undefined));
       if (fixture.valid) {
-        expect(policy).toMatchObject({ ok: true, value: { roles: JSON.parse(retainedPolicy).roles } });
+        expect(policy).toMatchObject({ ok: true, value: { roles: [...JSON.parse(retainedPolicy).roles, expect.objectContaining({ id: "builtin.workspace-manager" })] } });
       } else {
         expect(policy).toMatchObject({ ok: false, error: { code: "invalid_policy" } });
       }
@@ -59,6 +59,10 @@ test("Native stdio MCP answers recent repos from the app and opens and refreshes
     const windows = handle.app.windows().length;
     await client.connect(new StdioClientTransport({ command: enabled.value.executable, args: ["--endpoint", endpoint, "--role", role.id] }));
     expect(handle.app.windows()).toHaveLength(windows);
+    const tools = await client.listTools();
+    expect(tools.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(["pwrgit_app_clone", "pwrgit_app_fork"]));
+    const skill = await client.readResource({ uri: "skill://pwrgit-checkouts/SKILL.md" });
+    expect(skill.contents[0]).toMatchObject({ mimeType: "text/markdown", text: expect.stringContaining("pwrgit_app_clone") });
     const list = async () => {
       const response = await client.callTool({ name: "pwrgit_app_repositories", arguments: {} });
       expect(response.isError).not.toBe(true);

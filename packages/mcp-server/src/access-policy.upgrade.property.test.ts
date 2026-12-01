@@ -29,6 +29,7 @@ it("keeps the effective grants of v0.61.3 policies across startup and subsequent
           sessionKind === "native" ? { permissions: scope, repositoryRoots: null } : undefined
         );
         const oldPolicy = JSON.parse(readFileSync(path, "utf8")) as McpPolicyFile;
+        oldPolicy.roles = oldPolicy.roles.filter(role => role.id !== "builtin.workspace-manager");
         // The v0.61.3 definitions are independent of the current built-in registry.
         oldPolicy.roles.find(role => role.id === "builtin.live-status")!.permissions = [...legacyLiveStatus];
         oldPolicy.roles.find(role => role.id === "builtin.app-operator")!.permissions = [...legacyLiveStatus, "app.navigate"];
@@ -38,7 +39,7 @@ it("keeps the effective grants of v0.61.3 policies across startup and subsequent
         writeFileSync(path, oldContents);
 
         const upgraded = new McpPolicyStore(path);
-        expect(upgraded.initialize().roles).toEqual(oldPolicy.roles);
+        expect(upgraded.initialize().roles).toEqual([...oldPolicy.roles, expect.objectContaining({ id: "builtin.workspace-manager" })]);
         expect(readFileSync(path, "utf8")).toBe(oldContents);
         expect(upgraded.authorize(issued.token).capabilities).toEqual(expected);
         const reconnected = upgraded.createNativeSession("Reconnected client", roleId);

@@ -6,7 +6,7 @@ import type { McpPolicySnapshot } from "@pwrgit/mcp-server/access-policy";
  * with `pwrgit-mcp --role <id>`; a model trusted with nothing local belongs in
  * a contained outpost, not on this machine's relay.
  */
-export const DEFAULT_RELAY_ROLE_ID = "builtin.app-operator";
+export const DEFAULT_RELAY_ROLE_ID = "builtin.workspace-manager";
 
 /** A name no active Session uses: `base`, then `base 2`, `base 3`, ... */
 export function uniqueSessionName(clientName: string, snapshot: Pick<McpPolicySnapshot, "sessions">): string {
