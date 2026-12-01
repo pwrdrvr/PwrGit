@@ -219,7 +219,6 @@ export type CreateProfileRequest = {
   name: string;
   email: string;
   authorName?: string;
-  mono?: string;
   kind?: string;
   org?: string;
   /** Fixed window palette; omit to inherit the app setting. */

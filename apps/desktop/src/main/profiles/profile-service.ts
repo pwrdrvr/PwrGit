@@ -11,13 +11,13 @@ import type {
 } from "@pwrgit/shared";
 import { comparableRoot, err, findRootOverlaps, foldsPathCase, ok } from "@pwrgit/shared";
 import type { DB } from "../persistence/db";
+import { profileMonogram } from "./profile-monogram";
 
 type ProfileRow = {
   id: string;
   name: string;
   email: string;
   author_name: string | null;
-  mono: string;
   kind: string | null;
   org: string | null;
   theme: "dark" | "light" | null;
@@ -35,17 +35,13 @@ function slugify(name: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
-function deriveMono(name: string): string {
-  const first = name.trim().replace(/[^a-zA-Z0-9]/g, "").charAt(0);
-  return (first || "?").toUpperCase();
-}
-
 function rowToProfile(r: ProfileRow): Profile {
   const p: Profile = {
     id: r.id,
     name: r.name,
     email: r.email,
-    mono: r.mono,
+    // Existing databases can still contain the monogram saved at creation.
+    mono: profileMonogram(r.name),
     roots: JSON.parse(r.roots) as string[],
     onboardingCompleted: r.onboarding_completed !== 0,
     showInMenu: r.show_in_menu !== 0
@@ -110,7 +106,6 @@ export class ProfileService {
     opts: { onboardingCompleted?: boolean } = {}
   ): Profile {
     const id = this.uniqueId(input.name);
-    const mono = input.mono?.trim() ? input.mono.trim() : deriveMono(input.name);
     const nextOrder = (
       this.db
         .prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS n FROM profiles")
@@ -119,15 +114,14 @@ export class ProfileService {
 
     this.db
       .prepare(
-        `INSERT INTO profiles (id, name, email, author_name, mono, kind, org, theme, roots, sort_order, onboarding_completed)
-         VALUES (@id, @name, @email, @author_name, @mono, @kind, @org, @theme, @roots, @sort_order, @onboarding_completed)`
+        `INSERT INTO profiles (id, name, email, author_name, kind, org, theme, roots, sort_order, onboarding_completed)
+         VALUES (@id, @name, @email, @author_name, @kind, @org, @theme, @roots, @sort_order, @onboarding_completed)`
       )
       .run({
         id,
         name: input.name,
         email: input.email,
         author_name: input.authorName ?? null,
-        mono,
         kind: input.kind ?? null,
         org: input.org?.trim() ? input.org.trim() : null,
         theme: input.theme ?? null,

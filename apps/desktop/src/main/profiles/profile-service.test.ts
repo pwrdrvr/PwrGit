@@ -20,7 +20,6 @@ describe("ProfileService", () => {
     s.ensureSeed({
       name: "Personal",
       email: "",
-      mono: "",
       kind: "Personal",
       roots: []
     });
@@ -34,7 +33,6 @@ describe("ProfileService", () => {
     s.ensureSeed({
       name: "Personal",
       email: "",
-      mono: "",
       kind: "Personal",
       roots: []
     });
@@ -58,7 +56,6 @@ describe("ProfileService", () => {
     const seed = {
       name: "Default",
       email: "me@example.com",
-      mono: "",
       kind: "Personal",
       roots: []
     };
@@ -99,7 +96,7 @@ describe("ProfileService", () => {
     expect(s.list()[0]?.onboardingCompleted).toBe(false);
   });
 
-  it("derives a slug id and mono and persists email + roots", () => {
+  it("derives a slug id and monogram and persists email and roots", () => {
     const s = service();
     const p = s.create({ name: "Acme Cloud", email: "n@acme.io", roots: ["/x"] });
     expect(p.id).toBe("acme-cloud");

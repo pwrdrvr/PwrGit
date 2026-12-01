@@ -9,10 +9,6 @@ import { TerminalGlyph } from "../../lib/TerminalGlyph";
 import { folderRowView } from "../identity/folder-view";
 import { useFolderIdentity } from "../identity/useCommitIdentity";
 
-function monogram(p: Profile): string {
-  return p.mono !== "" ? p.mono : p.name.slice(0, 1).toUpperCase();
-}
-
 export function ProfileChip({
   profiles,
   activeProfile,
@@ -64,10 +60,9 @@ export function ProfileChip({
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        {/* The monogram is the name's first letter; announcing it would just
-            stutter the name that follows. Same for the caret. */}
+        {/* The monogram and caret are decorative. */}
         <span className="mono-tile" aria-hidden="true">
-          {monogram(activeProfile)}
+          {activeProfile.mono}
         </span>
         <span className="profile-chip__text">
           <span className="profile-chip__name">{activeProfile.name}</span>
@@ -110,7 +105,7 @@ export function ProfileChip({
                 }}
               >
                 <span className="mono-tile mono-tile--sm" aria-hidden="true">
-                  {monogram(p)}
+                  {p.mono}
                 </span>
                 <span className="profile-chip__text">
                   <span className="profile-menu__name">{p.name}</span>

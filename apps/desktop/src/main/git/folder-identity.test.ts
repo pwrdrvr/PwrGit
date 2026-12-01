@@ -63,7 +63,6 @@ function profiles(root: string): FolderProfileRow[] {
     {
       id: "personal",
       name: "Personal",
-      mono: "P",
       email: "rowan@vale.example",
       authorName: null,
       roots: [join(root, "Code")]
@@ -71,7 +70,6 @@ function profiles(root: string): FolderProfileRow[] {
     {
       id: "work",
       name: "Work",
-      mono: "W",
       email: "rowan@northwind.example",
       authorName: "Rowan Vale",
       roots: [join(root, "Work")]
@@ -219,11 +217,11 @@ describe("identity by folder, pure rules", () => {
   it("orders deeper roots last, and skips profiles with nothing to write", () => {
     const { includes, skipped } = desiredIncludes(
       [
-        { id: "deep", name: "Deep", mono: "D", email: "d@x.example", authorName: null, roots: ["/a/b/c"] },
-        { id: "shallow", name: "Shallow", mono: "S", email: "s@x.example", authorName: null, roots: ["/a"] },
-        { id: "none", name: "None", mono: "N", email: "", authorName: null, roots: ["/z"] },
-        { id: "rootless", name: "Rootless", mono: "R", email: "r@x.example", authorName: null, roots: [] },
-        { id: "tabbed", name: "Tabbed", mono: "T", email: "t@x.example", authorName: "Rowan\tVale", roots: ["/t"] }
+        { id: "deep", name: "Deep", email: "d@x.example", authorName: null, roots: ["/a/b/c"] },
+        { id: "shallow", name: "Shallow", email: "s@x.example", authorName: null, roots: ["/a"] },
+        { id: "none", name: "None", email: "", authorName: null, roots: ["/z"] },
+        { id: "rootless", name: "Rootless", email: "r@x.example", authorName: null, roots: [] },
+        { id: "tabbed", name: "Tabbed", email: "t@x.example", authorName: "Rowan\tVale", roots: ["/t"] }
       ],
       "/home/rowan/.gitconfig",
       "linux"

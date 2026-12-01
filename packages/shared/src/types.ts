@@ -37,7 +37,7 @@ export type Profile = {
    * When absent, the repo/global `user.name` is used.
    */
   authorName?: string;
-  /** 1-2 character monogram for the avatar tile. */
+  /** Avatar monogram derived from the current profile name. */
   mono: string;
   /** Free-form label, e.g. "Work", "Personal org", "Side". */
   kind?: string;

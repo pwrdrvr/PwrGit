@@ -168,7 +168,7 @@ function FolderProfileRow({
   return (
     <div className="folder-identity__row" data-profile-id={profile.profileId}>
       <span className="settings-profile-row__mono" aria-hidden="true">
-        {profile.mono !== "" ? profile.mono : profile.name.slice(0, 2)}
+        {profile.mono}
       </span>
       <div className="folder-identity__main">
         <span className="folder-identity__name">{profile.name}</span>
