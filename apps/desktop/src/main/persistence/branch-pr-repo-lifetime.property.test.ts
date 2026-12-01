@@ -1,5 +1,5 @@
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { devNull, tmpdir } from "node:os";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import fc from "fast-check";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -8,9 +8,6 @@ import { createSystemGit } from "../git/test-support/system-git";
 import { ProfileService } from "../profiles/profile-service";
 import { openDatabase, type DB } from "./db";
 
-const git = createSystemGit({
-  env: { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" }
-});
 const migrations = join(__dirname, "migrations");
 const lastShipped = "0050_fork_sync_remotes.sql"; // v0.67.1
 const oldTitle = "Replace obsolete gasket";
@@ -20,6 +17,7 @@ type CacheRow = { repo_id: string; branch: string; number: number | null; title:
 type PruneWhen = "before upgrade" | "after upgrade";
 
 let container: string;
+let git: ReturnType<typeof createSystemGit>;
 let legacyDb: string;
 let legacyMigrations: string;
 let removed: ScannedRepo;
@@ -36,7 +34,8 @@ async function scanNewRepo(db: DB, name: string): Promise<ScannedRepo> {
     ...Array.from({ length: 5 }, (_, index) => ["branch", `topic-${index + 1}`])
   ]) {
     const result = await git(args, path);
-    expect(result.ok && result.value.exitCode).toBe(0);
+    if (!result.ok) throw new Error(`git ${args[0]}: ${result.error.message}`);
+    expect(result.value.exitCode, `git ${args[0]}: ${result.value.stderr}`).toBe(0);
   }
   const profile = new ProfileService(db).create({ name, email: "t@example.com", roots: [root] });
   const [repo] = await new RepoIndexer(db, git).rescanProfile(profile);
@@ -46,6 +45,11 @@ async function scanNewRepo(db: DB, name: string): Promise<ScannedRepo> {
 
 beforeAll(async () => {
   container = mkdtempSync(join(tmpdir(), "pwrgit-branch-pr-lifetime-"));
+  const globalConfig = join(container, "gitconfig");
+  writeFileSync(globalConfig, "");
+  git = createSystemGit({
+    env: { ...process.env, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1" }
+  });
   legacyDb = join(container, "legacy.db");
   legacyMigrations = join(container, "migrations");
   mkdirSync(legacyMigrations);
