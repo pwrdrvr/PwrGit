@@ -38,6 +38,37 @@ fn child_reads_the_held_directory_after_ordinary_replacement() {
     assert!(checkout.spawn(probe).unwrap().wait().unwrap().success());
 }
 
+#[cfg(unix)]
+#[test]
+fn launches_after_the_callers_preset_working_directory_moves() {
+    let fixture = tempfile::tempdir().unwrap();
+    let path = fixture.path().canonicalize().unwrap().join("checkout");
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("identity"), b"owned").unwrap();
+    let held = HeldDirectory::open(&path).unwrap();
+    let mut probe = Command::new(env::current_exe().unwrap());
+    probe
+        .current_dir(&path)
+        .args(["--exact", "read_checkout_identity"])
+        .env("PWRGIT_CHILD_CHECKOUT_ORACLE", "1");
+    fs::rename(&path, fixture.path().join("renamed")).unwrap();
+    assert!(held.spawn(probe).unwrap().wait().unwrap().success());
+}
+
+#[cfg(unix)]
+#[test]
+fn traverses_a_search_only_ancestor() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = tempfile::tempdir().unwrap();
+    let shared = fixture.path().canonicalize().unwrap().join("shared");
+    let checkout = shared.join("checkout");
+    fs::create_dir_all(&checkout).unwrap();
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o111)).unwrap();
+    let held = HeldDirectory::open(&checkout);
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o700)).unwrap();
+    held.unwrap();
+}
+
 #[test]
 fn rejects_paths_in_place_of_a_child_name() {
     let fixture = tempfile::tempdir().unwrap();
@@ -113,6 +144,28 @@ fn cleanup_of_a_failed_claim_cannot_remove_another_checkout() {
 }
 
 #[test]
+fn transfer_fixture_preserves_a_callers_alternate_index() {
+    let caller = tempfile::tempdir().unwrap();
+    let index = caller.path().join("caller.index");
+    // Run with an isolated process environment so parallel tests and the
+    // developer's actual index are independent of this check.
+    let result = Command::new(env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "git_transfer_and_remote_setup_use_the_claimed_working_directory",
+        ])
+        .env("GIT_INDEX_FILE", &index)
+        .output()
+        .unwrap();
+    assert!(!index.exists(), "the fixture wrote to the caller's index");
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+}
+
+#[test]
 fn git_transfer_and_remote_setup_use_the_claimed_working_directory() {
     use std::process::Stdio;
     let fixture = tempfile::tempdir().unwrap();
@@ -126,13 +179,16 @@ fn git_transfer_and_remote_setup_use_the_claimed_working_directory() {
     let seed = fixture.path().join("source");
     let command = || {
         let mut cmd = Command::new(&git);
-        for key in [
-            "GIT_DIR",
-            "GIT_WORK_TREE",
-            "GIT_EXEC_PATH",
-            "GIT_CONFIG_SYSTEM",
-        ] {
-            cmd.env_remove(key);
+        // A hook or another Git process may supply a different index, object
+        // database, or config. Only the fixture chooses those locations.
+        for (key, _) in env::vars_os() {
+            if key
+                .to_string_lossy()
+                .to_ascii_uppercase()
+                .starts_with("GIT_")
+            {
+                cmd.env_remove(key);
+            }
         }
         cmd.stdin(Stdio::null())
             .env("GIT_ALLOW_PROTOCOL", "file")
@@ -201,11 +257,22 @@ fn git_transfer_and_remote_setup_use_the_claimed_working_directory() {
         fs::read(capture).unwrap()
     };
     let mut clone = command();
-    clone.args(["clone", "--"]).arg(&seed).arg(".");
+    clone
+        .args(["clone", "--no-local", "--depth=1", "--"])
+        .arg(&seed)
+        .arg(".");
     run("clone", clone);
     assert_eq!(
         fs::read(root.join(name).join("tracked.txt")).unwrap(),
         b"checkout fixture"
+    );
+    let mut shallow = command();
+    shallow.args(["rev-parse", "--is-shallow-repository"]);
+    assert_eq!(
+        String::from_utf8(run("shallow transfer", shallow))
+            .unwrap()
+            .trim(),
+        "true"
     );
     let mut remote = command();
     remote.args(["remote", "add", "upstream"]).arg(&seed);

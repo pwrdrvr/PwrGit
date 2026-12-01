@@ -3,7 +3,14 @@ use rustix::fs::{Mode, OFlags, open, openat};
 use std::{os::fd::OwnedFd, os::unix::process::CommandExt};
 
 pub(super) struct Directory(OwnedFd);
-const FLAGS: OFlags = OFlags::RDONLY
+// Directory lookup needs search permission. Listing the ancestor is unnecessary.
+#[cfg(target_os = "macos")]
+const ACCESS: OFlags = OFlags::from_bits_retain(libc::O_SEARCH as _);
+#[cfg(target_os = "linux")]
+const ACCESS: OFlags = OFlags::PATH;
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+const ACCESS: OFlags = OFlags::RDONLY;
+const FLAGS: OFlags = ACCESS
     .union(OFlags::DIRECTORY)
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
@@ -29,6 +36,9 @@ impl Directory {
     }
 
     pub fn spawn(&self, mut command: Command) -> io::Result<Child> {
+        // Command changes to its configured cwd before pre_exec. Replace any
+        // saved pathname so a rename cannot prevent the descriptor-based chdir.
+        command.current_dir("/");
         let fd = self.0.try_clone()?;
         // Only the child changes cwd. fchdir is async-signal-safe after fork,
         // and CLOEXEC closes the inherited directory descriptor at exec.

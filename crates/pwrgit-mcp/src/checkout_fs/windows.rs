@@ -174,6 +174,10 @@ impl Directory {
     }
 
     pub fn cleanup(self) -> io::Result<()> {
+        self.cleanup_with_handoff(|| {})
+    }
+
+    fn cleanup_with_handoff(self, after_release: impl FnOnce()) -> io::Result<()> {
         // Release the subprocess name before allowing the checkout to move.
         drop(self.drive);
         for entry in fs::read_dir(&self.path).map_err(|e| context("list checkout", e))? {
@@ -204,6 +208,7 @@ impl Directory {
             return Err(invalid("checkout identity changed"));
         }
         drop(self.file);
+        after_release();
         let delete = OpenOptions::new()
             .access_mode(DELETE | FILE_READ_ATTRIBUTES)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
@@ -247,4 +252,28 @@ fn file_id(file: &File) -> io::Result<(u64, [u8; 16])> {
         return Err(io::Error::last_os_error());
     }
     Ok((info.VolumeSerialNumber, info.FileId.Identifier))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_refuses_a_replacement_at_the_delete_handle_handoff() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let parent = Directory::open(&root).unwrap();
+        let checkout = parent.create_child(OsStr::new("checkout")).unwrap();
+        let path = root.join("checkout");
+        let moved = root.join("original");
+        let result = checkout.cleanup_with_handoff(|| {
+            fs::rename(&path, &moved).unwrap();
+            // Leave the replacement empty so only the identity check can
+            // prevent its disposition through the newly opened delete handle.
+            fs::create_dir(&path).unwrap();
+        });
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        assert!(path.is_dir());
+        assert!(moved.is_dir());
+    }
 }
