@@ -190,9 +190,10 @@ function relationFromCounts(stdout: string): SubmoduleRelation | null {
 const CHILD_GIT_OPTIONS = {
   env: {
     ...NO_OPTIONAL_LOCKS.env,
-    // Resolve the checkout's own .git directory or gitfile. Discovery from an
-    // empty submodule directory can otherwise find an enclosing repository.
-    GIT_DIR: ".git"
+    // Let Git discover the child so it enforces safe.directory.
+    GIT_DIR: undefined,
+    GIT_WORK_TREE: undefined,
+    GIT_COMMON_DIR: undefined
   }
 } satisfies GitExecOptions;
 
@@ -555,21 +556,34 @@ async function inspectChild(
       )
     );
   } else {
-    const status = await git(
-      [
-        "status",
-        "--porcelain=v2",
-        "--branch",
-        "-z",
-        "--untracked-files=normal",
-        "--ignore-submodules=all"
-      ],
-      path,
-      CHILD_GIT_OPTIONS
-    );
-    if (status.ok && status.value.exitCode === 0) {
+    // An absent or invalid child .git can lead discovery into an enclosing
+    // repository. Require a worktree with an empty prefix at the child path.
+    const location = existsSync(resolve(path, ".git"))
+      ? await optionalOutput(
+          git,
+          ["rev-parse", "--is-inside-work-tree", "--show-prefix"],
+          path,
+          CHILD_GIT_OPTIONS
+        )
+      : null;
+    const status = location?.replaceAll("\r\n", "\n") === "true\n\n"
+      ? await optionalOutput(
+          git,
+          [
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "-z",
+            "--untracked-files=normal",
+            "--ignore-submodules=all"
+          ],
+          path,
+          CHILD_GIT_OPTIONS
+        )
+      : null;
+    if (status !== null) {
       checkoutState = "checked_out";
-      checkout = parseCheckoutStatus(status.value.stdout);
+      checkout = parseCheckoutStatus(status);
     } else {
       const moduleDir = localModuleGitDir(candidate.modulesGitDir, name);
       const retained = moduleDir !== null && existsSync(moduleDir);
