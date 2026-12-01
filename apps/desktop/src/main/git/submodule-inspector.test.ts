@@ -427,6 +427,7 @@ describe("inspectSubmodules (system git)", () => {
     let current = parent;
     for (let depth = 0; depth <= SUBMODULE_DEPTH_LIMIT + 1; depth += 1) {
       mkdirSync(current, { recursive: true });
+      writeFileSync(join(current, ".git"), "gitdir: .test-gitdir\n");
       writeFileSync(join(current, ".gitmodules"), "nested\n");
       current = join(current, "next");
     }
@@ -475,7 +476,8 @@ describe("inspectSubmodules (system git)", () => {
         });
       }
       if (args[0] === "rev-parse") {
-        return ok({ stdout: ".git/modules\n", stderr: "", exitCode: 0 });
+        const stdout = args.includes("--show-prefix") ? "true\n\n" : ".git/modules\n";
+        return ok({ stdout, stderr: "", exitCode: 0 });
       }
       return ok({ stdout: "", stderr: "", exitCode: 0 });
     };

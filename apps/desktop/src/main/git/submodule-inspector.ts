@@ -187,17 +187,15 @@ function relationFromCounts(stdout: string): SubmoduleRelation | null {
   return "diverged_from_pin";
 }
 
-function childGitOptions(parentPath: string): GitExecOptions {
-  return {
-    env: {
-      ...NO_OPTIONAL_LOCKS.env,
-      // An empty, uninitialized submodule directory sits inside the parent.
-      // Without a ceiling, Git walks upward and reports the PARENT as though it
-      // were the child checkout.
-      GIT_CEILING_DIRECTORIES: parentPath
-    }
-  };
-}
+const CHILD_GIT_OPTIONS = {
+  env: {
+    ...NO_OPTIONAL_LOCKS.env,
+    // Let Git discover the child so it enforces safe.directory.
+    GIT_DIR: undefined,
+    GIT_WORK_TREE: undefined,
+    GIT_COMMON_DIR: undefined
+  }
+} satisfies GitExecOptions;
 
 function localModuleGitDir(
   modulesGitDir: string | null,
@@ -558,21 +556,34 @@ async function inspectChild(
       )
     );
   } else {
-    const status = await git(
-      [
-        "status",
-        "--porcelain=v2",
-        "--branch",
-        "-z",
-        "--untracked-files=normal",
-        "--ignore-submodules=all"
-      ],
-      path,
-      childGitOptions(parent.path)
-    );
-    if (status.ok && status.value.exitCode === 0) {
+    // An absent or invalid child .git can lead discovery into an enclosing
+    // repository. Require a worktree with an empty prefix at the child path.
+    const location = existsSync(resolve(path, ".git"))
+      ? await optionalOutput(
+          git,
+          ["rev-parse", "--is-inside-work-tree", "--show-prefix"],
+          path,
+          CHILD_GIT_OPTIONS
+        )
+      : null;
+    const status = location?.replaceAll("\r\n", "\n") === "true\n\n"
+      ? await optionalOutput(
+          git,
+          [
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "-z",
+            "--untracked-files=normal",
+            "--ignore-submodules=all"
+          ],
+          path,
+          CHILD_GIT_OPTIONS
+        )
+      : null;
+    if (status !== null) {
       checkoutState = "checked_out";
-      checkout = parseCheckoutStatus(status.value.stdout);
+      checkout = parseCheckoutStatus(status);
     } else {
       const moduleDir = localModuleGitDir(candidate.modulesGitDir, name);
       const retained = moduleDir !== null && existsSync(moduleDir);
@@ -626,7 +637,7 @@ async function inspectChild(
           `${expectedCommit}...${checkedOutCommit}`
         ],
         path,
-        childGitOptions(parent.path)
+        CHILD_GIT_OPTIONS
       );
       relation =
         counts === null
@@ -657,7 +668,7 @@ async function inspectChild(
         "refs/tags"
       ],
       path,
-      childGitOptions(parent.path)
+      CHILD_GIT_OPTIONS
     );
     if (tags !== null) {
       pinnedTags = tags
