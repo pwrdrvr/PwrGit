@@ -972,7 +972,12 @@ export function MaintenanceDialog({
                     })}
                     {expandedNow && key === "clones" && sliceReceipt(key, clonesRows).map(({ row, totals }) => <div className="maintenance__receipt-row" key={row.repo.id}><strong>{row.repo.name} · {totals.worktrees} {totals.worktrees === 1 ? "worktree" : "worktrees"}</strong><span>{totals.bytes === null ? row.message : bytes(totals.bytes)}</span></div>)}
                     {expandedNow && key === "gc" && sliceReceipt(key, [...(gcReceipt?.results ?? [])].sort((a, b) => ((b.beforeBytes ?? 0) - (b.afterBytes ?? 0)) - ((a.beforeBytes ?? 0) - (a.afterBytes ?? 0)))).map((row) => <div className="maintenance__receipt-row" key={row.repo.id}><strong>{row.repo.name}</strong><span>{row.beforeBytes !== undefined && row.afterBytes !== undefined ? `${bytes(row.beforeBytes)} → ${bytes(row.afterBytes)}` : row.message}</span></div>)}
-                    {expandedNow && (key === "worktrees" || key === "repair") && (key === "repair" ? sliceReceipt(key, result?.items ?? []) : result?.items ?? []).map((item) => <div className="maintenance__receipt-row" key={item.detail}><strong>{item.label}</strong><code className="selectable">{displayPath(item.detail, platform)}</code></div>)}
+                    {expandedNow && (key === "worktrees" || key === "repair") && (key === "repair" ? sliceReceipt(key, result?.items ?? []) : result?.items ?? []).map((item) => (
+                      <div className="maintenance__receipt-row maintenance__receipt-row--path" key={item.detail}>
+                        <strong>{item.label}</strong>
+                        <code className="selectable">{displayPath(item.detail, platform)}</code>
+                      </div>
+                    ))}
                     {expandedNow && receiptRows(key) > FINISHED_SLICE && <div className="maintenance__receipt-more"><button onClick={() => setReceiptAll((old) => { const next = new Set(old); if (next.has(key)) next.delete(key); else next.add(key); return next; })}>{receiptAll.has(key) ? "Show fewer" : `Show all ${receiptRows(key)}`}</button></div>}
                   </article>;
                 })}
