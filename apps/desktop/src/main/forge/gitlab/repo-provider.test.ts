@@ -145,10 +145,10 @@ describe("account and group parsing", () => {
   it("prefers full_path so a subgroup stays addressable", () => {
     expect(
       parseGitLabGroupPaths(
-        JSON.stringify([
+        [
           { path: "platform", full_path: "acme/platform" },
           { path: "solo" }
-        ])
+        ]
       )
     ).toEqual(["acme/platform", "solo"]);
   });

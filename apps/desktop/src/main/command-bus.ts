@@ -10,6 +10,8 @@ import { logMain } from "./logs";
 
 export type CommandContext = {
   signal?: AbortSignal;
+  /** Desktop-only MCP grant check immediately before a remote fork write. */
+  authorizeFork?: () => Promise<void>;
   /** Electron sender identity; absent for local/test transports. */
   webContentsId?: number;
   isMainFrame?: boolean;

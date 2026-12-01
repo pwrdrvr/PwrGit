@@ -7,16 +7,18 @@ import { canonicalHostname } from "./remote.js";
 import { registerCheckoutSkill } from "./checkout-skill.js";
 
 const segment = "[a-zA-Z0-9_][a-zA-Z0-9_.-]*";
+const projectPath = z.string().max(1000).regex(new RegExp(`^${segment}(?:/${segment}){1,7}$`));
 const common = {
   profileId: z.string().min(1).max(128),
   parentPath: z.string().max(4096).refine(isAbsolute, "Choose an absolute directory inside a profile root."),
-  repository: z.string().max(1000).regex(new RegExp(`^${segment}(?:/${segment}){1,7}$`)).describe("Source owner/name, including subgroups for GitLab."),
-  host: z.enum(["github", "gitlab", "gitcafe"]).optional().describe("PwrGit resolves configured hostnames. Supply the product for an unconfigured instance."),
-  hostname: z.string().trim().max(253).refine(value => canonicalHostname(value) !== null).describe("Exact source hostname, such as github.com or your Enterprise host."),
+  repository: projectPath.describe("Source owner/name, including subgroups for GitLab."),
+  host: z.enum(["github", "gitlab", "gitcafe"]).optional().describe("PwrGit resolves configured hostnames. Supply the product for a plain Git clone from an unconfigured instance."),
+  hostname: z.string().trim().max(253).refine(value => canonicalHostname(value) !== null).transform(value => canonicalHostname(value)!).describe("Exact source hostname, such as github.com or your Enterprise host."),
   protocol: z.enum(["ssh", "https", "cli"]).default("https")
 };
 const cloneSchema = z.strictObject({
   ...common,
+  upstream: projectPath.optional().describe("Verified parent or root repository to keep as a remote when cloning an existing fork."),
   history: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("commits"), commits: z.number().int().min(1).max(100000) }),
     z.strictObject({ kind: z.literal("days"), days: z.number().int().min(1).max(10000) })
@@ -29,11 +31,11 @@ const forkSchema = z.strictObject({
   defaultBranchOnly: z.boolean().default(false).describe("Copy only the default branch on forges that support this option.")
 });
 
-type Checkout = { id: string; profileId: string; path: string; hostname: string; repository: string };
+type Checkout = { id: string; profileId: string; path: string; hostname: string; repository: string; warning?: string };
 export type AppCheckouts = {
   skill: string;
   clone(input: z.infer<typeof cloneSchema>, signal: AbortSignal): Promise<Checkout>;
-  fork(input: z.infer<typeof forkSchema>, signal: AbortSignal): Promise<Checkout>;
+  fork(input: z.infer<typeof forkSchema>, signal: AbortSignal, authorizeWrite: () => Promise<void>): Promise<Checkout>;
 };
 
 export function registerCheckoutTools(mcp: McpServer, backend: AppCheckouts, auth: McpAuthorizer) {
@@ -57,7 +59,11 @@ export function registerCheckoutTools(mcp: McpServer, backend: AppCheckouts, aut
     description: "Fork on the specified forge, clone into a profile folder, and keep the original as upstream. Requires forge.fork and repository.clone. A checkout failure may leave the remote fork in place.",
     inputSchema: forkSchema, annotations
   }, async (input, { signal }) => {
-    const parentPath = await authorizedParent(input.parentPath, ["forge.fork", "repository.clone"]);
-    return result(await backend.fork({ ...input, parentPath }, signal));
+    const capabilities: McpAgentCapability[] = ["forge.fork", "repository.clone"];
+    const parentPath = await authorizedParent(input.parentPath, capabilities);
+    return result(await backend.fork({ ...input, parentPath }, signal, async () => {
+      if (await authorizedParent(input.parentPath, capabilities) !== parentPath)
+        throw new Error("Checkout parent changed during fork preflight.");
+    }));
   });
 }

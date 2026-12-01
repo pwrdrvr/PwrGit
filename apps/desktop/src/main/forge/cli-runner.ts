@@ -585,19 +585,16 @@ export type HostTargeting = {
  * (`GH_HOST` / `GITLAB_HOST`), which is the documented mechanism for exactly
  * this and what both CLIs read when no hostname is given.
  *
- * Returns the argv and env unchanged for the CLI's default host, so an
- * ordinary github.com/gitlab.com call keeps the argv it has always had — and
- * keeps honouring a `GH_HOST` the operator set themselves.
+ * An omitted hostname preserves the CLI's environment-selected default.
  */
 export function targetHost(params: {
-  hostname: string;
-  defaultHost: string;
+  hostname?: string;
   hostEnvName: string;
   args: string[];
   env?: Record<string, string | undefined>;
 }): HostTargeting {
   const env = params.env ?? {};
-  if (params.hostname === params.defaultHost) return { args: params.args, env };
+  if (params.hostname === undefined) return { args: params.args, env };
   const [verb, ...tail] = params.args;
   if (verb === "api") {
     return { args: [verb, "--hostname", params.hostname, ...tail], env };

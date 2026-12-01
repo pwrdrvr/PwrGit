@@ -219,25 +219,13 @@ export class GitHubRepoProvider implements ForgeRepoProvider {
 
   constructor(
     private readonly gh: GhRunner = runGh,
-    hostname: string = HOSTNAME
+    private readonly explicitHostname?: string
   ) {
-    this.hostname = hostname.trim().toLowerCase() || HOSTNAME;
+    this.hostname = explicitHostname?.trim().toLowerCase() || HOSTNAME;
   }
 
-  /**
-   * Point one `gh` invocation at this provider's host.
-   *
-   * Delegates to the shared `targetHost`, which knows that `--hostname` is an
-   * `api`-only flag: `gh repo fork` and `gh search repos` reject it, so those
-   * are targeted with `GH_HOST` instead. Returns argv and env untouched for
-   * github.com, keeping existing calls byte-identical.
-   */
-  /**
-   * Run one `gh` command against this provider's host.
-   *
-   * Passes NO options object when there is neither env nor caller options, so
-   * a github.com call keeps the exact argv and arity it has always had.
-   */
+  /** An explicit instance pins every CLI verb. A provider constructed
+   * without a hostname preserves the CLI's ambient default. */
   private async runCli(rest: string[], extra?: GhRunOptions): Promise<string> {
     const targeted = this.target(rest, extra?.env);
     const hasEnv = Object.keys(targeted.env).length > 0;
@@ -253,8 +241,7 @@ export class GitHubRepoProvider implements ForgeRepoProvider {
     env?: Record<string, string | undefined>
   ): HostTargeting {
     return targetHost({
-      hostname: this.hostname,
-      defaultHost: HOSTNAME,
+      ...(this.explicitHostname ? { hostname: this.hostname } : {}),
       hostEnvName: "GH_HOST",
       args: rest,
       ...(env === undefined ? {} : { env })
@@ -352,14 +339,15 @@ export class GitHubRepoProvider implements ForgeRepoProvider {
       gitOptions?: readonly string[];
     }
   ): Promise<void> {
+    const args = ["repo", "clone", nameWithOwner, destination];
+    // gh otherwise fetches the fork parent without forwarding the history limit.
+    if (options.gitOptions?.length) args.push("--no-upstream");
+    args.push("--", "--progress", ...(options.gitOptions ?? []));
     await this.gh(
-      ["repo", "clone", nameWithOwner, destination, "--", "--progress", ...(options.gitOptions ?? [])],
+      args,
       {
         timeoutMs: 10 * 60_000,
         onStderr: options.onStderr,
-        // `gh repo clone` takes no `--hostname`; `targetHost` routes it to
-        // GH_HOST, and leaves github.com's env untouched so the caller's own
-        // GH_HOST still decides there.
         env: this.target(["repo", "clone"], options.env).env,
         ...(options.signal === undefined ? {} : { signal: options.signal })
       }

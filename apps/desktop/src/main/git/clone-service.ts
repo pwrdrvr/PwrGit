@@ -152,6 +152,25 @@ function inferredRecency(path: string): number {
   }
 }
 
+/** Snapshot a canonical directory. Recheck after a network wait before using
+ * its name again, including before cleaning up a partial transfer. */
+function directoryGuard(path: string): (() => boolean) | null {
+  try {
+    const stat = statSync(path, { bigint: true });
+    if (!stat.isDirectory() || realpathSync.native(path) !== path) return null;
+    return () => {
+      try {
+        const current = statSync(path, { bigint: true });
+        return current.dev === stat.dev && current.ino === stat.ino && realpathSync.native(path) === path;
+      } catch { return false; }
+    };
+  } catch { return null; }
+}
+
+export function checkoutDirectoryChanged(checkoutState?: PwrGitError["checkoutState"]): Err<PwrGitError> {
+  return err({ kind: "validation", code: "destination_changed", ...(checkoutState ? { checkoutState } : {}), message: "The checkout directory changed during this operation." });
+}
+
 /** Validate a checkout folder and the repository folder that would be made
  *  inside it. Shared by clone and fork so the two cannot disagree about what
  *  counts as a legal destination — the roots check is a real boundary, not a
@@ -160,7 +179,7 @@ export function validateCheckoutDestination(
   profile: Profile,
   parentPathInput: string,
   repoName: string
-): Result<{ parentPath: string; destination: string }> {
+): Result<{ parentPath: string; destination: string; parentUnchanged: () => boolean }> {
   const parentPath = canonicalExistingPath(parentPathInput);
   if (containingRoot(rootsFor(profile), parentPath) === undefined) {
     return err({
@@ -170,13 +189,8 @@ export function validateCheckoutDestination(
         "Choose a checkout folder inside one of this profile's repo folders."
     });
   }
-  let parentIsDirectory = false;
-  try {
-    parentIsDirectory = statSync(parentPath).isDirectory();
-  } catch {
-    // The validation error below is clearer than a raw fs exception.
-  }
-  if (!parentIsDirectory) {
+  const parentUnchanged = directoryGuard(parentPath);
+  if (!parentUnchanged) {
     return err({
       kind: "validation",
       code: "destination_missing",
@@ -191,7 +205,7 @@ export function validateCheckoutDestination(
       message: `A file or folder already exists at ${destination}`
     });
   }
-  return ok({ parentPath, destination });
+  return ok({ parentPath, destination, parentUnchanged });
 }
 
 /** Registered roots plus every ancestor prefix between a root and a repo. */
@@ -444,10 +458,13 @@ export function operationWasCanceled(
 
 /** Git can clone into an empty directory. Claim it atomically before the
  * transfer so a second caller cannot enter the first transfer's cleanup. */
-export function claimCheckoutDestination(destination: string): Result<true> {
+export function claimCheckoutDestination(destination: string, parentUnchanged: () => boolean): Result<() => boolean> {
+  if (!parentUnchanged()) return checkoutDirectoryChanged();
   try {
     mkdirSync(destination);
-    return ok(true);
+    const unchanged = directoryGuard(destination);
+    if (!unchanged || !parentUnchanged()) return checkoutDirectoryChanged();
+    return ok(() => parentUnchanged() && unchanged());
   } catch (cause) {
     if ((cause as NodeJS.ErrnoException).code === "EEXIST") {
       return err({ kind: "validation", code: "destination_exists", message: `A file or folder already exists at ${destination}` });
@@ -457,8 +474,9 @@ export function claimCheckoutDestination(destination: string): Result<true> {
 }
 
 export async function removePartialCheckout(
-  destination: string
+  destination: string, unchanged: () => boolean
 ): Promise<boolean> {
+  if (!unchanged()) return false;
   try {
     await rm(destination, {
       recursive: true,
@@ -860,7 +878,7 @@ export class CloneService {
     }
 
     onProgress({ phase: "starting", percent: null });
-    const claimed = claimCheckoutDestination(destination);
+    const claimed = claimCheckoutDestination(destination, resolved.value.parentUnchanged);
     if (!claimed.ok) return claimed;
     const cloned = await this.runClone(
       {
@@ -874,10 +892,11 @@ export class CloneService {
       destination,
       parentPath,
       onProgress,
-      signal
+      signal,
+      claimed.value
     );
     if (!cloned.ok) {
-      const cleaned = await removePartialCheckout(destination);
+      const cleaned = await removePartialCheckout(destination, claimed.value);
       if (operationWasCanceled(signal)) {
         return err({
           ...cancellationError(signal, "Clone canceled."),
@@ -889,7 +908,7 @@ export class CloneService {
       return cloned;
     }
     if (operationWasCanceled(signal)) {
-      const cleaned = await removePartialCheckout(destination);
+      const cleaned = await removePartialCheckout(destination, claimed.value);
       return err({
         ...cancellationError(signal, "Clone canceled."),
         message: cleaned
@@ -901,6 +920,7 @@ export class CloneService {
     // A finished transfer is not thrown away over a remote: the checkout is
     // still indexed and returned as a success that says what it lacks, and
     // Refs → Remotes offers the fork parent from there.
+    if (!claimed.value()) return checkoutDirectoryChanged();
     let upstreamFailure: string | null = null;
     if (upstream !== null) {
       onProgress({ phase: "adding_upstream", percent: null });
@@ -916,6 +936,7 @@ export class CloneService {
       }
     }
 
+    if (!claimed.value()) return checkoutDirectoryChanged();
     onProgress({ phase: "indexing", percent: null });
     const indexed = await this.indexer.indexRepoAt(input.profileId, destination);
     if (!indexed.ok) {
@@ -989,7 +1010,8 @@ export class CloneService {
     destination: string,
     workingDirectory: string,
     onProgress: (progress: CloneProgress) => void,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    unchanged?: () => boolean
   ): Promise<Result<true>> {
     const readProgress = createCloneProgressParser(onProgress);
     const history = cloneHistoryArgs(source.history, this.now());
@@ -1071,6 +1093,7 @@ export class CloneService {
         provider.hostname
       );
       if (blocked !== null) return blocked;
+      if (unchanged && !unchanged()) return checkoutDirectoryChanged();
       try {
         await provider.cloneWithCli(source.nameWithOwner, destination, {
           onStderr: readProgress,

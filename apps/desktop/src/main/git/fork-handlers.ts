@@ -79,7 +79,8 @@ export function registerForkHandlers(
                 progress
               });
             },
-            ctx.signal ? AbortSignal.any([ctx.signal, controller.signal]) : controller.signal
+            ctx.signal ? AbortSignal.any([ctx.signal, controller.signal]) : controller.signal,
+            ctx.authorizeFork
           ),
         {
           rootsChanged: () => newRoots?.rootsChanged(),

@@ -6,6 +6,7 @@ import {
   forgeWebUrl,
   ok,
   parseForgeRemote,
+  type Err,
   type CloneProtocol,
   type CloneRepository,
   type ForgeHost,
@@ -29,6 +30,7 @@ import {
   normalizeRepositoryPath,
   operationWasCanceled,
   claimCheckoutDestination,
+  checkoutDirectoryChanged,
   removePartialCheckout,
   unsupportedHostMessage,
   validateCheckoutDestination
@@ -608,7 +610,8 @@ export class ForkService {
   async fork(
     input: ForkRequest,
     onProgress: (progress: ForkProgress) => void = () => undefined,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    authorizeWrite?: () => Promise<void>
   ): Promise<Result<Repo>> {
     const profile = this.profiles.get(input.profileId);
     if (profile === null) {
@@ -668,6 +671,12 @@ export class ForkService {
     if (operationWasCanceled(signal)) return this.canceled(signal);
 
     onProgress({ phase: "starting", percent: null });
+    if (authorizeWrite) {
+      try { await authorizeWrite(); }
+      catch { return err({ kind: "validation", code: "fork_authorization_changed", message: "The fork grant or destination changed." }); }
+    }
+    if (!destinationCheck.value.parentUnchanged()) return checkoutDirectoryChanged();
+    if (operationWasCanceled(signal)) return this.canceled(signal);
     let remoteCreated = false;
     let fork: CloneRepository;
     try {
@@ -694,6 +703,7 @@ export class ForkService {
           ? this.canceledAfterRemoteCreated(signal, targetSlug, input.host)
           : this.canceled(signal);
       }
+      if (remoteCreated) return err({ kind: "remote", code: "fork_readback_failed", checkoutState: "remote_created", message: "Fork created, but verification failed." });
       if (provider.isAuthError(cause)) {
         return err({
           kind: "remote",
@@ -711,18 +721,18 @@ export class ForkService {
     if (operationWasCanceled(signal)) {
       return this.canceled(
         signal,
-        `Forked to ${fork.nameWithOwner}, but the checkout was canceled.`
+        `Forked to ${fork.nameWithOwner}, but the checkout was canceled.`, "remote_created"
       );
     }
 
     if (input.upstream !== null) {
       const invalid = this.rejectUnrelatedUpstream(input.upstream, fork, source);
-      if (invalid !== null) return invalid;
+      if (invalid !== null) return err({ ...invalid.error, checkoutState: "remote_created" });
     }
 
-    const claimed = claimCheckoutDestination(destination);
+    const claimed = claimCheckoutDestination(destination, destinationCheck.value.parentUnchanged);
     if (!claimed.ok) {
-      return err({ ...claimed.error, message: `Forked to ${fork.nameWithOwner}, but the checkout failed: ${claimed.error.message}` });
+      return err({ ...claimed.error, checkoutState: "remote_created", message: `Forked to ${fork.nameWithOwner}, but the checkout failed: ${claimed.error.message}` });
     }
     const cloned = await this.clones.runClone(
       {
@@ -734,15 +744,17 @@ export class ForkService {
       destination,
       parentPath,
       (progress) => onProgress(progress),
-      signal
+      signal,
+      claimed.value
     );
     if (!cloned.ok) {
       if (operationWasCanceled(signal)) {
-        return this.canceledCheckout(signal, fork, destination);
+        return this.canceledCheckout(signal, fork, destination, claimed.value);
       }
-      await removePartialCheckout(destination);
+      await removePartialCheckout(destination, claimed.value);
       return err({
         ...cloned.error,
+        checkoutState: "remote_created",
         // The fork itself succeeded — saying only "clone failed" would leave
         // the user unsure whether a repository was created on the forge.
         message: `Forked to ${fork.nameWithOwner}, but the checkout failed: ${cloned.error.message}`
@@ -750,9 +762,10 @@ export class ForkService {
     }
 
     if (operationWasCanceled(signal)) {
-      return this.canceledCheckout(signal, fork, destination);
+      return this.canceledCheckout(signal, fork, destination, claimed.value);
     }
 
+    if (!claimed.value()) return checkoutDirectoryChanged("remote_created");
     if (input.upstream !== null) {
       onProgress({ phase: "adding_upstream", percent: null });
       const added = await this.addUpstream(
@@ -762,22 +775,25 @@ export class ForkService {
         fork.hostname
       );
       if (operationWasCanceled(signal)) {
-        return this.canceledCheckout(signal, fork, destination);
+        return this.canceledCheckout(signal, fork, destination, claimed.value);
       }
       if (!added.ok) {
         return err({
           ...added.error,
+          checkoutState: "cloned",
           message: `Forked and checked out to ${destination}, but couldn't add the ${UPSTREAM_REMOTE} remote: ${added.error.message}`
         });
       }
     }
 
+    if (!claimed.value()) return checkoutDirectoryChanged("remote_created");
     onProgress({ phase: "indexing", percent: null });
     const indexed = await this.indexer.indexRepoAt(input.profileId, destination);
     if (!indexed.ok) {
       return err({
         kind: "repo",
         code: "clone_index_failed",
+        checkoutState: "cloned",
         message: `Forked and checked out to ${destination}, but couldn't add it to PwrGit: ${indexed.error.message}`
       });
     }
@@ -826,7 +842,7 @@ export class ForkService {
     upstream: string,
     fork: CloneRepository,
     source: string
-  ): Result<never> | null {
+  ): Err<PwrGitError> | null {
     const candidates = [
       fork.parent?.nameWithOwner,
       fork.root?.nameWithOwner,
@@ -874,7 +890,8 @@ export class ForkService {
 
   private canceled(
     signal: AbortSignal,
-    message = "Fork canceled."
+    message = "Fork canceled.",
+    checkoutState?: PwrGitError["checkoutState"]
   ): Result<Repo> {
     const reason = signal.reason;
     if (
@@ -884,22 +901,24 @@ export class ForkService {
       "code" in reason &&
       "message" in reason
     ) {
-      return err({ ...(reason as PwrGitError), message });
+      return err({ ...(reason as PwrGitError), ...(checkoutState ? { checkoutState } : {}), message });
     }
-    return err({ kind: "git", code: "aborted", message, cause: reason });
+    return err({ kind: "git", code: "aborted", message, cause: reason, ...(checkoutState ? { checkoutState } : {}) });
   }
 
   private async canceledCheckout(
     signal: AbortSignal,
     fork: CloneRepository,
-    destination: string
+    destination: string,
+    unchanged: () => boolean
   ): Promise<Result<Repo>> {
-    const cleaned = await removePartialCheckout(destination);
+    const cleaned = await removePartialCheckout(destination, unchanged);
     return this.canceled(
       signal,
       cleaned
         ? `Forked to ${fork.nameWithOwner}, but the checkout was canceled and no partial checkout was kept.`
-        : `Forked to ${fork.nameWithOwner}, but the checkout was canceled and PwrGit could not remove ${destination}. Remove it before retrying.`
+        : `Forked to ${fork.nameWithOwner}, but the checkout was canceled and PwrGit could not remove ${destination}. Remove it before retrying.`,
+      "remote_created"
     );
   }
 
@@ -913,7 +932,8 @@ export class ForkService {
       signal,
       product.forkCompletesAsynchronously
         ? `Forked to ${targetSlug}, but the local checkout was canceled. ${product.label} may still be finishing the fork.`
-        : `Forked to ${targetSlug}, but the local checkout was canceled.`
+        : `Forked to ${targetSlug}, but the local checkout was canceled.`,
+      "remote_created"
     );
   }
 

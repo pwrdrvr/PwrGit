@@ -24,7 +24,6 @@ export class IpcHttpTransport implements Transport {
   readonly sockets = new Set<NativeIpcStream>();
   private readonly posts = new Map<RequestId, ServerResponse>();
   private sse: ServerResponse | undefined;
-  private heartbeat: ReturnType<typeof setInterval> | undefined;
   private readonly pendingCatalogChanges = new Map<string, string>();
 
   async start(): Promise<void> {}
@@ -121,16 +120,6 @@ export class IpcHttpTransport implements Transport {
         await new Promise<void>((resolve, reject) =>
           res.write(bytes, (error) => error ? reject(error) : resolve()));
       }
-      this.heartbeat = setInterval(() => {
-        if (res.destroyed || res.writableLength > 4 * 1024 * 1024) {
-          void this.close();
-          return;
-        }
-        res.write(": keepalive\n\n", (error) => {
-          if (error) void this.close();
-        });
-      }, 15_000);
-      this.heartbeat.unref();
       return;
     }
     if (req.method !== "POST") {
@@ -183,6 +172,17 @@ export class IpcHttpTransport implements Transport {
       "mcp-session-id": this.sessionId!
     });
     res.flushHeaders();
+    const heartbeat = setInterval(() => {
+      if (res.destroyed || res.writableLength > 4 * 1024 * 1024) {
+        void this.close();
+        return;
+      }
+      res.write(": keepalive\n\n", (error) => {
+        if (error) void this.close();
+      });
+    }, 15_000);
+    heartbeat.unref();
+    res.once("close", () => clearInterval(heartbeat));
   }
   private reject(res: ServerResponse, status: number, message: string): void {
     res.writeHead(status, { "content-type": "text/plain; charset=utf-8" });
@@ -192,7 +192,6 @@ export class IpcHttpTransport implements Transport {
     if (this.controller.signal.aborted) return;
     this.controller.abort();
     this.pendingCatalogChanges.clear();
-    clearInterval(this.heartbeat);
     for (const response of this.posts.values()) response.destroy();
     this.posts.clear();
     this.sse?.destroy();

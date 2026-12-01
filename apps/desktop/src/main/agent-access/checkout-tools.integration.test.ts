@@ -1,6 +1,7 @@
-import { mkdtempSync, mkdirSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, renameSync, mkdtempSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { err } from "@pwrgit/shared";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createPwrGitMcpServer, McpPolicyStore, PolicyFileAuthorizer } from "@pwrgit/mcp-server";
@@ -40,6 +41,7 @@ it.each(cases)("clones and forks a private $kind project on $hostname through MC
   mkdirSync(seed);
   fixtureGit(seed, "init", "-q", "-b", "main");
   fixtureGit(seed, "-c", "commit.gpgSign=false", "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-q", "--allow-empty", "-m", "seed");
+  fixtureGit(seed, "-c", "commit.gpgSign=false", "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-q", "--allow-empty", "-m", "tip");
   const repository = owner + "/atlas";
   const fork = target + "/my-atlas";
   const remote = (slug: string) => protocol === "https" ? `https://${hostname}/${slug}.git` : `git@${hostname}:${slug}.git`;
@@ -58,10 +60,16 @@ it.each(cases)("clones and forks a private $kind project on $hostname through MC
   mkdirSync(cliParent);
   const cliClone = async (args: string[]) => {
     const destination = join(cliParent, "atlas");
-    expect(args).toEqual(["repo", "clone", repository, destination, "--", "--progress", "--depth", "1", "--no-single-branch"]);
-    const copied = await git(["clone", ...args.slice(5), "--", remote(repository), destination], cliParent);
+    expect(args.filter(arg => arg !== "--no-upstream")).toEqual(["repo", "clone", repository, destination, "--", "--progress", "--depth", "1", "--no-single-branch"]);
+    const copied = await git(["clone", ...args.slice(args.indexOf("--") + 1), "--", remote(repository), destination], cliParent);
     if (!copied.ok) throw new Error(copied.error.message);
     expect(copied.value.exitCode, copied.value.stderr).toBe(0);
+    // gh adds and fetches the parent of a fork unless explicitly disabled.
+    // Give that parent an older tip so the Git history oracle sees the fetch.
+    if (kind === "github" && !args.includes("--no-upstream")) {
+      const parentTip = fixtureGit(seed, "rev-parse", "HEAD~1");
+      fixtureGit(destination, "fetch", fileUrl(seed), parentTip + ":refs/remotes/upstream/main");
+    }
     return "";
   };
   const gh = async (args: string[], options?: { env?: Record<string, string | undefined> }) => {
@@ -97,8 +105,14 @@ it.each(cases)("clones and forks a private $kind project on $hostname through MC
     }
     const endpoint = args[3];
     if (endpoint === "user") return JSON.stringify({ username: "reader" });
-    if (endpoint?.startsWith("groups?")) return JSON.stringify([{ full_path: target }]);
+    if (endpoint?.startsWith("groups?")) {
+      return JSON.stringify(endpoint.includes("page=2") ? [{ full_path: target }]
+        : Array.from({ length: 100 }, (_, index) => ({ full_path: "group-" + index })));
+    }
     if (endpoint === "projects/" + encodeURIComponent(repository)) return JSON.stringify({ path_with_namespace: repository, visibility: "private" });
+    if (endpoint === "projects/" + encodeURIComponent(fork) && writes > 0) return JSON.stringify({
+      path_with_namespace: fork, visibility: "private", forked_from_project: { path_with_namespace: repository }
+    });
     throw new Error("404");
   };
   const cafe = async (args: string[]) => {
@@ -136,7 +150,7 @@ it.each(cases)("clones and forks a private $kind project on $hostname through MC
   const policy = new McpPolicyStore(join(root, "policy.json"));
   policy.initialize();
   const grant = policy.createNativeSession("Test", "builtin.workspace-manager");
-  const appBackend = createAppBackend(db, profiles, indexer, bus, host => host === hostname ? kind : null);
+  const appBackend = createAppBackend(db, profiles, indexer, bus, host => host === hostname ? { kind, enabled: true } : null);
   const server = await createPwrGitMcpServer({ appBackend, authorizer: new PolicyFileAuthorizer(policy.filePath, grant.token) });
   const client = new Client({ name: "fixture", version: "1" });
   const [c, s] = InMemoryTransport.createLinkedPair();
@@ -148,6 +162,15 @@ it.each(cases)("clones and forks a private $kind project on $hostname through MC
     expect((await call("pwrgit_app_clone", { host: kind === "gitcafe" ? "github" : "gitcafe" })).isError).toBe(true);
     expect((await call("pwrgit_app_fork", { targetOwner: target, profileId: other.id })).isError).toBe(true);
     expect(writes).toBe(0);
+    const unknown = { hostname: "islet.copper-cloud.example", host: kind };
+    for (const name of ["pwrgit_app_clone", "pwrgit_app_fork"]) {
+      const denied = await call(name, { ...unknown, protocol: "cli" });
+      expect(JSON.stringify(denied.content)).toContain("forge_host_off");
+      if (kind !== "gitlab") {
+        const invalid = await call(name, { repository: "group/nested/atlas" });
+        expect(JSON.stringify(invalid.content)).toContain("invalid_repository");
+      }
+    }
     const cloned = await call("pwrgit_app_clone", { history: { kind: "commits", commits: 1 } });
     expect(cloned.structuredContent, JSON.stringify(cloned.content)).toMatchObject({ profileId: profile.id, path: join(parentPath, "atlas"), hostname, repository });
     expect(isShallow(join(parentPath, "atlas"))).toBe(true);
@@ -170,7 +193,67 @@ it.each(cases)("clones and forks a private $kind project on $hostname through MC
     } else {
       expect(cli.structuredContent, JSON.stringify(cli.content)).toMatchObject({ path: join(cliParent, "atlas"), hostname, repository });
       expect(isShallow(join(cliParent, "atlas"))).toBe(true);
+      expect(fixtureGit(join(cliParent, "atlas"), "rev-list", "--all", "--count")).toBe("1");
     }
+
+    const recoveryParent = join(parentPath, "recovery");
+    mkdirSync(recoveryParent);
+    const targetArgs = { targetOwner: target, targetName: "my-atlas", parentPath: recoveryParent };
+    const syntheticDiagnostic = "private diagnostic sentinel";
+    vi.spyOn(clones, "runClone").mockResolvedValueOnce(err({ kind: "git", code: "exit_128", message: syntheticDiagnostic }));
+    const failed = await call("pwrgit_app_fork", targetArgs);
+    expect(JSON.stringify(failed.content)).toContain("exit_128: The remote fork exists");
+    expect(JSON.stringify(failed.content)).not.toContain(syntheticDiagnostic);
+    expect(existsSync(join(recoveryParent, "my-atlas"))).toBe(false);
+    const recovered = await call("pwrgit_app_clone", { repository: fork, upstream: repository, parentPath: recoveryParent });
+    expect(recovered.isError, JSON.stringify(recovered.content)).not.toBe(true);
+    expect(fixtureGit(join(recoveryParent, "my-atlas"), "remote", "get-url", "upstream")).toBe(remote(repository));
+
+    const indexParent = join(parentPath, "indexing");
+    mkdirSync(indexParent);
+    vi.spyOn(indexer, "indexRepoAt").mockResolvedValueOnce(err({ kind: "repo", code: "index_failed", message: syntheticDiagnostic }));
+    const unindexed = await call("pwrgit_app_fork", { ...targetArgs, parentPath: indexParent });
+    expect(JSON.stringify(unindexed.content)).toContain("clone_index_failed: The checkout exists");
+    expect(fixtureGit(join(indexParent, "my-atlas"), "remote", "get-url", "upstream")).toBe(remote(repository));
+
+    const movingParent = join(parentPath, "moving");
+    mkdirSync(movingParent);
+    const provider = registry.get(kind, hostname)!;
+    const createFork = provider.fork.bind(provider);
+    vi.spyOn(provider, "fork").mockImplementationOnce(async input => {
+      const created = await createFork(input);
+      renameSync(movingParent, movingParent + "-old");
+      mkdirSync(movingParent);
+      return created;
+    });
+    const moved = await call("pwrgit_app_fork", { ...targetArgs, parentPath: movingParent });
+    expect(JSON.stringify(moved.content)).toContain("destination_changed");
+    expect(readdirSync(movingParent)).toEqual([]);
+
+    // A failed transfer can finish after the caller has moved its folder.
+    // Cleanup owns only the checkout it created.
+    const cleanupParent = join(parentPath, "cleanup");
+    mkdirSync(cleanupParent);
+    vi.spyOn(clones, "runClone").mockImplementationOnce(async (_source, destination) => {
+      renameSync(destination, destination + "-moved");
+      mkdirSync(destination);
+      mkdirSync(join(destination, "keep"));
+      return err({ kind: "git", code: "exit_1", message: syntheticDiagnostic });
+    });
+    const replaced = await call("pwrgit_app_fork", { ...targetArgs, parentPath: cleanupParent });
+    expect(replaced.isError).toBe(true);
+    expect(readdirSync(join(cleanupParent, "my-atlas"))).toEqual(["keep"]);
+
+    const writesBeforeRevocation = writes;
+    const preflight = forks.preflight.bind(forks);
+    vi.spyOn(forks, "preflight").mockImplementationOnce(async input => {
+      const result = await preflight(input);
+      policy.revokeSession(grant.session.id);
+      return result;
+    });
+    const revoked = await call("pwrgit_app_fork", { ...targetArgs, parentPath: movingParent });
+    expect(JSON.stringify(revoked.content)).toContain("fork_authorization_changed");
+    expect(writes).toBe(writesBeforeRevocation);
   } finally {
     await client.close();
     await server.close();
