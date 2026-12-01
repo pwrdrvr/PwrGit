@@ -1,0 +1,10 @@
+name: Restore platform build for CI
+description: Restore the compiled files from the producer in this workflow run
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v8
+      with:
+        name: ci-build-${{ runner.os }}-${{ runner.arch }}
+    - shell: bash
+      run: tar -xf ci-build.tar && rm ci-build.tar

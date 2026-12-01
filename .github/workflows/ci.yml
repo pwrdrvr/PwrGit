@@ -23,7 +23,6 @@ concurrency:
 
 permissions:
   contents: read
-  pull-requests: read
 
 jobs:
   # Keep the pull_request trigger path-unfiltered so the required check jobs
@@ -34,6 +33,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       code_impacting: ${{ steps.classify.outputs.code_impacting }}
+      plan: ${{ steps.classify.outputs.plan }}
     steps:
       # Docs-only PRs skip the expensive jobs, so the agent-instruction check
       # (AGENTS.md sizes and links) runs here, where every PR and push passes
@@ -41,74 +41,20 @@ jobs:
       # anywhere in the tree, so this is a full (shallow) checkout.
       - name: Checkout repository
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
 
       - name: Check agent instructions
         run: node ./scripts/check-agent-instructions.mjs
 
       - name: Classify changed files
         id: classify
-        uses: actions/github-script@v9
-        with:
-          script: |
-            const fullCi = (reason) => {
-              core.setOutput("code_impacting", "true");
-              core.notice(`Running full CI: ${reason}`);
-            };
+        run: node scripts/ci/test-plan.mjs
 
-            if (context.eventName !== "pull_request") {
-              fullCi(`${context.eventName} events always run full CI`);
-              return;
-            }
-
-            let files;
-            try {
-              files = await github.paginate(github.rest.pulls.listFiles, {
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                pull_number: context.issue.number,
-                per_page: 100,
-              });
-            } catch (error) {
-              fullCi(`changed-file lookup failed (${error.message})`);
-              return;
-            }
-
-            const reportedCount = context.payload.pull_request.changed_files;
-            const incompleteRecord = files.some((file) =>
-              !file || typeof file.filename !== "string" || !file.filename ||
-              (file.status === "renamed" &&
-                (typeof file.previous_filename !== "string" || !file.previous_filename)),
-            );
-            if (files.length === 0 || files.length !== reportedCount || incompleteRecord) {
-              fullCi(
-                `changed-file list was incomplete (received ${files.length} of ${reportedCount})`,
-              );
-              return;
-            }
-
-            const isNonCodePath = (path) =>
-              path === ".github/dependabot.yml" ||
-              path.startsWith("docs/") || path.toLowerCase().endsWith(".md") ||
-              path.startsWith(".agents/skills/");
-            const codeImpactingFile = files.find((file) => {
-              const paths = [file.filename, file.previous_filename].filter(Boolean);
-              return paths.some((path) => !isNonCodePath(path));
-            });
-            const nonCodeOnly = codeImpactingFile === undefined;
-
-            core.setOutput("code_impacting", String(!nonCodeOnly));
-            await core.summary
-              .addHeading("Changed-file classification")
-              .addTable([
-                [{data: "Classification", header: true}, {data: "Files", header: true}],
-                [nonCodeOnly ? "Non-code only" : "Code impacting", String(files.length)],
-              ])
-              .addRaw(
-                nonCodeOnly
-                  ? "Only documentation, Dependabot configuration, or `.agents/skills/**` changed; expensive CI jobs are skipped."
-                  : `Full CI runs because \`${codeImpactingFile.filename}\` requires it.`,
-              )
-              .write();
+  native-transport:
+    needs: changes
+    if: github.event_name == 'pull_request' && fromJSON(needs.changes.outputs.plan).rust
+    uses: ./.github/workflows/mcp-transport.yml
 
   # Completed-tree producers frozen-install and save inline on exact misses;
   # exact hits only probe. Linux and Windows consumers restore without running
@@ -117,7 +63,7 @@ jobs:
   install-deps:
     name: Install Dependencies
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     needs: changes
     if: needs.changes.outputs.code_impacting == 'true'
     steps:
@@ -127,7 +73,7 @@ jobs:
       - name: Install Node.js and dependencies
         uses: pwrdrvr/configure-nodejs@d416c1c78119b25fe03ee3ef78b75af0d69b10a7 # v1.7.1
         timeout-minutes: 10
-        with:
+        with: &populate-tree
           node-version: 24.22.1
           dependency-cache: node-modules
           cache-mode: populate
@@ -148,10 +94,38 @@ jobs:
             apps/desktop/scripts/rebuild-native-for-electron.mjs
             apps/desktop/scripts/stage-better-sqlite3-arch.mjs
 
+      - name: Restore build dependencies after a probe-only cache hit
+        if: hashFiles('node_modules/.modules.yaml') == ''
+        uses: pwrdrvr/configure-nodejs@d416c1c78119b25fe03ee3ef78b75af0d69b10a7 # v1.7.1
+        timeout-minutes: 10
+        with: &restore-tree
+          node-version: 24.22.1
+          dependency-cache: node-modules
+          cache-mode: restore
+          cache-key-suffix: pwrgit-tree-d416c1c78119b25fe03ee3ef78b75af0d69b10a7-v1
+          cache-inputs: |
+            .nvmrc
+            scripts/check-node-version.mjs
+            scripts/linux-sandbox.mjs
+            scripts/lib/cli-entrypoint.mjs
+            scripts/resource-run.mjs
+            scripts/lib/tool-processes.mjs
+            scripts/tool-resource-policy.mjs
+            scripts/windows-tool-job.mjs
+            scripts/windows-tool-job.ps1
+            apps/desktop/scripts/install-electron-binary.mjs
+            apps/desktop/scripts/ensure-electron-runtime.mjs
+            apps/desktop/scripts/electron-runtime-cache.mjs
+            apps/desktop/scripts/rebuild-native-for-electron.mjs
+            apps/desktop/scripts/stage-better-sqlite3-arch.mjs
+
+      - name: Build and stage platform outputs
+        uses: ./.github/actions/stage-ci-build
+
   windows-install-deps:
     name: Install Dependencies (Windows)
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     needs: changes
     if: needs.changes.outputs.code_impacting == 'true'
     steps:
@@ -169,32 +143,22 @@ jobs:
       - name: Install Node.js and dependencies
         uses: pwrdrvr/configure-nodejs@d416c1c78119b25fe03ee3ef78b75af0d69b10a7 # v1.7.1
         timeout-minutes: 10
-        with:
-          node-version: 24.22.1
-          dependency-cache: node-modules
-          cache-mode: populate
-          cache-key-suffix: pwrgit-tree-d416c1c78119b25fe03ee3ef78b75af0d69b10a7-v1
-          cache-inputs: |
-            .nvmrc
-            scripts/check-node-version.mjs
-            scripts/linux-sandbox.mjs
-            scripts/lib/cli-entrypoint.mjs
-            scripts/resource-run.mjs
-            scripts/lib/tool-processes.mjs
-            scripts/tool-resource-policy.mjs
-            scripts/windows-tool-job.mjs
-            scripts/windows-tool-job.ps1
-            apps/desktop/scripts/install-electron-binary.mjs
-            apps/desktop/scripts/ensure-electron-runtime.mjs
-            apps/desktop/scripts/electron-runtime-cache.mjs
-            apps/desktop/scripts/rebuild-native-for-electron.mjs
-            apps/desktop/scripts/stage-better-sqlite3-arch.mjs
+        with: *populate-tree
+
+      - name: Restore build dependencies after a probe-only cache hit
+        if: hashFiles('node_modules/.modules.yaml') == ''
+        uses: pwrdrvr/configure-nodejs@d416c1c78119b25fe03ee3ef78b75af0d69b10a7 # v1.7.1
+        timeout-minutes: 10
+        with: *restore-tree
+
+      - name: Build and stage platform outputs
+        uses: ./.github/actions/stage-ci-build
 
   typecheck:
     # The job `name:` is pinned: the "Protect main" ruleset lists `Typecheck`
     # as a required status check, so renaming this job would leave that check
-    # permanently pending and block every PR. The job now runs the whole
-    # `pnpm lint` chain and the build on the same runner.
+    # permanently pending and block every PR. The job runs the full
+    # `pnpm lint` chain against the staged Linux build.
     name: Typecheck
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -232,34 +196,31 @@ jobs:
       - name: Install Node.js and dependencies
         uses: pwrdrvr/configure-nodejs@d416c1c78119b25fe03ee3ef78b75af0d69b10a7 # v1.7.1
         timeout-minutes: 10
-        with:
-          node-version: 24.22.1
-          dependency-cache: node-modules
-          cache-mode: restore
-          cache-key-suffix: pwrgit-tree-d416c1c78119b25fe03ee3ef78b75af0d69b10a7-v1
-          cache-inputs: |
-            .nvmrc
-            scripts/check-node-version.mjs
-            scripts/linux-sandbox.mjs
-            scripts/lib/cli-entrypoint.mjs
-            scripts/resource-run.mjs
-            scripts/lib/tool-processes.mjs
-            scripts/tool-resource-policy.mjs
-            scripts/windows-tool-job.mjs
-            scripts/windows-tool-job.ps1
-            apps/desktop/scripts/install-electron-binary.mjs
-            apps/desktop/scripts/ensure-electron-runtime.mjs
-            apps/desktop/scripts/electron-runtime-cache.mjs
-            apps/desktop/scripts/rebuild-native-for-electron.mjs
-            apps/desktop/scripts/stage-better-sqlite3-arch.mjs
+        with: *restore-tree
 
-      # Build first to produce the MCP output needed by the lint/typecheck chain.
-      - name: Build
-        run: pnpm run build
+      - name: Restore platform build
+        uses: ./.github/actions/restore-ci-build
+
+      # Only successful main runs publish the shared bytecode manifest.
+      - name: Restore previous renderer measurements
+        uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: .local/ci/bytecode.json
+          key: bytecode-v1-${{ runner.os }}-${{ github.sha }}
+          restore-keys: bytecode-v1-${{ runner.os }}-
 
       # Keep repository checks in the aggregate pnpm lint chain.
       - name: Lint (colors, licenses, boundaries, typecheck)
+        env:
+          PWRGIT_BYTECODE_CACHE: .local/ci/bytecode.json
         run: pnpm lint
+
+      - name: Save successful renderer measurements
+        if: github.event_name == 'push'
+        uses: actions/cache/save@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: .local/ci/bytecode.json
+          key: bytecode-v1-${{ runner.os }}-${{ github.sha }}
 
   build:
     # Preserve the required status name without restoring dependencies again.
@@ -296,33 +257,10 @@ jobs:
       - name: Install Node.js and dependencies
         uses: pwrdrvr/configure-nodejs@d416c1c78119b25fe03ee3ef78b75af0d69b10a7 # v1.7.1
         timeout-minutes: 10
-        with:
-          node-version: 24.22.1
-          dependency-cache: node-modules
-          cache-mode: restore
-          cache-key-suffix: pwrgit-tree-d416c1c78119b25fe03ee3ef78b75af0d69b10a7-v1
-          cache-inputs: |
-            .nvmrc
-            scripts/check-node-version.mjs
-            scripts/linux-sandbox.mjs
-            scripts/lib/cli-entrypoint.mjs
-            scripts/resource-run.mjs
-            scripts/lib/tool-processes.mjs
-            scripts/tool-resource-policy.mjs
-            scripts/windows-tool-job.mjs
-            scripts/windows-tool-job.ps1
-            apps/desktop/scripts/install-electron-binary.mjs
-            apps/desktop/scripts/ensure-electron-runtime.mjs
-            apps/desktop/scripts/electron-runtime-cache.mjs
-            apps/desktop/scripts/rebuild-native-for-electron.mjs
-            apps/desktop/scripts/stage-better-sqlite3-arch.mjs
+        with: *restore-tree
 
-      # prepare builds outside node_modules, so the archive cannot carry it.
-      - name: Build MCP server workspace output
-        run: pnpm --filter @pwrgit/mcp-server build
-
-      - name: Build native MCP helper
-        run: pnpm build:native
+      - name: Restore platform build
+        uses: ./.github/actions/restore-ci-build
 
       # A fresh `pnpm i` already leaves better-sqlite3 ready for both runtimes
       # (see the root AGENTS.md), so this exits immediately. It earns its
@@ -335,12 +273,14 @@ jobs:
         id: unit-tests
         continue-on-error: true
         env:
+          PWRGIT_TEST_PLAN: ${{ needs.changes.outputs.plan }}
+          PWRGIT_TEST_LANE: 1
           PWRGIT_CI_TEST_REPORT: ${{ github.workspace }}/.local/ci/retry/unit-first.json
           PWRGIT_GIT_DIAGNOSTICS_DIR: ${{ runner.temp }}/git-tripwires
           PWRGIT_TEST_GIT: installed
         run: |
           git --version
-          pnpm run test --reporter=default --reporter=./scripts/ci/vitest-ci-reporter.mjs
+          pnpm exec node scripts/ci/run-test-lane.mjs unit
 
       - name: Verify unit completion
         if: steps.unit-tests.outcome == 'success'
@@ -366,7 +306,7 @@ jobs:
           retry-outcome: ${{ steps.unit-retry.outcome }}
 
       - name: Upload unit retry diagnostics
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (failure() || steps.unit-tests.outcome != 'success') }}
         uses: actions/upload-artifact@v7
         with:
           name: unit-retry-linux-1
@@ -397,22 +337,23 @@ jobs:
       - name: Require Linux and Windows unit-test jobs
         env:
           LINUX_RESULT: ${{ needs.linux-test.result }}
+          WINDOWS_EXPECTED: ${{ fromJSON(needs.changes.outputs.plan).windowsUnit[0] == 1 && 'success' || 'skipped' }}
           WINDOWS_RESULT: ${{ needs.windows-test.result }}
         run: |
           echo "Linux: $LINUX_RESULT"
           echo "Windows: $WINDOWS_RESULT"
-          [[ "$LINUX_RESULT" == "success" && "$WINDOWS_RESULT" == "success" ]]
+          [[ "$LINUX_RESULT" == "success" && "$WINDOWS_RESULT" == "$WINDOWS_EXPECTED" ]]
 
   desktop-e2e:
-    name: Linux Desktop E2E (${{ matrix.shard }}/2)
+    name: Linux Desktop E2E (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     needs: [changes, install-deps]
-    if: needs.changes.outputs.code_impacting == 'true'
+    if: fromJSON(needs.changes.outputs.plan).linuxE2e[0] == 1
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: ${{ fromJSON(needs.changes.outputs.plan).linuxE2e }}
     env:
       # Completed-tree consumers must never trigger pnpm implicit installs.
       PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false"
@@ -423,33 +364,10 @@ jobs:
       - name: Install Node.js and dependencies
         uses: pwrdrvr/configure-nodejs@d416c1c78119b25fe03ee3ef78b75af0d69b10a7 # v1.7.1
         timeout-minutes: 10
-        with:
-          node-version: 24.22.1
-          dependency-cache: node-modules
-          cache-mode: restore
-          cache-key-suffix: pwrgit-tree-d416c1c78119b25fe03ee3ef78b75af0d69b10a7-v1
-          cache-inputs: |
-            .nvmrc
-            scripts/check-node-version.mjs
-            scripts/linux-sandbox.mjs
-            scripts/lib/cli-entrypoint.mjs
-            scripts/resource-run.mjs
-            scripts/lib/tool-processes.mjs
-            scripts/tool-resource-policy.mjs
-            scripts/windows-tool-job.mjs
-            scripts/windows-tool-job.ps1
-            apps/desktop/scripts/install-electron-binary.mjs
-            apps/desktop/scripts/ensure-electron-runtime.mjs
-            apps/desktop/scripts/electron-runtime-cache.mjs
-            apps/desktop/scripts/rebuild-native-for-electron.mjs
-            apps/desktop/scripts/stage-better-sqlite3-arch.mjs
+        with: *restore-tree
 
-      # prepare builds outside node_modules, so the archive cannot carry it.
-      - name: Build MCP server workspace output
-        run: pnpm --filter @pwrgit/mcp-server build
-
-      - name: Build native MCP helper
-        run: pnpm build:native
+      - name: Restore platform build
+        uses: ./.github/actions/restore-ci-build
 
       - name: Run desktop Electron E2E specs
         id: e2e-tests
@@ -462,9 +380,11 @@ jobs:
         # `--fully-parallel` lets Playwright balance individual tests across
         # the two shards instead of assigning uneven whole spec files.
         env:
+          PWRGIT_TEST_PLAN: ${{ needs.changes.outputs.plan }}
+          PWRGIT_TEST_LANE: ${{ matrix.shard }}
           PWRGIT_CI_TEST_REPORT: ${{ github.workspace }}/.local/ci/retry/e2e-first.json
           PLAYWRIGHT_LAST_RUN_OUTPUT_FILE: ${{ github.workspace }}/.local/ci/retry/e2e-last.json
-        run: xvfb-run --auto-servernum pnpm --filter @pwrgit/desktop test:e2e --fully-parallel --shard=${{ matrix.shard }}/2 --retries=0
+        run: xvfb-run --auto-servernum pnpm --filter @pwrgit/desktop exec node ../../scripts/ci/run-test-lane.mjs e2e
 
       - name: Verify E2E completion
         if: steps.e2e-tests.outcome == 'success'
@@ -503,7 +423,7 @@ jobs:
 
       - name: Upload desktop Playwright artifacts
         uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (failure() || steps.e2e-tests.outcome != 'success') }}
         with:
           name: desktop-e2e-artifacts-${{ matrix.shard }}
           path: |
@@ -517,7 +437,7 @@ jobs:
     name: Install Dependencies (macOS)
     runs-on: macos-26
     needs: changes
-    if: needs.changes.outputs.code_impacting == 'true'
+    if: fromJSON(needs.changes.outputs.plan).nativeE2e[0] == 1
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -525,37 +445,27 @@ jobs:
       - name: Install Node.js and dependencies
         uses: pwrdrvr/configure-nodejs@d416c1c78119b25fe03ee3ef78b75af0d69b10a7 # v1.7.1
         timeout-minutes: 10
-        with:
-          node-version: 24.22.1
-          dependency-cache: node-modules
-          cache-mode: populate
-          cache-key-suffix: pwrgit-tree-d416c1c78119b25fe03ee3ef78b75af0d69b10a7-v1
-          cache-inputs: |
-            .nvmrc
-            scripts/check-node-version.mjs
-            scripts/linux-sandbox.mjs
-            scripts/lib/cli-entrypoint.mjs
-            scripts/resource-run.mjs
-            scripts/lib/tool-processes.mjs
-            scripts/tool-resource-policy.mjs
-            scripts/windows-tool-job.mjs
-            scripts/windows-tool-job.ps1
-            apps/desktop/scripts/install-electron-binary.mjs
-            apps/desktop/scripts/ensure-electron-runtime.mjs
-            apps/desktop/scripts/electron-runtime-cache.mjs
-            apps/desktop/scripts/rebuild-native-for-electron.mjs
-            apps/desktop/scripts/stage-better-sqlite3-arch.mjs
+        with: *populate-tree
+
+      - name: Restore build dependencies after a probe-only cache hit
+        if: hashFiles('node_modules/.modules.yaml') == ''
+        uses: pwrdrvr/configure-nodejs@d416c1c78119b25fe03ee3ef78b75af0d69b10a7 # v1.7.1
+        timeout-minutes: 10
+        with: *restore-tree
+
+      - name: Build and stage platform outputs
+        uses: ./.github/actions/stage-ci-build
 
   macos-e2e:
-    name: macOS Desktop E2E (${{ matrix.shard }}/4)
+    name: macOS Desktop E2E (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: macos-26
     needs: [changes, macos-install-deps]
-    if: needs.changes.outputs.code_impacting == 'true'
+    if: fromJSON(needs.changes.outputs.plan).nativeE2e[0] == 1
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(needs.changes.outputs.plan).nativeE2e }}
     env:
       # Completed-tree consumers must never trigger pnpm implicit installs.
       PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false"
@@ -567,33 +477,10 @@ jobs:
       - name: Install Node.js and dependencies
         uses: pwrdrvr/configure-nodejs@d416c1c78119b25fe03ee3ef78b75af0d69b10a7 # v1.7.1
         timeout-minutes: 10
-        with:
-          node-version: 24.22.1
-          dependency-cache: node-modules
-          cache-mode: restore
-          cache-key-suffix: pwrgit-tree-d416c1c78119b25fe03ee3ef78b75af0d69b10a7-v1
-          cache-inputs: |
-            .nvmrc
-            scripts/check-node-version.mjs
-            scripts/linux-sandbox.mjs
-            scripts/lib/cli-entrypoint.mjs
-            scripts/resource-run.mjs
-            scripts/lib/tool-processes.mjs
-            scripts/tool-resource-policy.mjs
-            scripts/windows-tool-job.mjs
-            scripts/windows-tool-job.ps1
-            apps/desktop/scripts/install-electron-binary.mjs
-            apps/desktop/scripts/ensure-electron-runtime.mjs
-            apps/desktop/scripts/electron-runtime-cache.mjs
-            apps/desktop/scripts/rebuild-native-for-electron.mjs
-            apps/desktop/scripts/stage-better-sqlite3-arch.mjs
+        with: *restore-tree
 
-      # prepare builds outside node_modules, so the archive cannot carry it.
-      - name: Build MCP server workspace output
-        run: pnpm --filter @pwrgit/mcp-server build
-
-      - name: Build native MCP helper
-        run: pnpm build:native
+      - name: Restore platform build
+        uses: ./.github/actions/restore-ci-build
 
       - name: Run desktop Electron E2E specs (macOS)
         id: e2e-tests
@@ -603,9 +490,11 @@ jobs:
         timeout-minutes: 20
         env:
           PWRGIT_E2E_DISABLE_GPU: "1"
+          PWRGIT_TEST_PLAN: ${{ needs.changes.outputs.plan }}
+          PWRGIT_TEST_LANE: ${{ matrix.shard }}
           PWRGIT_CI_TEST_REPORT: ${{ github.workspace }}/.local/ci/retry/e2e-first.json
           PLAYWRIGHT_LAST_RUN_OUTPUT_FILE: ${{ github.workspace }}/.local/ci/retry/e2e-last.json
-        run: pnpm --filter @pwrgit/desktop test:e2e --fully-parallel --shard=${{ matrix.shard }}/4 --retries=0
+        run: pnpm --filter @pwrgit/desktop exec node ../../scripts/ci/run-test-lane.mjs e2e
 
       - name: Verify E2E completion
         if: steps.e2e-tests.outcome == 'success'
@@ -645,7 +534,7 @@ jobs:
 
       - name: Upload desktop Playwright artifacts
         uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (failure() || steps.e2e-tests.outcome != 'success') }}
         with:
           name: macos-desktop-e2e-artifacts-${{ matrix.shard }}
           path: |
@@ -671,42 +560,15 @@ jobs:
     steps:
       - name: Require Linux, macOS and Windows Desktop E2E shards
         env:
-          LINUX_E2E_RESULT: ${{ needs.desktop-e2e.result }}
-          MACOS_E2E_RESULT: ${{ needs.macos-e2e.result }}
-          WINDOWS_E2E_RESULT: ${{ needs.windows-e2e.result }}
+          LINUX_EXPECTED: ${{ fromJSON(needs.changes.outputs.plan).linuxE2e[0] == 1 && 'success' || 'skipped' }}
+          NATIVE_EXPECTED: ${{ fromJSON(needs.changes.outputs.plan).nativeE2e[0] == 1 && 'success' || 'skipped' }}
+          LINUX_RESULT: ${{ needs.desktop-e2e.result }}
+          MACOS_RESULT: ${{ needs.macos-e2e.result }}
+          WINDOWS_RESULT: ${{ needs.windows-e2e.result }}
         run: |
-          set -euo pipefail
+          echo "Linux $LINUX_RESULT (expected $LINUX_EXPECTED), macOS $MACOS_RESULT and Windows $WINDOWS_RESULT (expected $NATIVE_EXPECTED)" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ "$LINUX_RESULT" == "$LINUX_EXPECTED" && "$MACOS_RESULT" == "$NATIVE_EXPECTED" && "$WINDOWS_RESULT" == "$NATIVE_EXPECTED" ]]
 
-          # Mirror each line into the job summary so the PR checks page names
-          # the platform that broke without anyone opening the job log.
-          say() {
-            echo "$1"
-            echo "$1" >> "$GITHUB_STEP_SUMMARY"
-          }
-
-          # Report every platform before exiting, so a red gate names the
-          # platform that broke instead of stopping at the first check and
-          # hiding whether the others were healthy.
-          status=0
-          require() {
-            if [[ "$2" == "success" ]]; then
-              say "- PASS \`$1\` ($2)"
-            else
-              say "- FAIL \`$1\` ($2)"
-              echo "::error::$1 Desktop E2E did not succeed ($2)."
-              status=1
-            fi
-          }
-
-          say "### Desktop E2E platform results"
-          require "Linux" "$LINUX_E2E_RESULT"
-          require "macOS" "$MACOS_E2E_RESULT"
-          # Every lane is GitHub-hosted and carries the same `if` as the Linux
-          # matrix, so every non-success is a real failure, a `skipped` from a
-          # broken install job included.
-          require "Windows" "$WINDOWS_E2E_RESULT"
-
-          exit "$status"
   windows:
     name: Windows (typecheck + build)
     runs-on: windows-latest
@@ -735,30 +597,10 @@ jobs:
       - name: Install Node.js and dependencies
         uses: pwrdrvr/configure-nodejs@d416c1c78119b25fe03ee3ef78b75af0d69b10a7 # v1.7.1
         timeout-minutes: 10
-        with:
-          node-version: 24.22.1
-          dependency-cache: node-modules
-          cache-mode: restore
-          cache-key-suffix: pwrgit-tree-d416c1c78119b25fe03ee3ef78b75af0d69b10a7-v1
-          cache-inputs: |
-            .nvmrc
-            scripts/check-node-version.mjs
-            scripts/linux-sandbox.mjs
-            scripts/lib/cli-entrypoint.mjs
-            scripts/resource-run.mjs
-            scripts/lib/tool-processes.mjs
-            scripts/tool-resource-policy.mjs
-            scripts/windows-tool-job.mjs
-            scripts/windows-tool-job.ps1
-            apps/desktop/scripts/install-electron-binary.mjs
-            apps/desktop/scripts/ensure-electron-runtime.mjs
-            apps/desktop/scripts/electron-runtime-cache.mjs
-            apps/desktop/scripts/rebuild-native-for-electron.mjs
-            apps/desktop/scripts/stage-better-sqlite3-arch.mjs
+        with: *restore-tree
 
-      # Build first to produce the MCP output needed by typecheck.
-      - name: Build
-        run: pnpm run build
+      - name: Restore platform build
+        uses: ./.github/actions/restore-ci-build
 
       # Deliberately NOT `pnpm lint`. This job exists to catch Windows-specific
       # breakage, and most of the lint chain is platform-independent static
@@ -775,15 +617,15 @@ jobs:
         run: pnpm typecheck
 
   windows-test:
-    name: Windows Test (${{ matrix.shard }}/2)
+    name: Windows Test (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: windows-latest
     timeout-minutes: 20
     needs: [changes, windows-install-deps]
-    if: needs.changes.outputs.code_impacting == 'true'
+    if: fromJSON(needs.changes.outputs.plan).windowsUnit[0] == 1
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: ${{ fromJSON(needs.changes.outputs.plan).windowsUnit }}
     env:
       # Completed-tree consumers must never trigger pnpm implicit installs.
       PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false"
@@ -802,33 +644,10 @@ jobs:
       - name: Install Node.js and dependencies
         uses: pwrdrvr/configure-nodejs@d416c1c78119b25fe03ee3ef78b75af0d69b10a7 # v1.7.1
         timeout-minutes: 10
-        with:
-          node-version: 24.22.1
-          dependency-cache: node-modules
-          cache-mode: restore
-          cache-key-suffix: pwrgit-tree-d416c1c78119b25fe03ee3ef78b75af0d69b10a7-v1
-          cache-inputs: |
-            .nvmrc
-            scripts/check-node-version.mjs
-            scripts/linux-sandbox.mjs
-            scripts/lib/cli-entrypoint.mjs
-            scripts/resource-run.mjs
-            scripts/lib/tool-processes.mjs
-            scripts/tool-resource-policy.mjs
-            scripts/windows-tool-job.mjs
-            scripts/windows-tool-job.ps1
-            apps/desktop/scripts/install-electron-binary.mjs
-            apps/desktop/scripts/ensure-electron-runtime.mjs
-            apps/desktop/scripts/electron-runtime-cache.mjs
-            apps/desktop/scripts/rebuild-native-for-electron.mjs
-            apps/desktop/scripts/stage-better-sqlite3-arch.mjs
+        with: *restore-tree
 
-      # prepare builds outside node_modules, so the archive cannot carry it.
-      - name: Build MCP server workspace output
-        run: pnpm --filter @pwrgit/mcp-server build
-
-      - name: Build native MCP helper
-        run: pnpm build:native
+      - name: Restore platform build
+        uses: ./.github/actions/restore-ci-build
 
       # A fresh `pnpm i` already leaves better-sqlite3 ready for both runtimes
       # (see the root AGENTS.md), so this exits immediately. It earns its
@@ -841,12 +660,14 @@ jobs:
         id: unit-tests
         continue-on-error: true
         env:
+          PWRGIT_TEST_PLAN: ${{ needs.changes.outputs.plan }}
+          PWRGIT_TEST_LANE: ${{ matrix.shard }}
           PWRGIT_CI_TEST_REPORT: ${{ github.workspace }}/.local/ci/retry/unit-first.json
           PWRGIT_GIT_DIAGNOSTICS_DIR: ${{ runner.temp }}/git-tripwires
           PWRGIT_TEST_GIT: installed
         run: |
           git --version
-          pnpm run test --shard=${{ matrix.shard }}/2 --reporter=default --reporter=./scripts/ci/vitest-ci-reporter.mjs
+          pnpm exec node scripts/ci/run-test-lane.mjs unit
 
       - name: Verify unit completion
         if: steps.unit-tests.outcome == 'success'
@@ -872,7 +693,7 @@ jobs:
           retry-outcome: ${{ steps.unit-retry.outcome }}
 
       - name: Upload unit retry diagnostics
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (failure() || steps.unit-tests.outcome != 'success') }}
         uses: actions/upload-artifact@v7
         with:
           name: unit-retry-windows-${{ matrix.shard }}
@@ -891,15 +712,15 @@ jobs:
           retention-days: 14
 
   windows-e2e:
-    name: Windows Desktop E2E (${{ matrix.shard }}/4)
+    name: Windows Desktop E2E (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: windows-latest
     needs: [changes, windows-install-deps]
-    if: needs.changes.outputs.code_impacting == 'true'
+    if: fromJSON(needs.changes.outputs.plan).nativeE2e[0] == 1
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(needs.changes.outputs.plan).nativeE2e }}
     env:
       # Completed-tree consumers must never trigger pnpm implicit installs.
       PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false"
@@ -918,33 +739,10 @@ jobs:
       - name: Install Node.js and dependencies
         uses: pwrdrvr/configure-nodejs@d416c1c78119b25fe03ee3ef78b75af0d69b10a7 # v1.7.1
         timeout-minutes: 10
-        with:
-          node-version: 24.22.1
-          dependency-cache: node-modules
-          cache-mode: restore
-          cache-key-suffix: pwrgit-tree-d416c1c78119b25fe03ee3ef78b75af0d69b10a7-v1
-          cache-inputs: |
-            .nvmrc
-            scripts/check-node-version.mjs
-            scripts/linux-sandbox.mjs
-            scripts/lib/cli-entrypoint.mjs
-            scripts/resource-run.mjs
-            scripts/lib/tool-processes.mjs
-            scripts/tool-resource-policy.mjs
-            scripts/windows-tool-job.mjs
-            scripts/windows-tool-job.ps1
-            apps/desktop/scripts/install-electron-binary.mjs
-            apps/desktop/scripts/ensure-electron-runtime.mjs
-            apps/desktop/scripts/electron-runtime-cache.mjs
-            apps/desktop/scripts/rebuild-native-for-electron.mjs
-            apps/desktop/scripts/stage-better-sqlite3-arch.mjs
+        with: *restore-tree
 
-      # prepare builds outside node_modules, so the archive cannot carry it.
-      - name: Build MCP server workspace output
-        run: pnpm --filter @pwrgit/mcp-server build
-
-      - name: Build native MCP helper
-        run: pnpm build:native
+      - name: Restore platform build
+        uses: ./.github/actions/restore-ci-build
 
       - name: Run desktop Electron E2E specs (Windows)
         id: e2e-tests
@@ -955,9 +753,11 @@ jobs:
         # Playwright can balance individual tests 34/34/33/33 instead of
         # assigning whole, very uneven spec files to a shard.
         env:
+          PWRGIT_TEST_PLAN: ${{ needs.changes.outputs.plan }}
+          PWRGIT_TEST_LANE: ${{ matrix.shard }}
           PWRGIT_CI_TEST_REPORT: ${{ github.workspace }}/.local/ci/retry/e2e-first.json
           PLAYWRIGHT_LAST_RUN_OUTPUT_FILE: ${{ github.workspace }}/.local/ci/retry/e2e-last.json
-        run: pnpm --filter @pwrgit/desktop test:e2e --fully-parallel --shard=${{ matrix.shard }}/4 --retries=0
+        run: pnpm --filter @pwrgit/desktop exec node ../../scripts/ci/run-test-lane.mjs e2e
 
       - name: Verify E2E completion
         if: steps.e2e-tests.outcome == 'success'
@@ -996,7 +796,7 @@ jobs:
 
       - name: Upload desktop Playwright artifacts
         uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (failure() || steps.e2e-tests.outcome != 'success') }}
         with:
           name: windows-desktop-e2e-artifacts-${{ matrix.shard }}
           path: |
@@ -1024,6 +824,7 @@ jobs:
           path: .local/ci/flake-slices
       - name: Consolidate reports
         env:
+          FLAKE_TEST_PLAN: ${{ needs.changes.outputs.plan }}
           FLAKE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/ci/write-flake-report.mjs aggregate
       - uses: actions/upload-artifact@v7

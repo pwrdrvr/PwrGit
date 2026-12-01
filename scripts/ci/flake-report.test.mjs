@@ -1,3 +1,4 @@
+import { fullPlan, planChanges } from "./test-plan.mjs";
 import { test } from "vitest";
 import assert from "node:assert/strict";
 import { createSlice, aggregateSlices, expectedSlices } from "./flake-report.mjs";
@@ -51,8 +52,14 @@ test("the expected slice inventory follows every configured workflow matrix", as
   ]) {
     const section = workflow.split(`\n  ${job}:\n`)[1]?.split(/\n  [a-z][a-z0-9-]*:\n/)[0];
     assert.ok(section, `missing job ${job}`);
-    if (lanes.length > 1) assert.deepEqual(section.match(/shard: \[([\d, ]+)\]/)?.[1].split(",").map(Number), lanes);
-    assert.deepEqual(expectedSlices().filter((slice) => slice.kind === kind && slice.platform === platform).map((slice) => slice.lane), lanes);
+    const field = section.match(/shard: \$\{\{ fromJSON\(needs.changes.outputs.plan\)\.(\w+) \}\}/)?.[1];
+    for (const plan of [fullPlan("fixture"), planChanges([{ path: "scripts/example.test.mjs", status: "M" }]),
+      planChanges([{ path: "apps/desktop/src/renderer/src/App.tsx", status: "M" }])]) {
+      if (lanes.length > 1) assert.ok(field, job);
+      const scheduled = field ? plan[field] : [1];
+      assert.deepEqual(expectedSlices(plan).filter((slice) => slice.kind === kind && slice.platform === platform).map((slice) => slice.lane), scheduled);
+      if (plan.reason === "fixture") assert.deepEqual(scheduled, lanes);
+    }
     assert.match(section, /uses: \.\/\.github\/actions\/flake-slice/);
   }
 });

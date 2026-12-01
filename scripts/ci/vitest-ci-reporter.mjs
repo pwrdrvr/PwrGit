@@ -33,6 +33,12 @@ export default class CiRetryReporter {
     // Vitest announces the full workspace here, then applies the configured
     // sequencer's shard inside the pool. Use that same selection so the
     // completeness check covers this lane rather than every lane.
+    if (process.env.PWRGIT_PLAN_REPORT && process.env.PWRGIT_CI_TEST_REPORT === process.env.PWRGIT_PLAN_REPORT) {
+      const required = JSON.parse(process.env.PWRGIT_TEST_PLAN).unitFiles;
+      const discovered = new Set(specifications.map((spec) => path.resolve(spec.moduleId)));
+      this.missingFiles = required.filter((file) => !discovered.has(path.resolve(file)));
+      if (this.missingFiles.length) console.error("Vitest did not collect requested suites:", this.missingFiles);
+    }
     const selected = this.context.config.shard
       ? await new this.context.config.sequence.sequencer(this.context).shard([...specifications])
       : specifications;
@@ -92,7 +98,7 @@ export default class CiRetryReporter {
     mkdirSync(path.dirname(destination), { recursive: true });
     const completedModules = new Set(this.finished);
     writeFileSync(destination, JSON.stringify({
-      complete: isUnitRunComplete({ reason, planned: this.planned, finished: this.finished, modules: suites, collected: this.collected }),
+      complete: !this.missingFiles?.length && isUnitRunComplete({ reason, planned: this.planned, finished: this.finished, modules: suites, collected: this.collected }),
       reason,
       completion: {
         plannedModules: this.planned.length,

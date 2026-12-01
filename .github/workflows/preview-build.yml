@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# Unrelated label events must not cancel an in-flight requested preview.
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}-${{ github.event.action == 'labeled' && github.event.label.name != 'build-preview' && github.run_id || 'build' }}
+  cancel-in-progress: true
+
 jobs:
   preview:
     name: Build preview DMG
@@ -39,7 +44,7 @@ jobs:
         id: version
         run: |
           raw=$(node -p "require('./apps/desktop/package.json').version")
-          base=$(echo "$raw" | sed 's/-.*//')
+          base=${raw%%-*}
           preview="${base}-pr.${{ github.event.pull_request.number }}"
           echo "version=${preview}" >> "$GITHUB_OUTPUT"
           echo "Preview version: ${preview}"
@@ -117,7 +122,7 @@ jobs:
         shell: bash
         run: |
           raw=$(node -p "require('./apps/desktop/package.json').version")
-          base=$(echo "$raw" | sed 's/-.*//')
+          base=${raw%%-*}
           preview="${base}-pr.${{ github.event.pull_request.number }}"
           echo "version=${preview}" >> "$GITHUB_OUTPUT"
           echo "Preview version: ${preview}"

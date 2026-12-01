@@ -1,12 +1,12 @@
 name: MCP native transport
 on:
-  pull_request:
+  workflow_call:
   push:
     branches: [main, 'releases/**']
 permissions:
   contents: read
 concurrency:
-  group: mcp-transport-${{ github.event.pull_request.number || github.sha }}
+  group: mcp-transport-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 jobs:
   native:

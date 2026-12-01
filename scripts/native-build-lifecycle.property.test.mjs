@@ -48,12 +48,25 @@ it("explicit native build reaches the host builder and packaging requests univer
 
 it("CI compiles the helper explicitly before suites that use it", () => {
   const ci = read(".github/workflows/ci.yml");
-  for (const name of ["linux-test", "windows-test", "desktop-e2e", "macos-e2e", "windows-e2e"]) {
-    const job = ci.split(`\n  ${name}:\n`)[1]?.split(/\n  [\w-]+:\n/)[0];
-    expect(job, name).toBeDefined();
-    const native = job.indexOf("run: pnpm build:native");
-    expect(native, name).toBeGreaterThan(-1);
-    expect(native, name).toBeLessThan(job.indexOf("id: " + (name.endsWith("test") ? "unit-tests" : "e2e-tests")));
+  const job = (name) => ci.split(`\n  ${name}:\n`)[1]?.split(/\n  [\w-]+:\n/)[0];
+  const stage = read(".github/actions/stage-ci-build/action.yml");
+  const restore = read(".github/actions/restore-ci-build/action.yml");
+  expect(stage).toContain("run: pnpm build:native");
+  expect(stage).toContain("apps/desktop/build/mcp");
+  for (const action of [stage, restore]) expect(action).toContain("name: ci-build-${{ runner.os }}-${{ runner.arch }}");
+  for (const [producer, consumers] of [
+    ["install-deps", ["linux-test", "desktop-e2e"]],
+    ["windows-install-deps", ["windows-test", "windows-e2e"]],
+    ["macos-install-deps", ["macos-e2e"]],
+  ]) {
+    expect(job(producer)).toContain("uses: ./.github/actions/stage-ci-build");
+    for (const consumer of consumers) {
+      const body = job(consumer);
+      expect(body).toContain(`needs: [changes, ${producer}]`);
+      const restored = body.indexOf("uses: ./.github/actions/restore-ci-build");
+      expect(restored).toBeGreaterThan(-1);
+      expect(restored).toBeLessThan(body.indexOf("id: " + (consumer.endsWith("test") ? "unit-tests" : "e2e-tests")));
+    }
   }
   for (const file of ["release.yml", "docs-screenshots.yml"]) expect(read(`.github/workflows/${file}`)).toContain("pnpm build:native");
 });
