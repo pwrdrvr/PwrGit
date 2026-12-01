@@ -58,6 +58,45 @@ energy trace to validate power savings. The existing hot-CPU profiler remains
 useful for sustained JavaScript load, whereas these counters capture short,
 repeated subprocess bursts over a day.
 
+## Scheduled sync CPU protection
+
+Scheduled bulk fetch and pull also have a local CPU budget for each repository.
+PwrGit samples live Git processes and their observed helpers every two seconds,
+using one shared process snapshot when scheduled Git is active. It counts user
+and system CPU together across the Git commands used by synchronization and its
+awaited refreshes. It records a pause at 15 seconds of observed CPU, even if the
+operation is still running. That run can finish safely. The next interval skips
+the repository, as do ambient remote-tip checks that could fetch its refs.
+Manual fetches, pulls, and deliberate remote-tip checks remain available.
+
+The pause survives restart until resumed. The reason includes the CPU time,
+the scheduled operation, the subcommand with the most observed CPU, and the
+time the pause was recorded. One core running for 15 seconds and five cores
+running for three seconds both spend 15 CPU-seconds. Network waits count only
+for CPU actually consumed. Sampling can miss commands and helpers that exit between
+observations, so the reported CPU time is a lower bound. The guard runs
+independently of Troubleshooting’s optional resource recording.
+
+### Winget status investigation, December 2026
+
+A live five-minute soft-pull run for `winget-pkgs` spent at least 121 CPU-seconds
+across two full status probes, a fast-forward merge, and a post-pull status
+refresh. The hottest sampled `status` reached 1,101% of one core. The checkout
+had about 805,000 tracked paths and a 121 MB Git index.
+
+Instruments File Activity recorded about 1.76 million filesystem calls in a
+clean full status, including 1,036,455 `lstat64` calls and 230,964 `fstatfs64`
+calls on both stock and patched Git. Both runs recorded zero clone calls.
+Trace2 attributed the work to the index preload and untracked directory walk.
+
+On a disposable full checkout, setting `core.fsmonitor=true`,
+`core.untrackedCache=true`, and `status.showUntrackedFiles=all` locally and
+priming with a writable status brought subsequent `--untracked-files=all`
+status from 36.35 to 0.15–0.18 CPU-seconds. A tracked edit and a new untracked
+file were both reported after priming. This result was measured on macOS with
+a working built-in file system monitor. Sparse checkout with a sparse index
+also reduced status cost when the work involved only a subset of manifests.
+
 ## Bulk-pull change detection
 
 Bulk pull reads effective configuration and local refs in batches. Remotes

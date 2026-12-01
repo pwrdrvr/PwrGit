@@ -1681,6 +1681,7 @@ export function Sidebar({
             : { repoIds: bulk.run.repoIds })}
           scope={bulk.run.scope}
           mode={bulk.run.mode}
+          automatic={bulk.run.auto}
           platform={platform}
           view={bulk.run.view}
           autoMinimizeMs={

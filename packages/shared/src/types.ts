@@ -2322,6 +2322,17 @@ export type BulkSyncWorktreeResult = {
   forkPushes?: ForkSyncPush[];
 };
 
+export type AutomaticSyncPause = {
+  repoId: RepoId;
+  repoName: string;
+  pausedAtMs: number;
+  mode: BulkSyncMode;
+  /** Observed user and system CPU time in the scheduled run's Git processes. */
+  cpuMs: number;
+  /** Git subcommand with the most observed CPU, without arguments. */
+  command: string;
+};
+
 export type BulkSyncRepoResult = {
   repoId: RepoId;
   name: string;
@@ -2331,6 +2342,7 @@ export type BulkSyncRepoResult = {
   worktrees: BulkSyncWorktreeResult[];
   /** A successful before/after ref comparison; absent when unavailable. */
   refsChanged?: boolean;
+  automaticSyncPause?: AutomaticSyncPause;
   message?: string;
 };
 

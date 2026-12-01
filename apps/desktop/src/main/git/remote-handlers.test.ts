@@ -383,6 +383,29 @@ describe("remote handlers", () => {
     }
   });
 
+  it("holds back ambient tip fetches for a paused repository, while allowing a deliberate check", async () => {
+    vi.useFakeTimers();
+    const db = { prepare: (sql: string) => ({ get: (id: string) => {
+      if (sql.includes("automatic_sync_pauses")) return id === "paused" ? { paused: 1 } : undefined;
+      if (sql.includes("FROM worktrees")) return { path: `/repos/${id}`, repoId: id, branch: "main" };
+      return { path: `/repos/${id}`, name: id, profileId: id };
+    } }) } as unknown as DB;
+    vi.mocked(checkSelectedRemoteTips).mockResolvedValue(ok("checked"));
+    const bus = new CommandBus();
+    const checker = registerRemoteHandlers(bus, db, {
+      refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn()
+    }, new WorktreeOperationQueue());
+    try {
+      checker.report(1, ["paused", "other"]);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(vi.mocked(checkSelectedRemoteTips).mock.calls.map(([, path]) => path)).toEqual(["/repos/other"]);
+      expect(await bus.dispatch("remote:checkSelected", { worktreeId: "paused" })).toEqual(ok({ status: "checked" }));
+      expect(vi.mocked(checkSelectedRemoteTips).mock.calls.map(([, path]) => path)).toEqual(["/repos/other", "/repos/paused"]);
+    } finally {
+      checker.stop();
+    }
+  });
+
   it("bounds automatic checks in main by queueing, and keeps same-named branches in two profiles separate", async () => {
     const rows = new Map([
       ["wt-a", { path: "/a/main", repoId: "repo-a", branch: "main" }],

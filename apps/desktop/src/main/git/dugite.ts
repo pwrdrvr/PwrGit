@@ -10,6 +10,7 @@ import { err, ok, type GitReflinkSupport, type PwrGitError, type Result } from "
 import { cliSearchPath } from "../forge/cli-runner";
 import { logMain } from "../logs";
 import { observeGitResources } from "../diagnostics/resource-usage";
+import { gitCpuMonitor } from "./git-cpu-monitor";
 
 let bundledDirectory = dugite.resolveEmbeddedGitDir();
 let generatedConfigDirectory: string | null = null;
@@ -425,6 +426,7 @@ function runExecFileGit(
       cwd, env: launch.env, ...gitProcessGroupOptions(options.signal)
     });
     observeGitResources(child, args);
+    gitCpuMonitor.observe(child, args);
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
@@ -642,6 +644,7 @@ const runGitRecords: GitRecordExec = (args, cwd, options) =>
         env: launch.env
       });
       observeGitResources(child, invocation.args);
+      gitCpuMonitor.observe(child, invocation.args);
     } catch (cause) {
       resolveResult(
         err({

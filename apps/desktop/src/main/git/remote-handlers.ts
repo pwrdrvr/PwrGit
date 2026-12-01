@@ -27,6 +27,7 @@ import { execGit, sanitizeGitLogDetail, type GitExec } from "./dugite";
 import { addForkParentRemote } from "./fork-remotes";
 import { deepenHistory, readShallowBoundaries } from "./shallow-history";
 import { checkRemoteTips, ensureForkParentRemote } from "./auto-remote-check";
+import { AutomaticSyncPauses } from "./automatic-sync-pauses";
 import {
   addRemote,
   commitsSince,
@@ -502,6 +503,7 @@ export function registerRemoteHandlers(
   type AutoCheckStatus = "checked" | "untracked" | "unavailable" | "superseded";
   const AUTO_CHECK_SUPERSEDED = "superseded by a remote operation";
   const autoCheckAborts = new Map<string, Set<AbortController>>();
+  const automaticSyncPauses = new AutomaticSyncPauses(db);
   let networkPausedUntil = 0;
 
   yieldAutoChecks = (repoId) => {
@@ -542,6 +544,10 @@ export function registerRemoteHandlers(
         return answers;
       };
       if (repo === null || Date.now() < networkPausedUntil) return finishAll("unavailable");
+      // Ambient tip checks can fetch refspecs and refresh checkout status.
+      // Selection and hover are direct requests to check this checkout.
+      const automatic = request.reason !== "selected" && request.reason !== "hover";
+      if (automatic && automaticSyncPauses.isPaused(first.repoId)) return finishAll("superseded");
       const controller = new AbortController();
       const aborts = autoCheckAborts.get(first.repoId) ?? new Set();
       aborts.add(controller);
@@ -554,6 +560,10 @@ export function registerRemoteHandlers(
         const queuedAt = Date.now();
         return operations.runRepository(first.repoId, () => {
           if (Date.now() - queuedAt > 250) waitedForLock = true;
+          if (automatic && automaticSyncPauses.isPaused(first.repoId)) {
+            controller.abort(AUTO_CHECK_SUPERSEDED);
+            throw controller.signal.reason;
+          }
           return run();
         });
       };

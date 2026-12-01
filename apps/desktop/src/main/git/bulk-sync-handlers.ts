@@ -22,6 +22,7 @@ import type { WorktreeRefresher } from "./worktree-handlers";
 import { WorktreeOperationQueue } from "./worktree-operation-queue";
 import { visibleRepoSql } from "./hidden-repos";
 import { tagAutoChecksFor } from "./tag-auto-check";
+import { AutomaticSyncPauses } from "./automatic-sync-pauses";
 
 export type BulkSyncHandlers = {
   /** Cancel work owned by a renderer window that has gone away. */
@@ -151,6 +152,13 @@ export function registerBulkSyncHandlers(
     string,
     { controller: AbortController; webContentsId?: number }
   >();
+  const automaticProfiles = new Set<string>();
+  const pauses = new AutomaticSyncPauses(db);
+
+  bus.register("remote:listAutomaticSyncPauses", ({ profileId }) =>
+    ok({ pauses: pauses.list(profileId) }));
+  bus.register("remote:resumeAutomaticSync", ({ profileId, repoId }) =>
+    ok({ resumed: pauses.resume(profileId, repoId) }));
 
   const discoverSiblings = (
     profileId: string,
@@ -229,7 +237,8 @@ export function registerBulkSyncHandlers(
         message: "Bulk synchronization needs an operation id."
       });
     }
-    if (active.has(req.operationId)) {
+    const automatic = req.automatic === true;
+    if (active.has(req.operationId) || (automatic && automaticProfiles.has(req.profileId))) {
       return err({
         kind: "remote",
         code: "operation_in_progress",
@@ -293,6 +302,7 @@ export function registerBulkSyncHandlers(
         ? {}
         : { webContentsId: ctx.webContentsId })
     });
+    if (automatic) automaticProfiles.add(req.profileId);
     logMain(
       "info",
       "remote",
@@ -303,6 +313,9 @@ export function registerBulkSyncHandlers(
         operationId: req.operationId,
         mode: req.mode,
         signal: controller.signal,
+        ...(automatic ? {
+          withAutomaticSync: (repo, work) => pauses.run(req.profileId, repo, req.mode, work)
+        } : {}),
         runRepository: (repoId, operation) =>
           operations.runRepository(repoId, operation),
         runWorktree: (worktreeId, operation) =>
@@ -378,6 +391,7 @@ export function registerBulkSyncHandlers(
       return ok(summary);
     } finally {
       active.delete(req.operationId);
+      if (automatic) automaticProfiles.delete(req.profileId);
       ctx.signal?.removeEventListener("abort", abortFromContext);
     }
   });

@@ -30,6 +30,7 @@ import type {
   RetrackReview,
   TrackingChoices,
   BulkSyncForkMode,
+  AutomaticSyncPause,
   BulkSyncMode,
   BulkSyncProgress,
   BulkSyncSummary,
@@ -2052,6 +2053,8 @@ export interface Commands {
       operationId: string;
       profileId: ProfileId;
       mode: BulkSyncMode;
+      /** Set by the interval timer. User-triggered runs omit this. */
+      automatic?: boolean;
       /** Only these repositories of the profile (Fetch recent). Absent means
        *  every visible repository. An id outside the profile is ignored. */
       repoIds?: string[];
@@ -2066,6 +2069,14 @@ export interface Commands {
   "remote:cancelBulkSync": {
     req: { operationId: string };
     res: { cancelled: boolean };
+  };
+  "remote:listAutomaticSyncPauses": {
+    req: { profileId: ProfileId };
+    res: { pauses: AutomaticSyncPause[] };
+  };
+  "remote:resumeAutomaticSync": {
+    req: { profileId: ProfileId; repoId: RepoId };
+    res: { resumed: boolean };
   };
   "maintenance:run": {
     req: MaintenanceScope & { operationId: string; action: MaintenanceAction };
@@ -2871,6 +2882,7 @@ export interface Events {
   "stash:changed": { repoId: string };
   /** Per-repository progress for profile-wide fetch / conservative pull. */
   "remote:bulkSyncProgress": BulkSyncProgress;
+  "remote:automaticSyncPauseChanged": { profileId: ProfileId; repoId: RepoId; pause: AutomaticSyncPause | null };
   "maintenance:progress": MaintenanceProgress;
   /** A PwrGit's Git install moved to a new phase, or its byte meter moved. */
   "gitManaged:progress": ManagedGitProgress;

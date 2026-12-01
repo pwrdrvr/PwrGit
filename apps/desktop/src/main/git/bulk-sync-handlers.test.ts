@@ -7,6 +7,7 @@ import { openDatabase, type DB } from "../persistence/db";
 import { ProfileService } from "../profiles/profile-service";
 import type { BulkSyncOptions, BulkSyncRepoInput } from "./bulk-sync";
 import { execGit } from "./dugite";
+import { gitCpuMonitor } from "./git-cpu-monitor";
 import { setForkSyncRemotePref, writeRemoteIdentity } from "./fork-sync-remotes";
 import { profileRepos, registerBulkSyncHandlers } from "./bulk-sync-handlers";
 import { WorktreeOperationQueue } from "./worktree-operation-queue";
@@ -81,6 +82,65 @@ describe("bulk sync identity refresh", () => {
 });
 
 describe("bulk sync and the profile's folders", () => {
+  it("skips a paused repository on the timer and still fetches it on demand", async () => {
+    const db = openDatabase(":memory:");
+    try {
+      const profiles = new ProfileService(db);
+      const profileId = profiles.create({ name: "mine", email: "mine@example.com", roots: [] }).id;
+      const otherId = profiles.create({ name: "theirs", email: "theirs@example.com", roots: [] }).id;
+      for (const [id, owner] of [["hot", profileId], ["cool", profileId], ["other", otherId]]) {
+        db.prepare("INSERT INTO repos (id, profile_id, name, path) VALUES (?, ?, ?, ?)").run(id, owner, id, `/repos/${id}`);
+      }
+      const pause = db.prepare("INSERT INTO automatic_sync_pauses VALUES (?, 1000, 'soft-pull', 17000, 'status')");
+      pause.run("hot");
+      pause.run("other");
+      vi.mocked(execGit).mockImplementation(async (args) => ok({
+        exitCode: 0, stdout: args[0] === "remote" ? "origin\n" : "", stderr: ""
+      }));
+      const bus = new CommandBus();
+      registerBulkSyncHandlers(bus, db, {
+        refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn()
+      }, new WorktreeOperationQueue());
+
+      const scheduled = { profileId, operationId: "timer", mode: "fetch" as const, automatic: true };
+      const result = await bus.dispatch("remote:bulkSync", scheduled);
+      const paths = () => new Set(vi.mocked(execGit).mock.calls.map(([, cwd]) => cwd));
+      expect(paths()).toEqual(new Set(["/repos/cool"]));
+      expect(result.ok && result.value.results.find((repo) => repo.repoId === "hot")).toMatchObject({
+        outcome: "skipped", automaticSyncPause: { cpuMs: 17_000, command: "status" }
+      });
+      vi.mocked(execGit).mockClear();
+      await bus.dispatch("remote:bulkSync", { profileId, operationId: "click", mode: "fetch" });
+      expect(paths()).toEqual(new Set(["/repos/cool", "/repos/hot"]));
+
+      expect(await bus.dispatch("remote:listAutomaticSyncPauses", { profileId })).toEqual(ok({ pauses: [
+        { repoId: "hot", repoName: "hot", pausedAtMs: 1000, mode: "soft-pull", cpuMs: 17_000, command: "status" }
+      ] }));
+      expect(await bus.dispatch("remote:resumeAutomaticSync", { profileId, repoId: "other" })).toEqual(ok({ resumed: false }));
+      expect(await bus.dispatch("remote:resumeAutomaticSync", { profileId, repoId: "hot" })).toEqual(ok({ resumed: true }));
+      expect(emitEvent).toHaveBeenCalledWith("remote:automaticSyncPauseChanged", { profileId, repoId: "hot", pause: null });
+      const measured = vi.spyOn(gitCpuMonitor, "measure").mockImplementationOnce(async (work, exceeded) => {
+        await work();
+        exceeded({ cpuMs: 18_000, command: "fetch" });
+      });
+      try {
+        vi.mocked(execGit).mockClear();
+        await bus.dispatch("remote:bulkSync", { ...scheduled, operationId: "retry", repoIds: ["hot"] });
+        expect(paths()).toEqual(new Set(["/repos/hot"]));
+        expect(emitEvent).toHaveBeenCalledWith("remote:automaticSyncPauseChanged", {
+          profileId, repoId: "hot", pause: expect.objectContaining({ cpuMs: 18_000, command: "fetch", mode: "fetch" })
+        });
+        vi.mocked(execGit).mockClear();
+        await bus.dispatch("remote:bulkSync", { ...scheduled, operationId: "pull", mode: "soft-pull" });
+        expect(paths()).toEqual(new Set(["/repos/cool"]));
+      } finally {
+        measured.mockRestore();
+      }
+    } finally {
+      db.close();
+    }
+  });
+
   it("looks for new repositories at the start of every run", async () => {
     // A Fetch/Pull run, yours or the timer's, is when new clones get looked
     // for (root-discovery.ts); an unknown profile starts nothing.
