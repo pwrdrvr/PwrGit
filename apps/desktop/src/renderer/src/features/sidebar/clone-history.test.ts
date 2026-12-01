@@ -78,6 +78,9 @@ describe("cloneHistoryChoice", () => {
     expect(cloneHistoryChoice({ ...custom, customText: "2500" }, ssh).history).toEqual({ kind: "commits", commits: 2500 });
     expect(cloneHistoryChoice({ ...custom, customText: "45", customUnit: "days" }, ssh).history).toEqual({ kind: "days", days: 45 });
     expect(cloneHistoryChoice({ ...custom, customText: "20000", customUnit: "days" }, ssh).error).toContain("1 to 10,000");
+    expect(cloneHistoryChoice({ ...custom, customText: "1", customUnit: "days" }, ssh).detail).toContain(
+      "Commits older than a day aren’t downloaded."
+    );
   });
 
   it("names the GitCafe CLI as the reason, and lets SSH and other CLIs through", () => {

@@ -1537,6 +1537,9 @@ export function LineageGraph({
 
         {hasRows && data?.shallow !== undefined && (
           <ShallowHistoryNote
+            // One note per repository: a fetch running for another repo must
+            // not leave this one's buttons disabled.
+            key={repoId}
             repoId={repoId}
             repoName={repoName}
             worktreeId={worktreeId}

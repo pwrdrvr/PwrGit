@@ -70,7 +70,8 @@ export function historyLimitSentence(limit: CloneHistoryLimit): string {
     return `Each branch and tag keeps ${describeHistoryLimit(limit)}; older ones aren’t downloaded.`;
   }
   const period = describeHistoryLimit(limit).replace(/^the last /, "");
-  return `Commits older than ${period === "year" ? "a year" : period} aren’t downloaded.`;
+  const article = period === "year" || period === "day" ? `a ${period}` : period;
+  return `Commits older than ${article} aren’t downloaded.`;
 }
 
 function chosenLimit(state: CloneHistoryState): CloneHistoryLimit | string {
