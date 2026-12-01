@@ -14,11 +14,14 @@ use std::{
     ptr,
 };
 use windows_sys::{
-    Wdk::{Foundation::OBJECT_ATTRIBUTES, Storage::FileSystem::NtOpenDirectoryObject},
+    Wdk::{
+        Foundation::{NtQueryObject, OBJECT_ATTRIBUTES, OBJECT_NAME_INFORMATION},
+        Storage::FileSystem::NtOpenDirectoryObject,
+    },
     Win32::{
         Foundation::{
-            CompareObjectHandles, ERROR_NOT_SAME_OBJECT, HANDLE, NTSTATUS, OBJ_CASE_INSENSITIVE,
-            RtlNtStatusToDosError, STATUS_OBJECT_NAME_COLLISION, UNICODE_STRING,
+            HANDLE, NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError,
+            STATUS_OBJECT_NAME_COLLISION, UNICODE_STRING,
         },
         Storage::FileSystem::{
             FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
@@ -61,16 +64,60 @@ fn nt_error(status: NTSTATUS) -> io::Error {
     io::Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(status) } as i32)
 }
 
-fn open_namespace(name: &str, access: u32) -> io::Result<OwnedHandle> {
+fn local_namespace() -> io::Result<OwnedHandle> {
+    const DIRECTORY_QUERY_AND_CREATE: u32 = 1 | 4;
+    let name = r"\??";
     let mut wide: Vec<_> = name.encode_utf16().collect();
     let name = counted(&mut wide)?;
     let mut handle = ptr::null_mut();
-    let status =
-        unsafe { NtOpenDirectoryObject(&mut handle, access, &attributes(&name, ptr::null_mut())) };
+    let status = unsafe {
+        NtOpenDirectoryObject(
+            &mut handle,
+            DIRECTORY_QUERY_AND_CREATE,
+            &attributes(&name, ptr::null_mut()),
+        )
+    };
     if status < 0 {
         return Err(nt_error(status));
     }
-    Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
+    let directory = unsafe { OwnedHandle::from_raw_handle(handle) };
+    // Confirm the effective device map is logon-local before adding a name
+    // to it. In particular LocalSystem can resolve DOS names globally.
+    #[repr(C)]
+    struct ObjectName {
+        info: OBJECT_NAME_INFORMATION,
+        storage: [u16; 512],
+    }
+    let mut name = ObjectName {
+        info: OBJECT_NAME_INFORMATION::default(),
+        storage: [0; 512],
+    };
+    const OBJECT_NAME_INFORMATION_CLASS: i32 = 1;
+    let status = unsafe {
+        NtQueryObject(
+            directory.as_raw_handle(),
+            OBJECT_NAME_INFORMATION_CLASS,
+            (&raw mut name).cast(),
+            size_of::<ObjectName>() as u32,
+            ptr::null_mut(),
+        )
+    };
+    if status < 0 {
+        return Err(nt_error(status));
+    }
+    let wide = &name.info.Name;
+    if wide.Length == 0 || wide.Buffer.is_null() {
+        return Err(invalid("unnamed DOS namespace"));
+    }
+    let path = String::from_utf16_lossy(unsafe {
+        std::slice::from_raw_parts(wide.Buffer, usize::from(wide.Length) / 2)
+    });
+    if !path.starts_with(r"\Sessions\") || !path.contains(r"\DosDevices\") {
+        return Err(io::Error::other(format!(
+            "expected a logon-local DOS namespace, got {path}"
+        )));
+    }
+    Ok(directory)
 }
 
 pub(super) struct CheckoutDrive {
@@ -80,20 +127,10 @@ pub(super) struct CheckoutDrive {
 
 impl CheckoutDrive {
     pub(super) fn new(checkout: &File) -> io::Result<Self> {
-        const DIRECTORY_CREATE_OBJECT: u32 = 4;
         const SYMBOLIC_LINK_QUERY: u32 = 1;
-        let local = open_namespace(r"\??", DIRECTORY_CREATE_OBJECT)
-            .map_err(|e| context("open local DOS namespace", e))?;
-        let global = open_namespace(r"\GLOBAL??", 0)?;
-        if unsafe { CompareObjectHandles(local.as_raw_handle(), global.as_raw_handle()) } != 0 {
-            return Err(invalid("a checkout drive requires a local DOS namespace"));
-        }
-        let error = io::Error::last_os_error();
-        if error.raw_os_error() != Some(ERROR_NOT_SAME_OBJECT as i32) {
-            return Err(error);
-        }
-
-        let target = final_path(checkout, VOLUME_NAME_NT)?;
+        let local = local_namespace().map_err(|e| context("open local DOS namespace", e))?;
+        let target = final_path(checkout, VOLUME_NAME_NT)
+            .map_err(|e| context("get native checkout name", e))?;
         let mut target: Vec<_> = target.as_os_str().encode_wide().collect();
         let target = counted(&mut target)?;
         let used = unsafe { GetLogicalDrives() };
@@ -129,8 +166,11 @@ impl CheckoutDrive {
                 .access_mode(FILE_READ_ATTRIBUTES)
                 .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
                 .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-                .open(&root)?;
-            if file_id(&visible)? != file_id(checkout)? {
+                .open(&root)
+                .map_err(|e| context("open reserved checkout drive", e))?;
+            if file_id(&visible).map_err(|e| context("identify checkout drive", e))?
+                != file_id(checkout).map_err(|e| context("identify held checkout", e))?
+            {
                 return Err(invalid("checkout drive targets a different directory"));
             }
             return Ok(Self { root, _link: link });
