@@ -26,15 +26,20 @@ function expectReplacement({
     const encode = (lines: string[]) => lines.join("\n") + (finalNewline ? "\n" : "");
     writeFileSync(join(dir, "old.txt"), encode(oldText));
     writeFileSync(join(dir, "new.txt"), encode(newText));
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null"
+    };
+    // Git gives GIT_DIFF_OPTS precedence over --unified.
+    delete env.GIT_DIFF_OPTS;
+    // Keep the launcher's native cwd outside the fixture for Windows cleanup.
     const git = spawnSync("git", [
+      "-C", dir,
       "-c", `diff.suppressBlankEmpty=${suppressBlankEmpty}`,
       "diff", "--no-index", "--no-color", "--no-ext-diff", `--unified=${contextLines}`, "--",
       "old.txt", "new.txt"
-    ], {
-      cwd: dir,
-      env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
-      encoding: "utf8"
-    });
+    ], { env, encoding: "utf8" });
     // A successful --no-index diff exits 1 when the files differ.
     expect(git.status, git.error?.message ?? git.stderr).toBe(1);
 
