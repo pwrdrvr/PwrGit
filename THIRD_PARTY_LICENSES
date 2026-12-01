@@ -83,7 +83,7 @@ MIT
 - aggregate-error@3.1.0 | sindresorhus/aggregate-error
 - ajv@8.20.0 | ajv-validator/ajv
 - ajv-formats@3.0.1 | https://github.com/ajv-validator/ajv-formats
-- better-sqlite3@13.0.3 | https://github.com/WiseLibs/better-sqlite3
+- better-sqlite3@13.2.0 | https://github.com/WiseLibs/better-sqlite3
 - body-parser@2.4.0 | expressjs/body-parser
 - builder-util-runtime@9.7.0 | https://github.com/electron-userland/electron-builder
 - bytes@3.1.2 | visionmedia/bytes.js
@@ -1209,13 +1209,13 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 
-better-sqlite3@13.0.3 (MIT)
+better-sqlite3@13.2.0 (MIT)
 ---------------------------
 
 Applies to:
-- better-sqlite3@13.0.3 (MIT)
+- better-sqlite3@13.2.0 (MIT)
 
-Representative file: better-sqlite3@13.0.3/LICENSE
+Representative file: better-sqlite3@13.2.0/LICENSE
 
 The MIT License (MIT)
 
