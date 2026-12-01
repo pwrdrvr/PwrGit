@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.70.0 - 2026-12-01
+
+- Clone - Search across enabled, signed-in forge instances. Results show hostnames to distinguish repositories with the same name, and the dialog keeps its layout steady while searches update.
+- Agent Access - Added repository clone and fork operations for authorized MCP clients.
+- Release process - Assemble macOS updater metadata and aliases during publication and retain the signed assets for recovery.
+
 ## v0.69.0 - 2026-12-01
 
 - Release process - Reused platform builds across CI jobs and reduced the amount of data sent to signing runners. macOS universal and Apple Silicon builds are now signed and notarized separately before their installers and update metadata are assembled.
