@@ -78,3 +78,44 @@ constraint must also offer the way past it.
 - `pushWasDenied` (git-service.ts) classifies the one push failure with a
   remedy in PwrGit. It excludes a protected branch, which reads almost the
   same on GitLab but means the opposite about access.
+
+## Recent history only: a period or a count, always with `--no-single-branch`
+
+The Clone dialog's "Recent history only" sends `repo:clone`'s `history`:
+`{ kind: "days" }` (90 days, 180 days, 1 year, or Custom) or
+`{ kind: "commits" }` (100, 1,000, 5,000, or Custom). `cloneHistoryArgs`
+turns it into `--shallow-since=<UTC instant>` or `--depth N`, each with
+`--no-single-branch`. Full history (no `history`) runs exactly the command it
+always did.
+
+- **The instant is computed in main** from the service's clock, never handed
+  to Git's approxidate, so the period is the one the user picked and tests can
+  pin it.
+- **`--depth` alone implies `--single-branch`.** Git then fetches only the
+  default branch *and* rewrites `remote.origin.fetch` to name it, so every
+  other branch is missing from PwrGit on every later fetch too. With
+  `--no-single-branch` every branch and tag arrives with its own recent
+  history; one with nothing in the period still arrives with its tip commit.
+- **A period with no commits fails in Git** ("no commits selected for shallow
+  requests"): a quiet project. That is `shallow_no_commits`, with a message
+  that suggests a longer period or a count.
+- **A plain local path ignores both options** ("use file:// instead"): Git
+  hard-links objects instead of running a transfer. A local source with a
+  limit clones from `pathToFileURL(path)`.
+- **Never fall back to a full clone.** A limit `validateHistoryLimit` rejects,
+  a CLI whose product has `cliCloneTakesGitOptions: false` (GitCafe), or a
+  server that refuses shallow requests (`isShallowUnsupportedError`: dumb
+  HTTP, old servers) each fail with a reason. `gh` and `glab` get the options
+  after `--`.
+- Fork… and "Clone from: your fork" clone full history; `ForkService` passes
+  no limit to `runClone`.
+
+A shallow repository, cloned here or elsewhere, is read by
+`shallow-history.ts`: `rev-parse --is-shallow-repository` plus the common
+directory's `shallow` file (linked worktrees share it). `graph:lanes` attaches
+`shallow` per request, never cached with the lanes, because deepening moves no
+ref. `remote:deepenHistory` is the only thing that fetches older history: a
+tracked fetch (`--deepen=N` or `--unshallow`, remote after `--`, configured
+remotes only) that keeps the fetch refspec as it is. Design:
+`design/Shallow Clones - UX Review.dc.html`.
+

@@ -1,6 +1,7 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
+import { pathToFileURL } from "node:url";
 import {
   basename,
   dirname,
@@ -20,7 +21,13 @@ import {
   forgeSaasHost,
   isSafeForgeHostname,
   isSafeProjectPath,
+  isShallowUnsupportedError,
   ok,
+  describeHistoryLimit,
+  historyLimitHint,
+  isNoCommitsInPeriodError,
+  validateHistoryLimit,
+  type CloneHistoryLimit,
   type CloneCatalog,
   type CloneDestination,
   type CloneProgress,
@@ -47,6 +54,7 @@ import type { ForgeStatusService } from "../forge/status";
 import { requireExit0, type GitExec } from "./dugite";
 import { inaccessibleRepositoryMessage } from "./clone-messages";
 import { keepForkOriginal } from "./fork-remotes";
+import { shallowUnsupportedError } from "./shallow-history";
 import type { RepoIndexer } from "./repo-indexer";
 
 /** How many repositories one search asks the forge for. A search result the
@@ -306,6 +314,37 @@ const CLONE_PHASES: Record<string, CloneProgress["phase"]> = {
 };
 const CLONE_ENV = { LC_ALL: "C", LANG: "C" } as const;
 
+/**
+ * The `git clone` options for recent history only, or none for full history.
+ *
+ * By age: `--shallow-since=<UTC instant>`, the instant computed here from
+ * `now` rather than handed to Git's approxidate as "90 days ago", so the
+ * period is exactly the one the user picked. By commits: `--depth N`.
+ *
+ * `--no-single-branch` is not optional: `--depth` alone implies
+ * `--single-branch`, which fetches only the default branch AND rewrites
+ * `remote.origin.fetch` to name it, so every other branch would be missing
+ * from PwrGit — today and after every later fetch. With it, every branch and
+ * every tag arrives with its own newest N commits, and the refspec stays the
+ * default. (A repository with many old tags downloads history near each.)
+ * Re-validated here because `ForkService` reaches `runClone` directly.
+ */
+export function cloneHistoryArgs(
+  history: CloneHistoryLimit | undefined,
+  now: number = Date.now()
+): Result<string[]> {
+  if (history === undefined) return ok([]);
+  const limit = validateHistoryLimit(history);
+  if (limit === null) {
+    return err({ kind: "validation", code: "invalid_history_limit", message: historyLimitHint(history) });
+  }
+  if (limit.kind === "commits") {
+    return ok(["--depth", String(limit.commits), "--no-single-branch"]);
+  }
+  const since = new Date(now - limit.days * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  return ok([`--shallow-since=${since}`, "--no-single-branch"]);
+}
+
 /** Parse one carriage-return-delimited progress update written by Git. */
 export function parseCloneProgressLine(line: string): CloneProgress | null {
   const normalized = line
@@ -434,7 +473,9 @@ export class CloneService {
     private readonly forgeStatus: ForgeStatusService,
     /** `ForgeHosts.overrides()`, so a fork's original is recognised among the
      *  remotes a forge CLI already wrote — on a self-managed instance too. */
-    private readonly hosts: () => ForgeHostMap = () => ({})
+    private readonly hosts: () => ForgeHostMap = () => ({}),
+    /** The clock a "last N days" clone counts back from. */
+    private readonly now: () => number = Date.now
   ) {}
 
   /**
@@ -711,6 +752,8 @@ export class CloneService {
       hostname?: string;
       /** A fork's parent or network root, kept as a remote beside `origin`. */
       upstream?: string | null;
+      /** Recent history only: commits per branch. Absent clones everything. */
+      history?: CloneHistoryLimit;
     },
     onProgress: (progress: CloneProgress) => void = () => undefined,
     signal?: AbortSignal
@@ -721,6 +764,17 @@ export class CloneService {
         kind: "profile",
         code: "not_found",
         message: `No profile "${input.profileId}"`
+      });
+    }
+    // Before anything touches the disk or a forge: a count Git would reject,
+    // or one the renderer garbled, is the user's to fix — never a reason to
+    // clone the whole history instead.
+    const history = input.history === undefined ? null : validateHistoryLimit(input.history);
+    if (input.history !== undefined && history === null) {
+      return err({
+        kind: "validation",
+        code: "invalid_history_limit",
+        message: historyLimitHint(input.history)
       });
     }
     const local =
@@ -800,7 +854,8 @@ export class CloneService {
         hostname,
         nameWithOwner,
         protocol: input.protocol,
-        ...(local?.ok === true ? { localPath: local.value.localPath } : {})
+        ...(local?.ok === true ? { localPath: local.value.localPath } : {}),
+        ...(history === null ? {} : { history })
       },
       destination,
       parentPath,
@@ -914,6 +969,8 @@ export class CloneService {
       nameWithOwner: string;
       protocol: CloneProtocol;
       localPath?: string;
+      /** Recent history only (`cloneHistoryArgs`). */
+      history?: CloneHistoryLimit;
     },
     destination: string,
     workingDirectory: string,
@@ -921,9 +978,37 @@ export class CloneService {
     signal?: AbortSignal
   ): Promise<Result<true>> {
     const readProgress = createCloneProgressParser(onProgress);
+    const history = cloneHistoryArgs(source.history, this.now());
+    if (!history.ok) return history;
+    const limit = source.history;
+    const shallowRefused = (stderr: string): Result<true> | null => {
+      if (limit === undefined) return null;
+      if (isNoCommitsInPeriodError(stderr)) {
+        // A quiet project: nothing on any branch in the period. Git refuses
+        // rather than clone nothing, and so does this — no full clone.
+        return err({
+          kind: "validation",
+          code: "shallow_no_commits",
+          message: `${source.localPath ?? source.nameWithOwner} has no commits in ${describeHistoryLimit(limit)}. Choose a longer period or a number of commits, or clear \u201cRecent history only\u201d.`
+        });
+      }
+      return isShallowUnsupportedError(stderr)
+        ? err(
+            shallowUnsupportedError(
+              source.localPath === undefined ? `The server for ${source.nameWithOwner}` : source.localPath,
+              "Clear \u201cRecent history only\u201d to clone the full history."
+            )
+          )
+        : null;
+    };
     if (source.localPath !== undefined) {
+      // Git ignores --depth and --shallow-since for a plain path ("use
+      // file:// instead"): it hard-links the objects rather than running a
+      // transfer. The file:// URL runs the real transport, so the limit holds.
+      const from =
+        limit === undefined ? source.localPath : pathToFileURL(source.localPath).href;
       const cloned = await this.git(
-        ["clone", "--progress", "--", source.localPath, destination],
+        ["clone", "--progress", ...history.value, "--", from, destination],
         workingDirectory,
         {
           onStderr: readProgress,
@@ -932,6 +1017,8 @@ export class CloneService {
         }
       );
       if (!cloned.ok) return cloned;
+      const refused = cloned.value.exitCode === 0 ? null : shallowRefused(cloned.value.stderr);
+      if (refused !== null) return refused;
       const checked = requireExit0(
         { ...cloned.value, stderr: sanitizeCloneStderr(cloned.value.stderr) },
         ["clone"]
@@ -952,6 +1039,14 @@ export class CloneService {
           message: unsupportedHostMessage("clone from")
         });
       }
+      const product = forgeProductOrAssumed(source.host);
+      if (limit !== undefined && !product.cliCloneTakesGitOptions) {
+        return err({
+          kind: "validation",
+          code: "shallow_clone_unsupported",
+          message: `The ${product.label} CLI can't make a recent-history-only clone. Choose SSH or HTTPS, or clone the full history.`
+        });
+      }
       // Only this branch spawns a CLI, so only this branch asks. SSH and HTTPS
       // are plain git against a URL: the per-host switch governs whether
       // PwrGit may talk to the FORGE, and refusing an ordinary `git clone`
@@ -966,12 +1061,17 @@ export class CloneService {
         await provider.cloneWithCli(source.nameWithOwner, destination, {
           onStderr: readProgress,
           env: CLONE_ENV,
-          ...(signal === undefined ? {} : { signal })
+          ...(signal === undefined ? {} : { signal }),
+          ...(history.value.length === 0 ? {} : { gitOptions: history.value })
         });
       } catch (cause) {
         if (operationWasCanceled(signal)) {
           return err(cancellationError(signal, "Clone canceled."));
         }
+        const refused = shallowRefused(
+          `${(cause as { stderr?: unknown }).stderr ?? ""}\n${cause instanceof Error ? cause.message : ""}`
+        );
+        if (refused !== null) return refused;
         if (provider.isAuthError(cause)) {
           return err({
             kind: "remote",
@@ -991,7 +1091,7 @@ export class CloneService {
     const urls = forgeCloneUrls(source.hostname, source.nameWithOwner);
     const remote = source.protocol === "ssh" ? urls.sshUrl : urls.httpsUrl;
     const cloned = await this.git(
-      ["clone", "--progress", "--", remote, destination],
+      ["clone", "--progress", ...history.value, "--", remote, destination],
       workingDirectory,
       {
         onStderr: readProgress,
@@ -1000,6 +1100,8 @@ export class CloneService {
       }
     );
     if (!cloned.ok) return cloned;
+    const refused = cloned.value.exitCode === 0 ? null : shallowRefused(cloned.value.stderr);
+    if (refused !== null) return refused;
     const checked = requireExit0(
       { ...cloned.value, stderr: sanitizeCloneStderr(cloned.value.stderr) },
       ["clone"]

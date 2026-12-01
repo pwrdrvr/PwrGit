@@ -76,6 +76,8 @@ import { FORGE_UNASKED_CODES, useCloneSearch } from "./useCloneSearch";
 import { SshHostTrustPanel, sshTrustTone } from "./SshHostTrustPanel";
 import { RepoIdentityChips } from "./RepoIdentityMarks";
 import { CloseGlyph } from "../../lib/CloseGlyph";
+import { cloneHistoryChoice, INITIAL_CLONE_HISTORY } from "./clone-history";
+import { CloneHistoryRow } from "./CloneHistoryRow";
 
 const PROTOCOL_IDS = ["ssh", "https", "cli"] as const;
 
@@ -204,6 +206,8 @@ export function CloneRepoDialog({
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
   const [protocol, setProtocol] = useState<CloneProtocol>("ssh");
+  /** "Recent history only": off is a full clone, the default. */
+  const [historyState, setHistoryState] = useState(INITIAL_CLONE_HISTORY);
   const [host, setHost] = useState<ForgeKind>("github");
   const [destinationQuery, setDestinationQuery] = useState("");
   const [selectedDestination, setSelectedDestination] =
@@ -559,6 +563,12 @@ export function CloneRepoDialog({
         ? "original"
         : cloneFromDefault(originalCanPush, forkCard)));
   const forking = cloneFrom === "fork";
+  const history = cloneHistoryChoice(historyState, {
+    forking,
+    local: localSelected,
+    protocol,
+    host: activeHost
+  });
   const forkStep = forkAction(forkPreflight);
   const forkUpstream = defaultUpstream(forkPreflight);
 
@@ -829,6 +839,7 @@ export function CloneRepoDialog({
       return;
     }
     if (destination === null || originRepository === null) return;
+    if (history.blocksSubmit) return;
     if (
       forking &&
       (forkPreflight === null || forkTarget === null || forkStep.kind === "blocked")
@@ -873,7 +884,8 @@ export function CloneRepoDialog({
             host: selectedRepository.host,
             hostname: selectedRepository.hostname,
             ...(cloneUpstreamSlug === null ? {} : { upstream: cloneUpstreamSlug }),
-            ...(noFolder ? { newRoot } : {})
+            ...(noFolder ? { newRoot } : {}),
+            ...(history.history === undefined ? {} : { history: history.history })
           });
     activeCloneIdRef.current = null;
     setBusy(false);
@@ -919,7 +931,8 @@ export function CloneRepoDialog({
       selectedRepository === null ||
       (revealing
         ? false
-        : activeDestination === null ||
+        : history.blocksSubmit ||
+          activeDestination === null ||
           originRepository === null ||
           (!forking && !lineageKnown) ||
           (forking && (forkTarget === null || forkStep.kind === "blocked"))));
@@ -1358,6 +1371,22 @@ export function CloneRepoDialog({
                     </button>
                   );
                 })}
+              </div>
+            </section>
+          )}
+
+          {!revealing && (
+            <section className="clone-section">
+              <div className="fork-options">
+                <CloneHistoryRow
+                  state={historyState}
+                  choice={history}
+                  busy={busy}
+                  onChange={(next) => {
+                    setHistoryState(next);
+                    clearSubmitError();
+                  }}
+                />
               </div>
             </section>
           )}
