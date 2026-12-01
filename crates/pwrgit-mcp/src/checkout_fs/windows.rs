@@ -9,7 +9,7 @@ use std::{
     },
     path::{PathBuf, Prefix},
     ptr,
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 use windows_sys::{
     Wdk::{Foundation::OBJECT_ATTRIBUTES, Storage::FileSystem::*},
@@ -24,10 +24,13 @@ use windows_sys::{
 
 // CreateProcess accepts a cwd string. Keep every component immovable while
 // that string is in use. Open by component, refusing *all* reparse tags.
+mod drive;
+
 pub(super) struct Directory {
     file: File,
     ancestors: Vec<Arc<File>>,
     path: PathBuf,
+    drive: Mutex<Option<drive::CheckoutDrive>>,
 }
 
 fn check_directory(file: &File) -> io::Result<()> {
@@ -38,14 +41,14 @@ fn check_directory(file: &File) -> io::Result<()> {
     Ok(())
 }
 
-fn volume_path(file: &File) -> io::Result<PathBuf> {
+fn final_path(file: &File, volume: u32) -> io::Result<PathBuf> {
     let mut buf = vec![0; 32768];
     let length = unsafe {
         GetFinalPathNameByHandleW(
             file.as_raw_handle(),
             buf.as_mut_ptr(),
             buf.len() as u32,
-            VOLUME_NAME_GUID,
+            volume,
         )
     };
     if length == 0 {
@@ -78,13 +81,14 @@ impl Directory {
         check_directory(&file)?;
         // Reject substituted drives rooted below the volume root. All mutable
         // components must be represented by a held handle.
-        let path = volume_path(&file)?;
+        let path = final_path(&file, VOLUME_NAME_GUID)?;
         if path.parent().is_some() {
             return Err(invalid("expected a volume root"));
         }
         let mut dir = Self {
             file,
             ancestors: vec![],
+            drive: Mutex::default(),
             path,
         };
         for part in parts {
@@ -146,6 +150,7 @@ impl Directory {
             file,
             ancestors,
             path: self.path.join(name),
+            drive: Mutex::default(),
         })
     }
 
@@ -158,10 +163,19 @@ impl Directory {
     }
 
     pub fn spawn(&self, mut command: Command) -> io::Result<Child> {
-        command.current_dir(&self.path).spawn()
+        let mut slot = self
+            .drive
+            .lock()
+            .map_err(|_| io::Error::other("checkout drive lock poisoned"))?;
+        if slot.is_none() {
+            *slot = Some(drive::CheckoutDrive::new(&self.file)?);
+        }
+        command.current_dir(&slot.as_ref().unwrap().root).spawn()
     }
 
     pub fn cleanup(self) -> io::Result<()> {
+        // Release the subprocess name before allowing the checkout to move.
+        drop(self.drive);
         for entry in fs::read_dir(&self.path).map_err(|e| context("list checkout", e))? {
             let entry = entry?;
             let path = entry.path();

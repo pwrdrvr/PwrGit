@@ -123,7 +123,7 @@ fn git_transfer_and_remote_setup_use_the_claimed_working_directory() {
         .unwrap();
     // Git for Windows accepts the DOS path exposed to callers. Rust
     // canonicalize adds a verbatim prefix for native filesystem calls.
-    let seed = fixture.path().join("source.git");
+    let seed = fixture.path().join("source");
     let command = || {
         let mut cmd = Command::new(&git);
         for key in [
@@ -141,10 +141,30 @@ fn git_transfer_and_remote_setup_use_the_claimed_working_directory() {
             .env("GIT_TERMINAL_PROMPT", "0");
         cmd
     };
+    assert!(command().arg("init").arg(&seed).status().unwrap().success());
+    fs::write(seed.join("tracked.txt"), b"checkout fixture").unwrap();
     assert!(
         command()
-            .args(["init", "--bare"])
-            .arg(&seed)
+            .current_dir(&seed)
+            .args(["add", "--", "tracked.txt"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        command()
+            .current_dir(&seed)
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.org",
+                "-c",
+                "commit.gpgSign=false",
+                "commit",
+                "-m",
+                "fixture"
+            ])
             .status()
             .unwrap()
             .success()
@@ -183,6 +203,10 @@ fn git_transfer_and_remote_setup_use_the_claimed_working_directory() {
     let mut clone = command();
     clone.args(["clone", "--"]).arg(&seed).arg(".");
     run("clone", clone);
+    assert_eq!(
+        fs::read(root.join(name).join("tracked.txt")).unwrap(),
+        b"checkout fixture"
+    );
     let mut remote = command();
     remote.args(["remote", "add", "upstream"]).arg(&seed);
     run("remote add", remote);
