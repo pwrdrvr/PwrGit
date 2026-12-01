@@ -53,7 +53,7 @@ export function registerForkHandlers(
   bus.register("repo:forkCheckoutPreflight", (req) =>
     forks.checkoutPreflight(req)
   );
-  bus.register("repo:fork", async (req) => {
+  bus.register("repo:fork", async (req, ctx) => {
     if (active.has(req.operationId)) {
       return err({
         kind: "validation",
@@ -79,7 +79,8 @@ export function registerForkHandlers(
                 progress
               });
             },
-            controller.signal
+            ctx.signal ? AbortSignal.any([ctx.signal, controller.signal]) : controller.signal,
+            ctx.authorizeFork
           ),
         {
           rootsChanged: () => newRoots?.rootsChanged(),

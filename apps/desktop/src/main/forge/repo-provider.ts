@@ -127,7 +127,7 @@ export class ForgeRepoRegistry {
     factory?: (hostname: string) => ForgeRepoProvider
   ): void {
     this.defaults.set(provider.host, provider);
-    this.byHost.set(hostKey(provider.host, provider.hostname), provider);
+    this.byHost.delete(hostKey(provider.host, provider.hostname));
     if (factory !== undefined) this.factories.set(provider.host, factory);
   }
 
@@ -207,16 +207,13 @@ export function ownersFrom(
   if (user !== null && user.trim() !== "") {
     owners.push({ login: user.trim(), kind: "user", host });
   }
+  const seen = new Set(owners.map(owner => owner.login.toLowerCase()));
   for (const organization of organizations) {
-    if (organization.trim() === "") continue;
-    if (
-      owners.some(
-        (owner) => owner.login.toLowerCase() === organization.trim().toLowerCase()
-      )
-    ) {
-      continue;
-    }
-    owners.push({ login: organization.trim(), kind: "organization", host });
+    const login = organization.trim();
+    const key = login.toLowerCase();
+    if (login === "" || seen.has(key)) continue;
+    seen.add(key);
+    owners.push({ login, kind: "organization", host });
   }
   return owners;
 }

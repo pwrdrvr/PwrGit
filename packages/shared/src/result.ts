@@ -46,6 +46,8 @@ export type PwrGitError = {
   detail?: string;
   /** Present only when trace2 proves a hook refused this Git operation. */
   hook?: HookRun;
+  /** Last durable step when a remote fork succeeds but its checkout fails. */
+  checkoutState?: "remote_created" | "cloned";
   /**
    * The files Git named when it refused, for a refusal about particular files
    * (`switch_would_overwrite`: the local changes a checkout would overwrite).

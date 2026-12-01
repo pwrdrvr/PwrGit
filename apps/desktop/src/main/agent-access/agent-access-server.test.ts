@@ -70,7 +70,7 @@ it("a relay is granted exactly its --role, or the most capable role, without a p
   const { endpoint, consent, policy } = await fixture();
   const custom = policy.createRole({ name: "Custom", description: "", permissions: ["repository.roots.read"], repositoryRoots: null });
   const cases: Array<[string[], string]> = [
-    [[], "builtin.app-operator"],
+    [[], "builtin.workspace-manager"],
     ...BUILT_IN_MCP_ROLES.map(role => [["--role", role.id], role.id] as [string[], string]),
     [[`--role=${custom.id}`], custom.id]
   ];

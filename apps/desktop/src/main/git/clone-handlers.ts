@@ -31,7 +31,7 @@ export function registerCloneHandlers(
   bus.register("repo:checkLocalCloneSource", (req) =>
     clones.checkLocalSource(req.profileId, req.path)
   );
-  bus.register("repo:clone", async (req) => {
+  bus.register("repo:clone", async (req, ctx) => {
     if (active.has(req.operationId)) {
       return err({
         kind: "validation",
@@ -57,7 +57,7 @@ export function registerCloneHandlers(
                 progress
               });
             },
-            controller.signal
+            ctx.signal ? AbortSignal.any([ctx.signal, controller.signal]) : controller.signal
           ),
         {
           rootsChanged: () => newRoots?.rootsChanged(),

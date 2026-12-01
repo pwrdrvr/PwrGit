@@ -1,3 +1,4 @@
+import { checkoutSkillUri } from "./checkout-skill.js";
 import { registerAppTools, type AppBackend } from "./app-tools.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
@@ -102,6 +103,7 @@ export async function createPwrGitMcpServer(
     {
       instructions:
         "Use pwrgit_app_recent_repositories for recently used repositories and timestamps. Use pwrgit_app_repositories for the full app catalog, selection and cached status. Use pwrgit_app_profiles for profile roots. The running desktop owns these app tools over stdio or IPC HTTP. Filesystem discovery is a fallback, not app history. " +
+        (options.appBackend?.checkouts ? `Use pwrgit_app_clone for missing local checkouts and pwrgit_app_fork to create a fork and checkout. The checkout skill is at ${checkoutSkillUri}. ` : "") +
         "PwrGit also provides bounded, read-only discovery of local GitHub and GitLab checkouts. " +
         "Remote credentials and changed-file paths are never returned. For live status, call pwrgit_watch_repository and read its versioned resource. " +
         "Subscribe with resources/subscribe, then re-read after notifications/resources/updated. Hosts without subscriptions must explicitly read resources on demand."

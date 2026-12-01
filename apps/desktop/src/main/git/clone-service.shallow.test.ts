@@ -301,6 +301,7 @@ describe("CloneService with recent history only", () => {
       "clone",
       "acme/api",
       join(github.parent, "api"),
+      "--no-upstream",
       "--",
       "--progress",
       "--depth",

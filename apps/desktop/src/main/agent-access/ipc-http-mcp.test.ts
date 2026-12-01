@@ -260,3 +260,19 @@ test("current policy is checked for every generated HTTP method after revocation
   await fc.assert(fc.asyncProperty(fc.constantFrom("GET", "POST", "DELETE"), checkRevocation));
 });
 test("an idle revoked Session cannot open an SSE stream", () => checkRevocation("GET"));
+
+test("an active POST receives heartbeats for the duration of a long request", async () => {
+  vi.useFakeTimers();
+  let transport!: IpcHttpTransport;
+  const service = new IpcHttpMcp(async input => { transport = input; });
+  services.push(service);
+  const { token } = await service.bootstrap(new AbortController().signal);
+  const post = peer(service);
+  send(post.stream, token, initialize);
+  await idle();
+  await vi.advanceTimersByTimeAsync(6 * 60_000);
+  expect(post.output.join("")).toContain(": keepalive");
+  await transport.send({ jsonrpc: "2.0", id: 1, result: { finished: true } });
+  await idle();
+  expect(post.output.join("")).toContain('"finished":true');
+});

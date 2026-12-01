@@ -5,7 +5,9 @@ export const MCP_AGENT_CAPABILITIES = [
   "repository.stack.read",
   "forge.status.read",
   "status.subscribe",
-  "app.navigate"
+  "app.navigate",
+  "repository.clone",
+  "forge.fork"
 ] as const;
 
 export type McpAgentCapability = (typeof MCP_AGENT_CAPABILITIES)[number];
@@ -19,6 +21,16 @@ export const MCP_AGENT_CAPABILITY_DETAILS: Record<
     danger: McpAgentPermissionDanger;
   }
 > = {
+  "repository.clone": {
+    label: "Clone repositories",
+    detail: "Create and index checkouts inside authorized repository folders.",
+    danger: "sensitive"
+  },
+  "forge.fork": {
+    label: "Create forks",
+    detail: "Create a remote fork using a signed-in forge account.",
+    danger: "sensitive"
+  },
   "repository.roots.read": {
     label: "Discover repository roots",
     detail: "Inspect bounded folders where repositories may be stored.",

@@ -164,10 +164,8 @@ export function parseGitLabUsername(stdout: string): string | null {
 
 /** Groups the user can create projects in. `full_path` (not `path`) is the
  *  addressable namespace for a subgroup. */
-export function parseGitLabGroupPaths(stdout: string): string[] {
-  const parsed = parseJsonObject(stdout, "GitLab groups");
-  if (!Array.isArray(parsed)) return [];
-  return parsed
+export function parseGitLabGroupPaths(rows: unknown[]): string[] {
+  return rows
     .map((row) =>
       row !== null && typeof row === "object"
         ? text((row as Record<string, unknown>)["full_path"]) ??
@@ -195,26 +193,17 @@ export function forkImportFailed(raw: unknown): string | null {
 export class GitLabRepoProvider implements ForgeRepoProvider {
   readonly host = "gitlab" as const;
 
+  readonly hostname: string;
+
   constructor(
     private readonly glab: GlabRunner = runGlab,
-    readonly hostname: string = DEFAULT_HOSTNAME
-  ) {}
+    private readonly explicitHostname?: string
+  ) {
+    this.hostname = explicitHostname ?? DEFAULT_HOSTNAME;
+  }
 
-  /**
-   * Point one `glab` invocation at this provider's instance.
-   *
-   * EVERY call must go through this. Without it glab falls back to gitlab.com
-   * or to whatever instance the current directory is authenticated against,
-   * which for a fork target is not the one the user picked — a fork POST would
-   * be created on the wrong server. `glab repo clone` takes no `--hostname`,
-   * so `targetHost` routes that one through GITLAB_HOST instead.
-   */
-  /**
-   * Run one `glab` command against this provider's instance.
-   *
-   * Passes NO options object when there is neither env nor caller options, so
-   * a gitlab.com call keeps the exact argv and arity it has always had.
-   */
+  /** An explicit instance pins every CLI verb. A provider constructed
+   * without a hostname preserves the CLI's ambient default. */
   private async runCli(
     rest: string[],
     extra?: GlabRunOptions
@@ -233,8 +222,7 @@ export class GitLabRepoProvider implements ForgeRepoProvider {
     env?: Record<string, string | undefined>
   ): HostTargeting {
     return targetHost({
-      hostname: this.hostname,
-      defaultHost: DEFAULT_HOSTNAME,
+      ...(this.explicitHostname ? { hostname: this.hostname } : {}),
       hostEnvName: "GITLAB_HOST",
       args: rest,
       ...(env === undefined ? {} : { env })
@@ -243,16 +231,18 @@ export class GitLabRepoProvider implements ForgeRepoProvider {
 
   async owners(): Promise<ForgeOwner[]> {
     const username = parseGitLabUsername(await this.runCli(["api", "user"]));
-    let groups: string[] = [];
+    const groups: string[] = [];
     try {
       // min_access_level 30 is Developer — the floor for creating a project
       // in a group, which is what a fork target has to allow.
-      groups = parseGitLabGroupPaths(
-        await this.runCli([
-              "api",
-              "groups?min_access_level=30&per_page=100&all_available=false"
-            ])
-      );
+      const endpoint = "groups?min_access_level=30&per_page=100&all_available=false";
+      for (let page = 1; ; page++) {
+        const response = await this.runCli(["api", page === 1 ? endpoint : `${endpoint}&page=${page}`]);
+        const rows: unknown = parseJsonObject(response, "GitLab groups");
+        if (!Array.isArray(rows)) break;
+        groups.push(...parseGitLabGroupPaths(rows));
+        if (rows.length < 100) break;
+      }
     } catch {
       // Personal-namespace forks still work without the group listing.
     }

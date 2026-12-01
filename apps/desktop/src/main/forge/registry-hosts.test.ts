@@ -28,6 +28,15 @@ describe("ForgeRepoRegistry keyed by host", () => {
     expect(reg.get("gitlab")?.hostname).toBe("gitlab.com");
   });
 
+  it.each([["github", "github.com"], ["gitlab", "gitlab.com"]] as const)(
+    "pins the hostname for explicit %s SaaS API requests",
+    async (kind, hostname) => {
+      const { reg, calls } = registry();
+      await reg.get(kind, hostname)?.owners();
+      expect(calls[0]).toEqual(["api", "--hostname", hostname, "user"]);
+    }
+  );
+
   it("builds a provider for an Enterprise host on demand", () => {
     const { reg } = registry();
     expect(reg.get("github", "github.acme-inc.com")?.hostname).toBe(
@@ -41,8 +50,8 @@ describe("ForgeRepoRegistry keyed by host", () => {
     // `www.github.com` past the pre-seeded SaaS entry into a `gh api
     // --hostname www.github.com` that cannot succeed.
     const { reg } = registry();
-    expect(reg.get("github", "www.github.com")).toBe(reg.get("github"));
-    expect(reg.get("gitlab", " GitLab.com ")).toBe(reg.get("gitlab"));
+    expect(reg.get("github", "www.github.com")).toBe(reg.get("github", "github.com"));
+    expect(reg.get("gitlab", " GitLab.com ")).toBe(reg.get("gitlab", "gitlab.com"));
     expect(reg.get("github", "GHE.Acme.Example")).toBe(
       reg.get("github", "ghe.acme.example")
     );

@@ -8,7 +8,6 @@ describe("targetHost", () => {
     expect(
       targetHost({
         hostname: "ghe.acme.com",
-        defaultHost: "github.com",
         hostEnvName: "GH_HOST",
         args: ["api", "user"]
       })
@@ -21,7 +20,6 @@ describe("targetHost", () => {
     expect(
       targetHost({
         hostname: "ghe.acme.com",
-        defaultHost: "github.com",
         hostEnvName: "GH_HOST",
         args: ["repo", "fork", "acme/app"]
       })
@@ -31,12 +29,10 @@ describe("targetHost", () => {
     });
   });
 
-  it("leaves the default host's argv and env completely alone", () => {
+  it("preserves ambient targeting when the hostname is omitted", () => {
     // So an operator's own GH_HOST still decides on github.com.
     expect(
       targetHost({
-        hostname: "github.com",
-        defaultHost: "github.com",
         hostEnvName: "GH_HOST",
         args: ["repo", "fork", "acme/app"]
       })
@@ -47,7 +43,6 @@ describe("targetHost", () => {
     expect(
       targetHost({
         hostname: "gitlab.internal.example",
-        defaultHost: "gitlab.com",
         hostEnvName: "GITLAB_HOST",
         args: ["repo", "clone", "g/p"],
         env: { GIT_TERMINAL_PROMPT: "0" }
@@ -111,6 +106,16 @@ describe("every provider call reaches the right instance", () => {
           "gitlab.internal.example";
       expect(targeted, `untargeted: glab ${call.args.join(" ")}`).toBe(true);
     }
+  });
+
+  it("overrides a caller's private host when cloning from an explicit SaaS instance", async () => {
+    const { run, calls } = capture();
+    const env = { GH_HOST: "amber.peak.example", GITLAB_HOST: "ivory.port.example" };
+    const options = { env, onStderr: () => {} };
+    await new GitHubRepoProvider(run, "github.com").cloneWithCli("maps/atlas", "atlas", options);
+    await new GitLabRepoProvider(run, "gitlab.com").cloneWithCli("maps/atlas", "atlas", options);
+    expect(calls[0]?.env).toMatchObject({ GH_HOST: "github.com" });
+    expect(calls[1]?.env).toMatchObject({ GITLAB_HOST: "gitlab.com" });
   });
 
   it("leaves a default-host call byte-identical, options included", async () => {

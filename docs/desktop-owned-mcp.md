@@ -21,8 +21,8 @@ MIT attribution. This work starts from origin/main, without cherry-picking
 
 Only the desktop starts the listener role. It owns initialization identity,
 instructions, tools, schemas, descriptions, annotations, resources, prompts and
-execution. A future desktop skill/resource/prompt registration uses that same
-interface; this transport change does not invent a separate skill catalog.
+execution. The desktop also serves the checkout skill over this interface
+via `skills/list`, `skills/get`, and `resources/read`.
 The host relay copies bytes and never has a local tool registry or privileged
 repository handlers. The native listener checks one initial line within three
 seconds: a raw greeting shorter than 128 bytes or an HTTP/1.x request line at
@@ -54,7 +54,7 @@ Direct HTTP hosts supply their own IPC client; PwrGit does not claim that those
 hosts implement the native relay's server-verification checks.
 
 A relay Session is granted the role its `--role` names, or
-`builtin.app-operator` when it names none, without a prompt; an unknown role
+`builtin.workspace-manager` when it names none, without a prompt; an unknown role
 closes the connection with the valid ids in the initialize error. A direct HTTP
 Session still requires approval in the specific native consent window. A host's
 claimed name is only a display label, made unique among active Sessions. The desktop snapshots the approved role's

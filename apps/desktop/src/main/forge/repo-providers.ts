@@ -1,5 +1,5 @@
 import { GitCafeRepoProvider } from "./gitcafe/repo-provider";
-import { FORGE_KINDS, forgeProduct, type ForgeKind } from "@pwrgit/shared";
+import { FORGE_KINDS, type ForgeKind } from "@pwrgit/shared";
 import { GitHubRepoProvider } from "./github/repo-provider";
 import { GitLabRepoProvider } from "./gitlab/repo-provider";
 import type { ForgeRepoProvider, ForgeRepoRegistry } from "./repo-provider";
@@ -8,9 +8,8 @@ import type { ForgeRepoProvider, ForgeRepoRegistry } from "./repo-provider";
  * How each product builds the repository provider the clone and fork dialogs
  * reach through `ForgeRepoRegistry`.
  *
- * One factory per product, taking the hostname: the registry's default entry is
- * just that factory applied to the product's SaaS host, so there is no second
- * constructor expression to keep in sync with the first.
+ * Each factory builds both the implicit CLI default and explicitly targeted
+ * instances, including the public SaaS hostname.
  *
  * The value is bound to its key (`ForgeRepoProvider & { host: K }`) because
  * `ForgeRepoRegistry.register` keys off `provider.host`, NOT off the key this
@@ -27,7 +26,7 @@ import type { ForgeRepoProvider, ForgeRepoRegistry } from "./repo-provider";
  * omission. As a record, `tsc` asks for the entry.
  */
 const REPO_PROVIDERS: Readonly<{
-  [K in ForgeKind]: (hostname: string) => ForgeRepoProvider & { host: K };
+  [K in ForgeKind]: (hostname?: string) => ForgeRepoProvider & { host: K };
 }> = {
   github: (hostname) => new GitHubRepoProvider(undefined, hostname),
   gitlab: (hostname) => new GitLabRepoProvider(undefined, hostname),
@@ -39,9 +38,6 @@ const REPO_PROVIDERS: Readonly<{
 export function registerRepoProviders(registry: ForgeRepoRegistry): void {
   for (const kind of FORGE_KINDS) {
     const build = REPO_PROVIDERS[kind];
-    // The SaaS instance comes from the registry, not from each provider
-    // module's private default, so the hostname `register` seeds `byHost`
-    // under is the same one `ForgeHosts` probes and resolves.
-    registry.register(build(forgeProduct(kind).saasHost), build);
+    registry.register(build(), build);
   }
 }
