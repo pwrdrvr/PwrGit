@@ -127,7 +127,7 @@ const bridge = {
   dispatch: async (name: string, request: unknown): Promise<unknown> => {
     switch (name) {
       case "repo:cloneCatalog":
-        return ok({ owners, forges: statuses() });
+        return ok({ owners: owners.map((owner) => ({ ...owner, hostname: "github.com" })), forges: statuses() });
       case "repo:cloneDestinations":
         return ok(destinations);
       case "profile:suggestedRoots":

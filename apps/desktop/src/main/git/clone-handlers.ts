@@ -23,7 +23,7 @@ export function registerCloneHandlers(
     clones.destinations(req.profileId, req.includeNested)
   );
   bus.register("repo:searchCloneSources", (req) =>
-    clones.searchSources(req.profileId, req.query, req.host)
+    clones.searchSources(req.profileId, req.query, req.host, req.hostname)
   );
   bus.register("repo:checkCloneSource", (req) =>
     clones.checkSource(req.profileId, req.nameWithOwner, req.host, req.hostname)

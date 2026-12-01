@@ -161,7 +161,8 @@ export type ExactRepository = {
  *
  * A full remote URL names its own forge and wins. A bare `owner/name` cannot
  * — the same slug exists on both — so it falls back to `defaultHost`, which
- * is the host toggle's current value.
+ * is the selected instance's kind. With a null default, only inputs that
+ * name their own forge resolve.
  *
  * `hosts` is the map `useForgeHostMap` reads over `forge:hosts`, and it is
  * what makes a self-managed instance resolve at all: a hostname is not
@@ -170,8 +171,9 @@ export type ExactRepository = {
  */
 export function exactRepository(
   input: string,
-  defaultHost: ForgeHost = "github",
-  hosts: ForgeHostMap = {}
+  defaultHost: ForgeHost | null = "github",
+  hosts: ForgeHostMap = {},
+  hostname?: string
 ): ExactRepository | null {
   const trimmed = input.trim();
   if (localRepositoryPath(trimmed) !== null) return null;
@@ -199,7 +201,8 @@ export function exactRepository(
   const nameWithOwner = candidate.replace(/\.git$/i, "").replace(/^\/+|\/+$/g, "");
   if (!isSafeProjectPath(nameWithOwner)) return null;
   const host = cliHost ?? defaultHost;
-  return { host, hostname: defaultHostname(host), nameWithOwner };
+  if (host === null) return null;
+  return { host, hostname: (host === defaultHost ? hostname : undefined) ?? defaultHostname(host), nameWithOwner };
 }
 
 /** A stand-in for a repository the forge would not confirm — no CLI, not

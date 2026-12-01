@@ -1742,7 +1742,7 @@ export type ForgeOwner = {
 export type CloneCatalog = {
   /** Accounts the search is scoped to, across every forge in use. Read from
    *  what is already indexed locally, so opening the dialog costs no network. */
-  owners: ForgeOwner[];
+  owners: (ForgeOwner & { hostname: string })[];
   /** One entry per forge PwrGit knows how to talk to, so a dialog can say
    *  which CLI is missing rather than assuming GitHub. */
   forges: ForgeStatus[];

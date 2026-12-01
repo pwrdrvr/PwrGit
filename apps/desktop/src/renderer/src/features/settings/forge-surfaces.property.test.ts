@@ -6,6 +6,7 @@ import {
   FORGE_PRODUCTS,
   forgeBlockAt,
   forgeLoggedInAt,
+  searchableForgeInstances,
   type ForgeHostConfig,
   type ForgeKind,
   type ForgeStatus
@@ -463,6 +464,7 @@ function disagreements(built: Built): string[] {
   const map = built.view.overrides();
   const rows = built.view.rows();
   const targets = built.hosts.statusTargets();
+  const searchable = searchableForgeInstances(built.statuses);
 
   for (const { host, url } of hostsOf(built.world)) {
     const want = truth(built, host);
@@ -495,6 +497,9 @@ function disagreements(built: Built): string[] {
       );
       if (!probed) say("probe target", "absent", `${want.kind} ${want.key}`);
     }
+
+    const offered = searchable.some((instance) => instance.hostname === want.key && instance.host === want.kind);
+    if (offered !== want.loggedIn) say("clone search scope", offered, want.loggedIn);
 
     // Whether it can be read.
     if (want.kind === null) continue;

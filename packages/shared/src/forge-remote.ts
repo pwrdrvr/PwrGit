@@ -115,18 +115,23 @@ export function forgeCanAnswerSaas(status: ForgeStatus | undefined): boolean {
   return forgeSaasBlock(status) === null;
 }
 
-/**
- * The credential for the forge's SaaS instance.
- *
- * No longer what the clone and fork dialogs need: both now carry a hostname end
- * to end and ask `forgeBlockAt(status, hostname)` about the instance they
- * actually reached. This remains for the callers whose instance genuinely IS
- * the SaaS one — `repo:searchCloneSources` and `knownOwners`, which have no
- * hostname to pass. Reach for `forgeLoggedInAt` unless you can say why the
- * SaaS host is the right question.
- */
+/** Whether the CLI has a credential for the product's SaaS host. */
 export function forgeLoggedInAtSaas(status: ForgeStatus): boolean {
   return forgeLoggedInAt(status, forgeProduct(status.kind).saasHost);
+}
+
+/** Instances whose CLI can answer a repository search. A credential-only
+ * probe can report the default instance without a configured host row. */
+export function searchableForgeInstances(statuses: readonly ForgeStatus[]) {
+  return statuses.flatMap((status) => {
+    if (!status.installed) return [];
+    const hosts = status.assumedHost ? [...status.hosts, status.assumedHost] : status.hosts;
+    if (hosts.length === 0 && status.loggedIn) {
+      return [{ host: status.kind, hostname: forgeProduct(status.kind).saasHost }];
+    }
+    return hosts.filter((row) => row.enabled && row.loggedIn)
+      .map((row) => ({ host: status.kind, hostname: row.host }));
+  });
 }
 
 /** Why a forge is unusable. `host_off` is the user's own switch, so it must

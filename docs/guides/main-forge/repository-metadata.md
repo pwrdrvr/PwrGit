@@ -153,8 +153,7 @@ never reach a real forge.
   `repo:cloneCatalog` once ran `gh repo list <owner> --limit 200` per owner on
   open; sixteen owners showed "Loading repositories…" for **13 seconds**. Now
   it answers from `repo_identity` and the cached probe (~0ms forge work).
-  `repo:searchCloneSources` runs `gh search repos` / GitLab project search once,
-  300ms after input settles.
+  `repo:searchCloneSources` asks each selected instance for matches 300ms after input settles.
   - **No "list everything" verb on `ForgeRepoProvider`.** `searchRepos` takes a
     term and owners together, so nobody calls a whole-inventory list N times.
   - **One owner-scoped call, never one per owner.** `gh search repos` repeats

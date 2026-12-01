@@ -1,6 +1,30 @@
 import { useEffect, useState } from "react";
-import type { CloneRepository, ForgeKind, ProfileId } from "@pwrgit/shared";
-import { dispatch } from "../../lib/pwrgit";
+import type { CloneCatalog, CloneRepository, ForgeKind, ProfileId } from "@pwrgit/shared";
+import { dispatch, subscribe } from "../../lib/pwrgit";
+
+/** CLI enumeration can finish after the initial catalog read. Refresh both
+ * host status and indexed owners, and keep the newest request's answer. */
+export function useCloneCatalog(profileId: ProfileId) {
+  const [catalog, setCatalog] = useState<CloneCatalog | null>(null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  useEffect(() => {
+    let revision = 0;
+    const read = async () => {
+      const requested = ++revision;
+      const result = await dispatch("repo:cloneCatalog", { profileId });
+      if (requested !== revision) return;
+      if (result.ok) setCatalog(result.value);
+      setCatalogError(result.ok ? null : result.error.message);
+    };
+    const stop = subscribe("forge:statusChanged", () => { void read(); });
+    void read();
+    return () => {
+      ++revision;
+      stop();
+    };
+  }, [profileId]);
+  return { catalog, catalogError };
+}
 
 /** How long the box has to settle before a forge is asked anything.
  *
@@ -51,10 +75,12 @@ const IDLE: CloneSearch = { repositories: [], searching: false, error: null };
 export function useCloneSearch(input: {
   profileId: ProfileId;
   query: string;
-  host: ForgeKind;
+  host: ForgeKind | "all";
+  hostname?: string | undefined;
+  instanceSet?: string | undefined;
   enabled: boolean;
 }): CloneSearch {
-  const { profileId, query, host, enabled } = input;
+  const { profileId, query, host, hostname, instanceSet, enabled } = input;
   const [state, setState] = useState<CloneSearch>(IDLE);
 
   useEffect(() => {
@@ -63,13 +89,14 @@ export function useCloneSearch(input: {
       setState(IDLE);
       return;
     }
-    setState((previous) => ({ ...previous, searching: true, error: null }));
+    setState({ ...IDLE, searching: true });
     let active = true;
     const timeout = window.setTimeout(() => {
       void dispatch("repo:searchCloneSources", {
         profileId,
         query: trimmed,
-        host
+        host,
+        ...(hostname === undefined ? {} : { hostname })
       }).then((result) => {
         if (!active) return;
         if (result.ok) {
@@ -78,7 +105,7 @@ export function useCloneSearch(input: {
           setState({
             repositories: [],
             searching: false,
-            error: FORGE_UNASKED_CODES.has(result.error.code)
+            error: host !== "all" && FORGE_UNASKED_CODES.has(result.error.code)
               ? null
               : result.error.message
           });
@@ -89,7 +116,7 @@ export function useCloneSearch(input: {
       active = false;
       window.clearTimeout(timeout);
     };
-  }, [profileId, query, host, enabled]);
+  }, [profileId, query, host, hostname, instanceSet, enabled]);
 
   return state;
 }

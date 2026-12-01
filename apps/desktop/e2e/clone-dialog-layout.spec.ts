@@ -145,6 +145,8 @@ async function replay(app: ElectronApplication, page: Page, { extraOrgs, width, 
   await resize(app, page, width);
   await harness(page, (h, arg) => h.mount({ extraOrgs: arg as number }), extraOrgs);
   await expect(page.locator("#clone-source")).toBeFocused();
+  // This model drives the exact-name checker as well as search.
+  await page.getByRole("combobox", { name: "Search in" }).selectOption("github.com");
   // One-row height per window width, learned from the first frame that holds
   // at most one row. Every later such frame must match it.
   const slot = new Map<number, number>();
@@ -286,6 +288,45 @@ test.describe("Clone dialog layout", () => {
 
   test.afterAll(async () => {
     await app?.close();
+  });
+
+  test("a bare slug searches all instances and keeps same-named results distinct", async () => {
+    const hostname = "github.northwind-labs.net";
+    const slug = "paper/kite";
+    await harness(page, (h) => h.mount({}));
+    const scope = page.getByRole("combobox", { name: "Search in" });
+    await expect(scope).toHaveValue("");
+    await page.locator("#clone-source").fill(slug);
+    expect(await waitForPending(page, "repo:searchCloneSources")).toBe(true);
+    const requests = await harness(page, (h) => h.pending());
+    expect(requests).toEqual([{ name: "repo:searchCloneSources", request: {
+      profileId: "demo", query: slug, host: "all"
+    } }]);
+    await harness(page, (h, host) => h.settle("repo:searchCloneSources", [
+      h.repository("paper/kite", "github.com", { description: "Public flight simulator" }),
+      h.repository("paper/kite", host as string, { description: "Flight recorder for test gliders" })
+    ]), hostname);
+    const rows = page.locator(".clone-source-row");
+    await expect(rows).toHaveCount(2);
+    const shots = process.env["PWRGIT_HARNESS_SHOTS"];
+    if (shots) {
+      mkdirSync(shots, { recursive: true });
+      await page.locator(".clone-dialog").screenshot({ path: join(shots, "clone-search.png") });
+    }
+
+    await rows.filter({ hasText: hostname }).click();
+    await expect(page.locator(".clone-protocol").first()).toContainText(`git@${hostname}:${slug}.git`);
+    expect(await waitForPending(page, "repo:checkCloneSource")).toBe(true);
+    expect((await harness(page, (h) => h.pending()))[0]?.request).toMatchObject({ hostname });
+    await harness(page, (h) => h.settle("repo:checkCloneSource", { kind: "found", repository: {} }));
+
+    await scope.selectOption("github.com");
+    await expect(rows).toHaveCount(0);
+    expect(await waitForPending(page, "repo:searchCloneSources")).toBe(true);
+    expect(await harness(page, (h) => h.pending())).toContainEqual({
+      name: "repo:searchCloneSources",
+      request: { profileId: "demo", query: slug, host: "github", hostname: "github.com" }
+    });
   });
 
   for (const [name, pinned] of Object.entries(PINNED)) {

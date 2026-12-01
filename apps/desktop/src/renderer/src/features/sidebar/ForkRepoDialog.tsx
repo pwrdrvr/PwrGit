@@ -669,7 +669,7 @@ export function ForkRepoDialog({
     searching: search.searching,
     searchError: search.error,
     owners: (catalog?.owners ?? [])
-      .filter((owner) => owner.host === host)
+      .filter((owner) => owner.host === host && owner.hostname === defaultHostname(host))
       .map((owner) => owner.login)
   });
   /** Sections that only exist to make a second copy. */

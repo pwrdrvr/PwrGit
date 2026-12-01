@@ -1240,7 +1240,7 @@ export interface Commands {
    * something instead of only 404-ing the exact check.
    */
   "repo:searchCloneSources": {
-    req: { profileId: ProfileId; query: string; host?: ForgeHost };
+    req: { profileId: ProfileId; query: string; host?: ForgeHost | "all"; hostname?: string };
     res: CloneRepository[];
   };
   /** Clone destinations, loaded in a fast roots/MRU pass before nested prefixes. */

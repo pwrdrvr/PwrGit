@@ -4,8 +4,8 @@ import { tildeFor, useSuggestedRoots } from "../onboarding/NewRootPicker";
 import { NoFolderDestination, useNoFolderDestination } from "./NoFolderDestination";
 import {
   forgeLabel,
+  searchableForgeInstances,
   isForgeKind,
-  type CloneCatalog,
   type CloneDestination,
   type CloneProgress,
   type CloneProtocol,
@@ -41,7 +41,6 @@ import {
   sshHostVerificationCommand,
   unverifiedCloneRepository
 } from "./clone-dialog";
-import type { ExactRepository } from "./clone-dialog";
 import {
   cliProtocolLabel,
   defaultForkTarget,
@@ -52,7 +51,6 @@ import {
   ownerKindLabel,
   sourceEmptyMessage,
   statusFor,
-  forgeCanAnswerAnywhere,
   forgeCanAnswerDialog
 } from "./fork-dialog";
 import {
@@ -72,7 +70,7 @@ import {
 } from "./clone-from";
 import { useForgeHostMap } from "../../lib/useForgeHostMap";
 import { useModal } from "../../lib/useModal";
-import { FORGE_UNASKED_CODES, useCloneSearch } from "./useCloneSearch";
+import { FORGE_UNASKED_CODES, useCloneCatalog, useCloneSearch } from "./useCloneSearch";
 import { SshHostTrustPanel, sshTrustTone } from "./SshHostTrustPanel";
 import { RepoIdentityChips } from "./RepoIdentityMarks";
 import { CloseGlyph } from "../../lib/CloseGlyph";
@@ -115,21 +113,25 @@ function checkoutPath(
   return joinDisplayPath(destination.path, repository.name);
 }
 
-function protocolLabel(protocol: CloneProtocol, host: ForgeHost): string {
+function protocolLabel(protocol: CloneProtocol, host: ForgeHost | null): string {
   if (protocol === "ssh") return "SSH";
   if (protocol === "https") return "HTTPS";
-  return cliProtocolLabel(host).label;
+  return host === null ? "Forge CLI" : cliProtocolLabel(host).label;
 }
 
 function protocolDetail(
   protocol: CloneProtocol,
   repository: CloneRepository | null,
-  host: ForgeHost
+  host: ForgeHost | null,
+  hostname?: string
 ): string {
-  const hostname = repository?.hostname ?? defaultHostname(host);
   if (repository === null) {
-    if (protocol === "ssh") return `git@${hostname}`;
-    if (protocol === "https") return `https://${hostname}`;
+    if (host === null) {
+      if (protocol === "cli") return "Repository’s forge CLI";
+      return protocol === "ssh" ? "SSH clone URL" : "HTTPS clone URL";
+    }
+    if (protocol === "ssh") return `git@${hostname ?? defaultHostname(host)}`;
+    if (protocol === "https") return `https://${hostname ?? defaultHostname(host)}`;
     return cliProtocolLabel(host).detail("owner/name");
   }
   if (protocol === "ssh") return repository.sshUrl;
@@ -190,8 +192,7 @@ export function CloneRepoDialog({
    *  can call it rather than overwrite it — see the call site. */
   const destinationTip = (destination: CloneDestination) =>
     hoverTooltip(tip, destination.path);
-  const [catalog, setCatalog] = useState<CloneCatalog | null>(null);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const { catalog, catalogError } = useCloneCatalog(profile.id);
   const [destinations, setDestinations] = useState<CloneDestination[]>([]);
   const [destinationsLoading, setDestinationsLoading] = useState(true);
   const [destinationsError, setDestinationsError] = useState<string | null>(
@@ -208,7 +209,13 @@ export function CloneRepoDialog({
   const [protocol, setProtocol] = useState<CloneProtocol>("ssh");
   /** "Recent history only": off is a full clone, the default. */
   const [historyState, setHistoryState] = useState(INITIAL_CLONE_HISTORY);
-  const [host, setHost] = useState<ForgeKind>("github");
+  const [scopeHostname, setScopeHostname] = useState<string | null>(null);
+  const instances = useMemo(() => searchableForgeInstances(catalog?.forges ?? []), [catalog]);
+  const scope = scopeHostname === null && instances.length === 1
+    ? instances[0]
+    : instances.find((instance) => instance.hostname === scopeHostname);
+  const scopeUnavailable = scopeHostname !== null && scope === undefined;
+  const host = scope?.host ?? instances[0]?.host ?? "github";
   const [destinationQuery, setDestinationQuery] = useState("");
   const [selectedDestination, setSelectedDestination] =
     useState<CloneDestination | null>(null);
@@ -251,20 +258,6 @@ export function CloneRepoDialog({
     },
     initialFocusRef: sourceInputRef
   });
-
-  useEffect(() => {
-    let active = true;
-    void dispatch("repo:cloneCatalog", { profileId: profile.id }).then(
-      (result) => {
-        if (!active) return;
-        if (result.ok) setCatalog(result.value);
-        else setCatalogError(result.error.message);
-      }
-    );
-    return () => {
-      active = false;
-    };
-  }, [profile.id]);
 
   // "Copied" acknowledges a click; it is not a state the button rests in.
   useEffect(() => {
@@ -346,27 +339,16 @@ export function CloneRepoDialog({
   // so without it a self-managed instance reads as `other` and the dialog
   // falls back to SSH/HTTPS instead of asking its CLI.
   const forgeHosts = useForgeHostMap();
-  // The row the user picked, remembered as an instance. `chooseRepository`
-  // rewrites the query to the bare slug, and a slug carries no host — so
-  // `exactRepository` has to assume the forge's SaaS one. Re-confirming an
-  // Enterprise repository against github.com/gitlab.com is a wrong answer, not
-  // just a wasted round trip, so the pick is what the slug resolves to.
-  const [picked, setPicked] = useState<ExactRepository | null>(null);
+  // Only a URL or CLI command can name its own forge. A bare slug in All
+  // forges has no single instance to confirm until the user picks a row.
+  const explicitRepo = useMemo(() => exactRepository(sourceQuery, null, forgeHosts), [sourceQuery, forgeHosts]);
   const exactRepo = useMemo(() => {
-    const parsed = exactRepository(sourceQuery, host, forgeHosts);
-    if (
-      parsed !== null &&
-      picked !== null &&
-      picked.host === parsed.host &&
-      picked.nameWithOwner === parsed.nameWithOwner
-    ) {
-      return picked;
-    }
-    return parsed;
-  }, [sourceQuery, host, forgeHosts, picked]);
-  // The three strings that ARE an `ExactRepository`, pulled out so the check
-  // effect can depend on values rather than on the memo's object identity —
-  // which changes on every keystroke.
+    if (selectedRepository !== null && selectedRepository.localPath === undefined) return selectedRepository;
+    if (explicitRepo !== null) return explicitRepo;
+    if (catalog === null || scopeUnavailable || (scope === undefined && instances.length > 1)) return null;
+    return exactRepository(sourceQuery, host, forgeHosts, scope?.hostname);
+  }, [sourceQuery, host, forgeHosts, selectedRepository, explicitRepo, catalog, instances, scope, scopeUnavailable]);
+  // Key the debounced check on the instance and slug it will actually read.
   const exactNameWithOwner = exactRepo?.nameWithOwner ?? null;
   const exactHostname = exactRepo?.hostname ?? null;
   const exactHost = exactRepo?.host ?? null;
@@ -375,24 +357,8 @@ export function CloneRepoDialog({
     [sourceQuery]
   );
 
-  // The host toggle only offers forges whose CLI can actually answer; a
-  // toggle that leads straight to "install the CLI" is a dead end dressed up
-  // as a choice.
-  const usableHosts = (catalog?.forges ?? [])
-    .filter((status) => forgeCanAnswerAnywhere(status))
-    .map((status) => status.kind);
-  // Snap onto a forge that can actually answer. Without this a machine with
-  // only GitLab signed in leaves `host` on its "github" default forever: the
-  // search is disabled, and the toggle that would fix it is not rendered
-  // because there is only one usable host to offer.
-  useEffect(() => {
-    if (usableHosts.length > 0 && !usableHosts.includes(host)) {
-      setHost(usableHosts[0]!);
-    }
-  }, [usableHosts.join(","), host]);
-
   const localSelected = selectedRepository?.localPath !== undefined;
-  const activeHost = localSelected ? host : (selectedRepository?.host ?? host);
+  const activeHost = localSelected ? host : (selectedRepository?.host ?? exactHost ?? host);
   // The instance the CLI would actually be pointed at. Asking about the SaaS
   // host instead greyed out `gh repo clone` for a user signed in only to their
   // company's Enterprise instance — the exact case the hostname plumbing
@@ -400,11 +366,13 @@ export function CloneRepoDialog({
   const activeHostname = localSelected
     ? undefined
     : (selectedRepository?.hostname ??
-      exactHostname ??
+      exactHostname ?? scope?.hostname ??
       (activeHost === "other" ? undefined : defaultHostname(activeHost)));
   const forgeStatus = statusFor(catalog?.forges ?? [], activeHost);
+  const protocolHost = scope === undefined && instances.length > 1 && exactRepo === null
+    ? null : activeHost;
   const cliDisabled =
-    catalog !== null && !forgeCanAnswerDialog(forgeStatus, activeHostname);
+    protocolHost !== null && catalog !== null && !forgeCanAnswerDialog(forgeStatus, activeHostname);
 
   // ── Clone from: the original, or your fork ──────────────────────────────
   // Asked only once a forge repository is picked, never per keystroke: the
@@ -448,12 +416,12 @@ export function CloneRepoDialog({
     localSourcePath !== null || sourceQuery.trim() === ""
       ? null
       : exactHost === null
-        ? host
+        ? scope?.host ?? null
         : isForgeKind(exactHost)
           ? exactHost
           : null;
   const queryHostname =
-    queryHost === null ? null : (exactHostname ?? defaultHostname(queryHost));
+    queryHost === null ? null : (exactHostname ?? scope?.hostname ?? defaultHostname(queryHost));
   const ownersTarget: { host: ForgeKind; hostname: string | null; key: string } | null =
     forkOwnersHost !== null && ownersKey !== null
       ? { host: forkOwnersHost, hostname: forkOwnersHostname, key: ownersKey }
@@ -594,8 +562,7 @@ export function CloneRepoDialog({
   const pickPreflight =
     forkPreflight !== null &&
     forgeSource !== null &&
-    forkPreflight.source.nameWithOwner.toLowerCase() ===
-      forgeSource.nameWithOwner.toLowerCase()
+    forgeRepoKey(forkPreflight.source).toLowerCase() === forgeRepoKey(forgeSource).toLowerCase()
       ? forkPreflight
       : null;
   const preflightWillAnswer =
@@ -675,11 +642,13 @@ export function CloneRepoDialog({
   const search = useCloneSearch({
     profileId: profile.id,
     query: sourceQuery,
-    host,
-    enabled: usableHosts.includes(host) && localSourcePath === null
+    host: scope?.host ?? "all",
+    hostname: scope?.hostname,
+    instanceSet: scope === undefined ? instances.map((i) => `${i.host}|${i.hostname}`).join(",") : undefined,
+    enabled: !scopeUnavailable && instances.length > 0 && localSourcePath === null && explicitRepo === null && selectedRepository === null
   });
 
-  useEffect(() => setSourceSelection(0), [sourceQuery]);
+  useEffect(() => setSourceSelection(0), [sourceQuery, scopeHostname]);
 
   useEffect(() => {
     setCheckedRepository(null);
@@ -746,40 +715,38 @@ export function CloneRepoDialog({
   }, [exactNameWithOwner, exactHost, exactHostname, localSourcePath, profile.id]);
 
   const sourceResults = useMemo(() => {
-    // Filtered to the picked forge: a host switch keeps the previous results
-    // on screen through the debounce and round trip, and without this the
-    // GitLab tab spends that second listing GitHub repositories.
-    const ranked = rankCloneRepositories(
-      search.repositories.filter((repository) => repository.host === host),
-      sourceQuery
-    );
-    const rows = checkedRepository ? [checkedRepository, ...ranked] : ranked;
-    return rows.filter(
-      (repository, index, all) =>
-        all.findIndex(
-          (candidate) =>
-            candidate.nameWithOwner.toLowerCase() ===
-            repository.nameWithOwner.toLowerCase()
-        ) === index
-    );
-  }, [search.repositories, host, sourceQuery, checkedRepository]);
+    const ranked = rankCloneRepositories(search.repositories, sourceQuery);
+    const first = selectedRepository ?? checkedRepository;
+    const rows = first ? [first, ...ranked] : ranked;
+    const seen = new Set<string>();
+    return rows.filter((row) => {
+      const key = row.localPath ?? forgeRepoKey(row).toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [search.repositories, sourceQuery, checkedRepository, selectedRepository]);
+
+  const searchOwners = [...new Set((catalog?.owners ?? [])
+    .filter((owner) => scope === undefined || owner.hostname === scope.hostname)
+    .map((owner) => owner.login))];
 
   // One line for every reason the list is empty, so the states cannot
   // contradict each other. `checkError` wins over a bare "no matches": when
   // the box holds an exact slug, why THAT lookup failed is the useful answer.
   const emptyMessage =
     checkError ??
+    (scopeUnavailable ? `${scopeHostname} is unavailable. Choose another forge to search.` : null) ??
     sourceEmptyMessage({
       catalogLoaded: catalog !== null,
       catalogError,
       status: forgeStatus,
+      hostname: exactHostname ?? scope?.hostname ?? instances[0]?.hostname,
       cliLabel: cliProtocolLabel(activeHost).label,
       query: sourceQuery,
       searching: search.searching,
       searchError: search.error,
-      owners: (catalog?.owners ?? [])
-        .filter((owner) => owner.host === host)
-        .map((owner) => owner.login)
+      owners: searchOwners
     });
 
   /** What the results box says while it holds no row. The check in flight
@@ -813,12 +780,7 @@ export function CloneRepoDialog({
     setSelectedRepository(repository);
     setCloneFromPick(null);
     setUpstreamPick(null);
-    setPicked({
-      host: repository.host,
-      hostname: repository.hostname,
-      nameWithOwner: repository.nameWithOwner
-    });
-    setSourceQuery(repository.nameWithOwner);
+    setSourceQuery(repository.localPath ?? repository.nameWithOwner);
     clearSubmitError();
     window.requestAnimationFrame(() => destinationInputRef.current?.focus());
   };
@@ -974,8 +936,10 @@ export function CloneRepoDialog({
           </span>
           <span>
             <strong>Clone a repository</strong>
-            <small>
-              Find GitHub repos from owners already used in {profile.name}
+            <small className="clone-search-summary">
+              {instances.length > 0
+                ? `Search ${scopeHostname ?? scope?.hostname ?? instances.map((i) => i.hostname).join(" · ")}`
+                : "Search for a repository or paste a clone URL"}
             </small>
           </span>
           <button
@@ -991,30 +955,30 @@ export function CloneRepoDialog({
 
         <div className="clone-dialog__body">
           <section className="clone-section">
-            <label className="clone-label" htmlFor="clone-source">
-              Repository
-              {catalog !== null && catalog.owners.length > 0 && (
-                <span className="clone-label__hint">
-                  {catalog.owners.map((owner) => owner.login).join(" · ")}
-                </span>
+            <div className="clone-label">
+              <label htmlFor="clone-source">Repository</label>
+              {searchOwners.length > 0 && <span className="clone-label__hint">{searchOwners.join(" · ")}</span>}
+              {(instances.length > 1 || scopeUnavailable) && (
+                <label className="clone-search-scope">
+                  Search in
+                  <select
+                    value={scopeHostname ?? ""}
+                    disabled={busy}
+                    onChange={(event) => {
+                      setScopeHostname(event.target.value || null);
+                      setSelectedRepository(null);
+                      clearSubmitError();
+                    }}
+                  >
+                    <option value="">All forges ({instances.length})</option>
+                    {scopeUnavailable && <option value={scopeHostname} disabled>{scopeHostname} (unavailable)</option>}
+                    {instances.map(({ host: kind, hostname }) => (
+                      <option key={hostname} value={hostname}>{forgeLabel(kind)} · {hostname}</option>
+                    ))}
+                  </select>
+                </label>
               )}
-              {usableHosts.length > 1 && (
-                <span className="fork-hosts" role="group" aria-label="Forge">
-                  {usableHosts.map((candidate) => (
-                    <button
-                      type="button"
-                      key={candidate}
-                      className={`fork-host${host === candidate ? " is-active" : ""}`}
-                      aria-pressed={host === candidate}
-                      disabled={busy}
-                      onClick={() => setHost(candidate)}
-                    >
-                      {forgeLabel(candidate)}
-                    </button>
-                  ))}
-                </span>
-              )}
-            </label>
+            </div>
             <div className="clone-input-wrap">
               <CloneIcon />
               <input
@@ -1077,11 +1041,11 @@ export function CloneRepoDialog({
                   type="button"
                   role="option"
                   aria-selected={index === sourceSelection}
-                  key={repository.localPath ?? repository.nameWithOwner}
+                  key={repository.localPath ?? forgeRepoKey(repository)}
                   className={`clone-source-row${
                     index === sourceSelection ? " is-selected" : ""
                   }${
-                    selectedRepository?.nameWithOwner === repository.nameWithOwner
+                    selectedRepository !== null && forgeRepoKey(selectedRepository) === forgeRepoKey(repository)
                       ? " is-picked"
                       : ""
                   }`}
@@ -1340,9 +1304,10 @@ export function CloneRepoDialog({
                   const detail = protocolDetail(
                     candidate,
                     originRepository,
-                    activeHost
+                    protocolHost,
+                    activeHostname
                   );
-                  const label = protocolLabel(candidate, activeHost);
+                  const label = protocolLabel(candidate, protocolHost);
                   return (
                     <button
                       type="button"

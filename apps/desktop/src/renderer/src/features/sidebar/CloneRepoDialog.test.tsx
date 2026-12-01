@@ -5,9 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ok, type CloneRepository, type ForkPreflight } from "@pwrgit/shared";
 
 const dispatchMock = vi.hoisted(() => vi.fn());
+const subscribeMock = vi.hoisted(() => vi.fn<(channel: string, listener: (event: unknown) => void) => () => void>());
 vi.mock("../../lib/pwrgit", () => ({
   dispatch: dispatchMock,
-  subscribe: () => () => undefined
+  subscribe: subscribeMock
 }));
 import { CloneRepoDialog } from "./CloneRepoDialog";
 
@@ -86,6 +87,7 @@ let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  subscribeMock.mockImplementation(() => () => undefined);
   // "Will create" joins the path in the platform's own spelling.
   (window as unknown as { pwrgit: { platform: string } }).pwrgit = { platform: "darwin" };
   container = document.createElement("div");
@@ -99,7 +101,7 @@ afterEach(async () => {
   vi.resetAllMocks();
 });
 
-async function openAndPick(onReveal = vi.fn(), roots: string[] = ["/src"]): Promise<void> {
+async function openDialog(onReveal = vi.fn(), roots: string[] = ["/src"]): Promise<void> {
   await act(async () => root.render(
     <CloneRepoDialog
       profile={{
@@ -112,6 +114,10 @@ async function openAndPick(onReveal = vi.fn(), roots: string[] = ["/src"]): Prom
       onClose={() => undefined}
     />
   ));
+}
+
+async function openAndPick(onReveal = vi.fn(), roots: string[] = ["/src"]): Promise<void> {
+  await openDialog(onReveal, roots);
   const input = container.querySelector<HTMLInputElement>("#clone-source")!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!
@@ -685,4 +691,45 @@ it("does not offer recent history only while cloning your fork, and never sends 
   await act(async () => submit().click());
   const request = dispatchMock.mock.calls.find(([channel]) => channel === "repo:fork")?.[1];
   expect(request).not.toHaveProperty("history");
+});
+
+it("searches the latest CLI inventory even when discovery finishes after the dialog opens", async () => {
+  mockForge(preflight());
+  const base = dispatchMock.getMockImplementation()!;
+  const catalog = (hosts: string[]) => ok({
+    owners: [],
+    forges: [{ kind: "gitlab", cli: "glab", installed: true, loggedIn: true,
+      hosts: hosts.map((host) => ({ host, enabled: true, loggedIn: true })) }]
+  });
+  const initial = ["gitlab.com", "studio.example"];
+  let hosts = initial;
+  dispatchMock.mockImplementation((channel: string, ...args: unknown[]) =>
+    channel === "repo:cloneCatalog" ? Promise.resolve(catalog(hosts)) : base(channel, ...args));
+  await openDialog();
+  const input = container.querySelector<HTMLInputElement>("#clone-source")!;
+  await setValue(input, "glider");
+  const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
+  await settle();
+  const searches = () => dispatchMock.mock.calls.filter(([channel]) => channel === "repo:searchCloneSources");
+  expect(searches()).toHaveLength(1);
+
+  const publish = async (next: string[]) => {
+    hosts = next;
+    await act(async () => {
+      for (const [channel, listener] of subscribeMock.mock.calls) {
+        if (channel === "forge:statusChanged") listener({ forges: catalog(hosts).value.forges });
+      }
+    });
+    await settle();
+  };
+  await publish([...initial, "lab.example"]);
+  const scope = container.querySelector<HTMLSelectElement>(".clone-search-scope select")!;
+  expect([...scope.options].map((option) => option.value)).toEqual(["", ...hosts]);
+  expect(searches()).toHaveLength(2);
+  await setValue(scope, "lab.example");
+  await settle();
+  expect(searches().at(-1)?.[1]).toMatchObject({ host: "gitlab", hostname: "lab.example" });
+  await publish(initial);
+  expect(searches()).toHaveLength(3);
+  expect(scope.value).toBe("lab.example");
 });
