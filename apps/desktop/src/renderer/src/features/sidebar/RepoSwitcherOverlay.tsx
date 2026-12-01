@@ -1281,25 +1281,6 @@ export function RepoSwitcherOverlay({
                   </>
                 );
               })()}
-              {canPin(r) && (
-                <button
-                  type="button"
-                  className={`pin${r.pinned ? " is-pinned" : ""}`}
-                  {...hoverTooltip(
-                    tip,
-                    `${r.pinned ? "Unpin" : "Pin"} ${pinNoun(r)}`
-                  )}
-                  aria-label={`${r.pinned ? "Unpin" : "Pin"} ${pinNoun(r)}`}
-                  tabIndex={-1}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    togglePin(r);
-                  }}
-                >
-                  <PinIcon filled={r.pinned} size={12} />
-                </button>
-              )}
-              {r.pr !== undefined && <PrChip pr={r.pr} />}
               {(() => {
                 const s = statuses.get(hitKey(r));
                 if (s === undefined) return null;
@@ -1345,6 +1326,28 @@ export function RepoSwitcherOverlay({
                   ? (r.repoName ?? "")
                   : `${r.worktreeCount} ${r.worktreeCount === 1 ? "wt" : "wts"}`}
               </span>
+              {/* Keep controls after both status and shrinkable labels. The
+                  labels give up room when search:status fills in, while the
+                  pin and PR chip keep their pointer targets. */}
+              {canPin(r) && (
+                <button
+                  type="button"
+                  className={`pin${r.pinned ? " is-pinned" : ""}`}
+                  {...hoverTooltip(
+                    tip,
+                    `${r.pinned ? "Unpin" : "Pin"} ${pinNoun(r)}`
+                  )}
+                  aria-label={`${r.pinned ? "Unpin" : "Pin"} ${pinNoun(r)}`}
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    togglePin(r);
+                  }}
+                >
+                  <PinIcon filled={r.pinned} size={12} />
+                </button>
+              )}
+              {r.pr !== undefined && <PrChip pr={r.pr} />}
               <span className="overlay-result__profile">{r.profileName}</span>
               {rowActions(item)}
               </div>
