@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.71.0 - 2026-12-02
+
+- Git sync - Try Pull and scheduled bulk sync fetch only active branches on remotes with standard fetch mappings. Manual bulk Fetch still refreshes all configured refs.
+- Scheduled sync - Paused repositories show an indicator in the repository rail. Use the repository context menu to pause or resume scheduled sync.
+- Notifications - Fixed the close button drifting out of the top-right corner of stacked notifications.
+
 ## v0.70.0 - 2026-12-01
 
 - Clone - Search across enabled, signed-in forge instances. Results show hostnames to distinguish repositories with the same name, and the dialog keeps its layout steady while searches update.
