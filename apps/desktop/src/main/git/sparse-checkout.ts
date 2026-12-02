@@ -1017,12 +1017,12 @@ async function planSparseCheckoutWithStatus(
     if (isHugeCheckout) {
       markUnverifiedIgnoredRisk(
         "ignored_files_removed_large_checkout",
-        "Skipped full ignored-file scan to avoid a slow walk on this large checkout. Git permanently deletes ignored files (such as .env files, local caches, or build output) inside any tracked folder removed from the cone."
+        "Skipped full ignored-file scan to avoid a slow walk on this large checkout. Narrowing removes local gitignored files (such as .env files, caches, or build output) from disk inside hidden folders in this worktree. Tracked files stay safely in Git, but ignored files aren't stored in Git and won't come back if you restore later."
       );
     } else if (ignoredScanFailed) {
       markUnverifiedIgnoredRisk(
         "ignored_files_scan_failed",
-        "Could not verify ignored files in folders leaving the cone. Git permanently deletes ignored files (such as .env files, local caches, or build output) inside tracked folders removed from the cone."
+        "Could not verify ignored files in folders being hidden from this worktree. Narrowing removes local gitignored files (such as .env files, caches, or build output) from disk inside those folders. Tracked files stay safely in Git, but ignored files aren't stored in Git and won't come back if you restore later."
       );
     } else {
       const outsideIgnored = ignoredEntries.filter((entry) =>
@@ -1041,7 +1041,7 @@ async function planSparseCheckoutWithStatus(
         if (uniqueAncestors.length > MAX_IGNORED_ANCESTOR_PROBES) {
           markUnverifiedIgnoredRisk(
             "ignored_files_probe_limit_exceeded",
-            "Too many ignored directories exist outside the selected folders to verify individually. Git permanently deletes ignored files (such as .env files, local caches, or build output) inside tracked folders removed from the cone."
+            "Too many ignored directories exist outside the selected folders to verify individually. Narrowing removes local gitignored files (such as .env files, caches, or build output) from disk inside hidden folders in this worktree. Tracked files stay safely in Git, but ignored files aren't stored in Git and won't come back if you restore later."
           );
         } else {
           const trackedAncestorsRes = await trackedDirectoriesInHead(
@@ -1053,7 +1053,7 @@ async function planSparseCheckoutWithStatus(
           if (!trackedAncestorsRes.ok) {
             markUnverifiedIgnoredRisk(
               "ignored_files_probe_failed",
-              "Could not verify which ignored folders live inside tracked directories leaving the cone. Git permanently deletes ignored files (such as .env files, local caches, or build output) inside tracked folders removed from the cone."
+              "Could not verify which ignored folders live inside tracked folders being hidden from this worktree. Narrowing removes local gitignored files (such as .env files, caches, or build output) from disk inside hidden folders. Tracked files stay safely in Git, but ignored files aren't stored in Git and won't come back if you restore later."
             );
           } else {
             const trackedAncestors = trackedAncestorsRes.value;
@@ -1087,7 +1087,7 @@ async function planSparseCheckoutWithStatus(
               warnings.push({
                 code: "ignored_files_will_be_deleted",
                 message:
-                  "Git permanently deletes ignored files (such as .env files, caches, or build artifacts) inside tracked folders removed from the cone.",
+                  "Local gitignored files inside hidden folders will be removed from disk in this worktree. Tracked files stay safely in Git and come back if you expand or restore a full checkout, but ignored files (such as .env, caches, or build output) aren't stored in Git and cannot be restored by Git once removed.",
                 paths: ignoredRisk.samplePaths
               });
             }
@@ -1267,7 +1267,7 @@ export async function applySparseCheckout(
       kind: "validation",
       code: "ignored_removal_confirmation_required",
       message:
-        "Narrowing this worktree can permanently delete ignored files inside removed tracked folders. Explicitly confirm ignored-file removal to continue.",
+        "Narrowing this worktree will remove local gitignored files from disk inside hidden folders (tracked files stay safely in Git, but ignored files cannot be restored by Git). Explicitly confirm ignored-file removal to continue.",
       ...(plan.ignoredRisk.samplePaths.length > 0
         ? { paths: plan.ignoredRisk.samplePaths }
         : {})

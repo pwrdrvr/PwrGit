@@ -233,7 +233,8 @@ describe("SparseCheckoutDialog", () => {
       warnings: [
         {
           code: "ignored_files_removed_large_checkout",
-          message: "Git permanently deletes ignored files in dropped folders."
+          message:
+            "Local gitignored files inside hidden folders will be removed from disk in this worktree."
         }
       ],
       dirtyOutsideTarget: [],

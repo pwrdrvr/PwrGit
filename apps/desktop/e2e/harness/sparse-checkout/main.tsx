@@ -215,7 +215,7 @@ const REVIEW_PLAN: SparseCheckoutPlan = {
     {
       code: "ignored_files_will_be_deleted",
       message:
-        "Git permanently deletes ignored files (such as .env files, caches, or build artifacts) inside tracked folders removed from the cone.",
+        "Local gitignored files inside hidden folders will be removed from disk in this worktree. Tracked files stay safely in Git and come back if you expand or restore a full checkout, but ignored files (such as .env, caches, or build output) aren't stored in Git and cannot be restored by Git once removed.",
       paths: ["packages/core/.env", "packages/ui/build/"]
     }
   ],

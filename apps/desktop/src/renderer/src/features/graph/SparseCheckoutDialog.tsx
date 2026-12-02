@@ -778,7 +778,7 @@ export function SparseCheckoutDialog({
                     onChange={(e) => setConfirmIgnored(e.target.checked)}
                   />
                   <span>
-                    I understand Git permanently deletes ignored files (such as .env, caches, or build output) inside tracked folders removed from the cone.
+                    I understand narrowing removes local gitignored files (such as .env, caches, or build output) from disk in hidden folders, and Git cannot restore them later (tracked branch files stay safe in Git).
                   </span>
                 </label>
               )}

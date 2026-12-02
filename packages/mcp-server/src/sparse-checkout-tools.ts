@@ -102,7 +102,7 @@ const applySchema = z.strictObject({
   allowIgnoredRemoval: z
     .boolean()
     .default(false)
-    .describe("Must be true when narrowing removes tracked folders that contain or may contain ignored files, which Git permanently deletes.")
+    .describe("Must be true when narrowing removes hidden folders from disk that contain or may contain local gitignored files (tracked files stay in Git, but ignored files aren't stored in Git and cannot be restored once removed).")
 });
 
 const READ_ANNOTATIONS = {
