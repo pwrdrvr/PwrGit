@@ -459,4 +459,32 @@ describe("RepoIndex", () => {
       });
     });
   });
+
+  describe("scheduled-sync pause mark", () => {
+    it("draws a quiet pause glyph and accessible label only on paused repositories", () => {
+      const nav = render(() => undefined, undefined, [
+        {
+          key: "__all",
+          label: null,
+          entries: [
+            { id: "atlas", name: "atlas-api", containsSelection: false, pinned: false, syncPaused: true },
+            { id: "beacon", name: "beacon-web", containsSelection: false, pinned: false }
+          ]
+        }
+      ]);
+      const paused = item(nav, "atlas-api");
+      const active = item(nav, "beacon-web");
+
+      expect(paused.getAttribute("aria-label")).toBe("atlas-api, scheduled sync paused");
+      expect(paused.querySelector(".repo-index__name")?.textContent).toBe("atlas-api");
+      expect(paused.querySelector(".repo-index__label")).toBeNull();
+      const mark = paused.querySelector(".repo-index__paused");
+      expect(mark).not.toBeNull();
+      expect(mark?.getAttribute("aria-hidden")).toBe("true");
+      expect(mark?.querySelector("svg")).not.toBeNull();
+
+      expect(active.getAttribute("aria-label")).toBeNull();
+      expect(active.querySelector(".repo-index__paused")).toBeNull();
+    });
+  });
 });

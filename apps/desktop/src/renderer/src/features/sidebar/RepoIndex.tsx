@@ -11,7 +11,9 @@ import {
 } from "react";
 import { PaneResizer } from "../shell/PaneResizer";
 import {
-  truncatedTooltip,
+  gatedTooltip,
+  hoverTooltip,
+  isCutShort,
   useViewportTooltip
 } from "../../lib/useViewportTooltip";
 import {
@@ -25,6 +27,7 @@ import {
   type RepoBlockBox,
   type RepoSpy
 } from "./repo-index";
+import { PauseGlyph } from "./SyncPauseBadge";
 import type { ListReorder, ReorderTarget } from "./useListReorder";
 import { PinIcon } from "./WorktreeRow";
 
@@ -36,6 +39,9 @@ export type RepoIndexEntry = {
   containsSelection: boolean;
   /** Pinned: listed above the hairline, in the reader's order. */
   pinned: boolean;
+  /** Scheduled sync is paused for this repository (draws a quiet `||` mark on
+   *  the rail, matching PwrAgnt's project index). */
+  syncPaused?: boolean;
 };
 
 export type RepoIndexGroup = {
@@ -407,7 +413,14 @@ export function RepoIndex({
           >
             {group.entries.map((entry, index) => {
               const current = entry.id === spy.current;
-              const cut = truncatedTooltip(tip, entry.name);
+              const paused = entry.syncPaused === true;
+              const cut = paused
+                ? hoverTooltip(tip, `${entry.name} — Scheduled sync paused`)
+                : gatedTooltip(tip, entry.name, (el) =>
+                    isCutShort(
+                      el.querySelector<HTMLElement>(".repo-index__name") ?? el
+                    )
+                  );
               const drop =
                 reorder?.target?.id === entry.id ? reorder.target.position : null;
               const row = (
@@ -427,6 +440,9 @@ export function RepoIndex({
                     data-index-id={entry.id}
                     tabIndex={entry.id === tabStop ? 0 : -1}
                     aria-controls={treeId}
+                    {...(paused
+                      ? { "aria-label": `${entry.name}, scheduled sync paused` }
+                      : {})}
                     {...(current ? { "aria-current": "location" as const } : {})}
                     onClick={() => {
                       // The click a drag release fires is not a jump.
@@ -454,7 +470,12 @@ export function RepoIndex({
                     }}
                     onBlur={cut.onBlur}
                   >
-                    {entry.name}
+                    <span className="repo-index__name">{entry.name}</span>
+                    {paused && (
+                      <span className="repo-index__paused" aria-hidden="true">
+                        <PauseGlyph size={10} />
+                      </span>
+                    )}
                   </button>
                 </li>
               );

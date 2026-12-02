@@ -12,7 +12,7 @@ import {
 } from "./automatic-sync-pauses";
 
 /** Lucide `pause`, stroked like the row's other marks. */
-function PauseGlyph({ size = 10 }: { size?: number }) {
+export function PauseGlyph({ size = 10 }: { size?: number }) {
   return (
     <svg
       width={size}
@@ -45,23 +45,29 @@ export function SyncPauseCard({
   pause: AutomaticSyncPause;
   onResume: () => void;
 }) {
+  const manual = pause.source === "manual";
   return (
     <div className="sync-pause-card">
       <strong>Scheduled sync paused</strong>
       <p>
-        Git used significant CPU while PwrGit synced this repository on a
-        schedule, so timed fetch and pull skip it until you resume.{" "}
+        {manual
+          ? "Timed fetch and pull skip this repository until you resume. "
+          : "Git used significant CPU while PwrGit synced this repository on a schedule, so timed fetch and pull skip it until you resume. "}
         {PAUSE_MANUAL_SYNC_NOTE}
       </p>
       <dl>
-        <dt>CPU time</dt>
-        <dd>{cpuSecondsLabel(pause.cpuMs)} or more</dd>
-        <dt>Busiest</dt>
-        <dd>
-          <code>{pauseCommandLabel(pause)}</code>
-        </dd>
-        <dt>During</dt>
-        <dd>{pauseOperationLabel(pause)}</dd>
+        {!manual && (
+          <>
+            <dt>CPU time</dt>
+            <dd>{cpuSecondsLabel(pause.cpuMs)} or more</dd>
+            <dt>Busiest</dt>
+            <dd>
+              <code>{pauseCommandLabel(pause)}</code>
+            </dd>
+            <dt>During</dt>
+            <dd>{pauseOperationLabel(pause)}</dd>
+          </>
+        )}
         <dt>Paused</dt>
         <dd>{pausedAtLabel(pause.pausedAtMs)}</dd>
       </dl>

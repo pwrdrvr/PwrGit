@@ -357,4 +357,63 @@ describe("ToastHost", () => {
       url: "https://github.com/pwrdrvr/PwrGit/releases/tag/v1.0.0"
     });
   });
+
+  it("never strands the Dismiss control in a bottom stacked actions row", async () => {
+    // Property over every ToastCard layout/action combination: a stacked card
+    // keeps its Dismiss (×) button in the top header row beside the eyebrow
+    // (never inside the bottom .app-toast__actions row), and omits the bottom
+    // actions row altogether when no other action is present — including the
+    // sticky "Scheduled sync paused" notice.
+    const layouts = [undefined, "stacked"] as const;
+    const tones = ["info", "error"] as const;
+    const booleans = [false, true] as const;
+
+    for (const layout of layouts) {
+      for (const tone of tones) {
+        for (const hasAction of booleans) {
+          for (const hasNotes of booleans) {
+            for (const hasExtra of booleans) {
+              const show = tone === "error" ? showErrorToast : showInfoToast;
+              await act(async () => {
+                show({
+                  key: "dismiss-placement-prop",
+                  title: "Scheduled sync paused",
+                  message: "Longer explanation that benefits from the full width of the card.",
+                  sticky: true,
+                  ...(layout === undefined ? {} : { layout }),
+                  ...(hasAction ? { action: { label: "Share files", run: () => undefined } } : {}),
+                  ...(hasNotes ? { notesUrl: "https://github.com/pwrdrvr/PwrGit/releases/tag/v1.0.0" } : {}),
+                  showLogsAction: hasExtra,
+                  showCopyAction: hasExtra
+                });
+              });
+
+              const card = container.querySelector<HTMLElement>(".app-toast");
+              expect(card).not.toBeNull();
+              const dismiss = card?.querySelector<HTMLButtonElement>('[aria-label="Dismiss"]');
+              expect(dismiss).not.toBeNull();
+              const actions = card?.querySelector<HTMLElement>(".app-toast__actions");
+              const head = card?.querySelector<HTMLElement>(".app-toast__head");
+
+              if (layout === "stacked") {
+                // Close stays in the top header beside the eyebrow, never in the bottom footer.
+                expect(head).not.toBeNull();
+                expect(head?.contains(dismiss!)).toBe(true);
+                expect(head?.querySelector(".app-toast__eyebrow")?.textContent).toBe(
+                  "Scheduled sync paused"
+                );
+                expect(actions?.contains(dismiss!) ?? false).toBe(false);
+                const expectsFooter = hasAction || hasNotes || hasExtra;
+                expect(actions !== null).toBe(expectsFooter);
+              } else {
+                // Non-stacked cards already anchor .app-toast__actions at the top-right column.
+                expect(head).toBeNull();
+                expect(actions?.contains(dismiss!)).toBe(true);
+              }
+            }
+          }
+        }
+      }
+    }
+  });
 });

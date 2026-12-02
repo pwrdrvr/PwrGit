@@ -158,6 +158,8 @@ export function registerBulkSyncHandlers(
 
   bus.register("remote:listAutomaticSyncPauses", ({ profileId }) =>
     ok({ pauses: pauses.list(profileId) }));
+  bus.register("remote:pauseAutomaticSync", ({ profileId, repoId }) =>
+    ok({ pause: pauses.pause(profileId, repoId) }));
   bus.register("remote:resumeAutomaticSync", ({ profileId, repoId }) =>
     ok({ resumed: pauses.resume(profileId, repoId) }));
 

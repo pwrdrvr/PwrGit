@@ -14,7 +14,9 @@ export type RepoMenuActions = {
   onManageRemotes: () => void;
   onOpenSetup: () => void;
   onRefreshForgeInfo: () => void;
-  /** Clear a scheduled-sync pause. Offered only while one stands. */
+  /** Manually pause scheduled fetch and pull for this repository. */
+  onPauseScheduledSync: () => void;
+  /** Clear a scheduled-sync pause and keep this repository resumed. */
   onResumeScheduledSync: () => void;
   onHide: () => void;
   onRemove: () => void;
@@ -86,16 +88,22 @@ export function repoMenuItems({
       label: "Refresh forge info",
       onSelect: actions.onRefreshForgeInfo
     },
-    ...(syncPause === null
-      ? []
-      : [
-          {
-            type: "item" as const,
-            label: "Resume scheduled sync",
-            hint: `Paused after Git used ${cpuSecondsLabel(syncPause.cpuMs)}. Manual Fetch and Pull still work.`,
-            onSelect: actions.onResumeScheduledSync
-          }
-        ]),
+    syncPause === null
+      ? {
+          type: "item",
+          label: "Pause scheduled sync",
+          hint: "Skip timed fetch and pull. Manual Fetch and Pull still work.",
+          onSelect: actions.onPauseScheduledSync
+        }
+      : {
+          type: "item",
+          label: "Resume scheduled sync",
+          hint:
+            syncPause.source === "manual"
+              ? "Paused by you. Manual Fetch and Pull still work."
+              : `Paused after Git used ${cpuSecondsLabel(syncPause.cpuMs)}. Manual Fetch and Pull still work.`,
+          onSelect: actions.onResumeScheduledSync
+        },
     { type: "sep" },
     {
       type: "item",

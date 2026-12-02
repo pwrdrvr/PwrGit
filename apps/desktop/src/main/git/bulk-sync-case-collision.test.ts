@@ -125,7 +125,10 @@ describe("bulk sync with case-distinct refs, with Git as the oracle", () => {
     const result = summary.results[0]!;
     if (caseInsensitive) {
       expect(result.outcome).toBe("partial");
-      expect(result.remotes[0]).toMatchObject({ outcome: "fetched", heldBackBranches: [upper, lower] });
+      expect(result.remotes[0]).toMatchObject({
+        outcome: "fetched",
+        heldBackBranches: mode === "fetch" ? [upper, lower] : [lower]
+      });
       expect(git(path, "for-each-ref", "--format=%(refname) %(objectname)", tracked(upper), tracked(lower)))
         .toBe(`${tracked(upper)} ${base}`);
       expect(git(path, "rev-parse", tracked("stale"))).toBe(stale);
@@ -137,10 +140,58 @@ describe("bulk sync with case-distinct refs, with Git as the oracle", () => {
       }
     } else {
       expect(result.remotes[0]).toEqual({ outcome: "fetched", remote: "upstream" });
-      expect(git(path, "rev-parse", tracked(upper))).toBe(upperTip);
+      expect(git(path, "rev-parse", tracked(upper))).toBe(mode === "fetch" ? upperTip : base);
       expect(git(path, "rev-parse", tracked(lower))).toBe(lowerTip);
       if (mode === "soft-pull") expect(git(topic, "rev-parse", "HEAD")).toBe(lowerTip);
     }
+  });
+
+  it("does not hold back case-distinct branches during soft-pull fallback on a case-sensitive store (reftable)", async () => {
+    const path = join(root, `reftable-soft-pull-${count++}`);
+    expect(await systemGit(["init", "--ref-format=reftable", "-b", "main", path], root))
+      .toMatchObject({ ok: true, value: { exitCode: 0 } });
+    git(path, "remote", "add", "upstream", remote);
+    git(path, "fetch", "--no-tags", "upstream", base);
+    git(path, "update-ref", "refs/heads/main", base);
+    git(path, "update-ref", tracked("main"), base);
+    git(path, "update-ref", tracked(upper), base);
+    const staleTip = git(path, "commit-tree", `${base}^{tree}`, "-p", base, "-m", "old remote work");
+    git(path, "update-ref", tracked("stale"), staleTip);
+    git(path, "branch", "--set-upstream-to=upstream/main");
+
+    const topic = join(root, `reftable-topic-${count}`);
+    git(path, "worktree", "add", "-b", "topic", topic);
+    git(topic, "config", "branch.topic.remote", "upstream");
+    git(topic, "config", "branch.topic.merge", `refs/heads/${lower}`);
+
+    const leftover = join(root, `reftable-leftover-${count}`);
+    git(path, "worktree", "add", "-b", "leftover", leftover);
+    git(leftover, "branch", "--set-upstream-to=upstream/stale");
+
+    const input: BulkSyncRepoInput = {
+      id: path,
+      name: "Example",
+      path,
+      worktrees: [
+        { id: path, branch: "main", path },
+        { id: topic, branch: "topic", path: topic },
+        { id: leftover, branch: "leftover", path: leftover }
+      ]
+    };
+
+    const summary = await bulkSyncRepositories(systemGit, [input], {
+      operationId: "reftable-soft-pull",
+      mode: "soft-pull"
+    });
+    const result = summary.results[0]!;
+    expect(result.remotes[0]).toEqual({ outcome: "fetched", remote: "upstream" });
+    expect(git(path, "rev-parse", tracked("main"))).toBe(main);
+    expect(git(path, "rev-parse", "HEAD")).toBe(main);
+    expect(git(path, "rev-parse", tracked(upper))).toBe(base);
+    expect(git(path, "rev-parse", tracked(lower))).toBe(lowerTip);
+    expect(git(topic, "rev-parse", "HEAD")).toBe(lowerTip);
+    expect(git(path, "for-each-ref", "--format=%(refname)", tracked("stale"))).toBe("");
+    expect(git(leftover, "rev-parse", "HEAD")).toBe(base);
   });
 
   it("fetches both spellings on reftable", async () => {
@@ -190,8 +241,8 @@ describe("bulk sync with case-distinct refs, with Git as the oracle", () => {
       }
       return result;
     };
-    const summary = await bulkSyncRepositories(sync, [input], { operationId: "local-race", mode: "soft-pull" });
-    expect(git(path, "rev-parse", "HEAD")).toBe(main);
+    const summary = await bulkSyncRepositories(sync, [input], { operationId: "local-race", mode: "fetch" });
+    expect(git(path, "rev-parse", tracked("main"))).toBe(main);
     if (caseInsensitive) {
       expect(changed).toBe(true);
       expect(git(path, "for-each-ref", "--format=%(refname) %(objectname)", tracked(upper)))
@@ -250,8 +301,12 @@ describe("bulk sync with case-distinct refs, with Git as the oracle", () => {
     git(path, "worktree", "add", "-b", "prune-topic", topic);
     git(topic, "branch", "--set-upstream-to=upstream/stale");
     input.worktrees.push({ id: topic, branch: "prune-topic", path: topic });
+    let updated = false;
     const sync: GitExec = async (args, cwd, options) => {
-      if (args[0] === "fetch") git(path, "update-ref", tracked("stale"), newer, base);
+      if (!updated && args[0] === "fetch") {
+        updated = true;
+        git(path, "update-ref", tracked("stale"), newer, base);
+      }
       return systemGit(args, cwd, options);
     };
     const summary = await bulkSyncRepositories(sync, [input], { operationId: "prune-race", mode: "soft-pull" });
@@ -358,7 +413,7 @@ describe("bulk sync with case-distinct refs, with Git as the oracle", () => {
   it.each([false, true])("does not report a pull when the only worktree tracks a held-back branch (scheduled: %s)", async (scheduled) => {
     if (!caseInsensitive) return;
     const { path, input } = checkout();
-    git(path, "update-ref", tracked(lower), base);
+    git(path, "update-ref", tracked(upper), base);
     git(path, "config", "branch.main.merge", `refs/heads/${lower}`);
     const summary = await bulkSyncRepositories(systemGit, [input], {
       operationId: "held-pull",
@@ -368,7 +423,7 @@ describe("bulk sync with case-distinct refs, with Git as the oracle", () => {
     expect(git(path, "rev-parse", tracked("main"))).toBe(main);
     expect(git(path, "rev-parse", "HEAD")).toBe(base);
     expect(summary.counts.repos).toMatchObject({ success: 0, partial: 0, skipped: 1 });
-    expect(summary.results[0]?.remotes[0]?.heldBackBranches).toEqual([upper, lower]);
+    expect(summary.results[0]?.remotes[0]?.heldBackBranches).toEqual([lower]);
     expect(summary.results[0]?.worktrees[0]?.reason).toBe("ref_case_collision");
   });
 

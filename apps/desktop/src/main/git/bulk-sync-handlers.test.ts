@@ -92,7 +92,9 @@ describe("bulk sync and the profile's folders", () => {
       for (const [id, owner] of [["hot", profileId], ["cool", profileId], ["other", otherId]]) {
         db.prepare("INSERT INTO repos (id, profile_id, name, path) VALUES (?, ?, ?, ?)").run(id, owner, id, `/repos/${id}`);
       }
-      const pause = db.prepare("INSERT INTO automatic_sync_pauses VALUES (?, 1000, 'soft-pull', 17000, 'status')");
+      const pause = db.prepare(
+        "INSERT INTO automatic_sync_pauses (repo_id, paused_at_ms, mode, cpu_ms, command) VALUES (?, 1000, 'soft-pull', 17000, 'status')"
+      );
       pause.run("hot");
       pause.run("other");
       vi.mocked(execGit).mockImplementation(async (args) => ok({
@@ -108,32 +110,52 @@ describe("bulk sync and the profile's folders", () => {
       const paths = () => new Set(vi.mocked(execGit).mock.calls.map(([, cwd]) => cwd));
       expect(paths()).toEqual(new Set(["/repos/cool"]));
       expect(result.ok && result.value.results.find((repo) => repo.repoId === "hot")).toMatchObject({
-        outcome: "skipped", automaticSyncPause: { cpuMs: 17_000, command: "status" }
+        outcome: "skipped", automaticSyncPause: { source: "cpu", cpuMs: 17_000, command: "status" }
       });
       vi.mocked(execGit).mockClear();
       await bus.dispatch("remote:bulkSync", { profileId, operationId: "click", mode: "fetch" });
       expect(paths()).toEqual(new Set(["/repos/cool", "/repos/hot"]));
 
       expect(await bus.dispatch("remote:listAutomaticSyncPauses", { profileId })).toEqual(ok({ pauses: [
-        { repoId: "hot", repoName: "hot", pausedAtMs: 1000, mode: "soft-pull", cpuMs: 17_000, command: "status" }
+        { repoId: "hot", repoName: "hot", pausedAtMs: 1000, source: "cpu", mode: "soft-pull", cpuMs: 17_000, command: "status" }
       ] }));
       expect(await bus.dispatch("remote:resumeAutomaticSync", { profileId, repoId: "other" })).toEqual(ok({ resumed: false }));
       expect(await bus.dispatch("remote:resumeAutomaticSync", { profileId, repoId: "hot" })).toEqual(ok({ resumed: true }));
       expect(emitEvent).toHaveBeenCalledWith("remote:automaticSyncPauseChanged", { profileId, repoId: "hot", pause: null });
-      const measured = vi.spyOn(gitCpuMonitor, "measure").mockImplementationOnce(async (work, exceeded) => {
+      const measured = vi.spyOn(gitCpuMonitor, "measure").mockImplementation(async (work, exceeded) => {
         await work();
         exceeded({ cpuMs: 18_000, command: "fetch" });
       });
       try {
+        // Once the user resumes "hot", it stays resumed even on high-CPU scheduled runs.
         vi.mocked(execGit).mockClear();
+        vi.mocked(emitEvent).mockClear();
         await bus.dispatch("remote:bulkSync", { ...scheduled, operationId: "retry", repoIds: ["hot"] });
         expect(paths()).toEqual(new Set(["/repos/hot"]));
-        expect(emitEvent).toHaveBeenCalledWith("remote:automaticSyncPauseChanged", {
-          profileId, repoId: "hot", pause: expect.objectContaining({ cpuMs: 18_000, command: "fetch", mode: "fetch" })
-        });
+        expect(emitEvent).not.toHaveBeenCalledWith("remote:automaticSyncPauseChanged", expect.anything());
+        expect(await bus.dispatch("remote:listAutomaticSyncPauses", { profileId })).toEqual(ok({ pauses: [] }));
+
+        // A repository that has not been resumed still auto-pauses when CPU exceeds the budget.
         vi.mocked(execGit).mockClear();
-        await bus.dispatch("remote:bulkSync", { ...scheduled, operationId: "pull", mode: "soft-pull" });
-        expect(paths()).toEqual(new Set(["/repos/cool"]));
+        await bus.dispatch("remote:bulkSync", { ...scheduled, operationId: "cool-trip", repoIds: ["cool"] });
+        expect(emitEvent).toHaveBeenCalledWith("remote:automaticSyncPauseChanged", {
+          profileId, repoId: "cool", pause: expect.objectContaining({ source: "cpu", cpuMs: 18_000, command: "fetch", mode: "fetch" })
+        });
+
+        // A user can also pause a resumed repository manually from the menu; scheduled sync skips it while manual sync still runs.
+        expect(await bus.dispatch("remote:pauseAutomaticSync", { profileId, repoId: "other" })).toEqual(ok({ pause: null }));
+        const manual = await bus.dispatch("remote:pauseAutomaticSync", { profileId, repoId: "hot" });
+        expect(manual).toEqual(ok({
+          pause: expect.objectContaining({ repoId: "hot", repoName: "hot", source: "manual" })
+        }));
+        vi.mocked(execGit).mockClear();
+        const afterManual = await bus.dispatch("remote:bulkSync", { ...scheduled, operationId: "pull", mode: "soft-pull" });
+        expect(paths()).toEqual(new Set());
+        expect(afterManual.ok && afterManual.value.results.find((repo) => repo.repoId === "hot")).toMatchObject({
+          outcome: "skipped",
+          automaticSyncPause: expect.objectContaining({ source: "manual" }),
+          message: "Scheduled fetch and pull are paused."
+        });
       } finally {
         measured.mockRestore();
       }

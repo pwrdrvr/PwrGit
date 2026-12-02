@@ -28,13 +28,23 @@ import {
 import { formatPullDuration, PullWatchdog } from "./pull-watchdog";
 import {
   BULK_OPERATION_STATE_PATHS, HEAD_REVISIONS, readBulkSyncSnapshot, readBulkSyncRefs, readFetchRefs,
-  bulkSyncRefsChanged, remoteTipsUnchanged, inspectReadOnlyWorktree, inspectScheduledWorktree, type BulkSyncSnapshot
+  readLinkedCheckoutTracking, bulkSyncRefsChanged, remoteTipsUnchanged, inspectReadOnlyWorktree,
+  inspectScheduledWorktree, type BulkSyncSnapshot
 } from "./bulk-sync-preflight";
 import {
   caseFoldingRefStore, followReviewedRemoteHead, includeUnresolvedTrackingRefs, parseRemoteBranchTips, parseTrackingRefs,
   reviewedFetchBlock, planReviewedRemoteFetch,
   standardFetchMapping, tagFollowingRefspecs, type LocalTrackingRef, type ReviewedRemoteFetch
 } from "./bulk-fetch-collisions";
+import {
+  hasInternalCaseCollision,
+  isMissingRemoteRefError,
+  planTargetedRemoteRefs,
+  planTargetedReviewedFetch,
+  type TargetedRemotePlan,
+  type TargetedRemoteRef,
+  type TargetedReviewedFetch
+} from "./bulk-targeted-fetch";
 import { recordReviewedFetch } from "./bulk-fetch-freshness";
 import {
   repoMaySyncFork,
@@ -70,9 +80,16 @@ export type BulkSyncRepoInput = {
 
 type LockRunner = <T>(id: string, operation: () => Promise<T>) => Promise<T>;
 
+export type BulkSyncFetchScope = "targeted" | "full";
+
 export type BulkSyncOptions = {
   operationId: string;
   mode: BulkSyncMode;
+  /** Controls whether eligible standard remotes fetch only active worktree,
+   *  default-branch, and fork refs (`targeted`) or all configured branches
+   *  (`full`). Defaults to `full` for manual `fetch`, and `targeted` for
+   *  `soft-pull` and scheduled (`withAutomaticSync`) runs. */
+  fetchScope?: BulkSyncFetchScope;
   /** Stops queued work, transfers and probes. A started checkout finishes and
    * verifies its commit under the worktree lock before cancellation completes. */
   signal?: AbortSignal;
@@ -277,6 +294,245 @@ function cancelledRemote(remote: string): BulkSyncRemoteResult {
   };
 }
 
+function failedRemoteResult(
+  remote: string,
+  raw: Result<GitOutput>,
+  heldBack?: { heldBackBranches: string[]; message: string }
+): BulkSyncRemoteResult {
+  const detail = raw.ok ? `${raw.value.stderr}\n${raw.value.stdout}` : raw.error.message;
+  const timeoutMessage = !raw.ok && ["pull_stalled", "pull_timed_out"].includes(raw.error.code) ? raw.error.message : null;
+  const authentication = timeoutMessage === null && authFailure(detail);
+  return {
+    remote,
+    outcome: "failed",
+    reason: authentication ? "authentication" : "fetch_failed",
+    ...heldBack,
+    message: [
+      timeoutMessage ?? (authentication
+        ? "Authentication is required; PwrGit did not open an interactive prompt."
+        : "Git could not fetch this remote. See Logs for details."),
+      heldBack?.message
+    ].filter(Boolean).join(" ")
+  };
+}
+
+function heldBackDetail(reviewed: ReviewedRemoteFetch | null): { heldBackBranches: string[]; message: string } | undefined {
+  return reviewed === null || reviewed.heldBackBranches.length === 0 ? undefined : {
+    heldBackBranches: reviewed.heldBackBranches,
+    message: `Branch names collide on this filesystem. Held back ${reviewed.heldBackBranches.join(", ")}.`
+  };
+}
+
+async function readCaseFoldingTrackingRefs(
+  git: GitExec,
+  repoPath: string,
+  foldingStore: { commonDir: string; gitDir: string },
+  namespace: string
+): Promise<Result<LocalTrackingRef[]>> {
+  const refs = await checked(git, [
+    "for-each-ref", "--ignore-case", "--format=%(refname)%00%(objectname)%00%(symref)",
+    "--", `refs/remotes/${namespace}`
+  ], repoPath);
+  if (!refs.ok) return refs;
+  const tracking = parseTrackingRefs(refs.value.stdout);
+  if (tracking === null) {
+    return err({ kind: "remote", code: "invalid_tracking_refs", message: "Git could not read the local tracking refs." });
+  }
+  try {
+    return ok(await includeUnresolvedTrackingRefs(foldingStore.commonDir, namespace, tracking));
+  } catch {
+    return err({ kind: "remote", code: "fetch_failed", message: "Could not verify local tracking refs before fetching." });
+  }
+}
+
+function snapshotTrackingRefsFor(snapshot: BulkSyncSnapshot, remoteName: string): LocalTrackingRef[] {
+  const prefix = `refs/remotes/${remoteName}/`;
+  const refs: LocalTrackingRef[] = [];
+  for (const ref of snapshot.refs.values()) {
+    if (!ref.name.startsWith(prefix)) continue;
+    refs.push({
+      name: ref.name,
+      oid: ref.oid,
+      symbolic: ref.symbolic !== "",
+      ...(ref.symbolic === "" ? {} : { target: ref.symbolic })
+    });
+  }
+  return refs;
+}
+
+async function fetchTargetedRemote(
+  git: GitExec,
+  repo: BulkSyncRepoInput,
+  remote: ConfiguredRemote,
+  targets: readonly TargetedRemoteRef[],
+  signal: AbortSignal | undefined,
+  report: ReportProgress,
+  snapshot: BulkSyncSnapshot,
+  foldingStore: { commonDir: string; gitDir: string } | null,
+  reviewedFetches: Map<string, ReviewedRemoteFetch>,
+  lastMaintenance: Map<string, number> | undefined
+): Promise<BulkSyncRemoteResult> {
+  const namespace = remote.name.split("/", 1)[0]!;
+  const remoteArg = remote.name.startsWith("-") ? ["--", remote.name] : [remote.name];
+  const runFetch = async (refspecs: readonly string[]): Promise<Result<GitOutput>> => {
+    const last = lastMaintenance?.get(repo.path);
+    const elapsed = last === undefined ? Infinity : Date.now() - last;
+    const deferMaintenance = elapsed >= 0 && elapsed < FETCH_MAINTENANCE_INTERVAL_MS;
+    const args = [
+      "fetch", "--atomic", "--no-prune", "--no-prune-tags",
+      "--no-write-fetch-head", "--no-tags", "--refmap=", "--stdin", "--progress"
+    ];
+    const fetchOptions = {
+      input: refspecs.join("\n") + "\n",
+      env: { LC_ALL: "C" },
+      ...(signal === undefined ? {} : { signal })
+    };
+    let raw = await git([...args, ...(deferMaintenance ? ["--no-auto-maintenance"] : []), ...remoteArg], repo.path, fetchOptions);
+    if (deferMaintenance && raw.ok && raw.value.exitCode === 129 &&
+      raw.value.stderr.includes("no-auto-maintenance")) {
+      raw = await git([...args, "--no-auto-gc", ...remoteArg], repo.path, fetchOptions);
+    }
+    if (!deferMaintenance && raw.ok && raw.value.exitCode === 0 && !isAborted(signal)) {
+      lastMaintenance?.set(repo.path, Date.now());
+    }
+    return raw;
+  };
+
+  const leaseOids = new Map<string, string>();
+  let reviewed: TargetedReviewedFetch | null = null;
+  let needsAdvertisement = false;
+
+  if (foldingStore !== null) {
+    const initial = await readCaseFoldingTrackingRefs(git, repo.path, foldingStore, namespace);
+    if (isAborted(signal)) return cancelledRemote(remote.name);
+    if (!initial.ok) {
+      return {
+        remote: remote.name,
+        outcome: "failed",
+        reason: "fetch_failed",
+        message: initial.error.message || "Could not verify local tracking refs before fetching."
+      };
+    }
+    for (const ref of initial.value) {
+      if (!ref.symbolic && ref.oid !== "") leaseOids.set(ref.name, ref.oid);
+    }
+    if (hasInternalCaseCollision(targets)) {
+      needsAdvertisement = true;
+    } else {
+      reviewed = planTargetedReviewedFetch(targets, initial.value);
+    }
+  } else {
+    for (const ref of snapshotTrackingRefsFor(snapshot, remote.name)) {
+      if (!ref.symbolic && ref.oid !== "") leaseOids.set(ref.name, ref.oid);
+    }
+  }
+
+  if (!needsAdvertisement) {
+    const heldBack = heldBackDetail(reviewed);
+    if (reviewed !== null && reviewed.refspecs.length === 0 && heldBack !== undefined) {
+      reviewedFetches.set(remote.name, reviewed);
+      return { remote: remote.name, outcome: "skipped", ...heldBack };
+    }
+    if (isAborted(signal)) return cancelledRemote(remote.name);
+    report({ detail: `Fetching ${remote.name}…` });
+    const refspecs = reviewed !== null
+      ? reviewed.refspecs
+      : targets.map(({ source, destination }) => `+${source}:${destination}`);
+    const raw = await runFetch(refspecs);
+    if (isAborted(signal)) return cancelledRemote(remote.name);
+    if (raw.ok && raw.value.exitCode === 0) {
+      const completed: ReviewedRemoteFetch = reviewed ?? {
+        fetchedRefs: new Map(targets.map(({ source, destination }) => [destination, source])),
+        heldBackRefs: new Set(),
+        heldBackBranches: [],
+        refspecs,
+        prune: [],
+        targeted: true
+      };
+      reviewedFetches.set(remote.name, completed);
+      return { remote: remote.name, outcome: "fetched", ...heldBack };
+    }
+    const missingRef = raw.ok && raw.value.exitCode === 128 &&
+      isMissingRemoteRefError(raw.value.stderr) && !authFailure(raw.value.stderr);
+    if (!missingRef) return failedRemoteResult(remote.name, raw, heldBack);
+    needsAdvertisement = true;
+  }
+
+  // Fallback for deleted target refs or internal target-vs-target case
+  // collisions: verify surviving targets against the remote advertisement,
+  // re-review live local refs, fetch survivors by OID, and leased-prune only
+  // confirmed-deleted targets.
+  if (isAborted(signal)) return cancelledRemote(remote.name);
+  report({ detail: `Checking ${remote.name} branch tips…` });
+  const listedHeads = await git(["ls-remote", "--heads", "--refs", ...remoteArg], repo.path);
+  if (isAborted(signal)) return cancelledRemote(remote.name);
+  if (!listedHeads.ok || listedHeads.value.exitCode !== 0) {
+    return failedRemoteResult(remote.name, listedHeads);
+  }
+  const advertisement = parseRemoteBranchTips(listedHeads.value.stdout);
+  if (advertisement === null) {
+    return failedRemoteResult(
+      remote.name,
+      err({ kind: "remote", code: "invalid_advertisement", message: "Git could not read the advertised branch names." })
+    );
+  }
+
+  let liveLocal: LocalTrackingRef[];
+  if (foldingStore !== null) {
+    const reread = await readCaseFoldingTrackingRefs(git, repo.path, foldingStore, namespace);
+    if (isAborted(signal)) return cancelledRemote(remote.name);
+    if (!reread.ok) {
+      return {
+        remote: remote.name,
+        outcome: "failed",
+        reason: "fetch_failed",
+        message: reread.error.message || "Could not verify local tracking refs before fetching."
+      };
+    }
+    liveLocal = reread.value;
+  } else {
+    liveLocal = snapshotTrackingRefsFor(snapshot, remote.name);
+  }
+
+  const resolved = planTargetedReviewedFetch(
+    targets,
+    liveLocal,
+    advertisement.heads,
+    leaseOids,
+    { caseFolding: foldingStore !== null }
+  );
+  const heldBack = heldBackDetail(resolved);
+  if (resolved.refspecs.length === 0 && heldBack !== undefined) {
+    reviewedFetches.set(remote.name, resolved);
+    return { remote: remote.name, outcome: "skipped", ...heldBack };
+  }
+  if (resolved.refspecs.length > 0) {
+    if (isAborted(signal)) return cancelledRemote(remote.name);
+    report({ detail: `Fetching ${remote.name}…` });
+    const retry = await runFetch(resolved.refspecs);
+    if (isAborted(signal)) return cancelledRemote(remote.name);
+    if (!retry.ok || retry.value.exitCode !== 0) {
+      return failedRemoteResult(remote.name, retry, heldBack);
+    }
+  }
+  if (resolved.prune.length > 0) {
+    const pruned = await git(["update-ref", "--no-deref", "--stdin"], repo.path, {
+      input: `start\n${resolved.prune.join("\n")}\ncommit\n`
+    });
+    if (!pruned.ok || pruned.value.exitCode !== 0) {
+      reviewedFetches.set(remote.name, { ...resolved, pruneFailed: true });
+      return {
+        remote: remote.name,
+        outcome: "fetched",
+        reason: "prune_failed",
+        message: "Branches fetched. Git could not prune the reviewed stale tracking refs."
+      };
+    }
+  }
+  reviewedFetches.set(remote.name, resolved);
+  return { remote: remote.name, outcome: "fetched", ...heldBack };
+}
+
 async function fetchConfiguredRemotes(
   git: GitExec,
   repo: BulkSyncRepoInput,
@@ -284,10 +540,15 @@ async function fetchConfiguredRemotes(
   signal: AbortSignal | undefined,
   report: ReportProgress,
   snapshot: BulkSyncSnapshot | null,
+  targetedPlans: ReadonlyMap<string, TargetedRemotePlan> | null,
   reviewedFetches: Map<string, ReviewedRemoteFetch>,
   lastMaintenance: Map<string, number> | undefined
 ): Promise<BulkSyncRemoteResult[]> {
-  const foldingStore = remotes.some((remote) => !remote.configError && !remote.skipFetchAll)
+  const willFetchAny = remotes.some((remote) => {
+    if (remote.configError || remote.skipFetchAll) return false;
+    return targetedPlans?.get(remote.name)?.kind !== "skip";
+  });
+  const foldingStore = willFetchAny
     ? await caseFoldingRefStore(git, repo.path)
     : null;
   const results: BulkSyncRemoteResult[] = [];
@@ -317,6 +578,25 @@ async function fetchConfiguredRemotes(
     }
     if (isAborted(signal)) {
       complete(cancelledRemote(remote.name));
+      continue;
+    }
+
+    const plan = targetedPlans?.get(remote.name);
+    if (plan?.kind === "skip") {
+      complete({
+        remote: remote.name,
+        outcome: "skipped",
+        reason: "not_targeted",
+        message: "No active worktrees, default branch, or fork targets use this remote."
+      });
+      continue;
+    }
+    if (plan?.kind === "targeted" && snapshot !== null) {
+      const result = await fetchTargetedRemote(
+        git, repo, remote, plan.refs, signal, report, snapshot, foldingStore, reviewedFetches, lastMaintenance
+      );
+      if (result.outcome === "fetched") previousFetch = true;
+      complete(result);
       continue;
     }
 
@@ -661,7 +941,23 @@ async function inspectWorktree(
     const partial = reviewedFetches.get(remote);
     if (partial !== undefined) {
       const blocked = reviewedFetchBlock(partial, upstream, source);
-      if (blocked !== null) return { kind: "result", value: worktreeResult(worktree, { branch, ...blocked }) };
+      if (blocked !== null) {
+        if (
+          expected !== undefined &&
+          upstream.replace(/^refs\/(?:remotes|heads)\//, "") !== expected.upstream
+        ) {
+          return {
+            kind: "result",
+            value: worktreeResult(worktree, {
+              branch,
+              outcome: "skipped",
+              reason: "unsafe_state",
+              message: "The branch or upstream changed during the safety check."
+            })
+          };
+        }
+        return { kind: "result", value: worktreeResult(worktree, { branch, ...blocked }) };
+      }
       upstreamRef = upstream;
     }
   }
@@ -961,7 +1257,12 @@ function repoOutcome(
     remotes.some((result) => result.outcome === "failed") ||
     worktrees.some((result) => result.outcome === "failed");
   const skipped =
-    remotes.some((result) => result.outcome === "skipped" && result.reason !== "unchanged") ||
+    remotes.some(
+      (result) =>
+        result.outcome === "skipped" &&
+        result.reason !== "unchanged" &&
+        result.reason !== "not_targeted"
+    ) ||
     worktrees.some(
       (result) => result.outcome === "skipped" && !nothingToPull(result)
     );
@@ -1010,8 +1311,10 @@ async function syncRepo(
   if (isAborted(options.signal)) return cancelledRepo(repo);
   const git = watchedGit(exec, options.signal);
   const automatic = options.withAutomaticSync !== undefined;
+  const fetchScope = options.fetchScope ?? (options.mode === "soft-pull" || automatic ? "targeted" : "full");
+  const targeted = fetchScope === "targeted";
   report({ detail: "Reading remote configuration…" });
-  let snapshot = options.mode === "soft-pull" && repo.worktrees.length > 0
+  let snapshot = targeted || (options.mode === "soft-pull" && repo.worktrees.length > 0)
     ? await readBulkSyncSnapshot(git, repo.path) : null;
   const remotes = snapshot === null ? await configuredRemotes(git, repo.path) : ok(snapshot.remotes);
   if (!remotes.ok) {
@@ -1026,12 +1329,28 @@ async function syncRepo(
       message: "Git could not read or fetch the repository's remotes."
     };
   }
-  const beforeFetch = automatic && options.mode === "fetch" &&
-    remotes.value.some((remote) => !remote.skipFetchAll && !remote.configError)
+  let targetedPlans: Map<string, TargetedRemotePlan> | null = null;
+  if (targeted && snapshot !== null) {
+    const worktreeOverrides = snapshot.checkoutDependent
+      ? await readLinkedCheckoutTracking(git, snapshot)
+      : undefined;
+    targetedPlans = planTargetedRemoteRefs(snapshot, {
+      ...(worktreeOverrides === undefined ? {} : { worktreeOverrides }),
+      ...(repo.forkSync === undefined ? {} : { forkSync: repo.forkSync })
+    });
+  }
+  const hasOrdinaryFetch = remotes.value.some(
+    (remote) =>
+      !remote.skipFetchAll &&
+      !remote.configError &&
+      targetedPlans?.get(remote.name)?.kind !== "targeted" &&
+      targetedPlans?.get(remote.name)?.kind !== "skip"
+  );
+  const beforeFetch = automatic && options.mode === "fetch" && hasOrdinaryFetch
     ? await readFetchRefs(git, repo.path) : null;
   const reviewedFetches = new Map<string, ReviewedRemoteFetch>();
   const fetched = await fetchConfiguredRemotes(
-    git, repo, remotes.value, options.signal, report, snapshot, reviewedFetches,
+    git, repo, remotes.value, options.signal, report, snapshot, targetedPlans, reviewedFetches,
     automatic ? options.lastScheduledMaintenance : undefined
   );
   let worktrees: BulkSyncWorktreeResult[] = [];
@@ -1040,6 +1359,9 @@ async function syncRepo(
   if (beforeFetch !== null && anyFetched) {
     const afterFetch = await readFetchRefs(git, repo.path);
     if (afterFetch !== null) refsChanged = beforeFetch !== afterFetch;
+  } else if (automatic && options.mode === "fetch" && snapshot !== null && anyFetched) {
+    const afterRefs = await readBulkSyncRefs(git, repo.path);
+    if (afterRefs !== null) refsChanged = bulkSyncRefsChanged(snapshot.refs, afterRefs.refs);
   }
   if (options.mode === "soft-pull") {
     // Fetch may have added, deleted or rewritten upstream tips. Read them in
@@ -1263,7 +1585,10 @@ export async function bulkSyncRepositories(
             remotes: [],
             worktrees: [],
             automaticSyncPause: pause,
-            message: "Scheduled fetch and pull are paused because Git used too much CPU."
+            message:
+              pause.source === "manual"
+                ? "Scheduled fetch and pull are paused."
+                : "Scheduled fetch and pull are paused because Git used too much CPU."
           });
         }
         let result: BulkSyncRepoResult;

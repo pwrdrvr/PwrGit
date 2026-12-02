@@ -2306,6 +2306,7 @@ export type BulkSyncRemoteResult = {
   reason?:
     | "skip_fetch_all"
     | "unchanged"
+    | "not_targeted"
     | "authentication"
     | "fetch_failed"
     | "prune_failed"
@@ -2347,10 +2348,15 @@ export type BulkSyncWorktreeResult = {
   forkPushes?: ForkSyncPush[];
 };
 
+export type AutomaticSyncPauseSource = "cpu" | "manual";
+
 export type AutomaticSyncPause = {
   repoId: RepoId;
   repoName: string;
   pausedAtMs: number;
+  /** Why scheduled sync is paused: `"cpu"` after Git exceeded the automatic
+   *  CPU budget, or `"manual"` when paused from the repository menu. */
+  source?: AutomaticSyncPauseSource;
   mode: BulkSyncMode;
   /** Observed user and system CPU time in the scheduled run's Git processes. */
   cpuMs: number;

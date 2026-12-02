@@ -229,9 +229,43 @@ function ToastCard({
     return () => window.clearTimeout(timer);
   }, [paused, toast.id, toast.sticky]);
 
+  const stacked = toast.layout === "stacked";
+  const hasFooterActions =
+    toast.notesUrl !== undefined ||
+    toast.action !== undefined ||
+    toast.showLogsAction !== false ||
+    toast.showCopyAction !== false;
+
+  const eyebrow = (
+    <p
+      className={
+        toast.tone === "error"
+          ? "app-toast__eyebrow"
+          : "app-toast__eyebrow app-toast__eyebrow--info"
+      }
+    >
+      {toast.title}
+    </p>
+  );
+
+  const dismissButton = (
+    <button
+      className={stacked ? "app-toast__button app-toast__dismiss" : "app-toast__button"}
+      type="button"
+      aria-label="Dismiss"
+      {...hoverTooltip(tip, "Dismiss")}
+      onClick={() => {
+        dismissToast(toast.id);
+        toast.onDismiss?.();
+      }}
+    >
+      <CloseGlyph size={12} />
+    </button>
+  );
+
   return (
     <aside
-      className={toast.layout === "stacked" ? "app-toast app-toast--stacked" : "app-toast"}
+      className={stacked ? "app-toast app-toast--stacked" : "app-toast"}
       data-toast-group={toast.dismissGroup?.key}
       role="status"
       aria-live="polite"
@@ -239,15 +273,14 @@ function ToastCard({
       onMouseLeave={() => setPaused(false)}
     >
       <div className="app-toast__content">
-        <p
-          className={
-            toast.tone === "error"
-              ? "app-toast__eyebrow"
-              : "app-toast__eyebrow app-toast__eyebrow--info"
-          }
-        >
-          {toast.title}
-        </p>
+        {stacked ? (
+          <div className="app-toast__head">
+            {eyebrow}
+            {dismissButton}
+          </div>
+        ) : (
+          eyebrow
+        )}
         {subject !== null && (
           <SubjectChips subject={subject} tip={tip} onReveal={onReveal} />
         )}
@@ -256,74 +289,65 @@ function ToastCard({
           <p className="app-toast__detail">{toast.detail}</p>
         )}
       </div>
-      <div className="app-toast__actions">
-        {/* Before the generic actions: a card that says "You're running
-            v0.16.1" is the only place that version appears, and the way to
-            read what is in it belongs beside the claim, not after Dismiss.
-            `undefined` on every toast that names no version, and the control
-            renders nothing for it. */}
-        <ReleaseNotesLink
-          url={toast.notesUrl}
-          className="app-toast__notes"
-        />
-        {toast.action !== undefined && (
-          <button
-            className="app-toast__button app-toast__button--primary"
-            type="button"
-            onClick={() => {
-              dismissToast(toast.id);
-              toast.action?.run();
-            }}
-          >
-            {toast.action.label}
-          </button>
-        )}
-        {toast.showLogsAction !== false && (
-          <button
-            className="app-toast__button"
-            type="button"
-            {...hoverTooltip(tip, "Open the Logs window")}
-            onClick={() => void dispatch("logs:openWindow", undefined)}
-          >
-            Logs
-          </button>
-        )}
-        {toast.showCopyAction !== false && (
-          <button
-            className="app-toast__button"
-            type="button"
-            aria-label={toast.copyLabel ?? "Copy error"}
-            {...hoverTooltip(tip, toast.copyLabel ?? "Copy error")}
-            onClick={() => {
-              void navigator.clipboard.writeText(
-                toast.copyText ??
-                  [
-                    toast.title,
-                    subject && subjectLine(subject),
-                    toast.message,
-                    toast.detail
-                  ]
-                    .filter(Boolean)
-                    .join("\n")
-              );
-            }}
-          >
-            {toast.copyLabel ?? "Copy"}
-          </button>
-        )}
-        <button
-          className="app-toast__button"
-          type="button"
-          aria-label="Dismiss"
-          {...hoverTooltip(tip, "Dismiss")}
-          onClick={() => {
-            dismissToast(toast.id);
-            toast.onDismiss?.();
-          }}
-        >
-          <CloseGlyph size={12} />
-        </button>
-      </div>
+      {(!stacked || hasFooterActions) && (
+        <div className="app-toast__actions">
+          {/* Before the generic actions: a card that says "You're running
+              v0.16.1" is the only place that version appears, and the way to
+              read what is in it belongs beside the claim, not after Dismiss.
+              `undefined` on every toast that names no version, and the control
+              renders nothing for it. */}
+          <ReleaseNotesLink
+            url={toast.notesUrl}
+            className="app-toast__notes"
+          />
+          {toast.action !== undefined && (
+            <button
+              className="app-toast__button app-toast__button--primary"
+              type="button"
+              onClick={() => {
+                dismissToast(toast.id);
+                toast.action?.run();
+              }}
+            >
+              {toast.action.label}
+            </button>
+          )}
+          {toast.showLogsAction !== false && (
+            <button
+              className="app-toast__button"
+              type="button"
+              {...hoverTooltip(tip, "Open the Logs window")}
+              onClick={() => void dispatch("logs:openWindow", undefined)}
+            >
+              Logs
+            </button>
+          )}
+          {toast.showCopyAction !== false && (
+            <button
+              className="app-toast__button"
+              type="button"
+              aria-label={toast.copyLabel ?? "Copy error"}
+              {...hoverTooltip(tip, toast.copyLabel ?? "Copy error")}
+              onClick={() => {
+                void navigator.clipboard.writeText(
+                  toast.copyText ??
+                    [
+                      toast.title,
+                      subject && subjectLine(subject),
+                      toast.message,
+                      toast.detail
+                    ]
+                      .filter(Boolean)
+                      .join("\n")
+                );
+              }}
+            >
+              {toast.copyLabel ?? "Copy"}
+            </button>
+          )}
+          {!stacked && dismissButton}
+        </div>
+      )}
       {/* Keyed by id so a replacement restarts the countdown animation, which
           runs on mount, in step with the timer effect above. A sticky toast
           has no countdown, so it shows no bar draining toward one. */}

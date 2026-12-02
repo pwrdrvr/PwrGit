@@ -99,19 +99,22 @@ also reduced status cost when the work involved only a subset of manifests.
 
 ## Bulk sync change detection
 
-Bulk pull reads effective configuration and local refs in batches. Remotes
-with automatic tag following retain the ordinary atomic pruning fetch, since
-a new tag can be published without changing any branch tip. A second ref batch
-compares branch and tag refs. For an ordinary wildcard remote explicitly set
-to `tagOpt=--no-tags`, one `ls-remote` can skip fetch when branch tips are
-equal. Custom mappings and tag pruning retain Git's fetch behavior.
+Bulk Try Pull (`soft-pull`) and scheduled bulk sync (`automatic: true`, both
+`fetch` and `soft-pull`) read effective configuration and local refs in batches
+and default to targeted active-ref fetches on standard wildcard remotes. Each
+targeted transfer passes `--no-tags --refmap= --stdin` with only active
+worktree upstreams, primary default branches, and fork targets, avoiding
+unrelated remote branches, unreferenced remotes, and tag-advertisement overhead.
+Custom `remote.<name>.fetch` mappings retain Git's ordinary fetch behavior, and
+manual bulk Fetch remains an explicit full remote refresh (all configured
+branches, tag auto-following, and pruning).
 
-Scheduled bulk Fetch always runs the configured fetch. It compares local ref
-names, object IDs, and symbolic targets before and after the transfers.
-Equality skips branch indexing and worktree state recomputation. A changed
-ref, including a newly followed tag, or an unavailable comparison keeps the
-family refresh. Direct symbolic target probes are bounded at eight per ref
-listing. Manual Fetch continues to refresh the family after a fetch.
+Scheduled bulk Fetch compares local refs before and after transfers (`for-each-ref`
+over `refs/heads`, `refs/remotes`, and `refs/tags` for standard targeted
+remotes, or full visible `refs/` plus up to eight direct symbolic target probes
+when any remote uses a custom refspec). Equality skips branch indexing and
+worktree state recomputation; any changed ref or unavailable comparison keeps
+the family refresh. Manual Fetch continues to refresh the family after a fetch.
 Published-tag checks follow their own hourly cadence and setting.
 
 Scheduled bulk Pull settles a checkout with nothing to apply using its live

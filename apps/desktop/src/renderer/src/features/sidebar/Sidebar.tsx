@@ -861,7 +861,8 @@ export function Sidebar({
           id: repo.id,
           name: repo.name,
           containsSelection: repo.id === holderRepoId,
-          pinned: shownPinIds.has(repo.id)
+          pinned: shownPinIds.has(repo.id),
+          ...(syncPauses.pauses.has(repo.id) ? { syncPaused: true } : {})
         }))
       }));
 
@@ -1330,6 +1331,7 @@ export function Sidebar({
       setMaintenance({ repo: { id: repo.id, name: repo.name } }),
     openPruneWorktrees: () => setMaintenance({ worktrees: true }),
     hideRepo,
+    pauseScheduledSync: (repo) => syncPauses.pause(repo.id),
     resumeScheduledSync: (repo) => syncPauses.resume(repo.id),
     openRemoveRepo: (repo) => setRemoving(repo),
     revealWorktree: (repo, worktreeId) => {
@@ -1824,6 +1826,7 @@ type SidebarRepoRowCallbacks = {
   openCleanUpBranches: (repo: Repo) => void;
   openPruneWorktrees: () => void;
   hideRepo: (repo: Repo) => void;
+  pauseScheduledSync: (repo: Repo) => void;
   resumeScheduledSync: (repo: Repo) => void;
   openRemoveRepo: (repo: Repo) => void;
   revealWorktree: (repo: Repo, worktreeId: string) => void;
@@ -2001,6 +2004,7 @@ const MemoizedRepoRow = memo(function MemoizedRepoRow({
       onHideRepo={() => cb.current.hideRepo(repo)}
       onRemoveRepo={() => cb.current.openRemoveRepo(repo)}
       syncPause={syncPause}
+      onPauseScheduledSync={() => cb.current.pauseScheduledSync(repo)}
       onResumeScheduledSync={() => cb.current.resumeScheduledSync(repo)}
       onRevealWorktree={(worktreeId) => cb.current.revealWorktree(repo, worktreeId)}
       onCreateWorktreeFromRef={(branch, newBranch, startPoint, changeRequest) =>
