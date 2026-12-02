@@ -80,7 +80,8 @@ export function registerForkHandlers(
               });
             },
             ctx.signal ? AbortSignal.any([ctx.signal, controller.signal]) : controller.signal,
-            ctx.authorizeFork
+            ctx.authorizeFork,
+            ctx.checkCheckoutRoot
           ),
         {
           rootsChanged: () => newRoots?.rootsChanged(),

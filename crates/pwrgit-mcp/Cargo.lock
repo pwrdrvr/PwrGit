@@ -114,6 +114,7 @@ name = "pwrgit-mcp"
 version = "1.0.0"
 dependencies = [
  "base64",
+ "libc",
  "rustix",
  "serde_json",
  "tempfile",

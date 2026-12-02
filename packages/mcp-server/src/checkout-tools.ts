@@ -10,7 +10,7 @@ const segment = "[a-zA-Z0-9_][a-zA-Z0-9_.-]*";
 const projectPath = z.string().max(1000).regex(new RegExp(`^${segment}(?:/${segment}){1,7}$`));
 const common = {
   profileId: z.string().min(1).max(128),
-  parentPath: z.string().max(4096).refine(isAbsolute, "Choose an absolute directory inside a profile root."),
+  parentPath: z.string().max(4096).refine(isAbsolute, "Choose an absolute profile root.").describe("One of the selected profile's registered roots from pwrgit_app_profiles. The repository is created directly in this folder."),
   repository: projectPath.describe("Source owner/name, including subgroups for GitLab."),
   host: z.enum(["github", "gitlab", "gitcafe"]).optional().describe("PwrGit resolves configured hostnames. Supply the product for a plain Git clone from an unconfigured instance."),
   hostname: z.string().trim().max(253).refine(value => canonicalHostname(value) !== null).transform(value => canonicalHostname(value)!).describe("Exact source hostname, such as github.com or your Enterprise host."),

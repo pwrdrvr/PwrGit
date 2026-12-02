@@ -1,5 +1,6 @@
 import {
   err,
+  type Err,
   type CommandName,
   type PwrGitError,
   type Req,
@@ -12,6 +13,8 @@ export type CommandContext = {
   signal?: AbortSignal;
   /** Desktop-only MCP grant check immediately before a remote fork write. */
   authorizeFork?: () => Promise<void>;
+  /** When MCP starts a checkout, its parent must still be a registered profile root. */
+  checkCheckoutRoot?: (canonicalParent: string) => Err<PwrGitError> | undefined;
   /** Electron sender identity; absent for local/test transports. */
   webContentsId?: number;
   isMainFrame?: boolean;
