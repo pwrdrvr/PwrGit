@@ -861,7 +861,8 @@ export function Sidebar({
           id: repo.id,
           name: repo.name,
           containsSelection: repo.id === holderRepoId,
-          pinned: shownPinIds.has(repo.id)
+          pinned: shownPinIds.has(repo.id),
+          ...(syncPauses.pauses.has(repo.id) ? { syncPaused: true } : {})
         }))
       }));
 

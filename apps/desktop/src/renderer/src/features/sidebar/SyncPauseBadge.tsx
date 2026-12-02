@@ -12,7 +12,7 @@ import {
 } from "./automatic-sync-pauses";
 
 /** Lucide `pause`, stroked like the row's other marks. */
-function PauseGlyph({ size = 10 }: { size?: number }) {
+export function PauseGlyph({ size = 10 }: { size?: number }) {
   return (
     <svg
       width={size}

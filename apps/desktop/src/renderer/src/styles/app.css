@@ -1367,7 +1367,9 @@ textarea,
 }
 .repo-index__item {
   position: relative;
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   width: 100%;
   padding: 4px 8px 4px 11px;
   border: 0;
@@ -1377,10 +1379,20 @@ textarea,
   font: inherit;
   text-align: left;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   cursor: pointer;
   scroll-margin-block: 4px;
+}
+.repo-index__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.repo-index__paused {
+  display: flex;
+  flex: none;
+  align-items: center;
+  color: var(--text-muted);
 }
 /* Two markers that must never look alike. The SELECTION is drawn the way its
    collapsed tree row draws it — accent name on the strong hover tint — so a
