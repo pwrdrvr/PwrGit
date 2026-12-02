@@ -5,6 +5,9 @@
 - Clone - Search across enabled, signed-in forge instances. Results show hostnames to distinguish repositories with the same name, and the dialog keeps its layout steady while searches update.
 - Agent Access - Added repository clone and fork operations for authorized MCP clients.
 - Release process - Assemble macOS updater metadata and aliases during publication and retain the signed assets for recovery.
+- Sparse checkout - Added worktree-specific sparse checkout controls and MCP tools.
+- Git sync - Reduced scheduled fetch and pull work, waited a full interval after long syncs, and paused scheduled sync for repositories with high Git CPU use. Bulk fetch and safe pull handle remote refs whose names differ only by case.
+- Clone - Listed the forge instances an All search could not reach.
 
 ## v0.69.0 - 2026-12-01
 
