@@ -110,6 +110,7 @@ describe("LocalAgentsSettings", () => {
 
     expect(mocks.dispatch).toHaveBeenCalledWith("localAgents:read", undefined);
     expect(container.textContent).toContain("Authorization graph");
+    expect(container.textContent).toContain("Agent clone and fork tools are currently disabled");
     expect(container.textContent).toContain("PwrAgent");
     expect(container.textContent).toContain("Acme Status");
     expect(container.textContent).toContain(`${MCP_AGENT_CAPABILITIES.length} permissions`);

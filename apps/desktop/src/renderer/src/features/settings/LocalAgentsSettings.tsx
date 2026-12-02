@@ -147,7 +147,7 @@ export function LocalAgentsSettings() {
       <SettingsPanelHead
         eyebrow="Access control"
         title="Local agents"
-        help="A relay connection gets the role its pwrgit-mcp --role names (PwrGit Workspace Manager, including clone and fork, when it names none); direct HTTP clients are approved in PwrGit’s window. Manage Sessions and roles here. Roles define permissions and repository access. Revocation applies to every tool and resource request."
+        help="Relay connections use the role named by pwrgit-mcp --role and default to PwrGit Workspace Manager. Agent clone and fork tools are currently disabled, even for roles that grant those permissions. Approve direct HTTP clients in PwrGit’s window. Manage Sessions, roles and repository access here. Revocation applies to every tool and resource request."
       />
 
       <AgentAccessSection />

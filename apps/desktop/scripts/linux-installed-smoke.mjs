@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { once } from "node:events";
 import { chromium } from "@playwright/test";
+import { assertRetainedAgentRoles } from "./linux-installed-smoke-policy.mjs";
 
 if (process.platform !== "linux" || process.getuid?.() === 0) throw new Error("Smoke test requires an unprivileged Linux user");
 const [version, output = "linux-smoke", mode] = process.argv.slice(2);
@@ -84,7 +85,7 @@ try {
     assert.equal(access.value.enabled, true, "Agent Access setting was lost after upgrade");
     assert.equal(access.value.listening, true, access.value.error ?? "Agent Access did not start");
     assert.equal(policy.ok, true, JSON.stringify(policy.error));
-    assert.deepEqual(policy.value.roles, JSON.parse(retainedPolicy).roles);
+    assertRetainedAgentRoles(policy.value.roles, retainedPolicy);
     assert.equal(readFileSync(policyFile, "utf8"), retainedPolicy);
     evidence.agentAccess = access;
   }

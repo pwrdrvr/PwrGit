@@ -57,7 +57,8 @@ export function registerCloneHandlers(
                 progress
               });
             },
-            ctx.signal ? AbortSignal.any([ctx.signal, controller.signal]) : controller.signal
+            ctx.signal ? AbortSignal.any([ctx.signal, controller.signal]) : controller.signal,
+            ctx.checkCheckoutRoot
           ),
         {
           rootsChanged: () => newRoots?.rootsChanged(),

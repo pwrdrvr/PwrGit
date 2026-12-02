@@ -1,5 +1,5 @@
 {
-  "digest": "ab9cc5e3d98c73cc0d0132eb1dbcc24b1182d26ee15c8b9a473b6172249a11c4",
+  "digest": "4b79ce9dbd3cfd5a206914bb5b385ad49c56cd39f6378023b2079138b4098a60",
   "records": [
     {
       "name": "rust/base64",

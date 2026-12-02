@@ -6,7 +6,7 @@ never launches the app. Each relay connection is a Session granted the role
 its command line names, with no approval window:
 
 ```sh
-pwrgit-mcp                             # PwrGit Workspace Manager, including clone and fork
+pwrgit-mcp                             # PwrGit Workspace Manager
 pwrgit-mcp --role builtin.app-operator # workspace navigation and status
 pwrgit-mcp --role builtin.local-reader    # or --role=builtin.local-reader
 ```
@@ -30,17 +30,9 @@ worktrees, refresh and navigation, plus bounded repository discovery, checkout
 location, metadata and read-only live forge status. Tools retain their schemas,
 annotations and structured/text output.
 
-Use `pwrgit_find_checkout` to reuse a clone. When a local copy is missing,
-`pwrgit_app_clone` accepts the exact hostname, repository slug,
-profile ID and destination parent. PwrGit resolves the product from the instance settings
-or an explicit forge kind. Pass `history: { "kind": "commits", "commits": 1 }`
-for a shallow snapshot. `pwrgit_app_fork` creates a fork, checks it out, and
-keeps the source as upstream. Both write inside a configured profile root
-within the Session's scope. Clone requires `repository.clone`. Fork also
-requires `forge.fork`. New default relay connections receive both permissions.
-Previously issued Sessions and explicitly named roles retain their grants. Clients can discover the checkout skill through
-`skills/list` and `skills/get`, and read its bundled Markdown through
-`resources/read` at `skill://pwrgit-checkouts/SKILL.md`.
+Use `pwrgit_find_checkout` to locate an existing clone. To acquire a missing
+checkout, use Clone or Fork in the desktop app. Agent-initiated checkout tools
+are disabled pending filesystem boundary validation on all three platforms.
 
 Live updates use standard MCP resources: call `pwrgit_watch_repository`, read its
 returned URI, subscribe with `resources/subscribe`, and re-read after
