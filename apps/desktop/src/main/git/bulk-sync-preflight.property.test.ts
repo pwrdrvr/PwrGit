@@ -75,7 +75,8 @@ function fixture() {
     git(publisher, "push", "origin", branch);
     return git(publisher, "rev-parse", "HEAD");
   };
-  return { root, path, publisher, input, calls, exec, run, advance };
+  const foldsRefCase = existsSync(join(path, ".git", "REFS"));
+  return { root, path, publisher, input, calls, exec, run, advance, foldsRefCase };
 }
 
 const scheduled = { withAutomaticSync: async (_repo: BulkSyncRepoInput, work: () => Promise<void>) => work() };
@@ -101,7 +102,7 @@ describe("scheduled bulk sync, with real Git", () => {
       }
       expect(f.calls.filter((call) => call.args[0] === "status")).toEqual([]);
       expect(f.calls.filter((call) => call.args[0] === "ls-files")).toHaveLength(count);
-      expect(f.calls).toHaveLength(4 + 3 * count);
+      expect(f.calls).toHaveLength(5 + 3 * Number(f.foldsRefCase) + 3 * count);
     }), { numRuns: 4, examples: [[1, false], [4, true]] });
   });
 
@@ -307,8 +308,8 @@ describe("bulk pull remote preflight, with Git as the oracle", () => {
     expect(f.calls.some((c) => c.args.some((arg) => ["--tags", "--force", "--prune-tags"].includes(arg)))).toBe(false);
   });
 
-  // Rule: an unchanged cycle performs one tag-following fetch per remote and
-  // one lightweight verification per checkout, without full safety scans.
+  // Rule: one tag-following fetch and at most one branch listing per remote.
+  // An unchanged checkout needs one lightweight verification.
   // Six real-Git runs cover generated layouts without multiplying Windows'
   // process-start cost by fast-check's default 100 runs.
   it("bounds unchanged-cycle work to one lightweight verification per checkout", async () => {
@@ -330,8 +331,8 @@ describe("bulk pull remote preflight, with Git as the oracle", () => {
         const probes = f.calls.filter((c) => c.args[0] === "status");
         expect(probes).toHaveLength(f.input.worktrees.length);
         expect(probes.every((c) => c.args.includes("--branch") && c.args.includes("--untracked-files=no"))).toBe(true);
-        expect(f.calls.filter((c) => c.args[0] === "ls-remote")).toHaveLength(0);
-        expect(f.calls.length).toBe(f.input.worktrees.length + 4);
+        expect(f.calls.filter((c) => c.args[0] === "ls-remote")).toHaveLength(Number(f.foldsRefCase));
+        expect(f.calls.length).toBe(f.input.worktrees.length + 5 + 3 * Number(f.foldsRefCase));
         expect(result.results[0]?.refsChanged).toBe(false);
         for (const wt of f.input.worktrees) expect(git(wt.path, "rev-parse", "HEAD")).toBe(git(f.publisher, "rev-parse", "HEAD"));
       }
@@ -354,13 +355,13 @@ describe("bulk pull remote preflight, with Git as the oracle", () => {
     expect(f.calls.some((c) => c.args[0] === "status")).toBe(true);
   });
 
-  it("checks one current checkout with five processes, including live verification and tag following", async () => {
+  it("reviews live refs once per remote and checks an unchanged checkout once", async () => {
     const f = fixture();
     const result = await f.run();
     expect(result.counts.worktrees.upToDate).toBe(1);
     expect(result.counts.remotes.fetched).toBe(1);
     expect(result.results[0]?.refsChanged).toBe(false);
-    expect(f.calls.map((call) => call.args[0])).toEqual(["config", "for-each-ref", "fetch", "for-each-ref", "status"]);
+    expect(f.calls.map((call) => call.args[0])).toEqual(["config", "for-each-ref", "rev-parse", ...(f.foldsRefCase ? ["ls-remote", "for-each-ref", "remote"] : []), "fetch", "for-each-ref", "status"]);
   });
 
   it.each([false, true])("checks detached and pruned-upstream siblings without a full pull inspection (scheduled: %s)", async (automatic) => {
@@ -399,7 +400,7 @@ describe("bulk pull remote preflight, with Git as the oracle", () => {
     const result = await f.run();
     expect(result.results[0]?.remotes[0]?.reason).toBe("unchanged");
     expect(result.results[0]?.refsChanged).toBeUndefined();
-    expect(f.calls.map((c) => c.args[0])).toEqual(["config", "for-each-ref", "ls-remote", "status"]);
+    expect(f.calls.map((c) => c.args[0])).toEqual(["config", "for-each-ref", "rev-parse", "ls-remote", ...(f.foldsRefCase ? ["for-each-ref"] : []), "status"]);
     expect(git(f.path, "tag", "-l", "do-not-follow")).toBe("");
   });
 
@@ -561,7 +562,7 @@ describe("bulk pull remote preflight, with Git as the oracle", () => {
     const result = await f.run();
     expect(result.results[0]?.worktrees[1]?.outcome).toBe("updated");
     expect(git(path, "rev-parse", "HEAD")).toBe(target);
-    expect(f.calls.filter((c) => c.args[0] === "ls-remote")).toHaveLength(0);
+    expect(f.calls.filter((c) => c.args[0] === "ls-remote")).toHaveLength(Number(f.foldsRefCase));
   });
 
   it("observes new tracking configuration without a stale cached answer", async () => {
@@ -589,7 +590,7 @@ describe("bulk pull remote preflight, with Git as the oracle", () => {
     expect(f.calls.filter((c) => c.args[0] === "config")).toHaveLength(2);
     expect(f.calls.filter((c) => c.args[0] === "status")).toHaveLength(2);
     expect(f.calls.filter((c) => c.args[0] === "fetch")).toHaveLength(1);
-    expect(f.calls).toHaveLength(7);
+    expect(f.calls).toHaveLength(8 + 3 * Number(f.foldsRefCase));
   });
 
   it("resolves conditional branch tracking in the checkout that owns it", async () => {

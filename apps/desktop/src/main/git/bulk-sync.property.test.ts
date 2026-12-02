@@ -28,6 +28,7 @@ async function assertBatchTerminates(stalls: boolean[], concurrency: number, mod
   const controller = new AbortController();
   const fetches: Array<{ cwd: string; remote: string; args: string[]; options?: GitExecOptions }> = [];
   const git: GitExec = async (args, cwd, options) => {
+    if (args.includes("--show-ref-format")) return ok({ stdout: "", stderr: "", exitCode: 128 });
     if (args[0] === "remote") return ok({ stdout: "origin\nbackup\n", stderr: "", exitCode: 0 });
     if (args[0] === "config") return ok({ stdout: "", stderr: "", exitCode: 1 });
     if (args[0] !== "fetch") throw new Error(`Unexpected command: ${args[0]}`);
@@ -94,6 +95,7 @@ describe("bulk sync termination property", () => {
     let tick: ReturnType<typeof setInterval> | undefined;
     let settled = false;
     const git: GitExec = async (args, _cwd, options) => {
+      if (args.includes("--show-ref-format")) return ok({ stdout: "", stderr: "", exitCode: 128 });
       if (args[0] === "remote") return ok({ stdout: "origin\n", stderr: "", exitCode: 0 });
       if (args[0] === "config") return ok({ stdout: "", stderr: "", exitCode: 1 });
       tick = setInterval(() => options?.onActivity?.(), PULL_STALL_TIMEOUT_MS / 2);
@@ -123,6 +125,7 @@ describe("bulk sync termination property", () => {
     let tick: ReturnType<typeof setInterval> | undefined;
     let finishHealthy!: () => void;
     const git: GitExec = async (args, cwd, options) => {
+      if (args.includes("--show-ref-format")) return ok({ stdout: "", stderr: "", exitCode: 128 });
       if (args[0] === "remote") return ok({ stdout: "origin\n", stderr: "", exitCode: 0 });
       if (args[0] === "config") return ok({ stdout: "", stderr: "", exitCode: 1 });
       if (cwd === "/repos/1") return wedged(options);
@@ -185,6 +188,7 @@ describe("bulk sync termination property", () => {
       vi.mocked(logMain).mockClear();
       const controller = new AbortController();
       const git: GitExec = async (args, _cwd, options) => {
+        if (args.includes("--show-ref-format")) return ok({ stdout: "", stderr: "", exitCode: 128 });
         if (args[0] === "remote") return ok({ stdout: "origin\n", stderr: "", exitCode: 0 });
         if (args[0] === "config") return ok({ stdout: "", stderr: "", exitCode: 1 });
         options?.onProcess?.({ event: "spawn", pid: 123, exitCode: null, signalCode: null });

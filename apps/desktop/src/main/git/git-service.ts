@@ -83,6 +83,7 @@ import {
 } from "../util/delete-tree";
 import { delay } from "../util/timing";
 import { NO_OPTIONAL_LOCKS, requireExit0, type GitExec } from "./dugite";
+import { readReviewedFetch } from "./bulk-fetch-freshness";
 import { parseHookTrace } from "./hook-trace";
 import {
   commitIdentityArgs,
@@ -2493,37 +2494,31 @@ export function fetchHeadRemotes(
     .map((endpoint) => endpoint.name);
 }
 
-/**
- * When this checkout last fetched, from `FETCH_HEAD`'s mtime, and what that
- * fetch asked.
- *
- * Not per-remote on purpose: Git writes one `FETCH_HEAD` per fetch whichever
- * remote it names, and the per-remote alternative (a loose ref's mtime)
- * silently becomes wrong the moment refs are packed. It is also per-worktree,
- * since `FETCH_HEAD` lives in `$GIT_DIR` — a sibling worktree's fetch updates
- * the shared refs without touching this one's, so the answer can be older than
- * the truth. Both approximations err toward "more stale than you think", which
- * is the safe direction for a warning on a destructive screen. Its contents
- * say which remotes that time is true for: a bare `git fetch` names only the
- * branch's own.
- */
+/** Git records the latest ordinary fetch in FETCH_HEAD. Bulk sync records
+ * its completed reviewed fetch separately so it leaves Git's merge input
+ * intact. Both live in this checkout's Git directory. A sibling worktree's
+ * fetch can move the shared refs without refreshing this receipt. */
 async function lastFetch(
   git: GitExec,
-  cwd: string
-): Promise<{ at: string | null; fetchHead: string }> {
-  const none = { at: null, fetchHead: "" };
+  cwd: string,
+  endpoints: readonly RemoteEndpoint[]
+): Promise<{ at: string | null; remotes: string[] }> {
+  const none = { at: null, remotes: [] };
   const dirRaw = await git(["rev-parse", "--absolute-git-dir"], cwd);
   if (!dirRaw.ok || dirRaw.value.exitCode !== 0) return none;
   const gitDir = dirRaw.value.stdout.trim();
   if (gitDir === "") return none;
+  const reviewed = await readReviewedFetch(gitDir, endpoints);
   const path = join(gitDir, "FETCH_HEAD");
   try {
-    const at = statSync(path).mtime.toISOString();
-    return { at, fetchHead: readFileSync(path, "utf8") };
+    const at = statSync(path).mtime;
+    if (reviewed === null || reviewed.mtime <= at) {
+      return { at: at.toISOString(), remotes: fetchHeadRemotes(readFileSync(path, "utf8"), endpoints) };
+    }
   } catch {
-    // No FETCH_HEAD at all — a clone that has never fetched since.
-    return none;
+    // A reviewed fetch can be the first fetch since the clone.
   }
+  return reviewed === null ? none : { at: reviewed.mtime.toISOString(), remotes: [reviewed.remote] };
 }
 
 /**
@@ -3200,7 +3195,7 @@ export async function resolveResetTargets(
             new Set([upstreamRef, defaultRef].filter((ref) => ref !== null))
           ),
       countRemoteBranches(git, cwd, remotes.value),
-      lastFetch(git, cwd)
+      lastFetch(git, cwd, endpoints.ok ? endpoints.value : [])
     ]);
   if (!branchCount.ok) return branchCount;
 
@@ -3223,9 +3218,7 @@ export async function resolveResetTargets(
     forkSource: forkSource === null ? null : { ...forkSource, pushBack },
     branchCount: branchCount.value,
     lastFetchedAt: fetched.at,
-    lastFetchedRemotes: endpoints.ok
-      ? fetchHeadRemotes(fetched.fetchHead, endpoints.value)
-      : []
+    lastFetchedRemotes: fetched.remotes
   });
 }
 

@@ -2,6 +2,7 @@ import { readFile, stat, access, lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { BulkSyncRemoteResult, BulkSyncWorktreeResult } from "@pwrgit/shared";
 import { NO_OPTIONAL_LOCKS, type GitExec } from "./dugite";
+import { reviewedFetchBlock, standardFetchMapping, type ReviewedRemoteFetch } from "./bulk-fetch-collisions";
 import { parseStatus } from "./worktree-state";
 
 export const BULK_OPERATION_STATE_PATHS = [
@@ -104,7 +105,7 @@ export async function readBulkSyncSnapshot(git: GitExec, cwd: string): Promise<B
     const mappings = config.get(`remote.${name}.fetch`) ?? [];
     remotes.push({
       name, skipFetchAll, configError: false,
-      standardMapping: mappings.length === 1 && mappings[0] === `+refs/heads/*:refs/remotes/${name}/*`,
+      standardMapping: mappings.length === 1 && mappings[0] === standardFetchMapping(name),
       noTags: config.get(`remote.${name}.tagopt`)?.at(-1) === "--no-tags" &&
         !config.has("fetch.prunetags") && !config.has(`remote.${name}.prunetags`)
     });
@@ -153,19 +154,11 @@ export function bulkSyncRefsChanged(before: BulkSyncSnapshot["refs"], after: Bul
 
 /** Only the ordinary wildcard mapping can use this shortcut. Unusual refspecs
  * retain Git fetch's own mapping, pruning and validation semantics. */
-export function remoteTipsUnchanged(snapshot: BulkSyncSnapshot, remote: string, advertisement: string): boolean {
-  if (!snapshot.remotes.find((entry) => entry.name === remote)?.standardMapping) return false;
+export function remoteTipsUnchanged(snapshot: BulkSyncSnapshot, remote: string, heads: ReadonlyMap<string, string>): boolean {
   const prefix = `refs/remotes/${remote}/`;
   const local = new Map([...snapshot.refs.values()]
     .filter((ref) => ref.name.startsWith(prefix) && ref.symbolic === "")
     .map((ref) => [`refs/heads/${ref.name.slice(prefix.length)}`, ref.oid]));
-  const heads = new Map<string, string>();
-  for (const line of advertisement.split("\n")) {
-    if (line === "") continue;
-    const [oid, name, extra] = line.split("\t");
-    if (extra !== undefined || name === undefined || !name.startsWith("refs/heads/") || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(oid ?? "")) return false;
-    heads.set(name, oid!);
-  }
   return local.size === heads.size && [...heads].every(([name, oid]) => local.get(name) === oid);
 }
 
@@ -224,7 +217,8 @@ export async function inspectScheduledWorktree(
   git: GitExec,
   snapshot: BulkSyncSnapshot | null,
   path: string,
-  remotes: ReadonlyMap<string, BulkSyncRemoteResult>
+  remotes: ReadonlyMap<string, BulkSyncRemoteResult>,
+  reviewedFetches: ReadonlyMap<string, ReviewedRemoteFetch>
 ): Promise<ReadOnlyResult | null> {
   if (snapshot === null) return null;
   const ref = snapshot.checkouts.get(resolve(path));
@@ -241,17 +235,25 @@ export async function inspectScheduledWorktree(
   };
   if (ref?.name !== `refs/heads/${branch}` || ref.oid !== head) return null;
   const upstream = await git([
-    "for-each-ref", "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:trackshort)%00%(HEAD)",
+    "for-each-ref", "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:trackshort)%00%(HEAD)%00%(upstream:remoteref)",
     ref.name
   ], path, NO_OPTIONAL_LOCKS);
   if (!upstream.ok || upstream.value.exitCode !== 0 || upstream.value.stderr !== "") return null;
   const row = upstream.value.stdout.replace(/\r?\n$/, "");
   if (row.includes("\n")) return null;
   const fields = row.split("\0");
-  if (fields.length !== 6) return null;
-  const [name, oid, upstreamName, remoteName, track, current] = fields;
+  if (fields.length !== 7) return null;
+  const [name, oid, upstreamName, remoteName, track, current, source] = fields;
   if (current !== "*" || name !== ref.name || oid !== head ||
     upstreamName !== ref.upstream || remoteName !== ref.remote) return null;
+  const reviewed = reviewedFetches.get(ref.remote);
+  if (reviewed !== undefined && upstreamName !== "") {
+    if (!source) return null;
+    const blockedUpstream = reviewedFetchBlock(reviewed, upstreamName, source);
+    if (blockedUpstream !== null && (track !== "" || blockedUpstream.reason !== "no_upstream")) {
+      return { branch, ...blockedUpstream };
+    }
+  }
   if (track === "") {
     if (upstreamName !== "" || remoteName !== "") {
       // A tracking config can survive pruning. Confirm the exact ref is
@@ -280,7 +282,8 @@ export async function inspectReadOnlyWorktree(
   git: GitExec,
   snapshot: BulkSyncSnapshot | null,
   path: string,
-  remotes: ReadonlyMap<string, BulkSyncRemoteResult>
+  remotes: ReadonlyMap<string, BulkSyncRemoteResult>,
+  reviewedFetches: ReadonlyMap<string, ReviewedRemoteFetch>
 ): Promise<ReadOnlyResult | null> {
   const resolvedPath = resolve(path);
   const ref = snapshot?.checkouts.get(resolvedPath);
@@ -324,6 +327,8 @@ export async function inspectReadOnlyWorktree(
     branch, outcome: "skipped", reason: "no_head", message: "The checked-out branch has no commit to fast-forward."
   };
   if (live.head === "") return null;
+  const partial = ref === undefined ? undefined : reviewedFetches.get(ref.remote);
+  if (!live.hasUpstream && partial !== undefined) return null;
   if (!live.hasUpstream) return {
     branch, outcome: "skipped", reason: "no_upstream", message: "The branch has no usable upstream."
   };
@@ -332,6 +337,12 @@ export async function inspectReadOnlyWorktree(
   const upstreamName = lines.find((line) => line.startsWith("# branch.upstream "))?.slice(18).trim() ?? "";
   const expectedUpstream = ref.upstream.replace(/^refs\/(?:remotes|heads)\//, "");
   if (upstreamName !== expectedUpstream) return null;
+  if (snapshot.checkoutDependent && resolvedPath !== snapshot.path) {
+    const config = await readConfiguration(git, path);
+    if (config === null || trackingConfiguration(config) !== snapshot.configuration) return null;
+  }
+  const blocked = reviewedFetchBlock(partial, ref.upstream);
+  if (blocked !== null) return { branch, ...blocked };
   const upstream = snapshot.refs.get(ref.upstream);
   if (live.upstreamGone && upstream === undefined && ref.upstream.startsWith("refs/remotes/")) return {
     branch, outcome: "skipped", reason: "no_upstream", message: "The branch has no usable upstream."
@@ -339,10 +350,6 @@ export async function inspectReadOnlyWorktree(
   if (live.upstreamGone || live.behind !== 0) return null;
   const remote = remotes.get(ref.remote);
   if (remote?.outcome !== "fetched" && remote?.reason !== "unchanged") return null;
-  if (snapshot.checkoutDependent && resolvedPath !== snapshot.path) {
-    const config = await readConfiguration(git, path);
-    if (config === null || trackingConfiguration(config) !== snapshot.configuration) return null;
-  }
   if (upstream?.oid === ref.oid && live.ahead === 0) return {
     branch, outcome: "up_to_date", beforeHead: ref.oid, afterHead: ref.oid
   };

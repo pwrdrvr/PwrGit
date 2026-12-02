@@ -2308,8 +2308,11 @@ export type BulkSyncRemoteResult = {
     | "unchanged"
     | "authentication"
     | "fetch_failed"
+    | "prune_failed"
     | "cancelled";
   message?: string;
+  /** Advertised branch names omitted because their local destinations collide. */
+  heldBackBranches?: string[];
 };
 
 export type BulkSyncWorktreeResult = {
@@ -2329,6 +2332,7 @@ export type BulkSyncWorktreeResult = {
     | "authentication"
     | "fetch_failed"
     | "upstream_not_fetched"
+    | "ref_case_collision"
     | "unsafe_state"
     | "merge_failed"
     | "fork_push_failed"

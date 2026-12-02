@@ -250,7 +250,9 @@ describe("bulk repository synchronization", () => {
     expect(progress.filter((event) => event.worktreeResult)).toHaveLength(2);
     expect(progress.map((event) => event.detail)).toContain("main: Fast-forwarding…");
     expect(fetches).toBe(1);
-    expect(fetchArgs).toEqual(["fetch", "--atomic", "--prune", "--progress", "origin"]);
+    expect(fetchArgs).toEqual(existsSync(join(repo.input.path, ".git", "REFS"))
+      ? ["fetch", "--atomic", "--no-prune", "--no-prune-tags", "--no-write-fetch-head", "--refmap=", "--stdin", "--progress", "origin"]
+      : ["fetch", "--atomic", "--prune", "--progress", "origin"]);
     expect(summary.counts.worktrees.updated).toBe(2);
     expect(summary.results[0]?.outcome).toBe("success");
     expect(git(repo.input.path, "rev-parse", "HEAD")).toBe(mainHead);
@@ -628,6 +630,7 @@ describe("bulk repository synchronization", () => {
     let active = 0;
     let peak = 0;
     const fakeGit: GitExec = async (args, cwd) => {
+      if (args.includes("--show-ref-format")) return ok({ stdout: "", stderr: "", exitCode: 128 });
       if (args[0] === "remote") return ok({ stdout: "origin\n", stderr: "", exitCode: 0 });
       if (args[0] === "config") return ok({ stdout: "", stderr: "", exitCode: 1 });
       if (args[0] === "fetch") return ok({ stdout: "", stderr: "", exitCode: 0 });
@@ -673,6 +676,7 @@ describe("bulk repository synchronization", () => {
       announceStarted = resolve;
     });
     const fakeGit: GitExec = async (args, _cwd, options) => {
+      if (args.includes("--show-ref-format")) return ok({ stdout: "", stderr: "", exitCode: 128 });
       if (args[0] === "remote") {
         return ok({ stdout: "origin\n", stderr: "", exitCode: 0 });
       }
@@ -842,6 +846,7 @@ describe("bulk repository synchronization", () => {
       releaseFirstMaintenance = resolve;
     });
     const fakeGit: GitExec = async (args, cwd) => {
+      if (args.includes("--show-ref-format")) return ok({ stdout: "", stderr: "", exitCode: 128 });
       if (args[0] === "remote") {
         return ok({ stdout: "origin\n", stderr: "", exitCode: 0 });
       }

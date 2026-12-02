@@ -60,6 +60,34 @@ missing names. A tag re-cut on origin therefore stays at its old object here.
   and the failure back-off under any interleaving). Run them after any
   change here.
 
+## Bulk sync holds back ambiguous branch names on case-folding ref stores
+
+A files ref store on case-insensitive storage can alias two different
+remote-tracking names. An atomic fetch can abort while locking the second
+name, and a non-atomic fetch can update one spelling with the other's tip.
+Git 2.51 moved ordinary fetch to batched updates, which could also abort.
+Newer Git reports some collisions and applies other refs. An explicit fetch
+of one spelling can still overwrite an already present loose alias.
+Reftable and the files backend on case-sensitive storage can store both
+names.
+
+Bulk fetch and Try pull check the shared ref store for the standard branch
+mapping. For a case-folding files store, they list the remote branches, then
+read live tracking refs and loose names, including dangling symbolic refs.
+The fetch pins each reviewed object ID to its unambiguous tracking
+destination in one atomic transaction. Object IDs also avoid Git's scan of
+the entire advertisement for each branch name. An empty branch selection
+still follows eligible tags from objects already present locally.
+
+When the review is clear, a second local transaction prunes stale direct
+tracking refs using each reviewed object ID as a lease. A concurrent change
+to one of those refs aborts the prune and leaves the fetched branches
+available. A collision suspends pruning and lists the held-back branches in
+the result. Pull and fork sync use the reviewed ref set. Git creates or
+retargets a symbolic remote HEAD according to its follow mode when the
+advertised target was safely fetched. A completed reviewed fetch records
+freshness for Reset to Remote and preserves Git's `FETCH_HEAD` merge input.
+
 ## Every long-running remote command registers an activity
 
 **Wrap every command that reaches a remote in `tracked()` in

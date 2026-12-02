@@ -17,6 +17,7 @@ import {
   type GitExec,
   type GitOutput
 } from "./dugite";
+import { reviewedFetchBlock, type ReviewedRemoteFetch } from "./bulk-fetch-collisions";
 import {
   BULK_OPERATION_STATE_PATHS,
   HEAD_REVISIONS,
@@ -426,6 +427,7 @@ export async function tryBulkForkSync(
   worktree: WorktreeInput,
   forkSync: BulkSyncForkConfig,
   fetched: ReadonlyMap<string, BulkSyncRemoteResult>,
+  reviewedFetches: ReadonlyMap<string, ReviewedRemoteFetch>,
   signal: AbortSignal | undefined,
   report: (detail: string) => void,
   runRepoPush: <T>(operation: () => Promise<T>) => Promise<T>,
@@ -460,6 +462,10 @@ export async function tryBulkForkSync(
   const { source, tracked } = fork;
   forkSync.onDiscoverSiblings?.(tracked.remote, source.remote);
 
+  const blockedSource = reviewedFetchBlock(reviewedFetches.get(source.remote), source.ref);
+  if (blockedSource !== null) return worktreeResult(worktree, {
+    branch: fork.branch, forkSource: source.label, ...blockedSource
+  });
   const sourceRemoteResult = fetched.get(source.remote);
   if (
     sourceRemoteResult?.outcome !== "fetched" &&
@@ -751,6 +757,16 @@ export async function tryBulkForkSync(
     for (const target of planned) {
       if (isAborted(signal)) {
         results.push({ outcome: "stopped", remote: target.remote, branch: target.branch });
+        continue;
+      }
+      const blockedTarget = reviewedFetchBlock(
+        reviewedFetches.get(target.remote), `refs/remotes/${target.remote}/${target.branch}`
+      );
+      if (blockedTarget !== null) {
+        results.push({
+          outcome: "fetch_failed",
+          remote: target.remote, branch: target.branch, message: blockedTarget.message
+        });
         continue;
       }
       const remoteResult = fetched.get(target.remote);
