@@ -217,6 +217,10 @@ test.each([
 });
 
 test("scoped gates accept a skipped platform only when the plan omitted it", () => {
+  const build = job("build");
+  const windows = "fromJSON(needs.changes.outputs.plan).windowsUnit[0] == 1 || fromJSON(needs.changes.outputs.plan).nativeE2e[0] == 1";
+  for (const name of ["windows-install-deps", "windows"]) expect(job(name)).toContain("if: " + windows + "\n");
+  expect(build).toContain(`WINDOWS_EXPECTED: \${{ (${windows}) && 'success' || 'skipped' }}`);
   const unit = job("test");
   const desktop = job("desktop-e2e-result");
   for (const [body, expected, field] of [
@@ -226,6 +230,7 @@ test("scoped gates accept a skipped platform only when the plan omitted it", () 
   for (const expected of ["success", "skipped"]) {
     for (const actual of ["success", "skipped", "failure", "cancelled", ""]) {
       for (const [body, env] of [
+        [build, { LINUX_RESULT: "success", WINDOWS_EXPECTED: expected, WINDOWS_RESULT: actual }],
         [unit, { LINUX_RESULT: "success", WINDOWS_EXPECTED: expected, WINDOWS_RESULT: actual }],
         [desktop, { LINUX_RESULT: "success", LINUX_EXPECTED: "success", NATIVE_EXPECTED: expected, MACOS_RESULT: actual, WINDOWS_RESULT: expected }],
         [desktop, { LINUX_RESULT: actual, LINUX_EXPECTED: expected, NATIVE_EXPECTED: expected, MACOS_RESULT: expected, WINDOWS_RESULT: expected }],

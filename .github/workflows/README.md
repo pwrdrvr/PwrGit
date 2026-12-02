@@ -57,24 +57,34 @@ repositories after rotation. See the distribution runbook for exact checks.
 
 ## CI jobs
 
-Classify Changes compares the checked-out PR merge tree to its verified base
-parent. Git reports renames as a deletion and an addition. The job summary
-includes the selected files and shard counts.
+Classify Changes compares a PR merge tree to its verified base parent. On
+main it verifies that the push's before and after SHAs match the first parent
+and checkout. Git reports moves as a deletion and an addition. The job summary
+lists the selected files and shards.
 
 | Change | Unit tests | Desktop E2E |
 |---|---|---|
-| Added or edited unit suites only | Changed suites on Linux and Windows, plus the reporter contract in each lane. Windows uses one lane through 25 changed suites, then two. | Skip |
-| Added or edited desktop specs only | Full Linux | Changed specs and the real-platform affordances smoke test on each OS |
-| Renderer TypeScript, CSS or entry HTML, optionally with edited desktop specs | Full Linux | Full Linux plus one native window, keyboard and platform lane on each of macOS and Windows, including the edited specs |
-| Other product changes, deleted tests, dependency and workflow changes | Full Linux and two Windows shards | Two Linux shards and four each on macOS and Windows |
+| Added or edited unit suites only | Edited suites and the reporter contract on Linux and Windows. Portable view suites alone run on Linux. Windows uses two lanes above 25 suites. | Skip |
+| Up to four edited desktop specs only | Full Linux | Edited specs plus platform affordances on each OS |
+| Portable renderer features such as diff and file tree, including their component tests | Full Linux | Full Linux |
+| Other renderer TypeScript, CSS or entry HTML, or renderer changes including an edited spec | Full Linux | Full Linux plus one window, keyboard and platform smoke lane per native OS, including edited specs |
+| Git or forge source, optionally with renderer, shared types, persistence or edited specs and matching harnesses | Full Linux and Windows | Full Linux plus one native lane per OS for window/input, Git runtime, discovery, destructive workflows, edited specs and (for forge changes) forge settings |
+| Other product, CI, dependencies, deletions or uncertain scope | Full Linux and Windows | Two Linux and four lanes per native OS |
 | Docs, agent skills or Dependabot configuration only | Skip | Skip |
 
-Every code plan includes the Linux and Windows builds, full Linux lint and
-the Windows typecheck and license check. Every main push, a PR carrying
-`ci:full`, and an unavailable or ambiguous merge diff run the full suite.
-Rust transport tests run on all three OSes for PRs touching the Rust sources,
-Cargo configuration or the transport workflow/selection logic. Main and release
-branch pushes run the standalone transport workflow for exact-source release evidence.
+Every code plan includes Linux build and lint. Windows builds, typechecks and
+checks licenses whenever it has unit or E2E work. Full matrices run on a
+manual CI dispatch, a PR carrying `ci:full`, a main push changing the changelog
+or desktop manifest, and any unverified push or merge diff. The standalone
+three-OS Rust transport workflow still runs for every main and release branch
+push as exact-source release evidence. PRs run transport on Rust or selection
+changes and with `ci:full`.
+
+Linux lint restores dependency-cruiser's content cache and the renderer bytecode
+measurements from main. Only successful main lint jobs publish them. Use
+`PWRGIT_DEPCRUISE_CACHE=.local/ci/depcruise pnpm lint:boundaries` for repeated
+local checks in one checkout. The cache reuses extraction and analyzes the
+changed dependency graph with the complete rule set.
 
 Each selected platform builds the MCP server, desktop bundles and host helper
 once. Its shards restore a tar artifact from the same workflow run, preserving

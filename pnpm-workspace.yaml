@@ -77,3 +77,8 @@ minimumReleaseAgeExclude:
   # gate the merge never applied. Remove once nothing resolves 4.5.1 —
   # `pnpm deps:maturity` reports the entry as prunable once it has matured.
   - "zod@4.5.1"
+
+patchedDependencies:
+  # Backport sverweij/dependency-cruiser#1136 (merged) and #1137 at
+  # a71569c64ffbd3503b78951ce451064cf53ad9a3. Retire on a release containing both.
+  dependency-cruiser@18.9.0: patches/dependency-cruiser@18.9.0.patch

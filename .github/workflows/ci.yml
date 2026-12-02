@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - main
@@ -18,7 +19,7 @@ concurrency:
   # Supersede older runs for the same PR, while keeping every main commit.
   # Group pushes by SHA: a shared branch group can discard pending commits
   # even with cancel-in-progress disabled.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -53,7 +54,7 @@ jobs:
 
   native-transport:
     needs: changes
-    if: github.event_name == 'pull_request' && fromJSON(needs.changes.outputs.plan).rust
+    if: github.event_name != 'push' && fromJSON(needs.changes.outputs.plan).rust
     uses: ./.github/workflows/mcp-transport.yml
 
   # Completed-tree producers frozen-install and save inline on exact misses;
@@ -127,7 +128,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     needs: changes
-    if: needs.changes.outputs.code_impacting == 'true'
+    if: fromJSON(needs.changes.outputs.plan).windowsUnit[0] == 1 || fromJSON(needs.changes.outputs.plan).nativeE2e[0] == 1
     steps:
       - name: Move temporary I/O to runner work volume
         shell: pwsh
@@ -201,26 +202,31 @@ jobs:
       - name: Restore platform build
         uses: ./.github/actions/restore-ci-build
 
-      # Only successful main runs publish the shared bytecode manifest.
-      - name: Restore previous renderer measurements
+      # Only successful main runs publish the shared lint cache.
+      - name: Restore previous lint cache
         uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
         with:
-          path: .local/ci/bytecode.json
-          key: bytecode-v1-${{ runner.os }}-${{ github.sha }}
-          restore-keys: bytecode-v1-${{ runner.os }}-
+          path: |
+            .local/ci/bytecode.json
+            .local/ci/depcruise
+          key: lint-v1-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', '.nvmrc', 'patches/**', '.pnpmfile.cjs', 'pnpm-workspace.yaml') }}-${{ github.sha }}
+          restore-keys: lint-v1-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', '.nvmrc', 'patches/**', '.pnpmfile.cjs', 'pnpm-workspace.yaml') }}-
 
       # Keep repository checks in the aggregate pnpm lint chain.
       - name: Lint (colors, licenses, boundaries, typecheck)
         env:
+          PWRGIT_DEPCRUISE_CACHE: .local/ci/depcruise
           PWRGIT_BYTECODE_CACHE: .local/ci/bytecode.json
         run: pnpm lint
 
-      - name: Save successful renderer measurements
+      - name: Save successful lint cache
         if: github.event_name == 'push'
         uses: actions/cache/save@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
         with:
-          path: .local/ci/bytecode.json
-          key: bytecode-v1-${{ runner.os }}-${{ github.sha }}
+          path: |
+            .local/ci/bytecode.json
+            .local/ci/depcruise
+          key: lint-v1-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', '.nvmrc', 'patches/**', '.pnpmfile.cjs', 'pnpm-workspace.yaml') }}-${{ github.sha }}
 
   build:
     # Preserve the required status name without restoring dependencies again.
@@ -235,11 +241,12 @@ jobs:
       - name: Require Linux and Windows build/typecheck jobs
         env:
           LINUX_RESULT: ${{ needs.typecheck.result }}
+          WINDOWS_EXPECTED: ${{ (fromJSON(needs.changes.outputs.plan).windowsUnit[0] == 1 || fromJSON(needs.changes.outputs.plan).nativeE2e[0] == 1) && 'success' || 'skipped' }}
           WINDOWS_RESULT: ${{ needs.windows.result }}
         run: |
           echo "Linux: $LINUX_RESULT"
           echo "Windows: $WINDOWS_RESULT"
-          [[ "$LINUX_RESULT" == "success" && "$WINDOWS_RESULT" == "success" ]]
+          [[ "$LINUX_RESULT" == "success" && "$WINDOWS_RESULT" == "$WINDOWS_EXPECTED" ]]
 
   linux-test:
     name: Linux Test
@@ -573,7 +580,7 @@ jobs:
     name: Windows (typecheck + build)
     runs-on: windows-latest
     needs: [changes, windows-install-deps]
-    if: needs.changes.outputs.code_impacting == 'true'
+    if: fromJSON(needs.changes.outputs.plan).windowsUnit[0] == 1 || fromJSON(needs.changes.outputs.plan).nativeE2e[0] == 1
     timeout-minutes: 20
     env:
       # Completed-tree consumers must never trigger pnpm implicit installs.
