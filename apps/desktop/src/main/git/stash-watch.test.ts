@@ -8,9 +8,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { gitProcessInvocation } from "./dugite";
+import { gitProcessInvocation, type GitExec } from "./dugite";
 import { createSystemGit } from "./test-support/system-git";
-import { StashWatch } from "./stash-watch";
+import { createStashAnnouncer, StashWatch } from "./stash-watch";
+import { WorktreeOperationQueue } from "./worktree-operation-queue";
 
 const systemGit = createSystemGit();
 
@@ -53,6 +54,62 @@ describe("StashWatch (system git)", () => {
 
     await expect(watch.hasChanged("repo-1", repo)).resolves.toBe(true);
     await expect(watch.hasChanged("repo-1", linked)).resolves.toBe(false);
+  });
+
+  it("announces the current Git stack when focus returns during an older read", async () => {
+    let markSampled!: () => void;
+    const sampled = new Promise<void>((resolve) => { markSampled = resolve; });
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    const reads: string[] = [];
+    const readGit: GitExec = async (...args) => {
+      const result = await systemGit(...args);
+      reads.push(args[1]);
+      if (reads.length === 2) {
+        markSampled();
+        await hold;
+      }
+      return result;
+    };
+    const watch = new StashWatch(readGit);
+    await expect(watch.hasChanged("repo-1", repo)).resolves.toBe(true);
+
+    const queue = new WorktreeOperationQueue();
+    const runs: Promise<unknown>[] = [];
+    const announcements: string[] = [];
+    const errors: unknown[] = [];
+    const refresh = createStashAnnouncer({
+      watch,
+      repoOf: (id) => ({ repoId: "repo-1", path: id === "main" ? repo : linked }),
+      run: (repoId, operation) => {
+        const run = queue.runRepository(repoId, operation);
+        runs.push(run);
+        return run;
+      },
+      announce: () => announcements.push(git(repo, ["stash", "list", "--format=%H"])),
+      onError: (error) => errors.push(error)
+    });
+
+    refresh("main");
+    await sampled;
+    try {
+      writeFileSync(join(linked, "late.txt"), "from linked worktree\n");
+      git(linked, ["stash", "push", "--include-untracked", "-m", "CLI after launch"]);
+      refresh("main");
+      refresh("linked");
+    } finally {
+      release();
+    }
+
+    // Let the first read's promise handlers enqueue the follow-up, then let
+    // the follow-up announce. Neither turn depends on how fast Git starts.
+    await Promise.all(runs);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await Promise.all(runs);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(announcements).toEqual([git(repo, ["rev-parse", "refs/stash"])]);
+    expect(errors).toEqual([]);
+    expect(reads).toEqual([repo, repo, linked]);
   });
 
   it("fingerprints the complete stack so a non-top drop is visible", async () => {
