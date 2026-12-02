@@ -2827,7 +2827,7 @@ export interface Events {
    * a listener re-reads just them. Without it, re-read the whole list (a
    * scan, clone, removal, hide, pin or reorder).
    */
-  "repo:changed": { profileId: ProfileId; repoIds?: RepoId[] };
+  "repo:changed": { profileId: ProfileId; repoIds?: RepoId[]; visibilityChanged?: true };
   /** Tag rows or listing metadata changed. Only open tag surfaces re-read.
    *  A successful listing also refreshes the local Tags preview and summary.
    *  A page that updated the stored comparison only needs to notify the preview. */

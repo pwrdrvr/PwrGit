@@ -406,6 +406,41 @@ describe("remote handlers", () => {
     }
   });
 
+  it.each(["selected", "hover"] as const)("retries a %s check joined to a paused ambient check", async (intent) => {
+    vi.useFakeTimers();
+    let paused = false;
+    const db = { prepare: (sql: string) => ({ get: () => {
+      if (sql.includes("automatic_sync_pauses")) return paused ? { paused: 1 } : undefined;
+      if (sql.includes("FROM worktrees")) return { path: "/repos/a", repoId: "repo-a", branch: "main" };
+      return { path: "/repos/a", name: "a", profileId: "profile-a" };
+    } }) } as unknown as DB;
+    const operations = new WorktreeOperationQueue();
+    let unblock!: () => void;
+    const held = operations.runRepository("repo-a", () => new Promise<void>((resolve) => { unblock = resolve; }));
+    const fetch = vi.fn(async () => ok("checked" as const));
+    vi.mocked(checkSelectedRemoteTips).mockImplementation(async (_git, _path, _branch, _parent, exclusive) => exclusive(fetch));
+    const bus = new CommandBus();
+    const checker = registerRemoteHandlers(bus, db, {
+      refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn()
+    }, operations);
+    try {
+      const ambient = checker.request("wt-a", "visible").result;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(checkSelectedRemoteTips).toHaveBeenCalledTimes(1);
+      const direct = bus.dispatch("remote:checkSelected", { worktreeId: "wt-a", intent });
+      paused = true;
+      unblock();
+      expect(await ambient).toEqual(ok({ status: "superseded" }));
+      expect(await direct).toEqual(ok({ status: "checked" }));
+      expect(checkSelectedRemoteTips).toHaveBeenCalledTimes(2);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      unblock?.();
+      await held;
+      checker.stop();
+    }
+  });
+
   it("bounds automatic checks in main by queueing, and keeps same-named branches in two profiles separate", async () => {
     const rows = new Map([
       ["wt-a", { path: "/a/main", repoId: "repo-a", branch: "main" }],

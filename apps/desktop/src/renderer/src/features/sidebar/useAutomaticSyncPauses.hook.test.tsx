@@ -16,6 +16,8 @@ const main = vi.hoisted(() => {
   type Event = { profileId: string; repoId: string; pause: Pause | null };
   const pauses = new Map<string, Pause>();
   const handlers = new Set<(event: Event) => void>();
+  const repoHandlers = new Set<(event: { profileId: string; visibilityChanged: true }) => void>();
+  const hidden = new Set<string>();
   const heldLists: (() => void)[] = [];
   const calls: { name: string; req: unknown }[] = [];
   const state = { holdLists: false, failResume: false };
@@ -25,10 +27,16 @@ const main = vi.hoisted(() => {
   return {
     pauses,
     handlers,
+    repoHandlers,
+    hidden,
     heldLists,
     calls,
     state,
     emit,
+    unhide(profileId: string, repoId: string) {
+      hidden.delete(`${profileId}/${repoId}`);
+      for (const handler of [...repoHandlers]) handler({ profileId, visibilityChanged: true });
+    },
     trip(profileId: string, pause: Pause) {
       pauses.set(`${profileId}/${pause.repoId}`, pause);
       emit({ profileId, repoId: pause.repoId, pause });
@@ -40,7 +48,7 @@ const main = vi.hoisted(() => {
           ok: true,
           value: {
             pauses: [...pauses.entries()]
-              .filter(([key]) => key.startsWith(`${req.profileId}/`))
+              .filter(([key]) => key.startsWith(`${req.profileId}/`) && !hidden.has(key))
               .map(([, pause]) => pause)
           }
         });
@@ -68,11 +76,17 @@ vi.mock("../../lib/pwrgit", () => ({
     main.dispatch(name, req),
   subscribe: (
     channel: string,
-    handler: (event: Parameters<typeof main.emit>[0]) => void
+    handler: (event: unknown) => void
   ) => {
-    if (channel !== "remote:automaticSyncPauseChanged") return () => undefined;
-    main.handlers.add(handler);
-    return () => main.handlers.delete(handler);
+    if (channel === "remote:automaticSyncPauseChanged") {
+      main.handlers.add(handler);
+      return () => main.handlers.delete(handler);
+    }
+    if (channel === "repo:changed") {
+      main.repoHandlers.add(handler);
+      return () => main.repoHandlers.delete(handler);
+    }
+    return () => undefined;
   }
 }));
 
@@ -108,7 +122,7 @@ function Harness({ profileId }: { profileId: string | null }) {
       {["atlas", "ledger"].map((repoId) => {
         const shown = latest.pauses.get(repoId);
         return (
-          <li key={repoId} data-repo={repoId} onClick={rowClick}>
+          <li key={repoId} role="treeitem" tabIndex={-1} data-repo={repoId} onClick={rowClick}>
             {repoId}
             {shown !== undefined && (
               <SyncPauseBadge
@@ -136,6 +150,8 @@ const pauseToasts = () => toasts.filter((toast) => toast.key?.startsWith("automa
 beforeEach(() => {
   main.pauses.clear();
   main.handlers.clear();
+  main.repoHandlers.clear();
+  main.hidden.clear();
   main.heldLists.length = 0;
   main.calls.length = 0;
   main.state.holdLists = false;
@@ -201,6 +217,21 @@ describe("useAutomaticSyncPauses", () => {
     expect(toast?.facts).toContainEqual({ label: "CPU time", value: "18.4 CPU-seconds" });
   });
 
+  it("restores a persisted pause on unhide without announcing a new trip", async () => {
+    main.pauses.set("work/atlas", pause("atlas"));
+    main.pauses.set("personal/ledger", pause("ledger"));
+    main.hidden.add("work/atlas");
+    main.hidden.add("personal/ledger");
+    await mount("work");
+    expect(badge("atlas")).toBeNull();
+    await act(async () => main.unhide("personal", "ledger"));
+    expect(main.calls).toHaveLength(1);
+    await act(async () => main.unhide("work", "atlas"));
+    expect(badge("atlas")).not.toBeNull();
+    expect(badge("ledger")).toBeNull();
+    expect(pauseToasts()).toEqual([]);
+  });
+
   it("a trip that lands while the list is in flight is announced and kept", async () => {
     main.state.holdLists = true;
     await mount("work");
@@ -213,6 +244,21 @@ describe("useAutomaticSyncPauses", () => {
     expect(toastIds.size).toBe(1);
   });
 
+  it("ignores older visibility snapshots and retains live changes during the latest request", async () => {
+    main.state.holdLists = true;
+    main.pauses.set("work/atlas", pause("atlas"));
+    main.hidden.add("work/atlas");
+    await mount("work");
+    await act(async () => main.unhide("work", "atlas"));
+    await act(async () => main.trip("work", pause("ledger")));
+    const [initial, afterUnhide] = main.heldLists.splice(0);
+    await act(async () => afterUnhide!());
+    await act(async () => initial!());
+    expect(badge("atlas")).not.toBeNull();
+    expect(badge("ledger")).not.toBeNull();
+    expect(pauseToasts()).toMatchObject([{ subject: { repoId: "ledger" } }]);
+  });
+
   it("resume from the card clears the badge and the alert; a re-trip alerts again", async () => {
     await mount("work");
     await act(async () => main.trip("work", pause("atlas", 1_000)));
@@ -223,6 +269,7 @@ describe("useAutomaticSyncPauses", () => {
       (button) => button.textContent === "Resume scheduled sync"
     );
     expect(resume).toBeDefined();
+    expect(document.activeElement).toBe(resume);
     expect(document.body.textContent).toContain("18.4 CPU-seconds or more");
     expect(document.body.textContent).toContain("git fetch");
     await act(async () => resume!.click());
@@ -233,6 +280,7 @@ describe("useAutomaticSyncPauses", () => {
       req: { profileId: "work", repoId: "atlas" }
     });
     expect(badge("atlas")).toBeNull();
+    expect(document.activeElement).toBe(container.querySelector('[data-repo="atlas"]'));
     expect(pauseToasts()).toEqual([]);
     // Neither the badge nor its portaled card toggles the row under it.
     expect(rowClick).not.toHaveBeenCalled();

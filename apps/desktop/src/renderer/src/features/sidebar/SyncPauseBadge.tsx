@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import type { AutomaticSyncPause } from "@pwrgit/shared";
 import {
   pinnableTooltip,
@@ -88,6 +89,7 @@ export function SyncPauseBadge({
   repoName: string;
   onResume: () => void;
 }) {
+  const trigger = useRef<HTMLButtonElement>(null);
   const card = useViewportTooltip("viewport-tooltip sync-pause-popover", {
     interactive: true,
     label: "Scheduled sync paused"
@@ -97,6 +99,7 @@ export function SyncPauseBadge({
       pause={pause}
       onResume={() => {
         card.hide();
+        trigger.current?.closest<HTMLElement>('[role="treeitem"]')?.focus({ preventScroll: true });
         onResume();
       }}
     />
@@ -117,6 +120,7 @@ export function SyncPauseBadge({
       }}
     >
       <button
+        ref={trigger}
         type="button"
         className="badge badge--warn"
         aria-label={`Scheduled sync paused for ${repoName}. Show details and resume`}

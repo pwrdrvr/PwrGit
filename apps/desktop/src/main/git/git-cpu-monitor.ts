@@ -60,6 +60,7 @@ async function readProcessCpu(pids: readonly number[]): Promise<ProcessCpu[]> {
 export class GitCpuMonitor {
   private readonly scope = new AsyncLocalStorage<Run>();
   private readonly roots = new Map<number, GitProcess>();
+  private readonly runsWithGit = new Set<Run>();
   private timer: NodeJS.Timeout | undefined;
   private sampling = false;
 
@@ -78,6 +79,7 @@ export class GitCpuMonitor {
     const run = this.scope.getStore();
     if (run?.active !== true || child.pid === undefined) return;
     const root: GitProcess = { pid: child.pid, command: gitResourceCommand(args), run, seen: new Map() };
+    this.runsWithGit.add(run);
     run.children.add(root);
     this.roots.set(root.pid, root);
     const remove = () => this.remove(root);
@@ -89,21 +91,26 @@ export class GitCpuMonitor {
   private remove(root: GitProcess): void {
     root.run.children.delete(root);
     if (this.roots.get(root.pid) === root) this.roots.delete(root.pid);
-    if (this.roots.size !== 0) return;
-    clearTimeout(this.timer);
-    this.timer = undefined;
   }
 
   private stop(run: Run): void {
     run.active = false;
     for (const child of run.children) this.remove(child);
+    this.runsWithGit.delete(run);
+    if (this.runsWithGit.size === 0) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
   }
 
   private schedule(): void {
-    if (this.timer !== undefined || this.sampling || this.roots.size === 0) return;
+    if (this.timer !== undefined || this.sampling || this.runsWithGit.size === 0) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      void this.sample();
+      // Keep this deadline through gaps between Git commands. A tick with
+      // no live Git has no process-table work to do.
+      if (this.roots.size === 0) this.schedule();
+      else void this.sample();
     }, SAMPLE_MS);
     this.timer.unref();
   }

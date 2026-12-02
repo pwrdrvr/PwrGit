@@ -86,6 +86,31 @@ describe("scheduled Git CPU accounting", () => {
     await run;
   });
 
+  it("samples a series of sub-interval commands across short gaps", async () => {
+    vi.useFakeTimers();
+    await fc.assert(fc.asyncProperty(fc.integer({ min: 1_700, max: 1_900 }), async (duration) => {
+      let live: { pid: number; start: number } | undefined;
+      const sample = vi.fn(async () => live === undefined ? [] : [row(live.pid, parent, Date.now() - live.start)]);
+      const monitor = new GitCpuMonitor(sample);
+      const exceeded = vi.fn();
+      await monitor.measure(async () => {
+        for (let i = 0; i < 50; i++) {
+          const process = child(parent + 1 + i);
+          live = { pid: process.pid!, start: Date.now() };
+          monitor.observe(process, ["status"]);
+          await vi.advanceTimersByTimeAsync(duration);
+          live = undefined;
+          process.emit("exit");
+          await vi.advanceTimersByTimeAsync(20);
+        }
+      }, exceeded);
+      expect(exceeded).toHaveBeenCalledExactlyOnceWith({ cpuMs: expect.any(Number), command: "status" });
+      expect(exceeded.mock.calls[0]![0].cpuMs).toBeGreaterThanOrEqual(15_000);
+      expect(sample.mock.results.length).toBeLessThanOrEqual(48);
+      expect(vi.getTimerCount()).toBe(0);
+    }));
+  });
+
   it("reads cumulative CPU from macOS, Linux, and Windows samples", () => {
     expect(parseProcessCpu("38128 76081 0:26.51 Tue Dec 1 18:51:55 2026\n4 1 2-01:03:04 Wed Jan 2 13:00:00 2026", false))
       .toEqual([row(38128, 76081, 26_510, "Tue Dec 1 18:51:55 2026"), row(4, 1, 176_584_000, "Wed Jan 2 13:00:00 2026")]);

@@ -140,8 +140,13 @@ export function describeAutoRun(
     // Repositories, each counted once: a repository whose only remote failed
     // is in both the remote and the repository counts, and is `partial`.
     const withFailures = failed + partial;
-    return withFailures > 0
-      ? `Last automatic fetch at ${time}: ${repos(withFailures)} with failures.`
+    const paused = skipped === 0 ? 0 : summary.results.filter((repo) => repo.automaticSyncPause !== undefined).length;
+    const parts = [
+      withFailures > 0 ? `${repos(withFailures)} with failures` : null,
+      paused > 0 ? `${repos(paused)} paused` : null
+    ].filter((part) => part !== null);
+    return parts.length > 0
+      ? `Last automatic fetch at ${time}: ${parts.join(", ")}.`
       : `Last automatic fetch at ${time}: all fetched.`;
   }
   // A pull's partial and skipped repositories were held back (local changes,

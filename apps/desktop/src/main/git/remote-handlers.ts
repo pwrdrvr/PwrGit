@@ -91,7 +91,7 @@ import {
   inspectSshRemoteRecovery,
   testSshRemoteRecovery
 } from "./ssh-remote-recovery";
-import { RemoteTipChecker } from "./remote-tip-checker";
+import { RemoteTipChecker, type RemoteCheckAnswer } from "./remote-tip-checker";
 import { WorktreeOperationQueue } from "./worktree-operation-queue";
 import { mapLimit } from "../util/map-limit";
 import { inspectForkTracking, repairForkTracking } from "./fork-tracking";
@@ -502,6 +502,7 @@ export function registerRemoteHandlers(
   // operation on the same repository (see `yieldAutoChecks` in `tracked`).
   type AutoCheckStatus = "checked" | "untracked" | "unavailable" | "superseded";
   const AUTO_CHECK_SUPERSEDED = "superseded by a remote operation";
+  const AUTO_CHECK_PAUSED = "paused by automatic sync CPU protection";
   const autoCheckAborts = new Map<string, Set<AbortController>>();
   const automaticSyncPauses = new AutomaticSyncPauses(db);
   let networkPausedUntil = 0;
@@ -528,7 +529,7 @@ export function registerRemoteHandlers(
       return row.ok ? row.value.repoId : `missing:${id}`;
     },
     check: async (ids, request) => {
-      const answers = new Map<string, Result<{ status: AutoCheckStatus }>>();
+      const answers = new Map<string, RemoteCheckAnswer>();
       const worktrees: { id: string; path: string; repoId: string; branch: string }[] = [];
       for (const id of ids) {
         const live = worktreeOf(id);
@@ -539,16 +540,17 @@ export function registerRemoteHandlers(
       const first = worktrees[0];
       if (first === undefined) return answers;
       const repo = repoOf(first.repoId);
-      const finishAll = (status: AutoCheckStatus): typeof answers => {
-        for (const w of worktrees) answers.set(w.id, ok({ status }));
+      const finishAll = (status: AutoCheckStatus | "paused"): typeof answers => {
+        for (const w of worktrees) answers.set(w.id, status === "paused" ? status : ok({ status }));
         return answers;
       };
       if (repo === null || Date.now() < networkPausedUntil) return finishAll("unavailable");
       // Ambient tip checks can fetch refspecs and refresh checkout status.
       // Selection and hover are direct requests to check this checkout.
       const automatic = request.reason !== "selected" && request.reason !== "hover";
-      if (automatic && automaticSyncPauses.isPaused(first.repoId)) return finishAll("superseded");
+      if (automatic && automaticSyncPauses.isPaused(first.repoId)) return finishAll("paused");
       const controller = new AbortController();
+      const superseded = () => finishAll(controller.signal.reason === AUTO_CHECK_PAUSED ? "paused" : "superseded");
       const aborts = autoCheckAborts.get(first.repoId) ?? new Set();
       aborts.add(controller);
       autoCheckAborts.set(first.repoId, aborts);
@@ -561,7 +563,7 @@ export function registerRemoteHandlers(
         return operations.runRepository(first.repoId, () => {
           if (Date.now() - queuedAt > 250) waitedForLock = true;
           if (automatic && automaticSyncPauses.isPaused(first.repoId)) {
-            controller.abort(AUTO_CHECK_SUPERSEDED);
+            controller.abort(AUTO_CHECK_PAUSED);
             throw controller.signal.reason;
           }
           return run();
@@ -584,11 +586,11 @@ export function registerRemoteHandlers(
             { hostname: identity.hostname, nameWithOwner: identity.nameWithOwner },
             hostsForRemotes?.() ?? {}
           ));
-          if (controller.signal.aborted) return finishAll("superseded");
+          if (controller.signal.aborted) return superseded();
           if (!ensured.ok) { unavailable(ensured.error.message); return finishAll("unavailable"); }
         }
         const result = await checkRemoteTips(git, worktrees, forkParentOf(first.repoId), exclusive, () => { fetched = true; });
-        if (controller.signal.aborted) return finishAll("superseded");
+        if (controller.signal.aborted) return superseded();
         for (const w of worktrees) {
           const answer = result.get(w.id);
           if (answer !== undefined && !answer.ok) unavailable(answer.error.message);
@@ -596,7 +598,7 @@ export function registerRemoteHandlers(
         }
         return answers;
       } catch (cause) {
-        if (controller.signal.aborted) return finishAll("superseded");
+        if (controller.signal.aborted) return superseded();
         unavailable(cause);
         return finishAll("unavailable");
       } finally {

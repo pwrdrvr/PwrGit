@@ -60,6 +60,7 @@ export function useAutomaticSyncPauses(profileId: string | null): {
       return;
     }
     let live = true;
+    let listRequest = 0;
     apply(emptyPauseView(profileId));
     // Subscribe before asking, so nothing falls between the list and the
     // first event.
@@ -72,16 +73,25 @@ export function useAutomaticSyncPauses(profileId: string | null): {
       if (alert !== null) announcePause(alert);
       else if (event.pause === null) dismissToastKey(pauseToastKey(event.repoId));
     });
-    void dispatch("remote:listAutomaticSyncPauses", { profileId }).then((result) => {
+    const refresh = () => {
       const current = viewRef.current;
       if (!live || current === null) return;
-      // An unread list leaves only what events said; the next event or
-      // window keeps working rather than blocking the sidebar on it.
-      apply(hydratePauseView(current, result.ok ? result.value.pauses : []));
+      const request = ++listRequest;
+      apply({ ...current, sinceRequest: new Map() });
+      void dispatch("remote:listAutomaticSyncPauses", { profileId }).then((result) => {
+        const latest = viewRef.current;
+        if (!live || request !== listRequest || latest === null) return;
+        apply(result.ok ? hydratePauseView(latest, result.value.pauses) : { ...latest, sinceRequest: null });
+      });
+    };
+    const offVisibility = subscribe("repo:changed", (event) => {
+      if (event.profileId === profileId && event.visibilityChanged === true) refresh();
     });
+    refresh();
     return () => {
       live = false;
       off();
+      offVisibility();
     };
   }, [apply, profileId]);
 

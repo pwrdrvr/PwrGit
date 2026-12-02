@@ -47,13 +47,16 @@ export function registerRepoRemovalHandlers(
     if (entry === null) {
       return err({ kind: "repo", code: "not_found", message: "Repository not found." });
     }
-    emitEvent("repo:changed", { profileId: req.profileId });
+    emitEvent("repo:changed", { profileId: req.profileId, visibilityChanged: true });
     return ok(entry);
   });
 
   bus.register("repo:unhide", (req) => {
-    hidden.unhide(req.profileId, req.path);
-    emitEvent("repo:changed", { profileId: req.profileId });
+    const visibilityChanged = hidden.unhide(req.profileId, req.path);
+    emitEvent("repo:changed", {
+      profileId: req.profileId,
+      ...(visibilityChanged ? { visibilityChanged: true } : {})
+    });
     return ok(null);
   });
 
