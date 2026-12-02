@@ -7,6 +7,8 @@ export const REMOTE_VISIBLE_DEBOUNCE_MS = 500;
 export const REMOTE_VISIBLE_INTERVAL_MS = 60_000;
 export type RemoteCheckReason = "visible" | "focus" | "periodic" | "selected" | "hover";
 type Answer = Result<Res<"remote:checkSelected">>;
+/** A CPU pause stops ambient checks but lets a joined deliberate check retry. */
+export type RemoteCheckAnswer = Answer | "paused";
 export type RemoteCheckRequest = { reason: RemoteCheckReason; userAction: boolean };
 export type RemoteCheckHandle = { result: Promise<Answer>; cancel: () => void };
 type Entry = RemoteCheckHandle & {
@@ -15,6 +17,7 @@ type Entry = RemoteCheckHandle & {
   repository: string;
   canceled: boolean;
   started: boolean;
+  paused: boolean;
   resolve: (answer: Answer) => void;
 };
 type Batch = {
@@ -29,7 +32,7 @@ type Dependencies = {
   now?: () => number;
   keyFor?: (id: string) => string;
   repositoryFor?: (id: string) => string;
-  check: (ids: string[], request: RemoteCheckRequest) => Promise<Map<string, Answer>>;
+  check: (ids: string[], request: RemoteCheckRequest) => Promise<Map<string, RemoteCheckAnswer>>;
 };
 
 /** Queue repository batches, while retaining each checkout/branch's own
@@ -68,14 +71,24 @@ export class RemoteTipChecker {
       if (!immediate && this.direct.has(key)) return { result: existing.result, cancel: () => undefined };
       const queued = this.directBatches.get(repository);
       if (reason === "hover" && queued !== undefined && !queued.started) queued.reason = reason;
-      if (!immediate || existing.started || this.direct.has(key)) return existing;
+      if (!immediate || this.direct.has(key)) return existing;
+      if (existing.started) {
+        return {
+          result: existing.result.then((answer) =>
+            existing.paused && this.key(id) === key && this.repository(id) === repository
+              ? this.request(id, reason).result
+              : answer
+          ),
+          cancel: existing.cancel
+        };
+      }
       existing.cancel(); // Move this member to the direct lane, retaining its siblings.
     }
     let resolve!: (answer: Answer) => void;
     const result = new Promise<Answer>((settle) => { resolve = settle; });
     const owners = immediate ? this.direct : this.background;
     const entry: Entry = {
-      id, key, repository, result, resolve, canceled: false, started: false,
+      id, key, repository, result, resolve, canceled: false, started: false, paused: false,
       cancel: () => {
         if (entry.started) return;
         entry.canceled = true;
@@ -193,7 +206,7 @@ export class RemoteTipChecker {
       this.running.set(batch.repository, running);
       const generation = this.generations.get(batch.repository) ?? 0;
       for (const entry of entries) entry.started = true;
-      let answers: Map<string, Answer>;
+      let answers: Map<string, RemoteCheckAnswer>;
       try {
         const request = { reason: batch.reason, userAction: batch.reason !== "periodic" };
         answers = await withResourceSource("remote-check", () => this.deps.check(entries.map((entry) => entry.id), request));
@@ -202,14 +215,14 @@ export class RemoteTipChecker {
       }
       let learned = false;
       for (const entry of entries) {
-        const received: Answer = answers.get(entry.id) ?? ok({ status: "unavailable" });
+        const received = answers.get(entry.id) ?? ok({ status: "unavailable" });
+        const sameGeneration = !this.stopped && (this.generations.get(batch.repository) ?? 0) === generation;
         // A completed advertisement spends the repo's budget even if this
         // checkout switched branches meanwhile. Do not cache its old answer.
-        if (!this.stopped && (this.generations.get(batch.repository) ?? 0) === generation &&
-            (!received.ok || received.value.status !== "superseded")) learned = true;
-        const current = !this.stopped && this.key(entry.id) === entry.key && this.repository(entry.id) === batch.repository &&
-          (this.generations.get(batch.repository) ?? 0) === generation;
-        const answer: Answer = current ? received : ok({ status: "superseded" });
+        if (sameGeneration && received !== "paused" && (!received.ok || received.value.status !== "superseded")) learned = true;
+        const current = sameGeneration && this.key(entry.id) === entry.key && this.repository(entry.id) === batch.repository;
+        entry.paused = current && received === "paused";
+        const answer: Answer = current && received !== "paused" ? received : ok({ status: "superseded" });
         if (answer.ok && answer.value.status !== "superseded") {
           this.answers.set(entry.key, { at: now(), repository: batch.repository, answer });
           learned = true;

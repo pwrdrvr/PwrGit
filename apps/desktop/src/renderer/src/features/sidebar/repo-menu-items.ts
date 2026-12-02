@@ -1,9 +1,10 @@
-import type { Repo } from "@pwrgit/shared";
+import type { AutomaticSyncPause, Repo } from "@pwrgit/shared";
 import { copyText } from "../../lib/copyText";
 import { ariaKeyShortcuts, shortcutLabel } from "../../lib/platform";
 import type { MenuItem } from "../shell/ContextMenu";
 import { revealLabel, revealPath } from "../shell/reveal";
 import { forkMenuLabel } from "../shell/worktree-menu-items";
+import { cpuSecondsLabel } from "./automatic-sync-pauses";
 
 export type RepoMenuActions = {
   onTogglePin: () => void;
@@ -13,6 +14,8 @@ export type RepoMenuActions = {
   onManageRemotes: () => void;
   onOpenSetup: () => void;
   onRefreshForgeInfo: () => void;
+  /** Clear a scheduled-sync pause. Offered only while one stands. */
+  onResumeScheduledSync: () => void;
   onHide: () => void;
   onRemove: () => void;
 };
@@ -34,6 +37,7 @@ export function repoMenuItems({
   arrangeable,
   moveRoom,
   removeHint,
+  syncPause = null,
   actions
 }: {
   repo: Pick<Repo, "name" | "path" | "pinned" | "identity">;
@@ -43,6 +47,8 @@ export function repoMenuItems({
   /** Whether a pin has a neighbour above and below it in the lens. */
   moveRoom: { up: boolean; down: boolean };
   removeHint: string;
+  /** Main paused scheduled fetch and pull for this repository. */
+  syncPause?: AutomaticSyncPause | null;
   actions: RepoMenuActions;
 }): MenuItem[] {
   const move = (direction: "up" | "down"): MenuItem => {
@@ -80,6 +86,16 @@ export function repoMenuItems({
       label: "Refresh forge info",
       onSelect: actions.onRefreshForgeInfo
     },
+    ...(syncPause === null
+      ? []
+      : [
+          {
+            type: "item" as const,
+            label: "Resume scheduled sync",
+            hint: `Paused after Git used ${cpuSecondsLabel(syncPause.cpuMs)}. Manual Fetch and Pull still work.`,
+            onSelect: actions.onResumeScheduledSync
+          }
+        ]),
     { type: "sep" },
     {
       type: "item",

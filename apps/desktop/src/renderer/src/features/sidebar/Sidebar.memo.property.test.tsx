@@ -11,6 +11,7 @@ vi.mock("../../lib/pwrgit", () => ({
   dispatch: vi.fn((name: string) => {
     if (name === "repo:hiddenList") return Promise.resolve(ok([]));
     if (name === "remote:activities") return Promise.resolve(ok([]));
+    if (name === "remote:listAutomaticSyncPauses") return Promise.resolve(ok({ pauses: [] }));
     if (name === "settings:read") {
       return Promise.resolve(ok({ general: { tagCheckAfterSync: false } }));
     }

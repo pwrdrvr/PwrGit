@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import fc from "fast-check";
-import type { Repo } from "@pwrgit/shared";
+import type { BulkSyncSummary, Repo } from "@pwrgit/shared";
 import {
   acceptBulkSyncProgress,
+  describeAutoRun,
   nextBulkSyncRun,
   type BulkSyncRun
 } from "./useBulkSyncRun";
@@ -17,6 +18,28 @@ const repo = (id: string): Repo => ({
   worktrees: []
 });
 const repos = [repo("a"), repo("b"), repo("c")];
+
+it("reports each paused repository separately from fetch failures", () => {
+  fc.assert(fc.property(fc.integer({ min: 1, max: 20 }), fc.nat(15), (paused, failed) => {
+    const summary: BulkSyncSummary = {
+      operationId: "timer", mode: "fetch", cancelled: false, startedAt: "", finishedAt: "",
+      counts: {
+        repos: { success: 0, partial: 0, skipped: paused, failed, cancelled: 0 },
+        remotes: { fetched: 0, skipped: 0, failed, cancelled: 0 },
+        worktrees: { updated: 0, upToDate: 0, nothingToPull: 0, skipped: 0, failed: 0, cancelled: 0 }
+      },
+      results: Array.from({ length: paused }, (_, i) => ({
+        repoId: String(i), name: String(i), path: "/repos/" + i, outcome: "skipped",
+        remotes: [], worktrees: [],
+        automaticSyncPause: { repoId: String(i), repoName: String(i), pausedAtMs: 0, cpuMs: 15_000, mode: "fetch", command: "status" }
+      }))
+    };
+    const line = describeAutoRun(summary, new Date(0));
+    expect(line).toContain(`${paused} ${paused === 1 ? "repository" : "repositories"} paused`);
+    if (failed > 0) expect(line).toContain(`${failed} ${failed === 1 ? "repository" : "repositories"} with failures`);
+    expect(line).not.toContain("all fetched");
+  }));
+});
 
 const view = fc.constantFrom("dialog", "toast", "hidden") as fc.Arbitrary<
   BulkSyncRun["view"]

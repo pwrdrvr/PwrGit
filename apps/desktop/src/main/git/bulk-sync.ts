@@ -1,4 +1,5 @@
 import {
+  type AutomaticSyncPause,
   type BulkSyncCounts,
   type BulkSyncMode,
   type BulkSyncProgress,
@@ -73,6 +74,11 @@ export type BulkSyncOptions = {
   runRepository?: LockRunner;
   runWorktree?: LockRunner;
   onProgress?: (progress: BulkSyncProgress) => void;
+  /** Scheduled runs check the repository's pause and measure Git through refresh. */
+  withAutomaticSync?: (
+    repo: BulkSyncRepoInput,
+    work: (pause?: AutomaticSyncPause) => Promise<void>
+  ) => Promise<void>;
   onRepoCompleted?: (
     repo: BulkSyncRepoInput,
     result: BulkSyncRepoResult
@@ -1066,33 +1072,49 @@ export async function bulkSyncRepositories(
         repoId: repo.id,
         repoName: repo.name
       });
-      let result: BulkSyncRepoResult;
-      try {
-        const report: ReportProgress = (update) => options.onProgress?.({
-          operationId: options.operationId,
-          mode: options.mode,
-          phase: "repo_progress",
-          totalRepos,
-          completedRepos,
-          repoId: repo.id,
-          repoName: repo.name,
-          totalWorktrees: repo.worktrees.length,
-          ...update
-        });
-        report({ detail: "Waiting for another repository operation…" });
-        result = await runRepository(repo.id, () => syncRepo(git, repo, options, report));
-      } catch {
-        result = {
-          repoId: repo.id,
-          name: repo.name,
-          path: repo.path,
-          outcome: "failed",
-          remotes: [],
-          worktrees: [],
-          message: "An unexpected synchronization failure occurred. See Logs for details."
-        };
-      }
-      await complete(index, result);
+      const run = async (pause?: AutomaticSyncPause): Promise<void> => {
+        if (pause !== undefined) {
+          return complete(index, {
+            repoId: repo.id,
+            name: repo.name,
+            path: repo.path,
+            outcome: "skipped",
+            remotes: [],
+            worktrees: [],
+            automaticSyncPause: pause,
+            message: "Scheduled fetch and pull are paused because Git used too much CPU."
+          });
+        }
+        let result: BulkSyncRepoResult;
+        try {
+          const report: ReportProgress = (update) => options.onProgress?.({
+            operationId: options.operationId,
+            mode: options.mode,
+            phase: "repo_progress",
+            totalRepos,
+            completedRepos,
+            repoId: repo.id,
+            repoName: repo.name,
+            totalWorktrees: repo.worktrees.length,
+            ...update
+          });
+          report({ detail: "Waiting for another repository operation…" });
+          result = await runRepository(repo.id, () => syncRepo(git, repo, options, report));
+        } catch {
+          result = {
+            repoId: repo.id,
+            name: repo.name,
+            path: repo.path,
+            outcome: "failed",
+            remotes: [],
+            worktrees: [],
+            message: "An unexpected synchronization failure occurred. See Logs for details."
+          };
+        }
+        await complete(index, result);
+      };
+      if (options.withAutomaticSync === undefined) await run();
+      else await options.withAutomaticSync(repo, run);
     }
   };
 

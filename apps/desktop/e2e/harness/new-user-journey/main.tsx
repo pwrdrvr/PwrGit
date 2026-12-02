@@ -1,5 +1,6 @@
 import { createRoot, type Root } from "react-dom/client";
 import {
+  GENERAL_DEFAULTS,
   ok,
   type Profile,
   type ProposedFolder,
@@ -134,7 +135,7 @@ const bridge = {
       case "repo:cloneCatalog":
         return ok({ owners: [], forges: [github] });
       case "forge:hosts":
-        return ok({ overrides: {} });
+        return ok({ hosts: [], overrides: {} });
       case "repo:searchCloneSources":
         return ok([atlas]);
       case "repo:checkCloneSource":
@@ -149,6 +150,10 @@ const bridge = {
         });
       case "app:readUpdateStatus":
         return ok({ status: "idle" });
+      case "settings:read":
+        return ok({ general: GENERAL_DEFAULTS });
+      case "remote:listAutomaticSyncPauses":
+        return ok({ pauses: [] });
       default:
         return ok([]);
     }

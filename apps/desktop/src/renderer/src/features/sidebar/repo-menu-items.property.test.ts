@@ -11,6 +11,7 @@ const ACTIONS = {
   onManageRemotes: noop,
   onOpenSetup: noop,
   onRefreshForgeInfo: noop,
+  onResumeScheduledSync: noop,
   onHide: noop,
   onRemove: noop
 };
@@ -25,7 +26,8 @@ const input = fc.record({
   up: fc.boolean(),
   down: fc.boolean(),
   platform: fc.constantFrom("darwin", "win32", "linux"),
-  name: fc.string({ minLength: 1, maxLength: 12 })
+  name: fc.string({ minLength: 1, maxLength: 12 }),
+  paused: fc.boolean()
 });
 
 type Input = {
@@ -35,6 +37,7 @@ type Input = {
   down: boolean;
   platform: string;
   name: string;
+  paused: boolean;
 };
 
 const build = (i: Input) =>
@@ -44,6 +47,16 @@ const build = (i: Input) =>
     arrangeable: i.arrangeable,
     moveRoom: { up: i.up, down: i.down },
     removeHint: "hint",
+    syncPause: i.paused
+      ? {
+          repoId: "r1",
+          repoName: i.name,
+          pausedAtMs: 0,
+          mode: "fetch",
+          cpuMs: 18_400,
+          command: "fetch"
+        }
+      : null,
     actions: ACTIONS
   });
 
@@ -87,6 +100,8 @@ describe("repoMenuItems", () => {
           "Manage remotes…",
           "Repository setup…",
           "Refresh forge info",
+          // Only while main holds a scheduled-sync pause for it.
+          ...(i.paused ? ["Resume scheduled sync"] : []),
           "Hide repository",
           "Remove repository…"
         ]);

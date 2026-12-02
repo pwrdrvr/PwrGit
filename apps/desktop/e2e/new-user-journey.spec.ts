@@ -38,6 +38,8 @@ test("the new-user journey's surfaces render and say what the board says", async
   if (shots) mkdirSync(shots, { recursive: true });
   try {
     const page = await app.firstWindow();
+    const pageErrors: string[] = [];
+    page.on("pageerror", (error) => pageErrors.push(error.stack ?? error.message));
     await page.waitForFunction(() => "__harness" in window);
     await page.evaluate(() => (window as unknown as { __harness: Harness }).__harness.ready);
     const settle = () =>
@@ -139,6 +141,7 @@ test("the new-user journey's surfaces render and say what the board says", async
       await expect(page.getByText("Where should it go?")).toBeVisible();
       await shootLocator(`clone-no-folder-${theme}`, ".clone-dialog", 12);
     }
+    expect(pageErrors).toEqual([]);
   } finally {
     await app.close();
     rmSync(out, { recursive: true, force: true });

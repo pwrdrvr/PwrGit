@@ -36,17 +36,28 @@ export function createStashAnnouncer(deps: {
   announce: (repoId: string) => void;
   onError: (cause: unknown) => void;
 }): (worktreeId: string) => void {
-  const looking = new Set<string>();
-  return (worktreeId) => {
+  // A newer focus or poll may follow a CLI edit even while an older Git
+  // response is still in flight. Keep one follow-up per repository.
+  const pending = new Map<string, string | null>();
+  const refresh = (worktreeId: string): void => {
     const repo = deps.repoOf(worktreeId);
-    if (repo === null || looking.has(repo.repoId)) return;
-    looking.add(repo.repoId);
+    if (repo === null) return;
+    if (pending.has(repo.repoId)) {
+      pending.set(repo.repoId, worktreeId);
+      return;
+    }
+    pending.set(repo.repoId, null);
     void deps
       .run(repo.repoId, () => deps.watch.hasChanged(repo.repoId, repo.path))
       .then((changed) => {
         if (changed) deps.announce(repo.repoId);
       })
-      .catch(deps.onError)
-      .finally(() => looking.delete(repo.repoId));
+      .finally(() => {
+        const next = pending.get(repo.repoId);
+        pending.delete(repo.repoId);
+        if (next != null) refresh(next);
+      })
+      .catch(deps.onError);
   };
+  return refresh;
 }

@@ -5,6 +5,8 @@ mod link;
 mod stack_lock;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+mod windows_git_cpu;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::{collections::HashMap, io, path::Path, time::Duration};
 use tokio::{
@@ -461,6 +463,18 @@ async fn serve(path: &Path, allow_http: bool) -> io::Result<()> {
 }
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(windows)]
+    if let [command, pids @ ..] = args.as_slice()
+        && command == "--desktop-git-cpu"
+    {
+        return match windows_git_cpu::sample(pids, &mut io::stdout().lock()) {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("pwrgit git cpu: {error}");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
     if let [command, common_dir, kind, mode] = args.as_slice()
         && command == "--desktop-stack-lock"
         && matches!(mode.as_str(), "wait" | "probe")

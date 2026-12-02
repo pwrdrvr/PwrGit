@@ -421,6 +421,7 @@ export function BulkSyncDialog({
   repoIds,
   scope = "all",
   mode,
+  automatic = false,
   platform,
   view = "dialog",
   autoMinimizeMs = null,
@@ -437,6 +438,7 @@ export function BulkSyncDialog({
   repoIds?: string[];
   scope?: FetchScope;
   mode: BulkSyncMode;
+  automatic?: boolean;
   platform: string;
   view?: BulkSyncPresentation;
   /** Minimise the dialog by itself after this long, unless the reader has
@@ -517,6 +519,7 @@ export function BulkSyncDialog({
         operationId,
         profileId,
         mode,
+        ...(automatic ? { automatic: true } : {}),
         ...(repoIdsRef.current === undefined
           ? {}
           : { repoIds: repoIdsRef.current }),
@@ -540,7 +543,7 @@ export function BulkSyncDialog({
         void dispatch("remote:cancelBulkSync", { operationId });
       }
     };
-  }, [mode, profileId, progress]);
+  }, [automatic, mode, profileId, progress]);
 
   const ordered = useMemo(
     () =>
