@@ -24,7 +24,6 @@ import { dispatch, subscribe } from "../../lib/pwrgit";
 import { copyText } from "../../lib/copyText";
 import {
   clampedTooltip,
-  truncatedTooltip,
   hoverTooltip,
   useViewportTooltip
 } from "../../lib/useViewportTooltip";
@@ -798,6 +797,14 @@ export function CloneRepoDialog({
   // One line for every reason the list is empty, so the states cannot
   // contradict each other. `checkError` wins over a bare "no matches": when
   // the box holds an exact slug, why THAT lookup failed is the useful answer.
+  // "No repositories match" is not true of a search no instance answered.
+  const searchFailure = search.error ?? (
+    search.repositories.length === 0 &&
+    search.skipped.length > 0 &&
+    instances.every((i) => search.skipped.some((skip) => skip.hostname === i.hostname))
+      ? "No forge instance could be searched."
+      : null
+  );
   const emptyMessage =
     checkError ??
     (scopeUnavailable ? `${scopeHostname} is unavailable. Choose another forge to search.` : null) ??
@@ -809,14 +816,7 @@ export function CloneRepoDialog({
       cliLabel: cliProtocolLabel(activeHost).label,
       query: sourceQuery,
       searching: search.searching,
-      // "No repositories match" is not true of a search no instance answered.
-      searchError: search.error ?? (
-        search.repositories.length === 0 &&
-        search.skipped.length > 0 &&
-        instances.every((i) => search.skipped.some((skip) => skip.hostname === i.hostname))
-          ? "No forge instance could be searched."
-          : null
-      ),
+      searchError: searchFailure,
       owners: searchOwners
     });
 
@@ -1232,7 +1232,7 @@ export function CloneRepoDialog({
               {!showInventory && sourceResults.length === 0 && slotMessage !== null && (
                 <div
                   className={`clone-empty clone-empty--slot${
-                    !checking && (catalogError ?? checkError ?? search.error)
+                    !checking && (catalogError ?? checkError ?? searchFailure)
                       ? " clone-empty--error"
                       : ""
                   }`}
@@ -1244,7 +1244,7 @@ export function CloneRepoDialog({
               {/* Pinned to the box's foot inside its fixed height, so it
                   stays in view over many rows and moves nothing below. */}
               {skippedLine !== null && (
-                <div className="clone-skipped" role="status" {...truncatedTooltip(tip, skippedLine)}>
+                <div className="clone-skipped" role="status" {...clampedTooltip(tip, skippedLine)}>
                   {skippedLine}
                 </div>
               )}

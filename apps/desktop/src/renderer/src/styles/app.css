@@ -192,6 +192,7 @@ textarea,
 .settings-field__value,
 .settings-field__detail,
 .clone-destination-choice,
+.clone-skipped,
 .ssh-trust__fingerprint,
 .refs-tag-resolved__sha,
 .refs-tag-resolved__subject,
@@ -5373,7 +5374,8 @@ a.forge-chip:focus-visible {
   padding: 4px 12px;
 }
 /* Instances an All search could not ask, at the foot of the fixed box. Sticky
-   so it stays in view over a scrolled list; one line, full text in the
+   so it stays in view over a scrolled list. Two lines at most, so a sign-in
+   command stays readable in a narrow window; the full text is in the
    tooltip. */
 .clone-skipped {
   position: sticky;
@@ -5392,9 +5394,16 @@ a.forge-chip:focus-visible {
     var(--bg-menu);
   color: var(--text-subtle);
   font: 500 10px/1.3 var(--font-sans);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  user-select: text;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  transition: opacity 120ms ease;
+}
+/* Held with the rows while the next answer is on its way, and dimmed with
+   them: it describes the last search, not the one running. */
+.clone-source-results[aria-busy="true"] .clone-skipped {
+  opacity: 0.55;
 }
 .clone-empty--slot > span {
   display: -webkit-box;

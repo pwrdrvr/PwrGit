@@ -335,6 +335,11 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
         !notice.includes(hostname) ||
         (code === "forge_login_required" && !notice.includes(`gh auth login --hostname ${hostname}`)));
       expect({ label, unnamed }, "every instance that failed is named").toEqual({ label, unnamed: [] });
+      // ...and an answer with no failures names none: a held line from an
+      // earlier answer would say an instance was skipped that was searched.
+      if (world.latest.skipped.length === 0) {
+        expect({ label, notice }, "nothing is named when nothing failed").toEqual({ label, notice: "" });
+      }
     }
   }
 }
