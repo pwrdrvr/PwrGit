@@ -1,4 +1,4 @@
-import { readFile, stat, access } from "node:fs/promises";
+import { readFile, stat, access, lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { BulkSyncRemoteResult, BulkSyncWorktreeResult } from "@pwrgit/shared";
 import { NO_OPTIONAL_LOCKS, type GitExec } from "./dugite";
@@ -7,6 +7,39 @@ import { parseStatus } from "./worktree-state";
 export const BULK_OPERATION_STATE_PATHS = [
   "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply"
 ] as const;
+export const HEAD_REVISIONS = ["--revs-only", "HEAD", "--symbolic-full-name", "HEAD", "--"];
+const oidPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const MAX_FETCH_SYMREF_PROBES = 8;
+
+/** Fetch can write outside refs/remotes through configured refspecs. Compare
+ * the whole visible ref namespace, without resolving tracking or ancestry. */
+export async function readFetchRefs(git: GitExec, cwd: string): Promise<string | null> {
+  const raw = await git([
+    "for-each-ref", "--sort=refname", "--format=%(refname)%00%(objectname)%00%(symref)%00"
+  ], cwd, NO_OPTIONAL_LOCKS);
+  if (!raw.ok || raw.value.exitCode !== 0 || raw.value.stderr !== "") return null;
+  const { stdout } = raw.value;
+  if (stdout === "") return stdout;
+  if (!/\0\r?\n$/.test(stdout) || stdout.includes("\uFFFD")) return null;
+  const aliases: string[] = [];
+  for (const record of stdout.trimEnd().split(/\r?\n/)) {
+    const [name, oid, symbolic, end, extra] = record.split("\0");
+    if (!name?.startsWith("refs/") || !oidPattern.test(oid ?? "") ||
+      (symbolic !== "" && !symbolic?.startsWith("refs/")) || end !== "" || extra !== undefined) return null;
+    if (symbolic !== "") aliases.push(name);
+  }
+  // %(symref) is recursive. Check direct targets too, so a retargeted alias
+  // still invalidates the family when both chains end at the same ref.
+  if (aliases.length > MAX_FETCH_SYMREF_PROBES) return null;
+  const targets: string[] = [];
+  for (const name of aliases) {
+    const target = await git(["symbolic-ref", "--no-recurse", "--", name], cwd, NO_OPTIONAL_LOCKS);
+    if (!target.ok || target.value.exitCode !== 0 || target.value.stderr !== "" ||
+      !/^[^\s\uFFFD]+\r?\n$/.test(target.value.stdout)) return null;
+    targets.push(target.value.stdout);
+  }
+  return stdout + targets.join("");
+}
 
 type Ref = { name: string; oid: string; upstream: string; remote: string; track: string; path: string; symbolic: string };
 type Remote = { name: string; skipFetchAll: boolean; configError: boolean; standardMapping: boolean; noTags: boolean };
@@ -101,7 +134,7 @@ export async function readBulkSyncRefs(git: GitExec, cwd: string): Promise<Pick<
     const parts = line.split("\0");
     if (parts.length !== 7) return null;
     const [name, oid, upstream, remote, track, path, symbolic] = parts as [string, string, string, string, string, string, string];
-    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(oid)) return null;
+    if (!oidPattern.test(oid)) return null;
     const ref = { name, oid, upstream, remote, track, path, symbolic };
     refs.set(name, ref);
     if (path !== "") checkouts.set(resolve(path), ref);
@@ -136,6 +169,111 @@ export function remoteTipsUnchanged(snapshot: BulkSyncSnapshot, remote: string, 
   return local.size === heads.size && [...heads].every(([name, oid]) => local.get(name) === oid);
 }
 
+type PullCheckout = {
+  branch: string;
+  head: string;
+  blocked: "conflicts" | "in_progress" | null;
+};
+type ReadOnlyResult = Pick<BulkSyncWorktreeResult, "branch" | "outcome" | "reason" | "message" | "beforeHead" | "afterHead">;
+
+/** Resolve paths with Git so the index and operation markers belong to the
+ * checkout under the lock, including linked and separately stored gitdirs. */
+export async function probePullCheckout(
+  git: GitExec,
+  path: string,
+  expected?: { ref: string; head: string }
+): Promise<PullCheckout | null> {
+  const markers = [...BULK_OPERATION_STATE_PATHS, "sequencer"];
+  const index = await git(["ls-files", "--unmerged", "-z"], path, NO_OPTIONAL_LOCKS);
+  if (!index.ok || index.value.exitCode !== 0 || index.value.stderr !== "" ||
+    (index.value.stdout !== "" && !index.value.stdout.endsWith("\0"))) return null;
+  const raw = await git([
+    "rev-parse", "--is-inside-work-tree", "--show-prefix",
+    ...markers.flatMap((marker) => ["--git-path", marker]),
+    "--revs-only", "HEAD", ...(expected === undefined ? [] : [expected.ref]),
+    "--symbolic-full-name", "HEAD", "--"
+  ], path, NO_OPTIONAL_LOCKS);
+  if (!raw.ok || raw.value.exitCode !== 0 || raw.value.stderr !== "") return null;
+  const lines = raw.value.stdout.trimEnd().split(/\r?\n/);
+  if (lines.length !== markers.length + (expected === undefined ? 4 : 5) || lines[0] !== "true" || lines[1] !== "") return null;
+  const head = lines[markers.length + 2]!;
+  const headRef = lines.at(-1)!;
+  if (!oidPattern.test(head) || (headRef !== "HEAD" && !headRef.startsWith("refs/heads/")) ||
+    (expected !== undefined && lines.at(-2) !== expected.head)) return null;
+  const paths = lines.slice(2, markers.length + 2);
+  if (paths.some((value, index) => value === "" || !value.replaceAll("\\", "/").endsWith(`/${markers[index]}`))) return null;
+  const operating = await Promise.all(paths.map((value) =>
+    lstat(resolve(path, value)).then(() => true, (cause: NodeJS.ErrnoException) =>
+      cause.code === "ENOENT" ? false : null)));
+  if (operating.includes(null)) return null;
+  return {
+    head,
+    branch: headRef === "HEAD" ? "" : headRef.slice("refs/heads/".length),
+    blocked: index.value.stdout !== "" ? "conflicts" : operating.includes(true) ? "in_progress" : null
+  };
+}
+
+export const pullBlockMessages = {
+  conflicts: "The worktree has unresolved conflicts.",
+  in_progress: "A merge, rebase, cherry-pick, revert, or bisect is in progress."
+} as const;
+
+/** Settle only a conclusively idle checkout. Read its config and ancestry
+ * through Git after taking the worktree lock, even when the batch was current. */
+export async function inspectScheduledWorktree(
+  git: GitExec,
+  snapshot: BulkSyncSnapshot | null,
+  path: string,
+  remotes: ReadonlyMap<string, BulkSyncRemoteResult>
+): Promise<ReadOnlyResult | null> {
+  if (snapshot === null) return null;
+  const ref = snapshot.checkouts.get(resolve(path));
+  if (ref?.track === "<" || ref?.track === "<>") return null;
+  const live = await probePullCheckout(git, path);
+  if (live === null) return null;
+  const { branch, head, blocked } = live;
+  if (blocked !== null) return {
+    branch: branch || "(detached)", outcome: "skipped", reason: blocked, message: pullBlockMessages[blocked]
+  };
+  if (branch === "") return {
+    branch: "(detached)", outcome: "skipped", reason: "detached_head",
+    message: "Detached HEADs are never moved by bulk pull."
+  };
+  if (ref?.name !== `refs/heads/${branch}` || ref.oid !== head) return null;
+  const upstream = await git([
+    "for-each-ref", "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:trackshort)%00%(HEAD)",
+    ref.name
+  ], path, NO_OPTIONAL_LOCKS);
+  if (!upstream.ok || upstream.value.exitCode !== 0 || upstream.value.stderr !== "") return null;
+  const row = upstream.value.stdout.replace(/\r?\n$/, "");
+  if (row.includes("\n")) return null;
+  const fields = row.split("\0");
+  if (fields.length !== 6) return null;
+  const [name, oid, upstreamName, remoteName, track, current] = fields;
+  if (current !== "*" || name !== ref.name || oid !== head ||
+    upstreamName !== ref.upstream || remoteName !== ref.remote) return null;
+  if (track === "") {
+    if (upstreamName !== "" || remoteName !== "") {
+      // A tracking config can survive pruning. Confirm the exact ref is
+      // still absent in this checkout instead of treating a failed walk as
+      // proof that the upstream is gone.
+      if (!upstreamName?.startsWith("refs/remotes/") || snapshot.refs.has(upstreamName)) return null;
+      const exists = await git(["show-ref", "--verify", "--quiet", upstreamName], path, NO_OPTIONAL_LOCKS);
+      if (!exists.ok || exists.value.exitCode !== 1 || exists.value.stderr !== "") return null;
+    }
+    return { branch, outcome: "skipped", reason: "no_upstream", message: "The branch has no usable upstream." };
+  }
+  const remote = remotes.get(ref.remote);
+  if (ref.remote === "." || (remote?.outcome !== "fetched" && remote?.reason !== "unchanged")) return null;
+  if (track === "=" && snapshot.refs.get(ref.upstream)?.oid === head) return {
+    branch, outcome: "up_to_date", beforeHead: head, afterHead: head
+  };
+  if (track === ">" && ref.track === ">") return {
+    branch, outcome: "skipped", reason: "ahead", message: "The local branch is ahead; there is nothing to fast-forward."
+  };
+  return null;
+}
+
 /** A live read can settle checkouts with nothing to pull. Every possible
  * fast-forward still needs the full inspection and its pre-merge recheck. */
 export async function inspectReadOnlyWorktree(
@@ -143,7 +281,7 @@ export async function inspectReadOnlyWorktree(
   snapshot: BulkSyncSnapshot | null,
   path: string,
   remotes: ReadonlyMap<string, BulkSyncRemoteResult>
-): Promise<Pick<BulkSyncWorktreeResult, "branch" | "outcome" | "reason" | "message" | "beforeHead" | "afterHead"> | null> {
+): Promise<ReadOnlyResult | null> {
   const resolvedPath = resolve(path);
   const ref = snapshot?.checkouts.get(resolvedPath);
   if (ref?.track === "<" || ref?.track === "<>") return null;

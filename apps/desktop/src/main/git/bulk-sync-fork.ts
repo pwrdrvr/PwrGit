@@ -19,6 +19,9 @@ import {
 } from "./dugite";
 import {
   BULK_OPERATION_STATE_PATHS,
+  HEAD_REVISIONS,
+  probePullCheckout,
+  pullBlockMessages,
   type BulkSyncSnapshot
 } from "./bulk-sync-preflight";
 import {
@@ -45,8 +48,6 @@ type WorktreeInput = {
   branch: string;
   path: string;
 };
-
-const HEAD_REVISIONS = ["--revs-only", "HEAD", "--symbolic-full-name", "HEAD", "--"];
 
 const authFailure = (message: string): boolean =>
   /authentication (?:failed|is required)|terminal prompts disabled|could not read (?:username|password)|username for ['"]|password for ['"]|permission denied \(publickey|credential[^\r\n]*(?:failed|unavailable)|http basic: access denied/i.test(
@@ -427,7 +428,8 @@ export async function tryBulkForkSync(
   fetched: ReadonlyMap<string, BulkSyncRemoteResult>,
   signal: AbortSignal | undefined,
   report: (detail: string) => void,
-  runRepoPush: <T>(operation: () => Promise<T>) => Promise<T>
+  runRepoPush: <T>(operation: () => Promise<T>) => Promise<T>,
+  automatic = false
 ): Promise<BulkSyncWorktreeResult | null> {
   if (forkSync.mode === "tracked") return null;
   const cancelled = (): BulkSyncWorktreeResult =>
@@ -483,7 +485,28 @@ export async function tryBulkForkSync(
     });
   }
 
-  const probe = await probeCheckoutSafety(git, worktree, report);
+  // A source that is already applied needs no checkout writes. Revalidate
+  // both live tips, then check markers and unmerged stages without status.
+  // All possible updates still use the full safety inspection and recheck.
+  const idle = automatic && (fork.head === source.head || (source.behind === 0 && source.ahead > 0))
+    ? await probePullCheckout(git, worktree.path, source)
+    : null;
+  if (isAborted(signal)) return cancelled();
+  if (idle?.blocked) return worktreeResult(worktree, {
+    branch: idle.branch || "(detached)", outcome: "skipped",
+    reason: idle.blocked, message: pullBlockMessages[idle.blocked]
+  });
+  const verifiedIdle = idle?.head === fork.head && idle.branch === fork.branch ? idle : null;
+  if (verifiedIdle !== null && verifiedIdle.head !== source.head) {
+    // An ahead-only fork can still pull from its tracked remote. Prove the
+    // fork source is an ancestor before handing off to that path.
+    const ancestor = await git(["merge-base", "--is-ancestor", source.head, verifiedIdle.head], worktree.path, NO_OPTIONAL_LOCKS);
+    if (isAborted(signal)) return cancelled();
+    if (ancestor.ok && ancestor.value.exitCode === 0) return null;
+  }
+  const probe = verifiedIdle !== null && verifiedIdle.head === source.head
+    ? { kind: "ok" as const, branch: verifiedIdle.branch, head: verifiedIdle.head, dirty: false }
+    : await probeCheckoutSafety(git, worktree, report);
   if (isAborted(signal)) return cancelled();
   if (probe.kind === "result") return probe.value;
   if (probe.branch !== fork.branch || probe.head !== fork.head) {
