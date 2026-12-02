@@ -102,7 +102,7 @@ describe("scheduled bulk sync, with real Git", () => {
       }
       expect(f.calls.filter((call) => call.args[0] === "status")).toEqual([]);
       expect(f.calls.filter((call) => call.args[0] === "ls-files")).toHaveLength(count);
-      expect(f.calls).toHaveLength(4 + 3 * count);
+      expect(f.calls).toHaveLength(5 + 3 * Number(f.foldsRefCase) + 3 * count);
     }), { numRuns: 4, examples: [[1, false], [4, true]] });
   });
 

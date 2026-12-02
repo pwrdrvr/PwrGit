@@ -218,11 +218,10 @@ export async function inspectScheduledWorktree(
   snapshot: BulkSyncSnapshot | null,
   path: string,
   remotes: ReadonlyMap<string, BulkSyncRemoteResult>,
-  reviewedFetches: ReadonlyMap<string, ReviewedRemoteFetch> = new Map()
+  reviewedFetches: ReadonlyMap<string, ReviewedRemoteFetch>
 ): Promise<ReadOnlyResult | null> {
   if (snapshot === null) return null;
   const ref = snapshot.checkouts.get(resolve(path));
-  if (reviewedFetches.size > 0 && (ref === undefined || snapshot.checkoutDependent)) return null;
   if (ref?.track === "<" || ref?.track === "<>") return null;
   const live = await probePullCheckout(git, path);
   if (live === null) return null;
@@ -236,19 +235,25 @@ export async function inspectScheduledWorktree(
   };
   if (ref?.name !== `refs/heads/${branch}` || ref.oid !== head) return null;
   const upstream = await git([
-    "for-each-ref", "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:trackshort)%00%(HEAD)",
+    "for-each-ref", "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:trackshort)%00%(HEAD)%00%(upstream:remoteref)",
     ref.name
   ], path, NO_OPTIONAL_LOCKS);
   if (!upstream.ok || upstream.value.exitCode !== 0 || upstream.value.stderr !== "") return null;
   const row = upstream.value.stdout.replace(/\r?\n$/, "");
   if (row.includes("\n")) return null;
   const fields = row.split("\0");
-  if (fields.length !== 6) return null;
-  const [name, oid, upstreamName, remoteName, track, current] = fields;
+  if (fields.length !== 7) return null;
+  const [name, oid, upstreamName, remoteName, track, current, source] = fields;
   if (current !== "*" || name !== ref.name || oid !== head ||
     upstreamName !== ref.upstream || remoteName !== ref.remote) return null;
-  const blockedUpstream = upstreamName === "" ? null : reviewedFetchBlock(reviewedFetches.get(ref.remote), upstreamName);
-  if (blockedUpstream !== null) return { branch, ...blockedUpstream };
+  const reviewed = reviewedFetches.get(ref.remote);
+  if (reviewed !== undefined && upstreamName !== "") {
+    if (!source) return null;
+    const blockedUpstream = reviewedFetchBlock(reviewed, upstreamName, source);
+    if (blockedUpstream !== null && (track !== "" || blockedUpstream.reason !== "no_upstream")) {
+      return { branch, ...blockedUpstream };
+    }
+  }
   if (track === "") {
     if (upstreamName !== "" || remoteName !== "") {
       // A tracking config can survive pruning. Confirm the exact ref is

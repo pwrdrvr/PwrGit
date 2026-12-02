@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -39,7 +39,7 @@ let lowerTip: string;
 let caseInsensitive: boolean;
 
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), "pwrgit-bulk-ref-cases-"));
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "pwrgit-bulk-ref-cases-")));
   writeFileSync(join(root, "CaseProbe"), "");
   caseInsensitive = existsSync(join(root, "caseprobe"));
   remote = join(root, "remote.git");
@@ -355,11 +355,16 @@ describe("bulk sync with case-distinct refs, with Git as the oracle", () => {
     expect(git(path, "for-each-ref", "--format=%(refname)", tracked("late"))).toBe("");
   });
 
-  it("does not report a pull when the only worktree tracks a held-back branch", async () => {
+  it.each([false, true])("does not report a pull when the only worktree tracks a held-back branch (scheduled: %s)", async (scheduled) => {
     if (!caseInsensitive) return;
     const { path, input } = checkout();
+    git(path, "update-ref", tracked(lower), base);
     git(path, "config", "branch.main.merge", `refs/heads/${lower}`);
-    const summary = await bulkSyncRepositories(systemGit, [input], { operationId: "held-pull", mode: "soft-pull" });
+    const summary = await bulkSyncRepositories(systemGit, [input], {
+      operationId: "held-pull",
+      mode: "soft-pull",
+      ...(scheduled ? { withAutomaticSync: async (_repo, operation) => operation() } : {})
+    });
     expect(git(path, "rev-parse", tracked("main"))).toBe(main);
     expect(git(path, "rev-parse", "HEAD")).toBe(base);
     expect(summary.counts.repos).toMatchObject({ success: 0, partial: 0, skipped: 1 });
