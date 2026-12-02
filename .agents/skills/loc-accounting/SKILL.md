@@ -1,0 +1,127 @@
+---
+name: loc-accounting
+description: Count and compare PwrGit lines of code using Git-tracked files, with product, test, documentation, generated, and vendored breakdowns. Use for LOC reports, historical comparisons, or evaluating cloc against loccount.
+---
+
+# PwrGit LOC accounting
+
+Produce a reproducible, read-only snapshot of PwrGit. The Pwr suite uses
+`cloc` code lines as its common baseline, with blank and comment lines tallied
+separately. Use the user's requested metric and exclusions when they differ.
+Interpret LOC and test-to-product ratios as size measurements.
+
+## Pin and select the input
+
+- Record the full and short commit IDs, repository path, tool versions, and
+  whether a requested remote tip was actually verified. A local `origin/main`
+  is only the last fetched tip. Do not fetch, switch branches, or modify a
+  checkout without authorization.
+- Enumerate paths and modes with `git ls-tree -r -z <commit>`. Use regular
+  tracked files from a clean checkout matching the commit or extract the
+  commit into a temporary directory with `git archive`. Check for paths
+  omitted or substituted by archive attributes. Record the method and any
+  missing paths. Skip symlinks such as `CLAUDE.md` and `.claude/skills` to
+  avoid following aliases. Account for gitlinks and state whether submodule
+  contents were included or unavailable. Do not use another thread's worktree.
+- Exclude `pnpm-lock.yaml`, `crates/pwrgit-mcp/Cargo.lock`, other lockfiles
+  found in the selected revision, and the generated `THIRD_PARTY_LICENSES`.
+  Report the exclusions.
+- By default include documentation and tracked third-party or generated
+  material in the scan. Apply any requested exclusions before running `cloc`
+  so excluded files cannot affect deduplication. Identify substantial excluded
+  material in the report.
+
+## Count and classify
+
+Use `cloc` from `PATH`. Make one file list from the pinned tracked selection
+and choose a delimiter absent from every path passed to `cloc` and from its
+language names. Run `cloc --config=<empty-file> --list-file=<list> --by-file
+--csv --csv-delimiter=<delimiter> --report-file=<report> --ignored=<ignored>`
+once from the snapshot root. The empty config bypasses local options. `cloc`
+may emit filenames without CSV quoting, so commas and quotes in filenames can
+break a standard CSV parser. Split data rows on the chosen literal delimiter
+and verify each row's fields. Count files from the data rows and reconcile
+blank, comment, and code totals to `SUM`. If no safe delimiter can be selected,
+report the limitation.
+
+Capture diagnostics as well as the exit status because `cloc` can exit
+successfully while omitting timed-out files. If that happens, rerun the whole
+list with a longer per-stage `--timeout` and record the setting used. A list
+file is line-delimited, so detect filenames containing newlines and use a safe
+alternative or report the limitation. Keep per-file output in the report files.
+
+Keep `cloc`'s default duplicate handling for comparisons with the previous Pwr
+suite reports. Derive both language totals and exclusive category totals from
+the **same by-file run**, and reconcile them to its SUM. Separate invocations
+can select different copies of identical files, affecting category totals and
+sometimes the total itself. Record timeouts, unknown formats, duplicates and
+other omissions; do not present an incomplete result as exact. If `cloc` is
+unavailable, report the blocker or use a clearly labeled alternative rather
+than silently changing methods.
+
+Classify each counted file once. Use this order for PwrGit, checking the
+selected revision for changes in layout and inspecting ambiguous files.
+
+1. Documentation and agent guidance include Markdown throughout the tree,
+   including `docs/`, `.agents/skills/`, and Markdown under test or design
+   paths. Classify non-documentation helpers in those directories by role.
+2. Tracked generated and vendored material takes precedence over its enclosing
+   source directory. Inspect large data files, imported assets, and upstream
+   notices. Git binaries staged for distribution are normally outside the
+   tracked selection.
+3. E2E and integration tests include `apps/desktop/e2e/`, its harnesses and
+   fixtures, `*.integration.test.*`, and the Rust integration tests in
+   `crates/pwrgit-mcp/tests/`. Unit tests and support include `*.test.*`,
+   `*.spec.*`, `__tests__/`, `test-support/`, and `*.test-support.*` elsewhere.
+   Inspect colocated fixtures and inline Rust tests. State which fixture
+   files are included and how mixed production/test files were counted.
+4. Product source includes the desktop main (`apps/desktop/src/main/`),
+   preload (`apps/desktop/src/preload/`), and renderer including CSS
+   (`apps/desktop/src/renderer/`). Report `packages/shared/src/`,
+   `packages/mcp-server/` runtime code including `bin/`, and
+   `crates/pwrgit-mcp/src/` separately. `packages/pwrgit/` is the npm
+   distribution wrapper. Identify substantial non-code data separately.
+5. Report `design/` artboards, tooling and CI under `scripts/`,
+   `apps/desktop/scripts/`, and `.github/`, and remaining build, packaging,
+   or configuration files as non-product buckets.
+
+Report files and code lines per language, comment total, category counts and
+paths, and test/product ratio using the stated test and product buckets.
+Identify large generated or vendored files counted by `cloc`. Count tracked
+SQL migrations under `apps/desktop/src/main/persistence/migrations/` when
+relevant, distinguishing `0001_init.sql` from later migrations. Explain
+changes in methodology before comparing with a past result. Date historical
+results and tie them to their commits.
+
+## Optional loccount comparison
+
+If requested or useful, compare Eric S. Raymond's
+[loccount](https://gitlab.com/esr/loccount) with `cloc` on the same selection.
+An operator may already have `~/.local/bin/loccount`. Check with `loccount -V`.
+Do not install or update tools without the appropriate authorization.
+
+Loccount's `--no-duplicates` is its closest counterpart to `cloc`'s default;
+its own default counts copies. `-j` emits JSON lines, and `-k` is needed when
+passing explicit paths inside a Git checkout. Check the operating system's
+argument limit before passing a large list; do not naively split invocations
+and sum them, because that loses global duplicate handling. A directory-mode
+run can be used with documented exclusions and limitations if it cannot accept
+the list.
+
+Even with the same paths, loccount may skip hidden paths, README files,
+symlinks and generated files, and its language identification differs. Capture
+and summarize scanner errors and warnings, including successful exits. It does
+not report comment or blank totals. Its LLOC support is language-specific;
+never present a partial LLOC sum as the whole project's logical-line count.
+Investigate large tool discrepancies rather than attributing them to one
+cause without evidence.
+
+## Comparisons and reporting
+
+Lead with a compact snapshot: repo and commit, total, product/test/E2E split,
+ratio, and change from a comparable earlier snapshot. Follow with the requested
+language and bucket tables, explicit exclusions and material limitations.
+Use verified commits and matching scope when comparing PwrGit with PwrAgnt or
+other projects. For questions about completeness or coverage, compare actual
+capabilities or coverage evidence separately. Recheck historical figures and
+paths before using them to describe a current revision.
