@@ -250,9 +250,10 @@ describe("bulk repository synchronization", () => {
     expect(progress.filter((event) => event.worktreeResult)).toHaveLength(2);
     expect(progress.map((event) => event.detail)).toContain("main: Fast-forwarding…");
     expect(fetches).toBe(1);
-    expect(fetchArgs).toEqual(existsSync(join(repo.input.path, ".git", "REFS"))
-      ? ["fetch", "--atomic", "--no-prune", "--no-prune-tags", "--no-write-fetch-head", "--refmap=", "--stdin", "--progress", "origin"]
-      : ["fetch", "--atomic", "--prune", "--progress", "origin"]);
+    expect(fetchArgs).toEqual([
+      "fetch", "--atomic", "--no-prune", "--no-prune-tags",
+      "--no-write-fetch-head", "--no-tags", "--refmap=", "--stdin", "--progress", "origin"
+    ]);
     expect(summary.counts.worktrees.updated).toBe(2);
     expect(summary.results[0]?.outcome).toBe("success");
     expect(git(repo.input.path, "rev-parse", "HEAD")).toBe(mainHead);
@@ -560,6 +561,15 @@ describe("bulk repository synchronization", () => {
     const partial = trackedRepo("partial");
     leaveMainBehind(partial);
     git(partial.input.path, "remote", "add", "broken", join(root, "missing.git"));
+    const brokenWorktree = join(root, "partial-broken");
+    git(partial.input.path, "worktree", "add", "-b", "broken-wt", brokenWorktree);
+    git(brokenWorktree, "config", "branch.broken-wt.remote", "broken");
+    git(brokenWorktree, "config", "branch.broken-wt.merge", "refs/heads/main");
+    partial.input.worktrees.push({
+      id: `${partial.input.id}-broken`,
+      branch: "broken-wt",
+      path: brokenWorktree
+    });
     git(
       partial.input.path,
       "remote",

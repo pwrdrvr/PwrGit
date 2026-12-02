@@ -125,7 +125,10 @@ describe("bulk sync with case-distinct refs, with Git as the oracle", () => {
     const result = summary.results[0]!;
     if (caseInsensitive) {
       expect(result.outcome).toBe("partial");
-      expect(result.remotes[0]).toMatchObject({ outcome: "fetched", heldBackBranches: [upper, lower] });
+      expect(result.remotes[0]).toMatchObject({
+        outcome: "fetched",
+        heldBackBranches: mode === "fetch" ? [upper, lower] : [lower]
+      });
       expect(git(path, "for-each-ref", "--format=%(refname) %(objectname)", tracked(upper), tracked(lower)))
         .toBe(`${tracked(upper)} ${base}`);
       expect(git(path, "rev-parse", tracked("stale"))).toBe(stale);
@@ -190,8 +193,8 @@ describe("bulk sync with case-distinct refs, with Git as the oracle", () => {
       }
       return result;
     };
-    const summary = await bulkSyncRepositories(sync, [input], { operationId: "local-race", mode: "soft-pull" });
-    expect(git(path, "rev-parse", "HEAD")).toBe(main);
+    const summary = await bulkSyncRepositories(sync, [input], { operationId: "local-race", mode: "fetch" });
+    expect(git(path, "rev-parse", tracked("main"))).toBe(main);
     if (caseInsensitive) {
       expect(changed).toBe(true);
       expect(git(path, "for-each-ref", "--format=%(refname) %(objectname)", tracked(upper)))
@@ -250,8 +253,12 @@ describe("bulk sync with case-distinct refs, with Git as the oracle", () => {
     git(path, "worktree", "add", "-b", "prune-topic", topic);
     git(topic, "branch", "--set-upstream-to=upstream/stale");
     input.worktrees.push({ id: topic, branch: "prune-topic", path: topic });
+    let updated = false;
     const sync: GitExec = async (args, cwd, options) => {
-      if (args[0] === "fetch") git(path, "update-ref", tracked("stale"), newer, base);
+      if (!updated && args[0] === "fetch") {
+        updated = true;
+        git(path, "update-ref", tracked("stale"), newer, base);
+      }
       return systemGit(args, cwd, options);
     };
     const summary = await bulkSyncRepositories(sync, [input], { operationId: "prune-race", mode: "soft-pull" });
@@ -358,7 +365,7 @@ describe("bulk sync with case-distinct refs, with Git as the oracle", () => {
   it.each([false, true])("does not report a pull when the only worktree tracks a held-back branch (scheduled: %s)", async (scheduled) => {
     if (!caseInsensitive) return;
     const { path, input } = checkout();
-    git(path, "update-ref", tracked(lower), base);
+    git(path, "update-ref", tracked(upper), base);
     git(path, "config", "branch.main.merge", `refs/heads/${lower}`);
     const summary = await bulkSyncRepositories(systemGit, [input], {
       operationId: "held-pull",
@@ -368,7 +375,7 @@ describe("bulk sync with case-distinct refs, with Git as the oracle", () => {
     expect(git(path, "rev-parse", tracked("main"))).toBe(main);
     expect(git(path, "rev-parse", "HEAD")).toBe(base);
     expect(summary.counts.repos).toMatchObject({ success: 0, partial: 0, skipped: 1 });
-    expect(summary.results[0]?.remotes[0]?.heldBackBranches).toEqual([upper, lower]);
+    expect(summary.results[0]?.remotes[0]?.heldBackBranches).toEqual([lower]);
     expect(summary.results[0]?.worktrees[0]?.reason).toBe("ref_case_collision");
   });
 

@@ -2306,6 +2306,7 @@ export type BulkSyncRemoteResult = {
   reason?:
     | "skip_fetch_all"
     | "unchanged"
+    | "not_targeted"
     | "authentication"
     | "fetch_failed"
     | "prune_failed"

@@ -60,7 +60,34 @@ missing names. A tag re-cut on origin therefore stays at its old object here.
   and the failure back-off under any interleaving). Run them after any
   change here.
 
-## Bulk sync holds back ambiguous branch names on case-folding ref stores
+## Bulk sync fetch scope and case-folding ref stores
+
+Manual bulk **Fetch** runs a full remote refresh over every eligible configured
+remote: all configured branch heads, tag auto-following (honoring
+`remote.<name>.tagOpt=--no-tags`), remote-HEAD following, and pruning.
+
+Manual **Try Pull** (`soft-pull`) and **scheduled sync** (`automatic: true`,
+both `fetch` and `soft-pull`) default to targeted active-ref fetches
+(`bulk-targeted-fetch.ts`) on standard `+refs/heads/*:refs/remotes/<r>/*`
+remotes:
+
+- Targets are the repository's active worktree upstreams (including
+  `extensions.worktreeConfig` and `includeIf.*` overrides), the primary
+  repository default branch (`origin/HEAD` or `main`/`master`), and fork
+  source / enabled writable sibling fork branches.
+- Transfers pass `--atomic --no-prune --no-prune-tags --no-write-fetch-head
+  --no-tags --refmap= --stdin --progress` so Git protocol v2 advertises only
+  the requested branches and skips tag following (published tags stay on
+  `tag-auto-check.ts`'s hourly cadence and manual Fetch).
+- Standard remotes with no active targets are skipped (`reason: "not_targeted"`)
+  without network I/O. Remotes with custom or multi-line `remote.<r>.fetch`
+  refspecs stay on Git's ordinary configured fetch path.
+- If a requested branch was deleted on the remote (`couldn't find remote ref`),
+  that remote falls back to `ls-remote --heads --refs`, fetches surviving
+  targets by OID, and leased-prunes only confirmed-deleted targets. Broad
+  pruning of unrelated remote-tracking refs stays on manual Fetch.
+- Targeted fetches do not write `FETCH_HEAD` or record full-fetch freshness for
+  Reset to Remote.
 
 A files ref store on case-insensitive storage can alias two different
 remote-tracking names. An atomic fetch can abort while locking the second
@@ -71,22 +98,23 @@ of one spelling can still overwrite an already present loose alias.
 Reftable and the files backend on case-sensitive storage can store both
 names.
 
-Bulk fetch and Try pull check the shared ref store for the standard branch
-mapping. For a case-folding files store, they list the remote branches, then
-read live tracking refs and loose names, including dangling symbolic refs.
-The fetch pins each reviewed object ID to its unambiguous tracking
-destination in one atomic transaction. Object IDs also avoid Git's scan of
-the entire advertisement for each branch name. An empty branch selection
-still follows eligible tags from objects already present locally.
+Both full and targeted bulk fetches check the shared ref store for the standard
+branch mapping on a case-folding files store. Full fetches list remote branches
+then read live tracking refs and loose names (including dangling symbolic refs),
+pinning each reviewed OID to its unambiguous tracking destination. Targeted
+fetches review the requested target destinations (and parent directories)
+against live local tracking refs and loose/dangling names before fetching,
+resorting to `ls-remote` only when two requested targets collide with each
+other or a target was deleted on the remote.
 
-When the review is clear, a second local transaction prunes stale direct
+When a full review is clear, a second local transaction prunes stale direct
 tracking refs using each reviewed object ID as a lease. A concurrent change
 to one of those refs aborts the prune and leaves the fetched branches
 available. A collision suspends pruning and lists the held-back branches in
-the result. Pull and fork sync use the reviewed ref set. Git creates or
-retargets a symbolic remote HEAD according to its follow mode when the
-advertised target was safely fetched. A completed reviewed fetch records
-freshness for Reset to Remote and preserves Git's `FETCH_HEAD` merge input.
+the result. Pull and fork sync use the reviewed ref set. On full fetches, Git
+creates or retargets a symbolic remote HEAD according to its follow mode when
+the advertised target was safely fetched, and a completed full reviewed fetch
+records freshness for Reset to Remote while preserving `FETCH_HEAD`.
 
 ## Every long-running remote command registers an activity
 

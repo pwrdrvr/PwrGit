@@ -6,7 +6,7 @@ import { NO_OPTIONAL_LOCKS, type GitExec } from "./dugite";
 const HEADS = "refs/heads/";
 const REMOTES = "refs/remotes/";
 const trackingPrefix = (remote: string) => `${REMOTES}${remote}/`;
-function foldRefName(name: string): string {
+export function foldRefName(name: string): string {
   // Fold scalar values independently to avoid contextual lowercase (final
   // sigma). The upper/lower round trip also catches expansions such as ß/ss
   // on APFS. Preserve default Unicode's separate dotless i.
@@ -86,6 +86,11 @@ export type ReviewedRemoteFetch = {
   refspecs: string[];
   prune: string[];
   pruneFailed?: true;
+  /** True when the remote was fetched with an explicit active-ref target list
+   *  rather than a full remote branch listing. */
+  targeted?: true;
+  /** Targeted destinations confirmed absent on the remote during fallback. */
+  absentRefs?: ReadonlySet<string>;
 };
 
 export type LocalTrackingRef = { name: string; oid: string; symbolic: boolean; target?: string };
@@ -264,6 +269,11 @@ export function reviewedFetchBlock(
     outcome: "skipped",
     reason: "upstream_not_fetched",
     message: "The upstream branch was outside the verified fetch."
+  };
+  if (reviewed.targeted && !reviewed.absentRefs?.has(ref)) return {
+    outcome: "skipped",
+    reason: "upstream_not_fetched",
+    message: "The upstream branch was outside the targeted fetch."
   };
   return { outcome: "skipped", reason: "no_upstream", message: "The branch has no usable upstream." };
 }

@@ -1,0 +1,575 @@
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import fc from "fast-check";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { bulkSyncRepositories, type BulkSyncRepoInput } from "./bulk-sync";
+import { foldRefName, type LocalTrackingRef } from "./bulk-fetch-collisions";
+import type { BulkSyncRef, BulkSyncRemote, BulkSyncSnapshot } from "./bulk-sync-preflight";
+import {
+  hasInternalCaseCollision,
+  planTargetedRemoteRefs,
+  planTargetedReviewedFetch,
+  type TargetedRemoteRef
+} from "./bulk-targeted-fetch";
+import type { GitExec } from "./dugite";
+import { resolveResetTargets } from "./git-service";
+import { createSystemGit } from "./test-support/system-git";
+
+const env: NodeJS.ProcessEnv = {
+  ...process.env,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_SYSTEM: "/dev/null",
+  LC_ALL: "C",
+  GIT_TERMINAL_PROMPT: "0",
+  GCM_INTERACTIVE: "Never",
+  GIT_AUTHOR_NAME: "Targeted Sync Test",
+  GIT_AUTHOR_EMAIL: "targeted@example.test",
+  GIT_COMMITTER_NAME: "Targeted Sync Test",
+  GIT_COMMITTER_EMAIL: "targeted@example.test"
+};
+const systemGit = createSystemGit({ env });
+const git = (cwd: string, ...args: string[]): string =>
+  execFileSync("git", ["-C", cwd, ...args], {
+    cwd: tmpdir(),
+    env,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"]
+  }).trim();
+
+const oid = (char: string): string => char.repeat(40);
+const scheduled = {
+  withAutomaticSync: async (_repo: BulkSyncRepoInput, work: () => Promise<void>) => work()
+};
+
+function makeSnapshot(input: {
+  remotes: BulkSyncRemote[];
+  refs?: BulkSyncRef[];
+  checkouts?: Array<[string, BulkSyncRef]>;
+  checkoutDependent?: boolean;
+}): BulkSyncSnapshot {
+  const refs = new Map<string, BulkSyncRef>();
+  for (const ref of input.refs ?? []) refs.set(ref.name, ref);
+  const checkouts = new Map<string, BulkSyncRef>(input.checkouts ?? []);
+  return {
+    path: "/repo",
+    refs,
+    checkouts,
+    remotes: input.remotes,
+    checkoutDependent: input.checkoutDependent ?? false,
+    configuration: "[]"
+  };
+}
+
+describe("planTargetedRemoteRefs properties", () => {
+  const remoteNameArb = fc.constantFrom("origin", "upstream", "backup", "coworker", "mirror");
+  const branchNameArb = fc.constantFrom(
+    "main", "master", "develop", "feat/a", "feat/b", "release/1.0", "bugfix/ci"
+  );
+
+  it("plans deduplicated, sorted active refs, skips unreferenced standard remotes, and keeps custom refspecs ordinary", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(remoteNameArb, { minLength: 1, maxLength: 5 }),
+        fc.dictionary(
+          remoteNameArb,
+          fc.record({
+            skipFetchAll: fc.boolean(),
+            configError: fc.boolean(),
+            standardMapping: fc.boolean()
+          })
+        ),
+        fc.array(
+          fc.record({
+            localBranch: branchNameArb,
+            remote: fc.oneof(remoteNameArb, fc.constant(""), fc.constant(".")),
+            remoteBranch: branchNameArb
+          }),
+          { maxLength: 6 }
+        ),
+        fc.boolean(),
+        (remoteNames, remoteFlags, worktrees, hasOriginHead) => {
+          const remotes: BulkSyncRemote[] = remoteNames.map((name) => {
+            const flags = remoteFlags[name] ?? {
+              skipFetchAll: false,
+              configError: false,
+              standardMapping: true
+            };
+            return {
+              name,
+              skipFetchAll: flags.skipFetchAll,
+              configError: flags.configError,
+              standardMapping: flags.standardMapping,
+              noTags: false,
+              fetchUrl: `https://example.test/org/${name}.git`,
+              pushUrls: []
+            };
+          });
+          const refs: BulkSyncRef[] = [];
+          if (hasOriginHead && remoteNames.includes("origin")) {
+            refs.push({
+              name: "refs/remotes/origin/HEAD",
+              oid: oid("a"),
+              upstream: "",
+              remote: "",
+              remoteRef: "",
+              track: "",
+              path: "",
+              symbolic: "refs/remotes/origin/develop"
+            });
+          }
+          const checkouts: Array<[string, BulkSyncRef]> = worktrees.map((wt, index) => {
+            const path = `/repo/wt-${index}`;
+            const hasRemote = wt.remote !== "" && wt.remote !== ".";
+            const ref: BulkSyncRef = {
+              name: `refs/heads/${wt.localBranch}-${index}`,
+              oid: oid("b"),
+              upstream: hasRemote ? `refs/remotes/${wt.remote}/${wt.remoteBranch}` : "",
+              remote: wt.remote,
+              remoteRef: hasRemote ? `refs/heads/${wt.remoteBranch}` : "",
+              track: "=",
+              path,
+              symbolic: ""
+            };
+            refs.push(ref);
+            return [path, ref];
+          });
+
+          const plans = planTargetedRemoteRefs(makeSnapshot({ remotes, refs, checkouts }));
+
+          for (const remote of remotes) {
+            if (remote.skipFetchAll || remote.configError) {
+              expect(plans.has(remote.name)).toBe(false);
+              continue;
+            }
+            const plan = plans.get(remote.name);
+            expect(plan).toBeDefined();
+            if (!remote.standardMapping) {
+              expect(plan).toEqual({ kind: "ordinary" });
+              continue;
+            }
+            if (plan?.kind === "targeted") {
+              const sources = plan.refs.map((r) => r.source);
+              expect(new Set(sources).size).toBe(sources.length);
+              expect(sources).toEqual([...sources].sort((a, b) => a.localeCompare(b)));
+              for (const entry of plan.refs) {
+                expect(entry.source.startsWith("refs/heads/")).toBe(true);
+                expect(entry.destination).toBe(
+                  `refs/remotes/${remote.name}/${entry.source.slice("refs/heads/".length)}`
+                );
+              }
+            }
+          }
+
+          // Every active worktree on an eligible standard remote is included.
+          for (const wt of worktrees) {
+            const remote = remotes.find((r) => r.name === wt.remote);
+            if (!remote || remote.skipFetchAll || remote.configError || !remote.standardMapping) continue;
+            const plan = plans.get(remote.name);
+            expect(plan?.kind).toBe("targeted");
+            if (plan?.kind === "targeted") {
+              expect(plan.refs.some((r) => r.source === `refs/heads/${wt.remoteBranch}`)).toBe(true);
+            }
+          }
+
+          // Primary default branch from origin/HEAD is included even when no worktree is on develop.
+          const origin = remotes.find((r) => r.name === "origin");
+          if (hasOriginHead && origin && !origin.skipFetchAll && !origin.configError && origin.standardMapping) {
+            const originPlan = plans.get("origin");
+            expect(originPlan?.kind).toBe("targeted");
+            if (originPlan?.kind === "targeted") {
+              expect(originPlan.refs.some((r) => r.source === "refs/heads/develop")).toBe(true);
+            }
+          }
+        }
+      ),
+      { numRuns: 150 }
+    );
+  });
+
+  it("rejects unsafe ref names and falls back to ordinary fetch for non-branch upstreams", () => {
+    const remotes: BulkSyncRemote[] = [
+      {
+        name: "origin",
+        skipFetchAll: false,
+        configError: false,
+        standardMapping: true,
+        noTags: false,
+        fetchUrl: "https://example.test/org/repo.git",
+        pushUrls: []
+      }
+    ];
+    const checkouts: Array<[string, BulkSyncRef]> = [
+      [
+        "/repo",
+        {
+          name: "refs/heads/main",
+          oid: oid("a"),
+          upstream: "refs/remotes/origin/--evil",
+          remote: "origin",
+          remoteRef: "refs/heads/--evil",
+          track: "=",
+          path: "/repo",
+          symbolic: ""
+        }
+      ]
+    ];
+    const plans = planTargetedRemoteRefs(makeSnapshot({ remotes, checkouts }));
+    expect(plans.get("origin")).toEqual({ kind: "ordinary" });
+  });
+});
+
+describe("planTargetedReviewedFetch properties", () => {
+  const segArb = fc.constantFrom("main", "MAIN", "Main", "team", "Team", "ci", "CI", "feat", "FEAT");
+  const branchArb = fc.oneof(segArb, fc.tuple(segArb, segArb).map(([a, b]) => `${a}/${b}`));
+
+  it("never produces case-colliding refspecs or prunes untargeted refs", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(branchArb, { minLength: 1, maxLength: 6 }),
+        fc.uniqueArray(branchArb, { maxLength: 8 }),
+        fc.uniqueArray(branchArb, { maxLength: 6 }),
+        fc.boolean(),
+        (targetBranches, localBranches, remoteBranches, withAdvertisement) => {
+          const targets: TargetedRemoteRef[] = targetBranches.map((branch) => ({
+            source: `refs/heads/${branch}`,
+            destination: `refs/remotes/origin/${branch}`
+          }));
+          const localRefs: LocalTrackingRef[] = localBranches.map((branch, index) => ({
+            name: `refs/remotes/origin/${branch}`,
+            oid: oid(String((index % 9) + 1)),
+            symbolic: branch === "HEAD"
+          }));
+          const advertised = withAdvertisement
+            ? new Map(remoteBranches.map((branch, index) => [`refs/heads/${branch}`, oid(String((index % 9) + 1))]))
+            : undefined;
+
+          const reviewed = planTargetedReviewedFetch(targets, localRefs, advertised);
+
+          // 1. No two fetched destinations (or parent directories) case-collide.
+          expect(hasInternalCaseCollision(reviewed.safeTargets)).toBe(false);
+
+          // 2. No fetched destination case-collides with a differently-cased local ref.
+          for (const target of reviewed.safeTargets) {
+            for (const local of localRefs) {
+              if (foldRefName(local.name) === foldRefName(target.destination)) {
+                expect(local.name).toBe(target.destination);
+                expect(local.symbolic).toBe(false);
+              }
+            }
+          }
+
+          // 3. Pruning is suspended on any collision, and ONLY targets missing requested refs.
+          if (reviewed.heldBackBranches.length > 0 || !withAdvertisement) {
+            expect(reviewed.prune).toEqual([]);
+          } else {
+            const targetDestinations = new Set(targets.map((t) => t.destination));
+            for (const line of reviewed.prune) {
+              const [, refName] = line.split(" ");
+              expect(targetDestinations.has(refName!)).toBe(true);
+              const branch = refName!.slice("refs/remotes/origin/".length);
+              expect(advertised!.has(`refs/heads/${branch}`)).toBe(false);
+            }
+          }
+        }
+      ),
+      { numRuns: 200 }
+    );
+  });
+
+  it("does not let an absent case-variant target block a surviving target", () => {
+    const targets: TargetedRemoteRef[] = [
+      { source: "refs/heads/main", destination: "refs/remotes/origin/main" },
+      { source: "refs/heads/MAIN", destination: "refs/remotes/origin/MAIN" }
+    ];
+    expect(hasInternalCaseCollision(targets)).toBe(true);
+    const localRefs: LocalTrackingRef[] = [
+      { name: "refs/remotes/origin/main", oid: oid("1"), symbolic: false }
+    ];
+    const advertised = new Map([["refs/heads/main", oid("2")]]);
+    const reviewed = planTargetedReviewedFetch(targets, localRefs, advertised);
+    expect(reviewed.heldBackBranches).toEqual([]);
+    expect(reviewed.refspecs).toEqual([`+${oid("2")}:refs/remotes/origin/main`]);
+    expect(reviewed.absentRefs).toEqual(new Set(["refs/remotes/origin/MAIN"]));
+    expect(reviewed.prune).toEqual([]);
+  });
+});
+
+describe("targeted bulk sync, with real Git as the oracle", () => {
+  let root: string;
+  let seq = 0;
+  let caseInsensitive = false;
+
+  beforeAll(() => {
+    root = realpathSync.native(mkdtempSync(join(tmpdir(), "pwrgit-targeted-sync-")));
+    writeFileSync(join(root, "CaseProbe"), "");
+    caseInsensitive = existsSync(join(root, "caseprobe"));
+  });
+
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function createManyBranchRepo(branchCount = 22) {
+    const dir = join(root, `repo-${seq++}`);
+    const bare = join(dir, "origin.git");
+    const publisher = join(dir, "publisher");
+    const local = join(dir, "local");
+
+    git(root, "init", "--bare", "-b", "main", bare);
+    git(dir, "clone", bare, publisher);
+    git(publisher, "config", "core.autocrlf", "false");
+    writeFileSync(join(publisher, "file.txt"), "base\n");
+    git(publisher, "add", ".");
+    git(publisher, "commit", "-m", "base");
+    const base = git(publisher, "rev-parse", "HEAD");
+    git(publisher, "push", "-u", "origin", "main");
+
+    // Create active branches and clone local before adding noise branches.
+    git(publisher, "branch", "active-1");
+    git(publisher, "branch", "active-2");
+    git(publisher, "push", "origin", "active-1", "active-2");
+    git(dir, "clone", bare, local);
+    git(local, "config", "core.autocrlf", "false");
+
+    // Put local worktrees ONLY on active-1 and active-2 (no worktree on main!).
+    git(local, "switch", "-t", "origin/active-1");
+    const wt2 = join(dir, "wt-active-2");
+    git(local, "worktree", "add", "--track", "-b", "active-2", wt2, "origin/active-2");
+
+    // Publish 22 unrelated branches + lightweight and annotated tags on origin.
+    const commitOn = (parent: string, msg: string) =>
+      git(publisher, "commit-tree", `${parent}^{tree}`, "-p", parent, "-m", msg);
+    const pushSpecs: string[] = [];
+    for (let i = 0; i < branchCount; i += 1) {
+      const tip = commitOn(base, `noise-${i}`);
+      pushSpecs.push(`${tip}:refs/heads/noise/branch-${String(i).padStart(2, "0")}`);
+    }
+    const newMain = commitOn(base, "advance main");
+    const newActive1 = commitOn(base, "advance active-1");
+    const newActive2 = commitOn(base, "advance active-2");
+    pushSpecs.push(
+      `${newMain}:refs/heads/main`,
+      `${newActive1}:refs/heads/active-1`,
+      `${newActive2}:refs/heads/active-2`
+    );
+    git(publisher, "push", "origin", ...pushSpecs);
+    git(publisher, "tag", "v1.0-light", newMain);
+    git(publisher, "tag", "-a", "-m", "release", "v1.0-annot", newActive1);
+    git(publisher, "push", "origin", "refs/tags/v1.0-light", "refs/tags/v1.0-annot");
+
+    // Add an unreferenced 2nd remote pointing to a nonexistent repository.
+    git(local, "remote", "add", "unused", join(dir, "missing-unused.git"));
+
+    const input: BulkSyncRepoInput = {
+      id: dir,
+      name: "many-branches",
+      path: local,
+      worktrees: [
+        { id: `${dir}-1`, branch: "active-1", path: local },
+        { id: `${dir}-2`, branch: "active-2", path: wt2 }
+      ]
+    };
+    return { dir, bare, publisher, local, wt2, base, newMain, newActive1, newActive2, input };
+  }
+
+  it("fetches only active worktrees and default branch on Try Pull and scheduled fetch, skips unreferenced remotes, and leaves full refresh to manual Fetch", async () => {
+    const f = createManyBranchRepo(22);
+    const fetchHeadPath = join(f.local, ".git", "FETCH_HEAD");
+    writeFileSync(fetchHeadPath, `${f.base}\t\tbranch 'main' of ${f.bare}\n`);
+    const fetchHeadBefore = readFileSync(fetchHeadPath, "utf8");
+    const calls: string[][] = [];
+    const observed: GitExec = (args, cwd, options) => {
+      calls.push([...args]);
+      return systemGit(args, cwd, options);
+    };
+
+    // 1. Scheduled fetch: targeted, zero ls-remote, zero tags, zero noise branches, unused remote skipped cleanly.
+    const sched = await bulkSyncRepositories(observed, [f.input], {
+      ...scheduled,
+      operationId: "sched-fetch",
+      mode: "fetch"
+    });
+    expect(sched.results[0]?.outcome).toBe("success");
+    expect(sched.results[0]?.refsChanged).toBe(true);
+    expect(sched.results[0]?.remotes).toEqual([
+      { remote: "origin", outcome: "fetched" },
+      expect.objectContaining({ remote: "unused", outcome: "skipped", reason: "not_targeted" })
+    ]);
+    expect(calls.filter((c) => c[0] === "ls-remote")).toHaveLength(0);
+    expect(calls.some((c) => c.includes("unused") && c[0] === "fetch")).toBe(false);
+    expect(calls.some((c) => c.some((a) => ["--tags", "--force", "--prune-tags"].includes(a)))).toBe(false);
+    expect(git(f.local, "rev-parse", "refs/remotes/origin/main")).toBe(f.newMain);
+    expect(git(f.local, "rev-parse", "refs/remotes/origin/active-1")).toBe(f.newActive1);
+    expect(git(f.local, "rev-parse", "refs/remotes/origin/active-2")).toBe(f.newActive2);
+    expect(git(f.local, "for-each-ref", "--format=%(refname)", "refs/remotes/origin/noise")).toBe("");
+    expect(git(f.local, "tag", "-l")).toBe("");
+    expect(readFileSync(join(f.local, ".git", "FETCH_HEAD"), "utf8")).toBe(fetchHeadBefore);
+
+    // Reset tracking refs back to base and run manual Try Pull (`soft-pull`).
+    git(f.local, "update-ref", "refs/remotes/origin/main", f.base);
+    git(f.local, "update-ref", "refs/remotes/origin/active-1", f.base);
+    git(f.local, "update-ref", "refs/remotes/origin/active-2", f.base);
+    rmSync(join(f.local, ".git", "FETCH_HEAD"));
+    calls.length = 0;
+
+    const pull = await bulkSyncRepositories(observed, [f.input], {
+      operationId: "try-pull",
+      mode: "soft-pull"
+    });
+    expect(pull.results[0]?.outcome).toBe("success");
+    expect(pull.counts.worktrees.updated).toBe(2);
+    expect(git(f.local, "rev-parse", "HEAD")).toBe(f.newActive1);
+    expect(git(f.wt2, "rev-parse", "HEAD")).toBe(f.newActive2);
+    expect(git(f.local, "rev-parse", "refs/remotes/origin/main")).toBe(f.newMain);
+    expect(git(f.local, "for-each-ref", "--format=%(refname)", "refs/remotes/origin/noise")).toBe("");
+    expect(git(f.local, "tag", "-l")).toBe("");
+    expect(calls.filter((c) => c[0] === "ls-remote")).toHaveLength(0);
+    // Targeted pull does not claim a full Reset to Remote fetch.
+    expect(await resolveResetTargets(systemGit, f.local)).toMatchObject({
+      ok: true,
+      value: { lastFetchedAt: null, lastFetchedRemotes: [] }
+    });
+
+    // 3. Manual Fetch (`mode: "fetch"`, non-automatic): full remote refresh brings all 22 noise branches and follows reachable tags.
+    git(f.local, "remote", "remove", "unused");
+    const full = await bulkSyncRepositories(observed, [f.input], {
+      operationId: "manual-full-fetch",
+      mode: "fetch"
+    });
+    expect(full.results[0]?.outcome).toBe("success");
+    const noiseRefs = git(f.local, "for-each-ref", "--format=%(refname)", "refs/remotes/origin/noise")
+      .split("\n")
+      .filter(Boolean);
+    expect(noiseRefs).toHaveLength(22);
+    expect(git(f.local, "tag", "-l").split("\n").sort()).toEqual(["v1.0-annot", "v1.0-light"]);
+  });
+
+  it("prunes only deleted tracked targets during targeted pull and leaves unrelated stale refs to manual Fetch", async () => {
+    const f = createManyBranchRepo(2);
+    git(f.local, "fetch", "origin");
+    const unrelatedRef = "refs/remotes/origin/noise/branch-00";
+    expect(git(f.local, "for-each-ref", "--format=%(refname)", unrelatedRef)).toBe(unrelatedRef);
+
+    // Delete both an active tracked branch (active-2) and an unrelated branch (noise/branch-00).
+    git(f.publisher, "push", "origin", "--delete", "active-2", "noise/branch-00");
+
+    const pull = await bulkSyncRepositories(systemGit, [f.input], {
+      operationId: "deleted-target",
+      mode: "soft-pull"
+    });
+    expect(pull.results[0]?.outcome).toBe("success");
+    expect(pull.results[0]?.worktrees[0]?.outcome).toBe("updated");
+    expect(pull.results[0]?.worktrees[1]?.reason).toBe("no_upstream");
+    // Deleted tracked ref is pruned; unrelated stale ref stays until manual Fetch.
+    expect(git(f.local, "for-each-ref", "--format=%(refname)", "refs/remotes/origin/active-2")).toBe("");
+    expect(git(f.local, "for-each-ref", "--format=%(refname)", unrelatedRef)).toBe(unrelatedRef);
+
+    // Manual Fetch prunes unrelated stale refs.
+    git(f.local, "remote", "remove", "unused");
+    await bulkSyncRepositories(systemGit, [f.input], {
+      operationId: "manual-prune",
+      mode: "fetch"
+    });
+    expect(git(f.local, "for-each-ref", "--format=%(refname)", unrelatedRef)).toBe("");
+  });
+
+  it("skips a worktree whose upstream switches to an untargeted branch after fetch", async () => {
+    const f = createManyBranchRepo(1);
+    git(f.local, "fetch", "origin", "noise/branch-00");
+    // Reset active-1 and main tracking refs to base so targeted pull updates them.
+    git(f.local, "update-ref", "refs/remotes/origin/active-1", f.base);
+    git(f.local, "update-ref", "refs/remotes/origin/main", f.base);
+
+    const summary = await bulkSyncRepositories(systemGit, [f.input], {
+      operationId: "switch-untargeted",
+      mode: "soft-pull",
+      runWorktree: async (id, operation) => {
+        if (id === f.input.worktrees[1]!.id) {
+          git(f.wt2, "branch", "--set-upstream-to", "origin/noise/branch-00");
+        }
+        return operation();
+      }
+    });
+    expect(summary.results[0]?.worktrees[0]?.outcome).toBe("updated");
+    expect(summary.results[0]?.worktrees[1]).toMatchObject({
+      outcome: "skipped",
+      reason: "upstream_not_fetched"
+    });
+    expect(git(f.wt2, "rev-parse", "HEAD")).toBe(f.base);
+  });
+
+  it("ignores unrelated server-side case collisions during targeted pull and still blocks parent-directory collisions", async () => {
+    if (!caseInsensitive) return;
+    const dir = join(root, `case-${seq++}`);
+    const bare = join(dir, "origin.git");
+    const publisher = join(dir, "publisher");
+    const local = join(dir, "local");
+    git(root, "init", "--bare", "-b", "main", bare);
+    git(dir, "clone", bare, publisher);
+    git(publisher, "commit", "--allow-empty", "-m", "base");
+    const base = git(publisher, "rev-parse", "HEAD");
+    git(publisher, "push", "-u", "origin", "main");
+    git(dir, "-c", "init.defaultRefFormat=files", "clone", bare, local);
+
+    const mainNext = git(publisher, "commit-tree", `${base}^{tree}`, "-p", base, "-m", "main next");
+    const c1 = git(publisher, "commit-tree", `${base}^{tree}`, "-p", base, "-m", "upper");
+    const c2 = git(publisher, "commit-tree", `${base}^{tree}`, "-p", base, "-m", "lower");
+    const teamTip = git(publisher, "commit-tree", `${base}^{tree}`, "-p", base, "-m", "team");
+    git(
+      publisher,
+      "push",
+      "origin",
+      `${mainNext}:refs/heads/main`,
+      `${c1}:refs/heads/noise/Collision`,
+      `${c2}:refs/heads/noise/temp-lower`,
+      `${teamTip}:refs/heads/team/feature`
+    );
+    git(bare, "pack-refs", "--all");
+    const packed = join(bare, "packed-refs");
+    writeFileSync(packed, readFileSync(packed, "utf8").replace("refs/heads/noise/temp-lower", "refs/heads/noise/collision"));
+
+    // First: with only main tracked, server-side collision on unrelated noise/* does NOT block targeted pull!
+    const input: BulkSyncRepoInput = {
+      id: dir,
+      name: "case-targeted",
+      path: local,
+      worktrees: [{ id: `${dir}-main`, branch: "main", path: local }]
+    };
+    const clean = await bulkSyncRepositories(systemGit, [input], {
+      operationId: "unrelated-collision",
+      mode: "soft-pull"
+    });
+    expect(clean.results[0]?.outcome).toBe("success");
+    expect(clean.results[0]?.remotes[0]).toEqual({ remote: "origin", outcome: "fetched" });
+    expect(git(local, "rev-parse", "HEAD")).toBe(mainNext);
+
+    // Second: local parent-directory collision Team/other blocks targeted worktree tracking team/feature.
+    git(local, "update-ref", "refs/remotes/origin/Team/other", base);
+    const featWt = join(dir, "feat-wt");
+    git(local, "worktree", "add", "-b", "feat", featWt, base);
+    git(featWt, "config", "branch.feat.remote", "origin");
+    git(featWt, "config", "branch.feat.merge", "refs/heads/team/feature");
+    input.worktrees.push({ id: `${dir}-feat`, branch: "feat", path: featWt });
+
+    const blocked = await bulkSyncRepositories(systemGit, [input], {
+      operationId: "parent-dir-collision",
+      mode: "soft-pull"
+    });
+    expect(blocked.results[0]?.outcome).toBe("partial");
+    expect(blocked.results[0]?.remotes[0]?.heldBackBranches).toEqual(["team/feature"]);
+    expect(blocked.results[0]?.worktrees[1]).toMatchObject({
+      outcome: "skipped",
+      reason: "ref_case_collision"
+    });
+    expect(git(featWt, "rev-parse", "HEAD")).toBe(base);
+  });
+});

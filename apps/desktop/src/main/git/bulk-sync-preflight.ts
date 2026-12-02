@@ -42,13 +42,30 @@ export async function readFetchRefs(git: GitExec, cwd: string): Promise<string |
   return stdout + targets.join("");
 }
 
-type Ref = { name: string; oid: string; upstream: string; remote: string; track: string; path: string; symbolic: string };
-type Remote = { name: string; skipFetchAll: boolean; configError: boolean; standardMapping: boolean; noTags: boolean };
+export type BulkSyncRef = {
+  name: string;
+  oid: string;
+  upstream: string;
+  remote: string;
+  remoteRef: string;
+  track: string;
+  path: string;
+  symbolic: string;
+};
+export type BulkSyncRemote = {
+  name: string;
+  skipFetchAll: boolean;
+  configError: boolean;
+  standardMapping: boolean;
+  noTags: boolean;
+  fetchUrl: string;
+  pushUrls: string[];
+};
 export type BulkSyncSnapshot = {
   path: string;
-  refs: Map<string, Ref>;
-  checkouts: Map<string, Ref>;
-  remotes: Remote[];
+  refs: Map<string, BulkSyncRef>;
+  checkouts: Map<string, BulkSyncRef>;
+  remotes: BulkSyncRemote[];
   checkoutDependent: boolean;
   configuration: string;
 };
@@ -89,7 +106,7 @@ function trackingConfiguration(config: Configuration): string {
 export async function readBulkSyncSnapshot(git: GitExec, cwd: string): Promise<BulkSyncSnapshot | null> {
   const config = await readConfiguration(git, cwd);
   if (config === null) return null;
-  const remotes: Remote[] = [];
+  const remotes: BulkSyncRemote[] = [];
   const configuredNames = new Set([...config.keys()].flatMap((key) => /^remote\.(.+)\.[^.]+$/.exec(key)?.[1] ?? []));
   if ([...configuredNames].some((name) => !config.has(`remote.${name}.url`))) return null;
   for (const key of config.keys()) {
@@ -103,11 +120,15 @@ export async function readBulkSyncSnapshot(git: GitExec, cwd: string): Promise<B
     // those, and report malformed values, through the ordinary path.
     if (skipFetchAll === null) return null;
     const mappings = config.get(`remote.${name}.fetch`) ?? [];
+    const urls = (config.get(`remote.${name}.url`) ?? []).filter((value): value is string => value !== null && value !== "");
+    const pushUrls = (config.get(`remote.${name}.pushurl`) ?? []).filter((value): value is string => value !== null && value !== "");
     remotes.push({
       name, skipFetchAll, configError: false,
       standardMapping: mappings.length === 1 && mappings[0] === standardFetchMapping(name),
       noTags: config.get(`remote.${name}.tagopt`)?.at(-1) === "--no-tags" &&
-        !config.has("fetch.prunetags") && !config.has(`remote.${name}.prunetags`)
+        !config.has("fetch.prunetags") && !config.has(`remote.${name}.prunetags`),
+      fetchUrl: urls.at(-1) ?? "",
+      pushUrls
     });
   }
   const refs = await readBulkSyncRefs(git, cwd);
@@ -124,23 +145,60 @@ export async function readBulkSyncSnapshot(git: GitExec, cwd: string): Promise<B
  * trackshort is machine-readable; the long tracking sentence is translated. */
 export async function readBulkSyncRefs(git: GitExec, cwd: string): Promise<Pick<BulkSyncSnapshot, "refs" | "checkouts"> | null> {
   const raw = await git([
-    "for-each-ref", "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:trackshort)%00%(worktreepath)%00%(symref)",
+    "for-each-ref", "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream:trackshort)%00%(worktreepath)%00%(symref)",
     "refs/heads", "refs/remotes", "refs/tags"
   ], cwd, NO_OPTIONAL_LOCKS);
   if (!raw.ok || raw.value.exitCode !== 0) return null;
-  const refs = new Map<string, Ref>();
-  const checkouts = new Map<string, Ref>();
+  const refs = new Map<string, BulkSyncRef>();
+  const checkouts = new Map<string, BulkSyncRef>();
   for (const line of raw.value.stdout.split("\n")) {
     if (line === "") continue;
     const parts = line.split("\0");
-    if (parts.length !== 7) return null;
-    const [name, oid, upstream, remote, track, path, symbolic] = parts as [string, string, string, string, string, string, string];
+    if (parts.length !== 8) return null;
+    const [name, oid, upstream, remote, remoteRef, track, path, symbolic] = parts as [
+      string, string, string, string, string, string, string, string
+    ];
     if (!oidPattern.test(oid)) return null;
-    const ref = { name, oid, upstream, remote, track, path, symbolic };
+    const ref: BulkSyncRef = { name, oid, upstream, remote, remoteRef, track, path, symbolic };
     refs.set(name, ref);
     if (path !== "") checkouts.set(resolve(path), ref);
   }
   return { refs, checkouts };
+}
+
+export type CheckoutTrackingOverride = {
+  remote: string;
+  upstream: string;
+  remoteRef: string;
+};
+
+/** Resolve worktree-local or conditional-include tracking for linked checkouts
+ *  so targeted fetch never misses an upstream hidden from the primary config. */
+export async function readLinkedCheckoutTracking(
+  git: GitExec,
+  snapshot: BulkSyncSnapshot
+): Promise<Map<string, CheckoutTrackingOverride>> {
+  const overrides = new Map<string, CheckoutTrackingOverride>();
+  if (!snapshot.checkoutDependent) return overrides;
+  for (const [checkoutPath, ref] of snapshot.checkouts) {
+    if (checkoutPath === snapshot.path) continue;
+    const raw = await git([
+      "for-each-ref",
+      "--format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)",
+      ref.name
+    ], checkoutPath, NO_OPTIONAL_LOCKS);
+    if (!raw.ok || raw.value.exitCode !== 0 || raw.value.stderr !== "") continue;
+    const row = raw.value.stdout.replace(/\r?\n$/, "");
+    if (row === "" || row.includes("\n")) continue;
+    const parts = row.split("\0");
+    if (parts.length !== 4 || parts[0] !== ref.name) continue;
+    overrides.set(checkoutPath, {
+      upstream: parts[1]!,
+      remote: parts[2]!,
+      remoteRef: parts[3]!
+    });
+  }
+  return overrides;
 }
 
 /** Include tag names/ids and symbolic refs: a newly followed tag or a changed
