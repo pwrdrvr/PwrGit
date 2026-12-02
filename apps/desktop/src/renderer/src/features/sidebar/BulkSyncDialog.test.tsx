@@ -2,6 +2,7 @@
 
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   BulkSyncProgress,
@@ -17,6 +18,8 @@ const { dispatch, subscribe } = vi.hoisted(() => ({
 vi.mock("../../lib/pwrgit", () => ({ dispatch, subscribe }));
 
 import { BulkSyncDialog } from "./BulkSyncDialog";
+import { BULK_SYNC_VIEW_KEY, FETCH_INTERVAL_KEY } from "./bulk-sync-prefs";
+import { useBulkSyncRun } from "./useBulkSyncRun";
 
 const repos: Repo[] = [
   {
@@ -137,6 +140,72 @@ function deferred<T>(): {
   return { promise, resolve };
 }
 
+function ScheduledSync() {
+  const bulk = useBulkSyncRun({ profileId: "profile-1", repos, recentRepos: repos });
+  const run = bulk.run;
+  return <>
+    <button onClick={bulk.runFace}>Sync</button>
+    {run && <BulkSyncDialog
+      key={run.key}
+      profileId="profile-1"
+      repos={run.repos}
+      mode={run.mode}
+      automatic={run.auto}
+      platform="darwin"
+      view={run.view}
+      onViewChange={bulk.setView}
+      onFinished={bulk.finish}
+      onClose={bulk.close}
+    />}
+  </>;
+}
+
+async function expectCancelKeepsRunLive(cancelAfter: number, finishAfter: number, view: "dialog" | "toast") {
+  const bulk = deferred<{ ok: true; value: BulkSyncSummary }>();
+  const cancel = deferred<{ ok: false; error: { kind: "remote"; code: string; message: string } }>();
+  const launches = () => dispatch.mock.calls.filter(([command]) => command === "remote:bulkSync");
+  const button = (name: string) => [...container.querySelectorAll("button")].find(
+    (element) => (element.getAttribute("aria-label") ?? element.textContent) === name
+  );
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  vi.useFakeTimers();
+  window.localStorage.setItem(FETCH_INTERVAL_KEY, "1");
+  dispatch.mockImplementation((command: string) => command === "remote:bulkSync" ? bulk.promise : cancel.promise);
+  try {
+    await act(async () => root.render(<ScheduledSync />));
+    await advance(60_000);
+    await act(async () => button("Sync")!.click());
+    if (view === "toast") await act(async () => button("Minimise to a toast")!.click());
+    await advance(cancelAfter);
+    await act(async () => button("Cancel")!.click());
+    await act(async () => cancel.resolve({
+      ok: false, error: { kind: "remote", code: "unavailable", message: "Cancellation request failed." }
+    }));
+
+    // Opening the live run again cannot dispatch a replacement before the original reply.
+    const cancelNotice = container.textContent;
+    await act(async () => button("Sync")!.click());
+    await advance(finishAfter);
+    expect(launches()).toHaveLength(1);
+    expect(button("Cancel")?.disabled).toBe(false);
+    expect(cancelNotice).toContain("Cancellation request failed.");
+
+    await act(async () => bulk.resolve({ ok: true, value: summary([safeResult]) }));
+    await act(async () => button("Close")!.click());
+    await advance(59_999);
+    expect(launches()).toHaveLength(1);
+    await advance(1);
+    expect(launches()).toHaveLength(2);
+  } finally {
+    await act(async () => root.render(null));
+    vi.useRealTimers();
+    window.localStorage.removeItem(FETCH_INTERVAL_KEY);
+    window.localStorage.removeItem(BULK_SYNC_VIEW_KEY);
+    dispatch.mockClear();
+  }
+}
+
 beforeEach(() => {
   container = document.createElement("div");
   document.body.append(container);
@@ -159,6 +228,19 @@ afterEach(async () => {
 });
 
 describe("BulkSyncDialog", () => {
+  it("waits for the original run and its full cooldown after a failed cancel request", async () => {
+    await fc.assert(fc.asyncProperty(
+      fc.integer({ min: 0, max: 60_000 }),
+      fc.integer({ min: 12_001, max: 2 * 60_000 }),
+      fc.constantFrom("dialog", "toast"),
+      expectCancelKeepsRunLive
+    ), { numRuns: 20 });
+  });
+
+  it("keeps a run live when Cancel fails immediately and Sync is clicked again", async () => {
+    await expectCancelKeepsRunLive(0, 12_001, "dialog");
+  });
+
   it("shows native Windows paths while keeping Git paths in the results", async () => {
     vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
     const bulk = deferred<{ ok: true; value: BulkSyncSummary }>();

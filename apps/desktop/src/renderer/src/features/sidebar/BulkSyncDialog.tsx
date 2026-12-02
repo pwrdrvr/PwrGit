@@ -474,6 +474,7 @@ export function BulkSyncDialog({
   const operationIdRef = useRef("");
   const replayRef = useRef(replay);
   const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const [summary, setSummary] = useState<BulkSyncSummary | null>(replay ?? null);
   const [error, setError] = useState<string | null>(null);
   const [progress] = useState(() => createLiveProgress(repoSnapshot.length));
@@ -559,6 +560,7 @@ export function BulkSyncDialog({
     [progress, progressVersion, repoSnapshot, showDetails, summary]
   );
   const running = summary === null && error === null;
+  const notice = error ?? (running ? cancelError : null);
   const title = runTitle(mode, scope);
   const runningRepos = ordered.filter(
     ({ progress: state }) => state?.phase === "running"
@@ -589,10 +591,14 @@ export function BulkSyncDialog({
 
   const cancel = async (): Promise<void> => {
     setCancelling(true);
+    setCancelError(null);
     const result = await dispatch("remote:cancelBulkSync", {
       operationId: operationIdRef.current
     });
-    if (!result.ok) setError(result.error.message);
+    // The cancel request is separate from the operation's own completion.
+    if (result.ok && result.value.cancelled) return;
+    setCancelling(false);
+    if (!result.ok) setCancelError(result.error.message);
   };
 
   const livePath = livePathLine(
@@ -745,6 +751,7 @@ export function BulkSyncDialog({
         startedAt={startedAt}
         durationMs={summary === null ? null : runDurationMs(summary)}
         error={error}
+        cancelError={running ? cancelError : null}
         cancelling={cancelling}
         onExpand={() => switchView("dialog")}
         onCancel={() => void cancel()}
@@ -822,7 +829,7 @@ export function BulkSyncDialog({
               durationMs={summary === null ? null : runDurationMs(summary)}
             />
           )}
-          {error !== null && <div className="modal__error">{error}</div>}
+          {notice !== null && <div className="modal__error">{notice}</div>}
 
           <div className="bulk-sync__repos" aria-label="Repository results">
             {ordered.map(({ repo, progress: state }) => (

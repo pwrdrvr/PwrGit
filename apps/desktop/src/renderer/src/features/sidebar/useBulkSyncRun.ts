@@ -189,6 +189,8 @@ export function useBulkSyncRun({
   const keyRef = useRef(0);
   const runRef = useRef(run);
   runRef.current = run;
+  const runStartedAt = useRef(0);
+  const delayNextAutomaticRun = useRef<((elapsedMs: number) => void) | null>(null);
   const latest = useRef({ repos, recentRepos, scope, verb });
   latest.current = { repos, recentRepos, scope, verb };
 
@@ -204,6 +206,7 @@ export function useBulkSyncRun({
         remembered: readBulkSyncView(),
         key: keyRef.current
       });
+      if (next?.key === keyRef.current) runStartedAt.current = performance.now();
       runRef.current = next;
       setRun(next);
     },
@@ -241,7 +244,8 @@ export function useBulkSyncRun({
 
   const finish = useCallback((summary: BulkSyncSummary | null) => {
     const current = runRef.current;
-    if (current === null) return;
+    if (current === null || current.finished) return;
+    delayNextAutomaticRun.current?.(performance.now() - runStartedAt.current);
     if (summary !== null) {
       setLastRun({
         summary,
@@ -338,15 +342,26 @@ export function useBulkSyncRun({
 
   useEffect(() => {
     if (interval === 0 || profileId === null) return;
+    const intervalMs = interval * 60_000;
     // Read at each tick, so changing the face doesn't restart the timer.
-    const timer = window.setInterval(
+    const schedule = () => window.setInterval(
       () =>
         start(latest.current.verb === "pull" ? "soft-pull" : "fetch", {
           auto: true
         }),
-      interval * 60_000
+      intervalMs
     );
-    return () => window.clearInterval(timer);
+    let timer = schedule();
+    delayNextAutomaticRun.current = (elapsedMs) => {
+      // Runs over 20% of the period need a full idle interval. Short runs keep the cadence.
+      if (elapsedMs <= intervalMs / 5) return;
+      window.clearInterval(timer);
+      timer = schedule();
+    };
+    return () => {
+      delayNextAutomaticRun.current = null;
+      window.clearInterval(timer);
+    };
   }, [interval, profileId, start]);
 
   return {
