@@ -302,28 +302,28 @@ const noop = () => undefined;
 function Scene({ headerWidth, headerMode, dialogScene }: HarnessState) {
   return (
     <div className="sparse-harness">
-      <div className="sparse-harness__section">
-        <div className="sparse-harness__caption">
-          Worktree header ({headerMode} · {headerWidth}px)
-        </div>
-        <div
-          className="sparse-harness__header-box"
-          data-testid="header-box"
-          style={{ width: headerWidth }}
-        >
-          <div className="pane">
-            <WorktreeHeader
-              key={`${headerMode}-${headerWidth}`}
-              repo={repo}
-              worktree={worktree}
-              state={worktreeState}
-              onShowRail={noop}
-            />
+      {dialogScene === "none" ? (
+        <div className="sparse-harness__section">
+          <div className="sparse-harness__caption">
+            Worktree header ({headerMode} · {headerWidth}px)
+          </div>
+          <div
+            className="sparse-harness__header-box"
+            data-testid="header-box"
+            style={{ width: headerWidth }}
+          >
+            <div className="pane">
+              <WorktreeHeader
+                key={`${headerMode}-${headerWidth}`}
+                repo={repo}
+                worktree={worktree}
+                state={worktreeState}
+                onShowRail={noop}
+              />
+            </div>
           </div>
         </div>
-      </div>
-
-      {dialogScene !== "none" && (
+      ) : (
         <div className="sparse-harness__section">
           <div className="sparse-harness__caption">
             Sparse checkout dialog ({dialogScene})

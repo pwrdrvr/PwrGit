@@ -39,8 +39,8 @@ test.beforeAll(async () => {
     ],
     env: cleanEnv({
       PWRGIT_HARNESS_HTML: html,
-      PWRGIT_HARNESS_WIDTH: "960",
-      PWRGIT_HARNESS_HEIGHT: "920"
+      PWRGIT_HARNESS_WIDTH: "860",
+      PWRGIT_HARNESS_HEIGHT: "700"
     })
   });
   page = await app.firstWindow();

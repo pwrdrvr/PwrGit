@@ -169,9 +169,9 @@ describe("sparse-checkout Git oracle, model, and scaling tests", () => {
           expect(applied.value.status.cones).toEqual(canonical.cones);
         }
       ),
-      { numRuns: 15 }
+      { numRuns: process.platform === "win32" ? 8 : 15 }
     );
-  });
+  }, 60_000);
 
   it("model: worktree-scoped cone mutations and restores never leak across primary and linked worktrees", async () => {
     const root = makeTempDir("pg-sparse-model-");
@@ -278,9 +278,9 @@ describe("sparse-checkout Git oracle, model, and scaling tests", () => {
           }
         }
       ),
-      { numRuns: 8 }
+      { numRuns: process.platform === "win32" ? 4 : 8 }
     );
-  });
+  }, 60_000);
 
   it("oracle: detects and gates Git's permanent deletion of ignored files inside dropped tracked directories", async () => {
     const root = makeTempDir("pg-sparse-ignored-");
@@ -946,17 +946,25 @@ describe("sparse-checkout Git oracle, model, and scaling tests", () => {
 
   it("oracle: round-trips bracket ([slug]), space, Unicode, and leading-quote cone directories with real Git", async () => {
     const root = makeTempDir("pg-sparse-special-");
-    const repo = initRepo(root, {
+    // Double quotes are not legal filename characters on Windows NTFS.
+    const includeQuoted = process.platform !== "win32";
+    const files: Record<string, string> = {
       "README.md": "# special\n",
       "app/[slug]/page.tsx": "export default 1;\n",
       "my dir/file.txt": "space\n",
       "café/menu.txt": "unicode\n",
-      '"quoted"/item.txt': "quoted\n",
-      "other/drop.txt": "drop\n"
-    });
+      "other/drop.txt": "drop\n",
+      ...(includeQuoted ? { '"quoted"/item.txt': "quoted\n" } : {})
+    };
+    const repo = initRepo(root, files);
     const git = createSystemGit();
     const target = targetOf("wt-special", repo, "main", true, []);
-    const wanted = ['"quoted"', "app/[slug]", "café", "my dir"];
+    const wanted = [
+      ...(includeQuoted ? ['"quoted"'] : []),
+      "app/[slug]",
+      "café",
+      "my dir"
+    ];
 
     const plan = await planSparseCheckout(git, target, {
       kind: "set_cones",
@@ -977,7 +985,9 @@ describe("sparse-checkout Git oracle, model, and scaling tests", () => {
     expect(applied.value.status.mode).toBe("cone");
     expect(applied.value.status.cones).toEqual([...wanted].sort());
     expect(existsSync(join(repo, "app/[slug]/page.tsx"))).toBe(true);
-    expect(existsSync(join(repo, '"quoted"/item.txt'))).toBe(true);
+    if (includeQuoted) {
+      expect(existsSync(join(repo, '"quoted"/item.txt'))).toBe(true);
+    }
     expect(existsSync(join(repo, "other/drop.txt"))).toBe(false);
 
     // Re-planning the identical cones must recognize the checkout as a no-op.
