@@ -149,6 +149,13 @@ const INVENTORY: Record<string, { containers: string[]; compensated?: string }> 
     // Sticks 12px down on purpose and paints the band with its box-shadow,
     // in the dialog's own fill, so no row shows through above the card.
     compensated: "box-shadow paints the padding band"
+  },
+  ".clone-skipped": {
+    containers: [".clone-source-results"],
+    // Sticks to the BOTTOM: `bottom: -4px` pulls it back by the box's 4px
+    // padding, so rows never show below it. Measured in
+    // e2e/clone-dialog-layout.spec.ts.
+    compensated: "bottom: -4px against the box's 4px padding"
   }
 };
 

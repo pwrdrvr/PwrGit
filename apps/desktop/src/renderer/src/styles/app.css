@@ -5372,6 +5372,30 @@ a.forge-chip:focus-visible {
   justify-content: center;
   padding: 4px 12px;
 }
+/* Instances an All search could not ask, at the foot of the fixed box. Sticky
+   so it stays in view over a scrolled list; one line, full text in the
+   tooltip. */
+.clone-skipped {
+  position: sticky;
+  bottom: -4px;
+  flex: 0 0 auto;
+  margin: auto -4px -4px;
+  padding: 4px 10px;
+  overflow: hidden;
+  border-top: 1px solid var(--border-subtle);
+  /* The box's own tint, made opaque so rows scrolling under it don't show. */
+  background:
+    linear-gradient(
+      color-mix(in srgb, var(--shadow-base) 8%, transparent),
+      color-mix(in srgb, var(--shadow-base) 8%, transparent)
+    ),
+    var(--bg-menu);
+  color: var(--text-subtle);
+  font: 500 10px/1.3 var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
 .clone-empty--slot > span {
   display: -webkit-box;
   -webkit-box-orient: vertical;

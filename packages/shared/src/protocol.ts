@@ -39,6 +39,7 @@ import type {
   CloneProgress,
   CloneProtocol,
   CloneRepository,
+  CloneSearchResult,
   ForgeHost,
   ForgeKind,
   ForgeOwner,
@@ -1241,7 +1242,10 @@ export interface Commands {
    */
   "repo:searchCloneSources": {
     req: { profileId: ProfileId; query: string; host?: ForgeHost | "all"; hostname?: string };
-    res: CloneRepository[];
+    /** `skipped` names every instance an All search asked that failed, also
+     *  when another instance returned rows. A scoped search that fails is an
+     *  error instead: there is no other instance's rows to show beside it. */
+    res: CloneSearchResult;
   };
   /** Clone destinations, loaded in a fast roots/MRU pass before nested prefixes. */
   "repo:cloneDestinations": {

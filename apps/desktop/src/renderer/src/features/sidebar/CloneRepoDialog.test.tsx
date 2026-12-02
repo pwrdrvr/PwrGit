@@ -80,6 +80,7 @@ function mockForge(answer: ForkPreflight): void {
     if (channel === "repo:forkPreflight") return Promise.resolve(ok(answer));
     // Submits stay in flight; the request is what is asserted.
     if (channel === "repo:fork" || channel === "repo:clone") return new Promise(() => undefined);
+    if (channel === "repo:searchCloneSources") return Promise.resolve(ok({ repositories: [], skipped: [] }));
     return Promise.resolve(ok([]));
   });
 }
@@ -398,7 +399,7 @@ it("reads the lineage once more for a search row, and waits for it before clonin
         ? Promise.resolve({ ok: false, error: { kind: "remote", code: "repository_not_found", message: "not found" } })
         : new Promise((resolve) => { lookup = resolve; });
     }
-    if (channel === "repo:searchCloneSources") return Promise.resolve(ok([fork]));
+    if (channel === "repo:searchCloneSources") return Promise.resolve(ok({ repositories: [fork], skipped: [] }));
     if (channel === "repo:forkTargets") {
       return Promise.resolve(ok([{ login: "riverbend", kind: "user", host: "github" }]));
     }
@@ -435,7 +436,7 @@ function mockSearchPick(row: CloneRepository): { lookups: () => number; answer: 
         ? Promise.resolve({ ok: false, error: { kind: "remote", code: "repository_not_found", message: "not found" } })
         : new Promise((resolve) => { lookup = resolve; });
     }
-    if (channel === "repo:searchCloneSources") return Promise.resolve(ok([row]));
+    if (channel === "repo:searchCloneSources") return Promise.resolve(ok({ repositories: [row], skipped: [] }));
     if (channel === "repo:forkTargets") {
       return Promise.resolve(ok([{ login: "riverbend", kind: "user", host: "github" }]));
     }
@@ -760,7 +761,7 @@ function mockTwoInstances(): { answer: (rows: CloneRepository[]) => Promise<void
   return {
     answer: async (rows) => {
       await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
-      await act(async () => { for (const resolve of held.splice(0)) resolve(ok(rows)); });
+      await act(async () => { for (const resolve of held.splice(0)) resolve(ok({ repositories: rows, skipped: [] })); });
     },
     searches: () => dispatchMock.mock.calls.filter(([channel]) => channel === "repo:searchCloneSources").map(([, r]) => r)
   };

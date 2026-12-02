@@ -408,7 +408,7 @@ describe("CloneService", () => {
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.value[0]?.localPaths).toEqual([realpathSync(existingPath)]);
+    expect(result.value.repositories[0]?.localPaths).toEqual([realpathSync(existingPath)]);
     // One search, not one listing per owner. The profile org duplicates
     // `pwrdrvr`, which is deduped rather than passed twice.
     const searches = calls.filter(
@@ -447,7 +447,7 @@ describe("CloneService", () => {
     const service = new CloneService(db, systemGit, indexer, profiles, registry, status);
     const search = await service.searchSources(profile.id, "paper/kite", "all");
     expect(calls.sort()).toEqual(instances);
-    expect(search.ok && search.value.map((row) => row.hostname).sort()).toEqual(instances);
+    expect(search.ok && search.value.repositories.map((row) => row.hostname).sort()).toEqual(instances);
     expect(scans).toHaveBeenCalledTimes(1);
 
     calls.length = 0;
@@ -474,7 +474,11 @@ describe("CloneService", () => {
     });
     const service = new CloneService(db, systemGit, new RepoIndexer(db, systemGit), profiles, registry, statuses);
     const result = await service.searchSources(profile.id, "paper/kite", "all");
-    expect(result).toMatchObject({ ok: true, value: [{ nameWithOwner: "paper/kite", hostname: "archive.example" }] });
+    expect(result).toMatchObject({ ok: true, value: {
+      repositories: [{ nameWithOwner: "paper/kite", hostname: "archive.example" }],
+      // The instance that failed is named beside the other's row.
+      skipped: [{ host: "github", hostname: "github.com", code: "search_failed" }]
+    } });
     db.close();
   });
 
@@ -531,8 +535,8 @@ describe("CloneService", () => {
     const result = await service.searchSources(profile.id, "acme/api");
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.value[0]?.hostname).toBe("github.com");
-    expect(result.value[0]?.localPaths).toEqual([]);
+    expect(result.value.repositories[0]?.hostname).toBe("github.com");
+    expect(result.value.repositories[0]?.localPaths).toEqual([]);
   });
 
   it("reads the repo list once per search, not once per thing it needs", async () => {
@@ -622,7 +626,7 @@ describe("CloneService", () => {
 
     expect(await service.searchSources(profile.id, "   ")).toEqual({
       ok: true,
-      value: []
+      value: { repositories: [], skipped: [] }
     });
     expect(calls.some((args) => args[0] === "search")).toBe(false);
   });
