@@ -22342,6 +22342,23 @@ button.agent-auth-node:focus-visible,
   grid-template-columns: minmax(0, 1fr);
 }
 
+.app-toast__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.app-toast__head .app-toast__eyebrow {
+  margin: 0;
+  min-width: 0;
+}
+
+.app-toast__dismiss {
+  flex: 0 0 auto;
+}
+
 .app-toast--stacked .app-toast__actions {
   justify-self: end;
 }
