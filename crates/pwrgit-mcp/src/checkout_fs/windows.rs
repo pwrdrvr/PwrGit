@@ -174,10 +174,13 @@ impl Directory {
     }
 
     pub fn cleanup(self) -> io::Result<()> {
-        self.cleanup_with_handoff(|| {})
+        self.cleanup_with_delete_handle(open_for_delete)
     }
 
-    fn cleanup_with_handoff(self, after_release: impl FnOnce()) -> io::Result<()> {
+    fn cleanup_with_delete_handle(
+        self,
+        acquire_delete: impl FnOnce(&Path) -> io::Result<File>,
+    ) -> io::Result<()> {
         // Release the subprocess name before allowing the checkout to move.
         drop(self.drive);
         for entry in fs::read_dir(&self.path).map_err(|e| context("list checkout", e))? {
@@ -208,12 +211,7 @@ impl Directory {
             return Err(invalid("checkout identity changed"));
         }
         drop(self.file);
-        after_release();
-        let delete = OpenOptions::new()
-            .access_mode(DELETE | FILE_READ_ATTRIBUTES)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
-            .custom_flags(flags)
-            .open(&self.path)?;
+        let delete = acquire_delete(&self.path)?;
         if file_id(&delete)? != expected {
             return Err(invalid("checkout identity changed"));
         }
@@ -232,6 +230,14 @@ impl Directory {
         }
         Ok(())
     }
+}
+
+fn open_for_delete(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
 }
 
 fn context(operation: &str, error: io::Error) -> io::Error {
@@ -265,15 +271,14 @@ mod tests {
         let parent = Directory::open(&root).unwrap();
         let checkout = parent.create_child(OsStr::new("checkout")).unwrap();
         let path = root.join("checkout");
-        let moved = root.join("original");
-        let result = checkout.cleanup_with_handoff(|| {
-            fs::rename(&path, &moved).unwrap();
-            // Leave the replacement empty so only the identity check can
-            // prevent its disposition through the newly opened delete handle.
-            fs::create_dir(&path).unwrap();
-        });
+        let replacement = root.join("replacement");
+        fs::create_dir(&replacement).unwrap();
+        // Model a changed lookup at the instant cleanup acquires DELETE.
+        // Both IDs and the disposition operate on real filesystem handles.
+        // An empty replacement would be deleted if the comparison were lost.
+        let result = checkout.cleanup_with_delete_handle(|_| open_for_delete(&replacement));
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
         assert!(path.is_dir());
-        assert!(moved.is_dir());
+        assert!(replacement.is_dir());
     }
 }
