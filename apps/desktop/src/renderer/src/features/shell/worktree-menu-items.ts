@@ -17,6 +17,9 @@ export const PRIMARY_REMOVE_HINT =
 /** Said by a missing checkout's disabled Reset: there is nothing to reset. */
 export const MISSING_RESET_HINT = "Its folder is missing.";
 
+/** Said by a missing checkout's disabled Sparse checkout entry. */
+export const MISSING_SPARSE_HINT = "Its folder is missing.";
+
 /**
  * One worktree's actions, in one order, for every surface that offers them:
  * the sidebar row's kebab, its right-click, and the graph header's kebab.
@@ -30,6 +33,7 @@ export function worktreeMenuItems({
   worktree,
   platform,
   fork,
+  onSparseCheckout,
   onResetToRemote,
   onRemove
 }: {
@@ -39,6 +43,7 @@ export function worktreeMenuItems({
    *  people look when they are "on main" and want a copy of their own, and
    *  the read-only chip only appears once the forge has answered. */
   fork?: { label: string; onSelect: () => void };
+  onSparseCheckout?: () => void;
   onResetToRemote?: () => void;
   /** Absent where the surface does not remove (the graph header). */
   onRemove?: () => void;
@@ -61,11 +66,24 @@ export function worktreeMenuItems({
       onSelect: () => revealPath(worktree.path)
     }
   ];
-  if (fork !== undefined || onResetToRemote !== undefined) {
+  if (
+    fork !== undefined ||
+    onSparseCheckout !== undefined ||
+    onResetToRemote !== undefined
+  ) {
     items.push({ type: "sep" });
   }
   if (fork !== undefined) {
     items.push({ type: "item", label: fork.label, onSelect: fork.onSelect });
+  }
+  if (onSparseCheckout !== undefined) {
+    items.push({
+      type: "item",
+      label: "Sparse checkout…",
+      disabled: missing,
+      ...(missing ? { hint: MISSING_SPARSE_HINT } : {}),
+      onSelect: onSparseCheckout
+    });
   }
   if (onResetToRemote !== undefined) {
     items.push({

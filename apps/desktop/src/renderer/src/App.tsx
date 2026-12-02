@@ -52,6 +52,7 @@ import { WorktreeHeader } from "./features/graph/WorktreeHeader";
 import { DialogHost } from "./features/shell/DialogHost";
 import { PaneErrorFallback } from "./features/shell/ErrorFallbacks";
 import { ResetToRemoteHost } from "./features/graph/ResetToRemoteHost";
+import { SparseCheckoutHost } from "./features/graph/SparseCheckoutHost";
 import { PaneResizer } from "./features/shell/PaneResizer";
 import { ToastHost } from "./features/shell/ToastHost";
 import { Rail } from "./features/rail/Rail";
@@ -1736,6 +1737,7 @@ export function App() {
       />
       <DialogHost />
       <ResetToRemoteHost />
+      <SparseCheckoutHost />
     </div>
   );
 }

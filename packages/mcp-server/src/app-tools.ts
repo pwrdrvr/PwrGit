@@ -2,6 +2,10 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { McpAccessError, type McpAuthorizer } from "./access-policy.js";
 import { registerCheckoutTools, type AppCheckouts } from "./checkout-tools.js";
+import {
+  registerSparseCheckoutTools,
+  type AppSparseCheckout
+} from "./sparse-checkout-tools.js";
 
 export type AppWorktree = {
   id: string; path: string; branch: string; selected: boolean; lastViewedAt: string | null;
@@ -19,6 +23,7 @@ export type AppCatalog = {
 /** App-owned state and explicit actions; never a generic command-bus proxy. */
 export type AppBackend = {
   checkouts?: AppCheckouts;
+  sparseCheckout?: AppSparseCheckout;
   catalog(): AppCatalog | Promise<AppCatalog>;
   open(repo: AppRepository, worktreeId?: string): Promise<void>;
   refresh(repo: AppRepository): Promise<void>;
@@ -123,5 +128,8 @@ export function registerAppTools(mcp: McpServer, backend: AppBackend, authorizer
       else await backend.refresh(repo);
       return result({ action, repoId: repo.id, completed: true });
     });
+  }
+  if (backend.sparseCheckout) {
+    registerSparseCheckoutTools(mcp, backend.sparseCheckout, catalog, authorizer);
   }
 }

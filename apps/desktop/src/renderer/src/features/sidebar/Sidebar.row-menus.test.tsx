@@ -165,6 +165,7 @@ describe("A worktree row's two menus", () => {
       "Copy path",
       "Reveal in Finder",
       "Fork atlas…",
+      "Sparse checkout…",
       "Reset to remote branch…",
       "Remove worktreeGoes with the repository: Remove repository… on its row."
     ]);

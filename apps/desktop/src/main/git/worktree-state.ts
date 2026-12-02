@@ -5,7 +5,12 @@ import {
 } from "@pwrgit/shared";
 import type { DB } from "../persistence/db";
 import { limitConcurrency, mapLimit } from "../util/map-limit";
-import { NO_OPTIONAL_LOCKS, requireExit0, type GitExec } from "./dugite";
+import {
+  NO_OPTIONAL_LOCKS,
+  requireExit0,
+  type GitExec,
+  type GitExecOptions
+} from "./dugite";
 import { checkoutExists } from "./worktree-liveness";
 import { checkoutCommonGitDir, nestedWorktreePathspec } from "@pwrgit/mcp-server/nested-worktrees";
 import { WorktreeOperationQueue } from "./worktree-operation-queue";
@@ -238,6 +243,8 @@ export class WorktreeStateService {
 
   /** Worktrees whose removal is underway; counted so overlapping batches nest. */
   private readonly removalLocks = new Map<string, number>();
+  /** Wall execution time inside the concurrency permit, keyed by call options. */
+  private readonly callDurations = new WeakMap<GitExecOptions, number>();
   private readonly git: GitExec;
 
   constructor(
@@ -245,9 +252,19 @@ export class WorktreeStateService {
     git: GitExec,
     private readonly operations = new WorktreeOperationQueue()
   ) {
+    // Measure actual Git execution time inside the concurrency slot so queue
+    // wait behind other worktrees does not inflate status duration readings.
+    const timedGit: GitExec = async (args, cwd, options) => {
+      const startedAt = performance.now();
+      const result = await git(args, cwd, options);
+      if (options !== undefined) {
+        this.callDurations.set(options, performance.now() - startedAt);
+      }
+      return result;
+    };
     // Independent reads overlap without multiplying refreshMany's eight slots
     // into eight subprocesses per worktree.
-    this.git = limitConcurrency(git, 8);
+    this.git = limitConcurrency(timedGit, 8);
   }
 
   private repoPathMissing: ((repoId: string) => void) | null = null;
@@ -256,6 +273,16 @@ export class WorktreeStateService {
     | null = null;
   private upstreamGone: ((change: UpstreamGoneChange) => void) | null = null;
   private forkSource: ForkSourceProbe | null = null;
+  private statusDurationListener:
+    | ((worktreeId: string, durationMs: number) => void)
+    | null = null;
+
+  /** Observe the wall time of each `git status` probe without extra Git spawns. */
+  onStatusDuration(
+    listener: (worktreeId: string, durationMs: number) => void
+  ): void {
+    this.statusDurationListener = listener;
+  }
 
   /** Count each branch against its fork's source as part of every probe. */
   setForkSourceProbe(probe: ForkSourceProbe): void {
@@ -562,6 +589,12 @@ export class WorktreeStateService {
     // that repo's branch and dirt as this row's.
     if (!checkoutExists(wt.path)) return this.markMissing(wt);
 
+    // An agent's worktree nested in this one (`.claude/worktrees/x`) is
+    // another checkout with its own row, not this one's dirt. Resolve excludes
+    // before calling `this.git` so filesystem lookup and concurrency queue wait
+    // are never counted toward `git status` execution time.
+    const nestedExcludes = await nestedWorktreePathspec(wt.path);
+    const statusOptions: GitExecOptions = { ...NO_OPTIONAL_LOCKS };
     const statusRaw = await this.git(
       [
         "status",
@@ -571,12 +604,10 @@ export class WorktreeStateService {
         // children must keep this count nonzero or a cached clean state can
         // suppress the branch-switch confirmation.
         "--ignore-submodules=none",
-        // An agent's worktree nested in this one (`.claude/worktrees/x`) is
-        // another checkout with its own row, not this one's dirt.
-        ...(await nestedWorktreePathspec(wt.path))
+        ...nestedExcludes
       ],
       wt.path,
-      NO_OPTIONAL_LOCKS
+      statusOptions
     );
     // Preserve cached state for transient Git failures, but check for deletion
     // again: a focus refresh can share this in-flight probe rather than start
@@ -585,6 +616,10 @@ export class WorktreeStateService {
       ? requireExit0(statusRaw.value, ["status"])
       : statusRaw;
     if (!status.ok) return this.cachedUnlessMissing(wt);
+    const statusDurationMs = this.callDurations.get(statusOptions);
+    if (statusDurationMs !== undefined) {
+      this.statusDurationListener?.(worktreeId, statusDurationMs);
+    }
     if (wt.missing === 1) {
       this.db
         .prepare("UPDATE worktrees SET missing = 0 WHERE id = ?")

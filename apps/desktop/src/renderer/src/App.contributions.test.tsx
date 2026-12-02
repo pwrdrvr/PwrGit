@@ -103,6 +103,9 @@ vi.mock("./features/shell/DialogHost", () => ({ DialogHost: () => null }));
 vi.mock("./features/graph/ResetToRemoteHost", () => ({
   ResetToRemoteHost: () => null
 }));
+vi.mock("./features/graph/SparseCheckoutHost", () => ({
+  SparseCheckoutHost: () => null
+}));
 vi.mock("./features/diff/FileInsightsPane", () => ({
   insightContextKey: () => "workingTree",
   FileInsightsPane: ({ path }: { path: string }) => (

@@ -16,6 +16,7 @@ import { WorktreeGlyph } from "../../lib/WorktreeGlyph";
 import { CopyTarget } from "../shell/CopyTarget";
 import { worktreeMenuItems } from "../shell/worktree-menu-items";
 import { openResetToRemote } from "../graph/reset-to-remote";
+import { openSparseCheckout } from "../graph/sparse-checkout";
 import { PrChip } from "./PrChip";
 import { RefRowActions, RefRowMenu } from "./RefRowMenu";
 import { isFinishedWorktree, lastSegment, orderWorktrees } from "./repo-view";
@@ -307,6 +308,10 @@ export function RepoWorktreeTable({
                               }
                             }
                           }),
+                      onSparseCheckout: () => {
+                        onClose();
+                        openSparseCheckout({ worktree });
+                      },
                       onResetToRemote: () => {
                         onClose();
                         openResetToRemote({ worktree });

@@ -110,6 +110,8 @@ import {
   createWorktreeRefresher,
   registerWorktreeHandlers
 } from "./git/worktree-handlers";
+import { CheckoutCostTracker } from "./git/checkout-cost";
+import { registerSparseCheckoutHandlers } from "./git/sparse-checkout-handlers";
 import { WorktreeOperationQueue } from "./git/worktree-operation-queue";
 import { createForkSourceProbe } from "./git/fork-source-probe";
 import { VisibleWorktreeRefresher } from "./git/visible-refresh";
@@ -891,11 +893,15 @@ if (!gotSingleInstanceLock) {
       () => forgeHosts.overrides()
     );
     const worktreeOperations = new WorktreeOperationQueue();
+    const checkoutCostTracker = new CheckoutCostTracker();
     const stateService = new WorktreeStateService(
       db,
       execGit,
       worktreeOperations
     );
+    stateService.onStatusDuration((worktreeId, durationMs) => {
+      checkoutCostTracker.recordStatusDuration(worktreeId, durationMs);
+    });
     const refresher = createWorktreeRefresher(stateService, db);
     const prService = new PrService(db, execGit, {
       // Without the overrides a self-managed or Enterprise host classifies as
@@ -1325,6 +1331,14 @@ if (!gotSingleInstanceLock) {
     registerWorktreeHandlers(bus, stateService, db, refresher, execGit, (id) => {
       activeWorktreeId = id;
     });
+    registerSparseCheckoutHandlers(
+      bus,
+      db,
+      execGit,
+      worktreeOperations,
+      refresher,
+      checkoutCostTracker
+    );
     // Every probe also counts the branch against its fork's source, from the
     // stored forge identity — never a forge call — so the sidebar, the header
     // chip and Pull's accent share one number (worktree_state, 0038).

@@ -226,6 +226,7 @@ describe("RepoRefsModal on Worktrees", () => {
       "Copy branch name",
       "Copy path",
       revealLabel(),
+      "Sparse checkout…",
       "Reset to remote branch…",
       "Remove worktree"
     ]);

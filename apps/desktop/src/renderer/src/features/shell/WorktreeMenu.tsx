@@ -17,6 +17,7 @@ export function WorktreeMenu({
   worktree,
   className,
   fork,
+  onSparseCheckout,
   onResetToRemote,
   onRemove,
   platform
@@ -24,6 +25,7 @@ export function WorktreeMenu({
   worktree: Worktree;
   className?: string;
   fork?: { label: string; onSelect: () => void };
+  onSparseCheckout?: () => void;
   onResetToRemote?: () => void;
   onRemove?: () => void;
   /** Explicit only in deterministic platform component tests. */
@@ -74,6 +76,7 @@ export function WorktreeMenu({
             worktree,
             ...(platform === undefined ? {} : { platform }),
             ...(fork === undefined ? {} : { fork }),
+            ...(onSparseCheckout === undefined ? {} : { onSparseCheckout }),
             ...(onResetToRemote === undefined ? {} : { onResetToRemote }),
             ...(onRemove === undefined ? {} : { onRemove })
           })}
