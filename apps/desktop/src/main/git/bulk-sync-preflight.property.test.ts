@@ -332,7 +332,7 @@ describe("bulk pull remote preflight, with Git as the oracle", () => {
         expect(probes).toHaveLength(f.input.worktrees.length);
         expect(probes.every((c) => c.args.includes("--branch") && c.args.includes("--untracked-files=no"))).toBe(true);
         expect(f.calls.filter((c) => c.args[0] === "ls-remote")).toHaveLength(Number(f.foldsRefCase));
-        expect(f.calls.length).toBe(f.input.worktrees.length + 5 + 2 * Number(f.foldsRefCase));
+        expect(f.calls.length).toBe(f.input.worktrees.length + 5 + 3 * Number(f.foldsRefCase));
         expect(result.results[0]?.refsChanged).toBe(false);
         for (const wt of f.input.worktrees) expect(git(wt.path, "rev-parse", "HEAD")).toBe(git(f.publisher, "rev-parse", "HEAD"));
       }
@@ -361,7 +361,7 @@ describe("bulk pull remote preflight, with Git as the oracle", () => {
     expect(result.counts.worktrees.upToDate).toBe(1);
     expect(result.counts.remotes.fetched).toBe(1);
     expect(result.results[0]?.refsChanged).toBe(false);
-    expect(f.calls.map((call) => call.args[0])).toEqual(["config", "for-each-ref", "rev-parse", ...(f.foldsRefCase ? ["ls-remote", "for-each-ref"] : []), "fetch", "for-each-ref", "status"]);
+    expect(f.calls.map((call) => call.args[0])).toEqual(["config", "for-each-ref", "rev-parse", ...(f.foldsRefCase ? ["ls-remote", "for-each-ref", "remote"] : []), "fetch", "for-each-ref", "status"]);
   });
 
   it.each([false, true])("checks detached and pruned-upstream siblings without a full pull inspection (scheduled: %s)", async (automatic) => {
@@ -590,7 +590,7 @@ describe("bulk pull remote preflight, with Git as the oracle", () => {
     expect(f.calls.filter((c) => c.args[0] === "config")).toHaveLength(2);
     expect(f.calls.filter((c) => c.args[0] === "status")).toHaveLength(2);
     expect(f.calls.filter((c) => c.args[0] === "fetch")).toHaveLength(1);
-    expect(f.calls).toHaveLength(8 + 2 * Number(f.foldsRefCase));
+    expect(f.calls).toHaveLength(8 + 3 * Number(f.foldsRefCase));
   });
 
   it("resolves conditional branch tracking in the checkout that owns it", async () => {

@@ -65,3 +65,12 @@ it("holds back both spellings of a full Unicode case fold", () => {
 it("holds back a ligature and its ASCII case expansion", () => {
   verifyPair("ﬀ", "FF", false, false, true);
 });
+
+it.each([2_500, 5_000, 10_000])("uses object IDs for %i refs to avoid Git's per-name advertisement scan", (size) => {
+  const heads = new Map(Array.from({ length: size }, (_, i) => [
+    `refs/heads/topic-${i}`, (i + 1).toString(16).padStart(40, "0")
+  ]));
+  const plan = planReviewedRemoteFetch("origin", heads, []);
+  expect(plan.refspecs).toEqual([...heads].map(([source, oid]) =>
+    `+${oid}:refs/remotes/origin/${source.slice("refs/heads/".length)}`));
+});

@@ -222,7 +222,7 @@ function overallSummary(summary: BulkSyncSummary): string {
     return [
       `${fetched} remote${fetched === 1 ? "" : "s"} fetched`,
       failed > 0 ? `${failed} failed` : null,
-      skipped > 0 ? `${skipped} skipped by configuration` : null,
+      skipped > 0 ? `${skipped} skipped` : null,
       cancelled > 0 ? `${cancelled} cancelled` : null
     ]
       .filter(Boolean)

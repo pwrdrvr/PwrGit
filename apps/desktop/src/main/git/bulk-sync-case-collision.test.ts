@@ -1,11 +1,12 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bulkSyncRepositories, type BulkSyncRepoInput } from "./bulk-sync";
 import type { GitExec } from "./dugite";
+import { resolveResetTargets } from "./git-service";
 import { createSystemGit } from "./test-support/system-git";
 
 const env = {
@@ -258,6 +259,112 @@ describe("bulk sync with case-distinct refs, with Git as the oracle", () => {
     expect(git(path, "rev-parse", "HEAD")).toBe(main);
     expect(git(topic, "rev-parse", "HEAD")).toBe(base);
     expect(summary.results[0]?.remotes[0]).toMatchObject({ outcome: "fetched", reason: "prune_failed" });
+  });
+
+  it("holds back aliases of dangling symbolic refs", async () => {
+    if (!caseInsensitive) return;
+    const single = join(root, "dangling.git");
+    git(root, "clone", "--bare", "--single-branch", "--branch", "main", remote, single);
+    git(publisher, "push", single, `${lowerTip}:refs/heads/head`, `${upperTip}:refs/heads/dir/topic`);
+    const { path, input } = checkout(single);
+    git(path, "config", "remote.upstream.followRemoteHEAD", "never");
+    git(path, "symbolic-ref", tracked("HEAD"), tracked("gone"));
+    git(path, "symbolic-ref", tracked("dir/Topic"), tracked("gone-topic"));
+    expect(git(path, "for-each-ref", "--format=%(refname)", tracked("HEAD"), tracked("dir"))).toBe("");
+    const result = await bulkSyncRepositories(systemGit, [input], { operationId: "dangling", mode: "fetch" });
+    expect(git(path, "for-each-ref", "--format=%(refname)", tracked("gone"), tracked("gone-topic"))).toBe("");
+    expect(git(path, "symbolic-ref", tracked("HEAD"))).toBe(tracked("gone"));
+    expect(git(path, "symbolic-ref", tracked("dir/Topic"))).toBe(tracked("gone-topic"));
+    expect(git(path, "rev-parse", tracked("main"))).toBe(main);
+    expect(result.results[0]?.remotes[0]?.heldBackBranches).toEqual(["dir/topic", "head"]);
+  });
+
+  it.each([
+    ["create", false], ["create", true], ["always", false], ["never", false]
+  ] as const)("honors followRemoteHEAD=%s with detached remote HEAD=%s", async (setting, detached) => {
+    if (!caseInsensitive) return;
+    const single = join(root, `default-${setting}-${detached}.git`);
+    git(root, "clone", "--bare", "--single-branch", "--branch", "main", remote, single);
+    if (detached) git(single, "update-ref", "--no-deref", "HEAD", main);
+    const { path, input } = checkout(single);
+    git(path, "config", "remote.upstream.followRemoteHEAD", setting);
+    if (setting !== "create") git(path, "symbolic-ref", tracked("HEAD"), tracked("stale"));
+    const result = await bulkSyncRepositories(systemGit, [input], { operationId: setting, mode: "fetch" });
+    expect(result.results[0]?.remotes[0]?.outcome).toBe("fetched");
+    expect(git(path, "symbolic-ref", tracked("HEAD"))).toBe(tracked(setting === "never" ? "stale" : "main"));
+  });
+
+  it("creates no default alias when the advertised default was held back", async () => {
+    if (!caseInsensitive) return;
+    const single = join(root, "blocked-default.git");
+    git(root, "clone", "--bare", "--single-branch", "--branch", "main", remote, single);
+    git(publisher, "push", single, `${upperTip}:refs/heads/${upper}`);
+    git(single, "symbolic-ref", "HEAD", `refs/heads/${upper}`);
+    const { path, input } = checkout(single);
+    git(path, "update-ref", tracked(lower), base);
+    const summary = await bulkSyncRepositories(systemGit, [input], { operationId: "blocked-default", mode: "fetch" });
+    expect(summary.results[0]?.remotes[0]?.heldBackBranches).toEqual([upper]);
+    expect(git(path, "rev-parse", tracked("main"))).toBe(main);
+    expect(existsSync(join(path, ".git", tracked("HEAD")))).toBe(false);
+  });
+
+  it("reports only complete reviewed fetches as fresh in Reset to Remote", async () => {
+    if (!caseInsensitive) return;
+    const single = join(root, "freshness.git");
+    git(root, "clone", "--bare", "--single-branch", "--branch", "main", remote, single);
+    const { path, input } = checkout(single);
+    rmSync(join(path, ".git", "FETCH_HEAD"));
+    await bulkSyncRepositories(systemGit, [input], { operationId: "complete", mode: "fetch" });
+    expect(await resolveResetTargets(systemGit, path)).toMatchObject({ ok: true, value: {
+      lastFetchedAt: expect.any(String), lastFetchedRemotes: ["upstream"]
+    } });
+    const prior = Date.now() + 5_000;
+    git(path, "fetch", "upstream");
+    const fetchHead = join(path, ".git", "FETCH_HEAD");
+    utimesSync(fetchHead, prior / 1000, prior / 1000);
+    expect(await resolveResetTargets(systemGit, path)).toMatchObject({ ok: true, value: {
+      lastFetchedAt: statSync(fetchHead).mtime.toISOString(), lastFetchedRemotes: ["upstream"]
+    } });
+    rmSync(fetchHead);
+    git(path, "remote", "set-url", "upstream", remote);
+    expect(await resolveResetTargets(systemGit, path)).toMatchObject({ ok: true, value: {
+      lastFetchedAt: null, lastFetchedRemotes: []
+    } });
+    const partial = checkout();
+    rmSync(join(partial.path, ".git", "FETCH_HEAD"));
+    await bulkSyncRepositories(systemGit, [partial.input], { operationId: "partial", mode: "fetch" });
+    expect(await resolveResetTargets(systemGit, partial.path)).toMatchObject({ ok: true, value: {
+      lastFetchedAt: null, lastFetchedRemotes: []
+    } });
+  });
+
+  it.each([false, true])("matches ordinary tag following without branches, no-tags=%s", async (noTags) => {
+    if (!caseInsensitive) return;
+    const single = join(root, `tag-only-${noTags}.git`);
+    git(root, "init", "--bare", "-b", "main", single);
+    git(publisher, "push", single, `${base}:refs/tags/local-object`, `${main}:refs/tags/tag-only-object`);
+    const { path, input } = checkout(single);
+    if (noTags) git(path, "config", "remote.upstream.tagOpt", "--no-tags");
+    const exec: GitExec = (args, cwd, options) => {
+      if (args[0] === "fetch") git(single, "update-ref", "refs/heads/late", main);
+      return systemGit(args, cwd, options);
+    };
+    const result = await bulkSyncRepositories(exec, [input], { operationId: "tag-only", mode: "fetch" });
+    expect(result.results[0]?.remotes[0]?.outcome).toBe("fetched");
+    expect(git(path, "tag", "-l")).toBe(noTags ? "" : "local-object");
+    expect(git(path, "for-each-ref", "--format=%(refname)", tracked("late"))).toBe("");
+  });
+
+  it("does not report a pull when the only worktree tracks a held-back branch", async () => {
+    if (!caseInsensitive) return;
+    const { path, input } = checkout();
+    git(path, "config", "branch.main.merge", `refs/heads/${lower}`);
+    const summary = await bulkSyncRepositories(systemGit, [input], { operationId: "held-pull", mode: "soft-pull" });
+    expect(git(path, "rev-parse", tracked("main"))).toBe(main);
+    expect(git(path, "rev-parse", "HEAD")).toBe(base);
+    expect(summary.counts.repos).toMatchObject({ success: 0, partial: 0, skipped: 1 });
+    expect(summary.results[0]?.remotes[0]?.heldBackBranches).toEqual([upper, lower]);
+    expect(summary.results[0]?.worktrees[0]?.reason).toBe("ref_case_collision");
   });
 
   it("leaves a genuine Git lock in place and reports a fetch failure", async () => {

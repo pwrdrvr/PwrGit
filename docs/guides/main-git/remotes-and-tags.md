@@ -73,20 +73,20 @@ names.
 
 Bulk fetch and Try pull check the shared ref store for the standard branch
 mapping. For a case-folding files store, they list the remote branches, then
-read the live tracking refs and compare their spellings, including Unicode
-case folds and parent directories. The fetch passes only the reviewed,
-unambiguous mappings through stdin in one atomic transaction. Names
-introduced in a later advertisement cannot widen that transaction.
+read live tracking refs and loose names, including dangling symbolic refs.
+The fetch pins each reviewed object ID to its unambiguous tracking
+destination in one atomic transaction. Object IDs also avoid Git's scan of
+the entire advertisement for each branch name. An empty branch selection
+still follows eligible tags from objects already present locally.
 
 When the review is clear, a second local transaction prunes stale direct
 tracking refs using each reviewed object ID as a lease. A concurrent change
 to one of those refs aborts the prune and leaves the fetched branches
 available. A collision suspends pruning and lists the held-back branches in
-the result. Pull and fork sync use the reviewed ref set. The exact refspec
-fetch preserves the prior `FETCH_HEAD` and existing symbolic remote HEAD
-aliases. Git owns lock
-creation and cleanup.
-
+the result. Pull and fork sync use the reviewed ref set. Git creates or
+retargets a symbolic remote HEAD according to its follow mode when the
+advertised target was safely fetched. A completed reviewed fetch records
+freshness for Reset to Remote and preserves Git's `FETCH_HEAD` merge input.
 
 ## Every long-running remote command registers an activity
 

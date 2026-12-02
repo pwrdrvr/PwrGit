@@ -696,18 +696,26 @@ describe("BulkSyncDialog", () => {
     ).toBe("1 partial");
   });
 
-  it("shows held-back branch names on a partially fetched repository", async () => {
+  it.each(["partial", "skipped"] as const)("shows held-back branch names on a %s repository", async (outcome) => {
     const fetchSummary = summary([{
       ...partialResult,
+      outcome,
       remotes: [{
         remote: "upstream",
-        outcome: "fetched",
+        outcome: outcome === "partial" ? "fetched" : "skipped",
         heldBackBranches: ["team/Quick-CI", "team/quick-ci"],
         message: "Branch names collide on this filesystem. Held back team/Quick-CI, team/quick-ci."
       }],
       worktrees: []
     }]);
-    dispatch.mockResolvedValue({ ok: true, value: { ...fetchSummary, mode: "fetch" } });
+    dispatch.mockResolvedValue({ ok: true, value: {
+      ...fetchSummary, mode: "fetch",
+      counts: { ...fetchSummary.counts, remotes: {
+        fetched: outcome === "partial" ? 1 : 0,
+        skipped: outcome === "partial" ? 0 : 1,
+        failed: 0, cancelled: 0
+      } }
+    } });
     await act(async () => {
       root.render(
         <BulkSyncDialog
@@ -720,8 +728,10 @@ describe("BulkSyncDialog", () => {
       );
     });
 
-    const repo = container.querySelector(".bulk-sync__repo.is-partial");
-    expect(repo?.textContent).toContain("1 fetched");
+    const repo = container.querySelector(`.bulk-sync__repo.is-${outcome}`);
+    expect(repo?.textContent).toContain(outcome === "partial" ? "1 fetched" : "1 skipped");
+    if (outcome === "skipped") expect(container.querySelector(".bulk-sync__status")?.textContent).toContain("0 remotes fetched · 1 skipped");
+    expect(container.querySelector(".bulk-sync__status")?.textContent).not.toContain("by configuration");
     expect(repo?.querySelector(".bulk-sync__details")?.textContent)
       .toContain("upstream: Branch names collide on this filesystem. Held back team/Quick-CI, team/quick-ci.");
   });

@@ -31,10 +31,11 @@ import {
   bulkSyncRefsChanged, remoteTipsUnchanged, inspectReadOnlyWorktree, inspectScheduledWorktree, type BulkSyncSnapshot
 } from "./bulk-sync-preflight";
 import {
-  hasCaseFoldingRefStore, parseRemoteBranchTips, parseTrackingRefs,
+  caseFoldingRefStore, followReviewedRemoteHead, includeUnresolvedTrackingRefs, parseRemoteBranchTips, parseTrackingRefs,
   reviewedFetchBlock, planReviewedRemoteFetch,
-  standardFetchMapping, type ReviewedRemoteFetch
+  standardFetchMapping, tagFollowingRefspecs, type LocalTrackingRef, type ReviewedRemoteFetch
 } from "./bulk-fetch-collisions";
+import { recordReviewedFetch } from "./bulk-fetch-freshness";
 import {
   repoMaySyncFork,
   tryBulkForkSync,
@@ -286,8 +287,9 @@ async function fetchConfiguredRemotes(
   reviewedFetches: Map<string, ReviewedRemoteFetch>,
   lastMaintenance: Map<string, number> | undefined
 ): Promise<BulkSyncRemoteResult[]> {
-  const foldingStore = remotes.some((remote) => !remote.configError && !remote.skipFetchAll) &&
-    await hasCaseFoldingRefStore(git, repo.path);
+  const foldingStore = remotes.some((remote) => !remote.configError && !remote.skipFetchAll)
+    ? await caseFoldingRefStore(git, repo.path)
+    : null;
   const results: BulkSyncRemoteResult[] = [];
   let previousFetch = false;
   const complete = (result: BulkSyncRemoteResult): void => {
@@ -322,22 +324,30 @@ async function fetchConfiguredRemotes(
     const remoteArg = remote.name.startsWith("-") ? ["--", remote.name] : [remote.name];
     let standard = remote.standardMapping ?? false;
     let raw: Result<GitOutput> | undefined;
-    if (foldingStore && remote.standardMapping === undefined) {
+    if (foldingStore !== null && remote.standardMapping === undefined) {
       const mapping = await git(["config", "--null", "--get-all", `remote.${remote.name}.fetch`], repo.path, NO_OPTIONAL_LOCKS);
       if (!mapping.ok || (mapping.value.exitCode !== 0 && mapping.value.exitCode !== 1)) raw = mapping;
       else standard = mapping.value.stdout === `${standardFetchMapping(remote.name)}\0`;
     }
     let reviewed: ReviewedRemoteFetch | null = null;
-    if (raw === undefined && standard && (foldingStore || remote.noTags)) {
+    let remoteDefault: { source: string; oid: string } | undefined;
+    let local: LocalTrackingRef[] = [];
+    if (raw === undefined && standard && (foldingStore !== null || remote.noTags)) {
       report({ detail: `Checking ${remote.name} branch tips…` });
-      const listedHeads = await git(["ls-remote", "--heads", "--refs", ...remoteArg], repo.path);
+      const listedHeads = await git(
+        foldingStore === null
+          ? ["ls-remote", "--heads", "--refs", ...remoteArg]
+          : ["ls-remote", "--symref", ...remoteArg, "HEAD", "refs/heads/*"],
+        repo.path
+      );
       if (!listedHeads.ok || listedHeads.value.exitCode !== 0) raw = listedHeads;
       else {
-        const heads = parseRemoteBranchTips(listedHeads.value.stdout);
-        if (heads === null && foldingStore) {
+        const advertisement = parseRemoteBranchTips(listedHeads.value.stdout);
+        if (advertisement === null && foldingStore !== null) {
           raw = err({ kind: "remote", code: "invalid_advertisement", message: "Git could not read the advertised branch names." });
-        } else if (heads !== null) {
-          if (foldingStore) {
+        } else if (advertisement !== null) {
+          const { heads, defaultBranch } = advertisement;
+          if (foldingStore !== null) {
             // Read after the network wait so an externally created alias
             // cannot be missed by the earlier worktree snapshot.
             const refs = await checked(git, [
@@ -346,10 +356,21 @@ async function fetchConfiguredRemotes(
             ], repo.path);
             if (!refs.ok) raw = refs;
             else {
-              const local = parseTrackingRefs(refs.value.stdout);
-              if (local === null) {
+              const tracking = parseTrackingRefs(refs.value.stdout);
+              if (tracking === null) {
                 raw = err({ kind: "remote", code: "invalid_tracking_refs", message: "Git could not read the local tracking refs." });
               } else {
+                try {
+                  local = await includeUnresolvedTrackingRefs(foldingStore.commonDir, namespace, tracking);
+                } catch {
+                  complete({ remote: remote.name, outcome: "failed", reason: "fetch_failed",
+                    message: "Could not verify local tracking refs before fetching." });
+                  continue;
+                }
+                const defaultTip = defaultBranch === undefined ? undefined : heads.get(defaultBranch);
+                if (defaultBranch !== undefined && defaultTip !== undefined) {
+                  remoteDefault = { source: defaultBranch, oid: defaultTip };
+                }
                 reviewed = planReviewedRemoteFetch(remote.name, heads, local);
                 const prefix = `refs/remotes/${remote.name}/`;
                 const current = local.filter((ref) => !ref.symbolic && ref.name.startsWith(prefix));
@@ -378,38 +399,41 @@ async function fetchConfiguredRemotes(
       complete(cancelledRemote(remote.name));
       continue;
     }
+    let fetchedUrl: string | undefined;
     if (raw === undefined) {
       if (reviewed !== null && reviewed.refspecs.length === 0 && heldBack !== undefined) {
         reviewedFetches.set(remote.name, reviewed);
         complete({ remote: remote.name, outcome: "skipped", ...heldBack });
         continue;
       }
+      if (reviewed !== null && heldBack === undefined) {
+        const url = await git(["remote", "get-url", ...remoteArg], repo.path, NO_OPTIONAL_LOCKS);
+        if (url.ok && url.value.exitCode === 0) fetchedUrl = url.value.stdout.trim();
+      }
       report({ detail: `Fetching ${remote.name}…` });
       const last = lastMaintenance?.get(repo.path);
       const elapsed = last === undefined ? Infinity : Date.now() - last;
       const deferMaintenance = elapsed >= 0 && elapsed < FETCH_MAINTENANCE_INTERVAL_MS;
+      // Explicit refspecs keep the fetch within the reviewed write set.
+      // An empty stdin would re-enable the configured branch mapping.
       const args = reviewed === null
         ? ["fetch", "--atomic", "--prune", "--progress"]
-        // Exact positive mappings keep a later advertisement from widening
-        // the write set. An empty stdin would re-enable the configured wildcard.
         : ["fetch", "--atomic", "--no-prune", "--no-prune-tags", "--no-write-fetch-head", "--refmap=", "--stdin", "--progress"];
-      const fetchOptions = {
-        ...(signal === undefined ? {} : { signal }),
-        ...(reviewed === null ? {} : { input: reviewed.refspecs.join("\n") + "\n" })
-      };
-      if (reviewed !== null && reviewed.refspecs.length === 0) {
-        raw = ok({ exitCode: 0, stdout: "", stderr: "" });
-      } else {
-        raw = await git([...args, ...(deferMaintenance ? ["--no-auto-maintenance"] : []), ...remoteArg], repo.path, fetchOptions);
-        // Older installed Git calls the same option --no-auto-gc. Usage
-        // errors occur before a transfer or a ref update.
-        if (deferMaintenance && raw.ok && raw.value.exitCode === 129 &&
-          raw.value.stderr.includes("no-auto-maintenance")) {
-          raw = await git([...args, "--no-auto-gc", ...remoteArg], repo.path, fetchOptions);
-        }
-        if (!deferMaintenance && raw.ok && raw.value.exitCode === 0 && !isAborted(signal)) {
-          lastMaintenance?.set(repo.path, Date.now());
+      const input = reviewed === null ? undefined : reviewed.refspecs.length === 0
+        ? tagFollowingRefspecs()
+        : reviewed.refspecs.join("\n") + "\n";
+      const fetchOptions = input === undefined
+        ? (signal === undefined ? undefined : { signal })
+        : { input, ...(signal === undefined ? {} : { signal }) };
+      raw = await git([...args, ...(deferMaintenance ? ["--no-auto-maintenance"] : []), ...remoteArg], repo.path, fetchOptions);
+      // Older installed Git calls the same option --no-auto-gc. Usage
+      // errors occur before a transfer or a ref update.
+      if (deferMaintenance && raw.ok && raw.value.exitCode === 129 &&
+        raw.value.stderr.includes("no-auto-maintenance")) {
+        raw = await git([...args, "--no-auto-gc", ...remoteArg], repo.path, fetchOptions);
       }
+      if (!deferMaintenance && raw.ok && raw.value.exitCode === 0 && !isAborted(signal)) {
+        lastMaintenance?.set(repo.path, Date.now());
       }
     }
     if (isAborted(signal)) {
@@ -448,7 +472,15 @@ async function fetchConfiguredRemotes(
         continue;
       }
     }
-    if (reviewed !== null) reviewedFetches.set(remote.name, reviewed);
+    if (reviewed !== null) {
+      reviewedFetches.set(remote.name, reviewed);
+      await followReviewedRemoteHead(git, repo.path, remote.name, remoteDefault, reviewed, local);
+      if (foldingStore !== null && fetchedUrl) {
+        await recordReviewedFetch(foldingStore.gitDir, remote.name, fetchedUrl).catch(() => {
+          logMain("warn", "remote", "Could not record bulk fetch freshness for Reset to Remote.");
+        });
+      }
+    }
     complete({ remote: remote.name, outcome: "fetched", ...heldBack });
   }
   return results;
@@ -945,10 +977,10 @@ function repoOutcome(
   const idle =
     mode === "soft-pull" && worktrees.length > 0 && worktrees.every(nothingToPull);
   const partialFetch = remotes.some((result) => result.outcome === "fetched" && (result.heldBackBranches !== undefined || result.reason === "prune_failed"));
-  if (partialFetch || ((cancelled || failed || skipped) && succeeded)) return "partial";
+  if (succeeded && (partialFetch || cancelled || failed || skipped)) return "partial";
   if (cancelled) return "cancelled";
   if (failed) return "failed";
-  if (skipped || !(succeeded || idle)) return "skipped";
+  if (skipped || partialFetch || !(succeeded || idle)) return "skipped";
   return "success";
 }
 
