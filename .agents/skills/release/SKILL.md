@@ -206,10 +206,10 @@ repository's default branch:
    ```
 
 6. Use existing successful CI for the exact release-branch source commit as
-   the pre-commit validation gate. For `main`, inspect the latest `CI` push run
-   whose `headSha` equals the fetched `origin/main` SHA; require `completed`
-   and `success`. Retain its run URL, SHA and conclusion. A successful older
-   commit or a PR head/merge run is not evidence for the selected main commit.
+   the pre-commit validation gate. Inspect the latest release-branch `CI` run
+   (push, or a manual branch dispatch on a maintenance branch)
+   whose `headSha` equals the fetched release-branch SHA. Require `completed`
+   and `success`. Retain its run URL, SHA and conclusion.
    Pending CI means wait; failed, cancelled, missing or unexpectedly skipped
    CI means stop, not rerun locally or bypass it. Retain successful native
    transport CI for that same source SHA as release evidence too.
@@ -222,9 +222,10 @@ repository's default branch:
    RELEASE_TAG=v<version> pnpm release:check
    ```
 
-   The version/changelog-only checkpoint may use its parent's successful CI;
-   confirm those are its only changes. The tag-triggered release workflow
-   still validates the actual tagged checkpoint before signing/publication.
+   A green scoped run permits landing the metadata. Before tagging, require
+   completed full product CI on the landed checkpoint or its direct parent
+   when only the version and changelog changed. Follow the evidence check in
+   **Tag And Publish**.
    Local diagnostic tests or packaging smokes require a separate need or an
    explicit request; they are not routine release prerequisites.
 
@@ -288,8 +289,22 @@ RELEASE_TAG=v<version> pnpm release:check
 
 Only proceed when the user has asked to publish, not merely prepare.
 
-Create exactly one tag on the landed release-branch commit. Prefer a signed
-annotated tag:
+Fetch the release branch and check out its landed checkpoint. Run the full-CI
+gate below before creating the tag. Supply the successful full `ci.yml` push
+or branch dispatch run ID. The gate verifies the branch, eligible SHA, full
+test selection and successful Typecheck, Build, Test and Desktop E2E jobs.
+Retain the printed run URL and SHA alongside the native transport evidence.
+
+```bash
+node scripts/release/check-full-ci.mjs <release-branch> <run-id>
+```
+
+If the parent had scoped CI, wait for the full checkpoint run. If the branch
+has no automatic full run, dispatch `gh workflow run ci.yml --ref <release-branch>`
+and wait for success on the eligible SHA. A missing full-selection marker
+requires fresh full evidence. Run the gate again on the landed checkpoint.
+
+Create exactly one tag on the verified commit, preferably a signed annotated tag.
 
 ```bash
 git tag -s v<version> -m "v<version>"

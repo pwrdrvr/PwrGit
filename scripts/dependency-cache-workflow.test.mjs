@@ -243,3 +243,16 @@ test("scoped gates accept a skipped platform only when the plan omitted it", () 
     }
   }
 });
+
+test("both completed-tree keys fingerprint every workspace package patch", () => {
+  for (const file of readdirSync(resolve(root, "patches"))) {
+    for (const name of ["install-deps", "linux-test"]) {
+      expect(cacheInputs(setup(job(name))), name).toContain("patches/" + file);
+    }
+  }
+});
+
+test("release CI records the full-discovery marker only for a verified full product plan", () => {
+  const marker = job("changes").split("- name: Full product test selection\n")[1];
+  expect(marker).toMatch(/^        if: steps\.classify\.outputs\.full_product == 'true'$/m);
+});

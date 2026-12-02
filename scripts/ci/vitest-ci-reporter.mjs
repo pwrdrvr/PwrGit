@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isUnitRunComplete, unsafeFailure } from "./retry-failures.mjs";
+import { unitFilesForPlatform } from "./test-plan.mjs";
 import { retryTestBodyStarted } from "./vitest-test-body.ts";
 
 function matchName(test) {
@@ -34,7 +35,7 @@ export default class CiRetryReporter {
     // sequencer's shard inside the pool. Use that same selection so the
     // completeness check covers this lane rather than every lane.
     if (process.env.PWRGIT_PLAN_REPORT && process.env.PWRGIT_CI_TEST_REPORT === process.env.PWRGIT_PLAN_REPORT) {
-      const required = JSON.parse(process.env.PWRGIT_TEST_PLAN).unitFiles;
+      const required = unitFilesForPlatform(JSON.parse(process.env.PWRGIT_TEST_PLAN), process.platform);
       const discovered = new Set(specifications.map((spec) => path.resolve(spec.moduleId)));
       this.missingFiles = required.filter((file) => !discovered.has(path.resolve(file)));
       if (this.missingFiles.length) console.error("Vitest did not collect requested suites:", this.missingFiles);

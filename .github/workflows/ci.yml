@@ -52,6 +52,11 @@ jobs:
         id: classify
         run: node scripts/ci/test-plan.mjs
 
+      # The release gate reads this step together with the completed product checks.
+      - name: Full product test selection
+        if: steps.classify.outputs.full_product == 'true'
+        run: echo "All product shards use unrestricted test discovery."
+
   native-transport:
     needs: changes
     if: github.event_name != 'push' && fromJSON(needs.changes.outputs.plan).rust
@@ -81,6 +86,7 @@ jobs:
           cache-key-suffix: pwrgit-tree-d416c1c78119b25fe03ee3ef78b75af0d69b10a7-v1
           cache-inputs: |
             .nvmrc
+            patches/dependency-cruiser@18.9.0.patch
             scripts/check-node-version.mjs
             scripts/linux-sandbox.mjs
             scripts/lib/cli-entrypoint.mjs
@@ -106,6 +112,7 @@ jobs:
           cache-key-suffix: pwrgit-tree-d416c1c78119b25fe03ee3ef78b75af0d69b10a7-v1
           cache-inputs: |
             .nvmrc
+            patches/dependency-cruiser@18.9.0.patch
             scripts/check-node-version.mjs
             scripts/linux-sandbox.mjs
             scripts/lib/cli-entrypoint.mjs

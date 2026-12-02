@@ -175,7 +175,7 @@ overrides:
 pnpmfileChecksum: sha256-6JrELxlsVW7opQQ+dFd0cjpLErpO1bw1CGiaNCQPMn8=
 
 patchedDependencies:
-  dependency-cruiser@18.9.0: cd0d08044c25d8cf2b07ed7ebc50596efdcbea92314cca1fc5008f8bc958ca61
+  dependency-cruiser@18.9.0: f912389e493dd38107eae1222bf7b1907dee9df5e4e61f906383105043076dce
 
 importers:
 
@@ -189,7 +189,7 @@ importers:
         version: 7.1.2
       dependency-cruiser:
         specifier: ^18.9.0
-        version: 18.9.0(patch_hash=cd0d08044c25d8cf2b07ed7ebc50596efdcbea92314cca1fc5008f8bc958ca61)
+        version: 18.9.0(patch_hash=f912389e493dd38107eae1222bf7b1907dee9df5e4e61f906383105043076dce)
       fast-check:
         specifier: ^4.11.0
         version: 4.11.0
@@ -4833,7 +4833,7 @@ snapshots:
 
   depd@2.0.0: {}
 
-  dependency-cruiser@18.9.0(patch_hash=cd0d08044c25d8cf2b07ed7ebc50596efdcbea92314cca1fc5008f8bc958ca61):
+  dependency-cruiser@18.9.0(patch_hash=f912389e493dd38107eae1222bf7b1907dee9df5e4e61f906383105043076dce):
     dependencies:
       acorn: 8.19.0
       acorn-jsx: 5.3.2(acorn@8.19.0)

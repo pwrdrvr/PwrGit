@@ -1,14 +1,16 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { isCliEntrypoint } from "../lib/cli-entrypoint.mjs";
 
 export const reporterContract = "scripts/ci/ci-reporters.test.mjs";
 
 const renderer = /^apps\/desktop\/src\/renderer\/(?:src\/.*\.(?:tsx?|css)|index\.html)$/;
 // Feature views exercised by the Linux renderer suite. Shell and window chrome keep native smoke coverage.
-const portableView = /^apps\/desktop\/src\/renderer\/src\/features\/(?:change-request|contributions|diff|documents|file-tree|logs|remote|stacks)\//;
+const portableView = /^apps\/desktop\/src\/renderer\/src\/features\/(?:change-request|contributions|diff|file-tree|remote|stacks)\//;
 const gitOrForge = /^apps\/desktop\/src\/main\/(?:git|forge)\/.+\.ts$/;
-const gitSupport = /^(?:packages\/shared\/src\/.+\.ts|apps\/desktop\/src\/main\/persistence\/(?:.+\.ts|migrations\/.+\.sql))$/;
+// Only reviewed, browser-only suites can skip Windows. Other renderer tests may invoke Git.
+const portableUnit = new Set(["apps/desktop/src/renderer/src/features/diff/ImageDiff.test.tsx"]);
 const unit = /^(?:apps\/desktop\/src\/.+\.test\.tsx?|packages\/[^/]+\/src\/.+\.test\.ts|scripts\/.+\.test\.mjs|apps\/desktop\/(?:scripts\/.+\.test\.(?:ts|mjs)|test-support\/.+\.test\.mjs))$/;
 const spec = /^apps\/desktop\/e2e\/[\w.-]+\.spec\.ts$/;
 const nativeSmoke = ["platform-affordances", "window-chrome", "keyboard-navigation", "auxiliary-chrome"]
@@ -20,6 +22,20 @@ const rustInput = /^(?:\.gitattributes$|\.gitmodules$|crates\/|(?:.*\/)?(?:\.car
 export function fullPlan(reason) {
   return { reason, code: true, rust: true, windowsUnit: [1, 2], linuxE2e: [1, 2], nativeE2e: [1, 2, 3, 4],
     unitFiles: [], linuxSpecs: [], nativeSpecs: [] };
+}
+
+export function isFullProductPlan(plan) {
+  // Native transport has separate exact-SHA evidence on release branches.
+  return isDeepStrictEqual(plan, { ...fullPlan(plan.reason), rust: plan.rust });
+}
+
+export function unitFilesForPlatform(plan, platform) {
+  return platform === "win32" ? plan.windowsUnitFiles ?? plan.unitFiles : plan.unitFiles;
+}
+
+function windowsShardsForSuites(files) {
+  if (!files.length) return [];
+  return files.length > 25 ? [1, 2] : [1];
 }
 
 // Git emits both paths of a move as D + A with --no-renames. A removal
@@ -39,9 +55,9 @@ export function planChanges(records) {
   if (changes.length > 100 || paths.join("").length > 6000 ||
     changes.some(({ status, path }) => !["A", "M"].includes(status) || !/^[\w./-]+$/.test(path))) return full;
   if (paths.every((path) => unit.test(path))) {
-    const windowsUnit = paths.length > 25 ? [1, 2] : [1];
+    const windowsUnit = paths.every((path) => portableUnit.has(path)) ? [] : windowsShardsForSuites(paths);
     return { ...full, reason: "Changed unit suites", unitFiles: paths,
-      windowsUnit: paths.every((path) => portableView.test(path)) ? [] : windowsUnit, linuxE2e: [], nativeE2e: [] };
+      windowsUnit, linuxE2e: [], nativeE2e: [] };
   }
   const specs = paths.filter((path) => spec.test(path));
   if (specs.length > 4) return full;
@@ -49,19 +65,18 @@ export function planChanges(records) {
     return { ...full, reason: "Changed desktop specs", windowsUnit: [], linuxE2e: [1], nativeE2e: [1],
       linuxSpecs: [...new Set([nativeSmoke[0], ...specs])], nativeSpecs: [...new Set([nativeSmoke[0], ...specs])] };
   }
-  // Keep a changed spec on each native OS. A spec's private harness can
-  // change with it, but shared fixtures and unmatched harnesses stay full.
-  const specNames = new Set(specs.map((path) => path.split("/").at(-1).replace(/\.spec\.ts$/, "")));
-  const source = paths.filter((path) => !spec.test(path)
-    && !specNames.has(path.match(/^apps\/desktop\/e2e\/harness\/([\w.-]+)\//)?.[1]));
+  // A harness can be used by multiple specs, including specs with a different basename.
+  const source = paths.filter((path) => !spec.test(path));
   if (source.length > 0 && source.every((path) => renderer.test(path))) {
     const needsNative = specs.length > 0 || source.some((path) => !portableView.test(path));
+    const windowsUnitFiles = source.filter((path) => unit.test(path) && !portableUnit.has(path));
     return { ...full, reason: needsNative ? "Renderer with native window and input coverage" : "Portable renderer views",
-      windowsUnit: [], nativeE2e: needsNative ? [1] : [],
+      windowsUnit: windowsShardsForSuites(windowsUnitFiles),
+      windowsUnitFiles, nativeE2e: needsNative ? [1] : [],
       nativeSpecs: needsNative ? [...new Set([...nativeSmoke, ...specs])] : [] };
   }
   if (source.some((path) => gitOrForge.test(path) && !unit.test(path)) &&
-      source.every((path) => gitOrForge.test(path) || gitSupport.test(path) || renderer.test(path))) {
+      source.every((path) => gitOrForge.test(path) || renderer.test(path))) {
     const names = ["git-runtime", "git-discovery", "destructive-workflows"];
     if (source.some((path) => path.startsWith("apps/desktop/src/main/forge/"))) names.push("forge-settings");
     return { ...full, reason: "Git and forge changes with native integration coverage", nativeE2e: [1],
@@ -98,6 +113,6 @@ export function checkoutPlan(eventName, event, cwd) {
 
 if (isCliEntrypoint(import.meta.url)) {
   const plan = checkoutPlan(process.env.GITHUB_EVENT_NAME, JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")), process.cwd());
-  appendFileSync(process.env.GITHUB_OUTPUT, `code_impacting=${plan.code}\nplan=${JSON.stringify(plan)}\n`);
+  appendFileSync(process.env.GITHUB_OUTPUT, `code_impacting=${plan.code}\nfull_product=${isFullProductPlan(plan)}\nplan=${JSON.stringify(plan)}\n`);
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### ${plan.reason}\n\n\`\`\`json\n${JSON.stringify(plan, null, 2)}\n\`\`\`\n`);
 }

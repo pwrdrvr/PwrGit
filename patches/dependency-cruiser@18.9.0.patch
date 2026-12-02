@@ -1,17 +1,18 @@
 diff --git a/src/cache/cache.mjs b/src/cache/cache.mjs
-index 502d18a797c96874e9c6e53926c0b6b634226a5e..148b4c25054e8e0afcf3320e73708681586065df 100644
+index 502d18a797c96874e9c6e53926c0b6b634226a5e..b19812170db32481377ed95131093ae46ecf2b26 100644
 --- a/src/cache/cache.mjs
 +++ b/src/cache/cache.mjs
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,8 @@
  // @ts-check
 +import { createHash } from "node:crypto";
++import { existsSync } from "node:fs";
  import { readFile, mkdir, writeFile } from "node:fs/promises";
 -import { join } from "node:path";
 +import { join, resolve } from "node:path";
  import {
  	brotliCompressSync,
  	brotliDecompressSync,
-@@ -9,11 +10,23 @@ import {
+@@ -9,11 +11,23 @@ import {
  import { optionsAreCompatible } from "./options-compatible.mjs";
  import MetadataStrategy from "./metadata-strategy.mjs";
  import ContentStrategy from "./content-strategy.mjs";
@@ -37,7 +38,7 @@ index 502d18a797c96874e9c6e53926c0b6b634226a5e..148b4c25054e8e0afcf3320e73708681
   * @import { IStrictCruiseOptions } from "../../types/strict-options.mjs";
   * @import { cacheStrategyType } from "../../types/cache-options.mjs";
   */
-@@ -35,6 +48,80 @@ const EMPTY_CACHE = {
+@@ -35,6 +49,106 @@ const EMPTY_CACHE = {
  // see ./cache-rationales.md#cache-format-versioning for rationale & bump instructions
  const CACHE_FORMAT_VERSION = 18.5;
  
@@ -93,6 +94,32 @@ index 502d18a797c96874e9c6e53926c0b6b634226a5e..148b4c25054e8e0afcf3320e73708681
 +}
 +
 +/**
++ * Content revisions cover scannable sources. Asset and package entry targets
++ * can disappear, or a previously unresolved import can start resolving,
++ * without any change in that revision.
++ * @param {ICruiseResult} pResult
++ * @param {string} pBaseDirectory
++ */
++function cachedTargetsExist(pResult, pBaseDirectory) {
++	const lChecked = new Set();
++	for (const lModule of pResult.modules) {
++		for (const lDependency of lModule.dependencies) {
++			if (lDependency.couldNotResolve) {
++				return false;
++			}
++			const lTarget = lDependency.resolved;
++			if (!lDependency.coreModule && lTarget && !lChecked.has(lTarget)) {
++				if (!existsSync(resolve(pBaseDirectory, lTarget))) {
++					return false;
++				}
++				lChecked.add(lTarget);
++			}
++		}
++	}
++	return true;
++}
++
++/**
 + * Filters out pre-existing out-of-scope files already recorded as `added` in
 + * the previous cache's `revisionData.changes`, keeping only files truly added
 + * since the cached run.
@@ -118,7 +145,7 @@ index 502d18a797c96874e9c6e53926c0b6b634226a5e..148b4c25054e8e0afcf3320e73708681
  export default class Cache {
  	/** @type {(IRevisionData | null)=} */
  	#revisionData;
-@@ -68,9 +155,18 @@ export default class Cache {
+@@ -68,9 +182,18 @@ export default class Cache {
  	 * @param {IStrictCruiseOptions} pCruiseOptions
  	 * @param {ICruiseResult} pCachedCruiseResult
  	 * @param {IRevisionData=} pRevisionData
@@ -138,7 +165,7 @@ index 502d18a797c96874e9c6e53926c0b6b634226a5e..148b4c25054e8e0afcf3320e73708681
  		this.#revisionData =
  			pRevisionData ??
  			(await this.#cacheStrategy.getRevisionData(
-@@ -84,9 +180,29 @@ export default class Cache {
+@@ -84,9 +207,29 @@ export default class Cache {
  				},
  			));
  		this.#revisionData.cacheFormatVersion = CACHE_FORMAT_VERSION;
@@ -168,10 +195,17 @@ index 502d18a797c96874e9c6e53926c0b6b634226a5e..148b4c25054e8e0afcf3320e73708681
  			this.#cacheStrategy.revisionDataEqual(
  				pCachedCruiseResult.revisionData,
  				this.#revisionData,
-@@ -98,6 +214,79 @@ export default class Cache {
- 		);
- 	}
- 
+@@ -94,7 +237,82 @@ export default class Cache {
+ 			optionsAreCompatible(
+ 				pCachedCruiseResult.summary.optionsUsed,
+ 				pCruiseOptions,
+-			)
++			) &&
++			(!lIsContentStrategy ||
++				cachedTargetsExist(pCachedCruiseResult, pCruiseOptions.baseDir || "."))
++		);
++	}
++
 +	/**
 +	 * Builds an incremental extraction context when using the content cache
 +	 * strategy and the previous cache is structurally and resolution-compatible.
@@ -242,12 +276,9 @@ index 502d18a797c96874e9c6e53926c0b6b634226a5e..148b4c25054e8e0afcf3320e73708681
 +				pCachedCruiseResult.revisionData?.changes,
 +			),
 +			collectStemExtensions(pCruiseOptions, pResolveOptions),
-+		);
-+	}
-+
- 	/**
- 	 * @param {string} pCacheFolder
- 	 * @returns {Promise<ICruiseResult>}
+ 		);
+ 	}
+ 
 diff --git a/src/cache/helpers.mjs b/src/cache/helpers.mjs
 index 4061bba0c90af2b3cfb2f32b96caae84b31079b3..28c090236589e335df4a4445a12253bc55f73bba 100644
 --- a/src/cache/helpers.mjs
@@ -268,13 +299,13 @@ index 4061bba0c90af2b3cfb2f32b96caae84b31079b3..28c090236589e335df4a4445a12253bc
   * @returns {string}
 diff --git a/src/cache/incremental-extraction.mjs b/src/cache/incremental-extraction.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9c483e00e4585d902f1dfe400be6befc4c8f374a
+index 0000000000000000000000000000000000000000..9584e4618f6ce612a875719623b019498e3f8eec
 --- /dev/null
 +++ b/src/cache/incremental-extraction.mjs
 @@ -0,0 +1,576 @@
 +// @ts-check
 +import { createHash } from "node:crypto";
-+import { existsSync, readdirSync } from "node:fs";
++import { existsSync, readdirSync, readlinkSync } from "node:fs";
 +import { join, resolve } from "node:path";
 +import { dirname as posixDirname, join as posixJoin } from "node:path/posix";
 +import { getFileHashSync } from "./helpers.mjs";
@@ -439,8 +470,8 @@ index 0000000000000000000000000000000000000000..9c483e00e4585d902f1dfe400be6befc
 + * @param {string} pBaseDirectory
 + * @param {string | null} pIgnoredCacheDir
 + * @param {string} pRelDir
-+ * @param {string[]} pAcc
-+ * @returns {string[]}
++ * @param {string[][]} pAcc
++ * @returns {string[][]}
 + */
 +function collectResolutionFiles(
 +	pBaseDirectory,
@@ -470,8 +501,15 @@ index 0000000000000000000000000000000000000000..9c483e00e4585d902f1dfe400be6befc
 +					pAcc,
 +				);
 +			}
-+		} else if (lEntry.isFile() && RESOLUTION_CONFIG_FILE.test(lEntry.name)) {
-+			pAcc.push(lEntryRelPath);
++		} else if (lEntry.isFile() || lEntry.isSymbolicLink()) {
++			const lPath = join(lFullDir, lEntry.name);
++			if (lEntry.isSymbolicLink()) {
++				// Record the link itself, including directory links, without recursing.
++				pAcc.push([lEntryRelPath, "link", readlinkSync(lPath)]);
++			}
++			if (RESOLUTION_CONFIG_FILE.test(lEntry.name)) {
++				pAcc.push([lEntryRelPath, "config", getFileHashSync(lPath)]);
++			}
 +		}
 +	}
 +	return pAcc;
@@ -514,14 +552,9 @@ index 0000000000000000000000000000000000000000..9c483e00e4585d902f1dfe400be6befc
 +		: null;
 +	const lHash = createHash("sha256");
 +	const lFiles = collectResolutionFiles(pBaseDirectory, lIgnoredCacheDir).sort(
-+		(pLeft, pRight) => pLeft.localeCompare(pRight),
++		(pLeft, pRight) => pLeft[0].localeCompare(pRight[0]),
 +	);
-+	for (const lFile of lFiles) {
-+		lHash.update(lFile);
-+		lHash.update("\0");
-+		lHash.update(getFileHashSync(join(pBaseDirectory, lFile)));
-+		lHash.update("\n");
-+	}
++	lHash.update(JSON.stringify(lFiles));
 +
 +	const lTsConfigFileName = getExplicitTsConfigFileName(
 +		pCruiseOptions,
@@ -678,15 +711,13 @@ index 0000000000000000000000000000000000000000..9c483e00e4585d902f1dfe400be6befc
 +) {
 +	for (const lDependency of pModule.dependencies) {
 +		if (lDependency.couldNotResolve) {
-+			if (
-+				hasMatchingAddedStem(pSource, lDependency, pAddedStems, pExtensions)
-+			) {
-+				return true;
-+			}
++			// The missing target can be restored outside the scannable file set.
++			return true;
 +		} else if (!lDependency.coreModule && lDependency.resolved) {
 +			if (
 +				pDeletedFiles.has(lDependency.resolved) ||
 +				!pFileExists(lDependency.resolved) ||
++				hasMatchingAddedStem(pSource, lDependency, pAddedStems, pExtensions) ||
 +				(pAffectedStems.size > 0 &&
 +					stemKeysForPath(lDependency.resolved, pExtensions).some((pKey) =>
 +						pAffectedStems.has(pKey),

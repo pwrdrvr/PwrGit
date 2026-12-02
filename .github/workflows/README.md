@@ -64,12 +64,12 @@ lists the selected files and shards.
 
 | Change | Unit tests | Desktop E2E |
 |---|---|---|
-| Added or edited unit suites only | Edited suites and the reporter contract on Linux and Windows. Portable view suites alone run on Linux. Windows uses two lanes above 25 suites. | Skip |
+| Added or edited unit suites only | Edited suites and the reporter contract on Linux and Windows. Only explicitly listed browser-only suites run exclusively on Linux. Windows uses two lanes above 25 suites. | Skip |
 | Up to four edited desktop specs only | Full Linux | Edited specs plus platform affordances on each OS |
-| Portable renderer features such as diff and file tree, including their component tests | Full Linux | Full Linux |
-| Other renderer TypeScript, CSS or entry HTML, or renderer changes including an edited spec | Full Linux | Full Linux plus one window, keyboard and platform smoke lane per native OS, including edited specs |
-| Git or forge source, optionally with renderer, shared types, persistence or edited specs and matching harnesses | Full Linux and Windows | Full Linux plus one native lane per OS for window/input, Git runtime, discovery, destructive workflows, edited specs and (for forge changes) forge settings |
-| Other product, CI, dependencies, deletions or uncertain scope | Full Linux and Windows | Two Linux and four lanes per native OS |
+| Portable renderer features such as diff and file tree | Full Linux plus edited Windows suites unless explicitly browser-only | Full Linux |
+| Other renderer TypeScript, CSS or entry HTML, or renderer changes including an edited spec | Full Linux plus edited Windows suites unless explicitly browser-only | Full Linux plus one window, keyboard and platform smoke lane per native OS, including edited specs |
+| Git or forge source, optionally with renderer or edited specs | Full Linux and Windows | Full Linux plus one native lane per OS for window/input, Git runtime, discovery, destructive workflows, edited specs and (for forge changes) forge settings |
+| Harnesses, shared runtime, persistence, other product, CI, dependencies, deletions or uncertain scope | Full Linux and Windows | Two Linux and four lanes per native OS |
 | Docs, agent skills or Dependabot configuration only | Skip | Skip |
 
 Every code plan includes Linux build and lint. Windows builds, typechecks and
@@ -78,7 +78,9 @@ manual CI dispatch, a PR carrying `ci:full`, a main push changing the changelog
 or desktop manifest, and any unverified push or merge diff. The standalone
 three-OS Rust transport workflow still runs for every main and release branch
 push as exact-source release evidence. PRs run transport on Rust or selection
-changes and with `ci:full`.
+changes and with `ci:full`. Before tagging, verify full product CI on the landed
+checkpoint or its eligible source parent as described in the
+[desktop release runbook](../../docs/desktop-release-runbook.md).
 
 Linux lint restores dependency-cruiser's content cache and the renderer bytecode
 measurements from main. Only successful main lint jobs publish them. Use
@@ -221,10 +223,10 @@ before the credentialed job starts. Do not switch this workflow to
 Optional repo secret `RELEASES_PAT` overrides `github.token` for publishing
 release assets.
 
-Cutting a release: bump `apps/desktop/package.json` version, add a matching
-`## vX.Y.Z` section to `CHANGELOG.md` (enforced by `pnpm release:check`), then
-push the `vX.Y.Z` tag. No release is created until Linux, macOS, and Windows
-jobs succeed. Releases are born as GitHub Pre-releases; promote to Latest
+To cut a release, bump the version in `apps/desktop/package.json` and add its
+`## vX.Y.Z` section to `CHANGELOG.md`. Follow the [pre-tag CI and metadata
+gates](../../docs/desktop-release-runbook.md) before pushing `vX.Y.Z`.
+Publication requires successful Linux, macOS and Windows jobs. Releases are born as GitHub Pre-releases; promote to Latest
 manually after validation.
 
 Publication first creates a draft with changelog notes. It uploads the signed

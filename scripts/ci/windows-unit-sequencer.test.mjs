@@ -31,14 +31,15 @@ it("completes every narrowed Windows shard when all edited suites skip on Window
   const root = path.resolve("fixture");
   const reporter = "scripts/ci/ci-reporters.test.mjs";
   try {
-    for (const size of [1, 25, 26, 100]) {
-      const files = Array.from({ length: size }, (_, i) => `scripts/posix-${i}.test.mjs`);
-      const plan = planChanges(files.map((file) => ({ path: file, status: "A" })));
+    for (const mixed of [false, true]) for (const size of [1, 25, 26, mixed ? 99 : 100]) {
+      const files = Array.from({ length: size }, (_, i) => `apps/desktop/src/renderer/src/lib/posix-${i}.test.ts`);
+      const paths = mixed ? [...files, "apps/desktop/src/renderer/src/App.tsx"] : files;
+      const plan = planChanges(paths.map((file) => ({ path: file, status: "A" })));
       vi.stubEnv("PWRGIT_TEST_PLAN", JSON.stringify(plan));
       const edited = [];
       for (const index of plan.windowsUnit) {
         const command = laneCommand("unit", plan, "win32", index);
-        const specs = command.filter((arg) => arg.endsWith(".test.mjs")).map((file) => ({ moduleId: path.join(root, file) }));
+        const specs = command.filter((arg) => /\.test\.(ts|mjs)$/.test(arg)).map((file) => ({ moduleId: path.join(root, file) }));
         const sequencer = new WindowsUnitSequencer({ config: { root, shard: { count: plan.windowsUnit.length, index } } });
         const selected = (await sequencer.shard(specs)).map((spec) => path.relative(root, spec.moduleId).split(path.sep).join("/"));
         edited.push(...selected.filter((file) => file !== reporter));
