@@ -33,22 +33,32 @@ Interpret LOC and test-to-product ratios as size measurements.
 
 ## Count and classify
 
-Use `cloc` from `PATH`. Make one file list from the pinned tracked selection
-and choose a delimiter absent from every path passed to `cloc` and from its
-language names. Run `cloc --config=<empty-file> --list-file=<list> --by-file
---csv --csv-delimiter=<delimiter> --report-file=<report> --ignored=<ignored>`
-once from the snapshot root. The empty config bypasses local options. `cloc`
-may emit filenames without CSV quoting, so commas and quotes in filenames can
-break a standard CSV parser. Split data rows on the chosen literal delimiter
-and verify each row's fields. Count files from the data rows and reconcile
-blank, comment, and code totals to `SUM`. If no safe delimiter can be selected,
-report the limitation.
+Use `cloc` from `PATH`. Make one file list from the pinned tracked selection.
+Prefix each relative path with `./` so a leading `#` in a root-level filename
+does not turn the list entry into a comment. A list file is line-delimited, so
+detect filenames containing newlines and use a safe alternative or report the
+limitation.
+
+Choose a single delimiter such as `@` that is absent from the input paths and
+`cloc` language names. Avoid regex metacharacters such as `|` and `+` because
+`cloc` 2.10 interprets the delimiter as a regex when writing `--ignored`.
+Run `cloc --config=<empty-file> --list-file=<list> --by-file --csv
+--csv-delimiter=<delimiter> --report-file=<report> --ignored=<ignored>` once
+from the snapshot root. The empty config bypasses local options.
+
+Split by-file rows on the chosen literal delimiter and verify each row's
+fields. `cloc` may emit unquoted filenames containing commas or quotes.
+Count files from the data rows and reconcile blank, comment, and code totals
+to `SUM`. Validate `--ignored` independently. With a regex-safe delimiter,
+`cloc` 2.10 writes `path, reason` entries there. Match paths against the input
+list so embedded commas do not truncate filenames. Normalize the `./` prefix
+when comparing paths. Account for every selected path as counted or omitted,
+and report unexplained omissions or delimiter ambiguity even if `SUM` matches.
 
 Capture diagnostics as well as the exit status because `cloc` can exit
 successfully while omitting timed-out files. If that happens, rerun the whole
-list with a longer per-stage `--timeout` and record the setting used. A list
-file is line-delimited, so detect filenames containing newlines and use a safe
-alternative or report the limitation. Keep per-file output in the report files.
+list with a longer per-stage `--timeout` and record the setting used. Keep
+per-file output in the report files.
 
 Keep `cloc`'s default duplicate handling for comparisons with the previous Pwr
 suite reports. Derive both language totals and exclusive category totals from
@@ -72,7 +82,8 @@ selected revision for changes in layout and inspecting ambiguous files.
 3. E2E and integration tests include `apps/desktop/e2e/`, its harnesses and
    fixtures, `*.integration.test.*`, and the Rust integration tests in
    `crates/pwrgit-mcp/tests/`. Unit tests and support include `*.test.*`,
-   `*.spec.*`, `__tests__/`, `test-support/`, and `*.test-support.*` elsewhere.
+   `*.spec.*`, `test_*.py`, `__tests__/`, `test-support/`, and
+   `*.test-support.*` elsewhere.
    Inspect colocated fixtures and inline Rust tests. State which fixture
    files are included and how mixed production/test files were counted.
 4. Product source includes the desktop main (`apps/desktop/src/main/`),
@@ -104,10 +115,11 @@ from `PATH`. Do not install or update tools without authorization.
 Use `--no-duplicates` to count identical files once, as `cloc` does by
 default. The tools may retain different copies. Use `-j` for aggregate JSON
 lines. Run `-i` separately when per-file counts are needed and reconcile
-them to the aggregates. Use `-k` when passing explicit paths inside a Git
-checkout. Check the operating system's argument limit before passing a large
-list. Preserve global deduplication by passing the whole list in one
-invocation, or use directory mode with documented exclusions and limitations.
+them to the aggregates. Use `-k` whenever passing the explicit pinned path
+list, including from an extracted archive, to bypass VCS discovery. Check the
+operating system's argument limit before passing a large list. Preserve global
+deduplication by passing the whole list in one invocation, or use directory
+mode with documented exclusions and limitations.
 
 Even with the same paths, loccount may skip hidden paths, README files,
 symlinks and generated files, and its language identification differs. Capture
