@@ -67,7 +67,7 @@ function advanceBareFast(bare: string, message: string): string {
 function createRewritingGit(rewrites: ReadonlyArray<readonly [string, string]>): GitExec {
   return async (args, cwd, options) => {
     const sub = args.find((arg) => !arg.startsWith("-"));
-    if ((sub === "fetch" || sub === "push") && rewrites.length > 0) {
+    if ((sub === "fetch" || sub === "ls-remote" || sub === "push") && rewrites.length > 0) {
       const prefix = rewrites.flatMap(([localPath, forgeUrl]) => [
         "-c",
         `url.${localPath}.insteadOf=${forgeUrl}`
@@ -123,7 +123,7 @@ function createMultiForkWorld(parentDir: string, name = "t3code"): MultiForkWorl
   git(checkout, "fetch", "--all");
 
   // Keep authentic GitHub SSH URLs on the checkout remotes while redirecting
-  // fetch/push transport to the local bare repositories.
+  // remote transport to the local bare repositories.
   const rewrites: ReadonlyArray<readonly [string, string]> = [
     [upstreamBare, "git@github.com:pingdotgg/t3code.git"],
     [originBare, "git@github.com:pwrdrvr/t3code.git"],

@@ -164,6 +164,7 @@ const WORKTREE_REASON: Record<
   authentication: "authentication required",
   fetch_failed: "upstream fetch failed",
   upstream_not_fetched: "upstream not fetched",
+  ref_case_collision: "upstream branch name collision",
   unsafe_state: "state changed or could not be verified",
   merge_failed: "fast-forward failed",
   fork_push_failed: "fork push failed",
@@ -276,7 +277,7 @@ function RepoResultDetails({ result, includeAll = false }: {
   includeAll?: boolean;
 }) {
   const remoteDetails = result.remotes.filter(
-    (remote) => includeAll || remote.outcome !== "fetched"
+    (remote) => includeAll || remote.outcome !== "fetched" || remote.heldBackBranches !== undefined
   );
   const worktreeDetails = result.worktrees.filter(
     (worktree) => includeAll || worktree.outcome !== "up_to_date"

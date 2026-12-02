@@ -60,6 +60,25 @@ missing names. A tag re-cut on origin therefore stays at its old object here.
   and the failure back-off under any interleaving). Run them after any
   change here.
 
+## Bulk sync holds back ambiguous branch names on case-folding ref stores
+
+A files ref store on case-insensitive storage can alias two different
+remote-tracking names. An atomic fetch can abort while locking the second
+name, and a non-atomic fetch can update one spelling with the other's tip.
+Git 2.51 moved ordinary fetch to batched updates, which could also abort.
+Newer Git reports some collisions and applies other refs. An explicit fetch
+of one spelling can still overwrite an already present loose alias.
+Reftable and the files backend on case-sensitive storage can store both
+names.
+
+Bulk fetch and Try pull check the shared ref store and review advertised heads
+against local tracking names for the standard branch mapping. If names
+collide, the partial fetch passes the reviewed, unambiguous mappings through
+stdin in one atomic transaction. It suspends pruning so existing aliases and
+stale tracking refs stay intact. Pull and fork sync only use refs covered by
+that fetch. The result lists the advertised branches held back. Collision
+detection uses ref spellings. Git owns lock creation and cleanup.
+
 ## Every long-running remote command registers an activity
 
 **Wrap every command that reaches a remote in `tracked()` in

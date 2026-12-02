@@ -628,6 +628,7 @@ describe("bulk repository synchronization", () => {
     let active = 0;
     let peak = 0;
     const fakeGit: GitExec = async (args, cwd) => {
+      if (args.includes("--show-ref-format")) return ok({ stdout: "", stderr: "", exitCode: 128 });
       if (args[0] === "remote") return ok({ stdout: "origin\n", stderr: "", exitCode: 0 });
       if (args[0] === "config") return ok({ stdout: "", stderr: "", exitCode: 1 });
       if (args[0] === "fetch") return ok({ stdout: "", stderr: "", exitCode: 0 });
@@ -673,6 +674,7 @@ describe("bulk repository synchronization", () => {
       announceStarted = resolve;
     });
     const fakeGit: GitExec = async (args, _cwd, options) => {
+      if (args.includes("--show-ref-format")) return ok({ stdout: "", stderr: "", exitCode: 128 });
       if (args[0] === "remote") {
         return ok({ stdout: "origin\n", stderr: "", exitCode: 0 });
       }
@@ -842,6 +844,7 @@ describe("bulk repository synchronization", () => {
       releaseFirstMaintenance = resolve;
     });
     const fakeGit: GitExec = async (args, cwd) => {
+      if (args.includes("--show-ref-format")) return ok({ stdout: "", stderr: "", exitCode: 128 });
       if (args[0] === "remote") {
         return ok({ stdout: "origin\n", stderr: "", exitCode: 0 });
       }

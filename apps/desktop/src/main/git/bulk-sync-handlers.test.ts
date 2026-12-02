@@ -60,6 +60,7 @@ describe("bulk sync identity refresh", () => {
         })
       } as unknown as DB;
       vi.mocked(execGit).mockImplementation(async (args, cwd) => {
+        if (args.includes("--show-ref-format")) return ok({ exitCode: 128, stdout: "", stderr: "" });
         if (args[0] === "remote") return ok({ exitCode: 0, stdout: "origin\n", stderr: "" });
         if (args[0] === "config") return ok({ exitCode: 0, stdout: cwd.endsWith("skipped") ? "true" : "false", stderr: "" });
         if (args[0] === "fetch") return ok({ exitCode: cwd.endsWith("failed") ? 1 : 0, stdout: "", stderr: "" });

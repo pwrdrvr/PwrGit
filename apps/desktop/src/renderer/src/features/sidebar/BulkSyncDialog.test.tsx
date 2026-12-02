@@ -696,6 +696,36 @@ describe("BulkSyncDialog", () => {
     ).toBe("1 partial");
   });
 
+  it("shows held-back branch names on a partially fetched repository", async () => {
+    const fetchSummary = summary([{
+      ...partialResult,
+      remotes: [{
+        remote: "upstream",
+        outcome: "fetched",
+        heldBackBranches: ["team/Quick-CI", "team/quick-ci"],
+        message: "Branch names collide on this filesystem. Held back team/Quick-CI, team/quick-ci."
+      }],
+      worktrees: []
+    }]);
+    dispatch.mockResolvedValue({ ok: true, value: { ...fetchSummary, mode: "fetch" } });
+    await act(async () => {
+      root.render(
+        <BulkSyncDialog
+          profileId="profile-1"
+          repos={[repos[1]!]}
+          mode="fetch"
+          platform="darwin"
+          onClose={vi.fn()}
+        />
+      );
+    });
+
+    const repo = container.querySelector(".bulk-sync__repo.is-partial");
+    expect(repo?.textContent).toContain("1 fetched");
+    expect(repo?.querySelector(".bulk-sync__details")?.textContent)
+      .toContain("upstream: Branch names collide on this filesystem. Held back team/Quick-CI, team/quick-ci.");
+  });
+
   it("keeps terminal failures distinct while another repository is active", async () => {
     vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
     const bulk = deferred<{ ok: true; value: BulkSyncSummary }>();
