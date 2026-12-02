@@ -6,8 +6,15 @@ import { _electron as electron, expect, test, type Page } from "@playwright/test
 import { cleanEnv } from "./fixtures/electron-app";
 import { buildHarness } from "./harness/build";
 
-type Harness = { ready: Promise<void>; mount: (view: "rail" | "toast", theme?: "light" | "dark") => void };
-const mount = (page: Page, view: "rail" | "toast", theme: "light" | "dark" = "light"): Promise<void> =>
+type Harness = {
+  ready: Promise<void>;
+  mount: (view: "rail" | "toast" | "menu-active" | "menu-paused", theme?: "light" | "dark") => void;
+};
+const mount = (
+  page: Page,
+  view: "rail" | "toast" | "menu-active" | "menu-paused",
+  theme: "light" | "dark" = "light"
+): Promise<void> =>
   page.evaluate(
     ([nextView, nextTheme]) => (window as unknown as { __harness: Harness }).__harness.mount(nextView, nextTheme),
     [view, theme] as const
@@ -104,6 +111,18 @@ test("RepoIndex pause indicator and stacked pause toast close button layout", as
       });
       await shoot(`pause-toast-${theme}`, ".app-toast");
     }
+
+    // 3. Repository context menu offers Pause scheduled sync when active and Resume scheduled sync when paused.
+    await mount(page, "menu-active", "light");
+    const activeMenu = page.locator(".pop-menu").first();
+    await expect(activeMenu).toContainText("Pause scheduled sync");
+    await shoot("repo-menu-active-light", ".pop-menu");
+
+    await mount(page, "menu-paused", "light");
+    const pausedMenu = page.locator(".pop-menu").first();
+    await expect(pausedMenu).toContainText("Resume scheduled sync");
+    await expect(pausedMenu).toContainText("Paused by you.");
+    await shoot("repo-menu-paused-light", ".pop-menu");
   } finally {
     await app.close();
     rmSync(out, { recursive: true, force: true });

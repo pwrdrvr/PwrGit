@@ -20,7 +20,7 @@ const main = vi.hoisted(() => {
   const hidden = new Set<string>();
   const heldLists: (() => void)[] = [];
   const calls: { name: string; req: unknown }[] = [];
-  const state = { holdLists: false, failResume: false };
+  const state = { holdLists: false, failPause: false, failResume: false };
   const emit = (event: Event) => {
     for (const handler of [...handlers]) handler(event);
   };
@@ -57,6 +57,26 @@ const main = vi.hoisted(() => {
         const snapshot = answer();
         return new Promise((resolve) => heldLists.push(() => resolve(snapshot)));
       }
+      if (name === "remote:pauseAutomaticSync") {
+        if (state.failPause) {
+          return { ok: false, error: { code: "internal", message: "database is locked" } };
+        }
+        const key = `${req.profileId}/${req.repoId}`;
+        const existing = pauses.get(key);
+        if (existing !== undefined) return { ok: true, value: { pause: existing } };
+        const created: Pause = {
+          repoId: req.repoId!,
+          repoName: req.repoId!,
+          pausedAtMs: 9_000,
+          source: "manual",
+          mode: "fetch",
+          cpuMs: 0,
+          command: ""
+        };
+        pauses.set(key, created);
+        emit({ profileId: req.profileId, repoId: req.repoId!, pause: created });
+        return { ok: true, value: { pause: created } };
+      }
       if (name === "remote:resumeAutomaticSync") {
         if (state.failResume) {
           return { ok: false, error: { code: "internal", message: "database is locked" } };
@@ -90,7 +110,7 @@ vi.mock("../../lib/pwrgit", () => ({
   }
 }));
 
-import { subscribeToasts, dismissToastKey, type Toast } from "../../lib/toast";
+import { dismissToast, subscribeToasts, type Toast } from "../../lib/toast";
 import { SyncPauseBadge } from "./SyncPauseBadge";
 import { pauseToastKey, useAutomaticSyncPauses } from "./useAutomaticSyncPauses";
 
@@ -155,6 +175,7 @@ beforeEach(() => {
   main.heldLists.length = 0;
   main.calls.length = 0;
   main.state.holdLists = false;
+  main.state.failPause = false;
   main.state.failResume = false;
   rowClick.mockClear();
   toastIds = new Set();
@@ -170,7 +191,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
-  for (const toast of toasts) if (toast.key !== undefined) dismissToastKey(toast.key);
+  for (const toast of toasts) dismissToast(toast.id);
   offToasts();
 });
 
@@ -301,6 +322,43 @@ describe("useAutomaticSyncPauses", () => {
     expect(badge("atlas")).not.toBeNull();
     expect(toasts.find((toast) => toast.tone === "error")).toMatchObject({
       title: "Couldn’t resume scheduled sync",
+      message: "database is locked",
+      subject: { repoId: "atlas" }
+    });
+  });
+
+  it("manual pause shows the badge with manual copy, raises no CPU toast, and can be resumed", async () => {
+    await mount("work");
+    await act(async () => latest.pause("atlas"));
+    await flush();
+
+    expect(main.calls).toContainEqual({
+      name: "remote:pauseAutomaticSync",
+      req: { profileId: "work", repoId: "atlas" }
+    });
+    expect(badge("atlas")).not.toBeNull();
+    expect(pauseToasts()).toEqual([]);
+
+    await act(async () => badge("atlas")!.click());
+    expect(document.body.textContent).toContain("Timed fetch and pull skip this repository until you resume.");
+    expect(document.body.textContent).not.toContain("CPU-seconds");
+    const resume = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent === "Resume scheduled sync"
+    );
+    await act(async () => resume!.click());
+    await flush();
+    expect(badge("atlas")).toBeNull();
+  });
+
+  it("a failed manual pause leaves the repo running and says why", async () => {
+    main.state.failPause = true;
+    await mount("work");
+    await act(async () => latest.pause("atlas"));
+    await flush();
+
+    expect(badge("atlas")).toBeNull();
+    expect(toasts.find((toast) => toast.tone === "error")).toMatchObject({
+      title: "Couldn’t pause scheduled sync",
       message: "database is locked",
       subject: { repoId: "atlas" }
     });

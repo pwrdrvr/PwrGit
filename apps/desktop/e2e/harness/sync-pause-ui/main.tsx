@@ -3,7 +3,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { ok, type AutomaticSyncPause, type Repo } from "@pwrgit/shared";
 import "../../../src/renderer/src/styles/app.css";
 import { RepoIndex, type RepoIndexGroup } from "../../../src/renderer/src/features/sidebar/RepoIndex";
+import { repoMenuItems } from "../../../src/renderer/src/features/sidebar/repo-menu-items";
 import { useAutomaticSyncPauses } from "../../../src/renderer/src/features/sidebar/useAutomaticSyncPauses";
+import { ContextMenu } from "../../../src/renderer/src/features/shell/ContextMenu";
 import { ToastHost } from "../../../src/renderer/src/features/shell/ToastHost";
 
 // All contrived: invented repository names, paths, ids and CPU figures.
@@ -164,6 +166,49 @@ function ToastStage() {
   return <ToastHost profileId="demo" repos={REPOS} onReveal={() => undefined} />;
 }
 
+function MenuStage({ paused }: { paused: boolean }) {
+  const noop = (): void => undefined;
+  const items = repoMenuItems({
+    repo: { name: "cinder-mono", path: "/Users/demo/src/cinder-mono", pinned: false },
+    platform: "darwin",
+    arrangeable: false,
+    moveRoom: { up: false, down: false },
+    removeHint: "Review, then move the checkout to the Trash.",
+    syncPause: paused
+      ? {
+          repoId: "cinder",
+          repoName: "cinder-mono",
+          pausedAtMs: 1_700_000_000_000,
+          source: "manual",
+          mode: "fetch",
+          cpuMs: 0,
+          command: ""
+        }
+      : null,
+    actions: {
+      onTogglePin: noop,
+      onMove: noop,
+      onFork: noop,
+      onManageRemotes: noop,
+      onOpenSetup: noop,
+      onRefreshForgeInfo: noop,
+      onPauseScheduledSync: noop,
+      onResumeScheduledSync: noop,
+      onHide: noop,
+      onRemove: noop
+    }
+  });
+  return (
+    <ContextMenu
+      x={16}
+      y={16}
+      label="cinder-mono actions"
+      items={items}
+      onClose={noop}
+    />
+  );
+}
+
 let root: Root | null = null;
 const harness = {
   ready: (async () => {
@@ -177,7 +222,7 @@ const harness = {
     ].map((font) => document.fonts.load(font)));
     await document.fonts.ready;
   })(),
-  mount(view: "rail" | "toast", theme: "light" | "dark" = "light"): void {
+  mount(view: "rail" | "toast" | "menu-active" | "menu-paused", theme: "light" | "dark" = "light"): void {
     document.documentElement.dataset["theme"] = theme;
     root?.unmount();
     root = createRoot(document.getElementById("root")!);
@@ -187,6 +232,10 @@ const harness = {
           <RailStage />
         </div>
       );
+      return;
+    }
+    if (view === "menu-active" || view === "menu-paused") {
+      root.render(<MenuStage paused={view === "menu-paused"} />);
       return;
     }
     root.render(<ToastStage />);

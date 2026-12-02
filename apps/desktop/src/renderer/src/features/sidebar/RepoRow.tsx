@@ -164,6 +164,7 @@ export function RepoRow({
   onHideRepo,
   onRemoveRepo,
   syncPause,
+  onPauseScheduledSync,
   onResumeScheduledSync,
   arrangeable,
   moveRoom = NO_MOVE_ROOM,
@@ -242,6 +243,7 @@ export function RepoRow({
   onHideRepo?: (() => void) | undefined;
   /** Main paused this repository's scheduled fetch and pull. */
   syncPause?: AutomaticSyncPause | undefined;
+  onPauseScheduledSync?: (() => void) | undefined;
   onResumeScheduledSync?: (() => void) | undefined;
   /** Open the guided removal review for this repository. */
   onRemoveRepo?: (() => void) | undefined;
@@ -402,6 +404,7 @@ export function RepoRow({
             repoId: repo.id,
             force: true
           }),
+        onPauseScheduledSync: () => onPauseScheduledSync?.(),
         onResumeScheduledSync: () => onResumeScheduledSync?.(),
         onHide: () => onHideRepo?.(),
         onRemove: () => onRemoveRepo?.()

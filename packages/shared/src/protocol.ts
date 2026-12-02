@@ -2111,6 +2111,10 @@ export interface Commands {
     req: { profileId: ProfileId };
     res: { pauses: AutomaticSyncPause[] };
   };
+  "remote:pauseAutomaticSync": {
+    req: { profileId: ProfileId; repoId: RepoId };
+    res: { pause: AutomaticSyncPause | null };
+  };
   "remote:resumeAutomaticSync": {
     req: { profileId: ProfileId; repoId: RepoId };
     res: { resumed: boolean };

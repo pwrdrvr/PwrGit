@@ -32,6 +32,7 @@ const REPOS = ["atlas", "ledger", "quill"] as const;
 
 type Op =
   | { kind: "trip"; profileId: string; repoId: string }
+  | { kind: "manualPause"; profileId: string; repoId: string }
   | { kind: "resume"; profileId: string; repoId: string }
   | { kind: "resumeHere"; repoId: string }
   | { kind: "duplicate" };
@@ -39,6 +40,11 @@ type Op =
 const opArb: fc.Arbitrary<Op> = fc.oneof(
   fc.record({
     kind: fc.constant("trip" as const),
+    profileId: fc.constantFrom(PROFILE, OTHER),
+    repoId: fc.constantFrom(...REPOS)
+  }),
+  fc.record({
+    kind: fc.constant("manualPause" as const),
     profileId: fc.constantFrom(PROFILE, OTHER),
     repoId: fc.constantFrom(...REPOS)
   }),
@@ -124,12 +130,30 @@ function run(scenario: Scenario) {
           repoId: op.repoId,
           repoName: op.repoId,
           pausedAtMs: clock,
+          source: "cpu",
           mode: "fetch",
           cpuMs: 15_000 + clock,
           command: "fetch"
         };
         main.set(k, pause);
         if (view !== null && op.profileId === PROFILE) expectedAlerts.push(pause);
+        deliver({ profileId: op.profileId, repoId: op.repoId, pause });
+        break;
+      }
+      case "manualPause": {
+        const k = key(op.profileId, op.repoId);
+        if (main.has(k)) break;
+        const pause: AutomaticSyncPause = {
+          repoId: op.repoId,
+          repoName: op.repoId,
+          pausedAtMs: clock,
+          source: "manual",
+          mode: "fetch",
+          cpuMs: 0,
+          command: ""
+        };
+        main.set(k, pause);
+        // Manual pauses never raise the CPU-budget alert toast.
         deliver({ profileId: op.profileId, repoId: op.repoId, pause });
         break;
       }

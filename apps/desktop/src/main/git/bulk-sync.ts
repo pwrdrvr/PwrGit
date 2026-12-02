@@ -1585,7 +1585,10 @@ export async function bulkSyncRepositories(
             remotes: [],
             worktrees: [],
             automaticSyncPause: pause,
-            message: "Scheduled fetch and pull are paused because Git used too much CPU."
+            message:
+              pause.source === "manual"
+                ? "Scheduled fetch and pull are paused."
+                : "Scheduled fetch and pull are paused because Git used too much CPU."
           });
         }
         let result: BulkSyncRepoResult;

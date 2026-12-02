@@ -11,6 +11,7 @@ const ACTIONS = {
   onManageRemotes: noop,
   onOpenSetup: noop,
   onRefreshForgeInfo: noop,
+  onPauseScheduledSync: noop,
   onResumeScheduledSync: noop,
   onHide: noop,
   onRemove: noop
@@ -27,7 +28,7 @@ const input = fc.record({
   down: fc.boolean(),
   platform: fc.constantFrom("darwin", "win32", "linux"),
   name: fc.string({ minLength: 1, maxLength: 12 }),
-  paused: fc.boolean()
+  pauseState: fc.constantFrom("none" as const, "cpu" as const, "manual" as const)
 });
 
 type Input = {
@@ -37,7 +38,7 @@ type Input = {
   down: boolean;
   platform: string;
   name: string;
-  paused: boolean;
+  pauseState: "none" | "cpu" | "manual";
 };
 
 const build = (i: Input) =>
@@ -47,16 +48,18 @@ const build = (i: Input) =>
     arrangeable: i.arrangeable,
     moveRoom: { up: i.up, down: i.down },
     removeHint: "hint",
-    syncPause: i.paused
-      ? {
-          repoId: "r1",
-          repoName: i.name,
-          pausedAtMs: 0,
-          mode: "fetch",
-          cpuMs: 18_400,
-          command: "fetch"
-        }
-      : null,
+    syncPause:
+      i.pauseState === "none"
+        ? null
+        : {
+            repoId: "r1",
+            repoName: i.name,
+            pausedAtMs: 0,
+            source: i.pauseState,
+            mode: "fetch",
+            cpuMs: i.pauseState === "manual" ? 0 : 18_400,
+            command: i.pauseState === "manual" ? "" : "fetch"
+          },
     actions: ACTIONS
   });
 
@@ -100,11 +103,20 @@ describe("repoMenuItems", () => {
           "Manage remotes…",
           "Repository setup…",
           "Refresh forge info",
-          // Only while main holds a scheduled-sync pause for it.
-          ...(i.paused ? ["Resume scheduled sync"] : []),
+          i.pauseState === "none" ? "Pause scheduled sync" : "Resume scheduled sync",
           "Hide repository",
           "Remove repository…"
         ]);
+        const syncEntry = entries(items).find(
+          (item) => item.label === "Pause scheduled sync" || item.label === "Resume scheduled sync"
+        );
+        if (i.pauseState === "none") {
+          expect(syncEntry?.hint).toContain("Skip timed fetch and pull.");
+        } else if (i.pauseState === "manual") {
+          expect(syncEntry?.hint).toContain("Paused by you.");
+        } else {
+          expect(syncEntry?.hint).toContain("18.4 CPU-seconds");
+        }
         expect(rest[1]).toBe("Copy path");
         // Separators only between groups: never first, last or doubled.
         expect(items[0]?.type).toBe("item");

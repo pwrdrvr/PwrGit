@@ -45,6 +45,7 @@ function announcePause(pause: AutomaticSyncPause): void {
  */
 export function useAutomaticSyncPauses(profileId: string | null): {
   pauses: ReadonlyMap<string, AutomaticSyncPause>;
+  pause: (repoId: string) => void;
   resume: (repoId: string) => void;
 } {
   const [view, setView] = useState<PauseView | null>(null);
@@ -95,6 +96,34 @@ export function useAutomaticSyncPauses(profileId: string | null): {
     };
   }, [apply, profileId]);
 
+  const pause = useCallback(
+    (repoId: string) => {
+      if (profileId === null || viewRef.current?.pauses.has(repoId)) return;
+      void dispatch("remote:pauseAutomaticSync", { profileId, repoId }).then(
+        (result) => {
+          if (!result.ok) {
+            showErrorToast({
+              title: "Couldn’t pause scheduled sync",
+              message: result.error.message,
+              subject: { repoId }
+            });
+            return;
+          }
+          const created = result.value.pause;
+          const current = viewRef.current;
+          if (created === null || current === null || current.profileId !== profileId) return;
+          const { view: next } = foldPauseEvent(current, {
+            profileId,
+            repoId,
+            pause: created
+          });
+          if (next !== current) apply(next);
+        }
+      );
+    },
+    [apply, profileId]
+  );
+
   const resume = useCallback(
     (repoId: string) => {
       const resumed = viewRef.current?.pauses.get(repoId);
@@ -110,7 +139,7 @@ export function useAutomaticSyncPauses(profileId: string | null): {
             return;
           }
           // Resumed here, or elsewhere first: main holds no pause from this
-          // trip now. A newer trip that raced the reply stays on screen.
+          // trip now. A newer pause that raced the reply stays on screen.
           const current = viewRef.current;
           if (current === null || current.profileId !== profileId) return;
           const next = resumedPauseView(current, resumed);
@@ -123,5 +152,5 @@ export function useAutomaticSyncPauses(profileId: string | null): {
     [apply, profileId]
   );
 
-  return { pauses: view?.pauses ?? NO_PAUSES, resume };
+  return { pauses: view?.pauses ?? NO_PAUSES, pause, resume };
 }

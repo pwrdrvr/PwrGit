@@ -64,7 +64,11 @@ export function foldPauseEvent(
 ): { view: PauseView; alert: AutomaticSyncPause | null } {
   if (event.profileId !== view.profileId) return { view, alert: null };
   const alert =
-    event.pause !== null && !view.pauses.has(event.repoId) ? event.pause : null;
+    event.pause !== null &&
+    event.pause.source !== "manual" &&
+    !view.pauses.has(event.repoId)
+      ? event.pause
+      : null;
   const sinceRequest =
     view.sinceRequest === null
       ? null
