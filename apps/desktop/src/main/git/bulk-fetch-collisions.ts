@@ -5,7 +5,16 @@ import { NO_OPTIONAL_LOCKS, type GitExec } from "./dugite";
 const HEADS = "refs/heads/";
 const REMOTES = "refs/remotes/";
 const trackingPrefix = (remote: string) => `${REMOTES}${remote}/`;
-export const foldRefName = (name: string) => name.normalize("NFC").toLowerCase();
+function foldRefName(name: string): string {
+  // Fold scalar values independently to avoid contextual lowercase (final
+  // sigma). The upper/lower round trip also catches expansions such as ß/ss
+  // on APFS. Preserve default Unicode's separate dotless i.
+  return name.normalize("NFD")
+    .replace(/[^\x00-\x7f]/gu, (char) => char === "ı" && process.platform !== "win32"
+      ? char : char.toLowerCase().toUpperCase().toLowerCase())
+    .toLowerCase()
+    .normalize("NFC");
+}
 export const standardFetchMapping = (remote: string) => `+${HEADS}*:${trackingPrefix(remote)}*`;
 
 export async function hasCaseFoldingRefStore(git: GitExec, cwd: string): Promise<boolean> {
@@ -30,7 +39,7 @@ export async function hasCaseFoldingRefStore(git: GitExec, cwd: string): Promise
 
 export function parseRemoteBranchTips(advertisement: string): Map<string, string> | null {
   const heads = new Map<string, string>();
-  for (const line of advertisement.split("\n")) {
+  for (const line of advertisement.split(/\r?\n/)) {
     if (line === "") continue;
     const [oid, name, extra] = line.split("\t");
     if (extra !== undefined || !name?.startsWith(HEADS) || name.length === HEADS.length ||
@@ -41,34 +50,37 @@ export function parseRemoteBranchTips(advertisement: string): Map<string, string
   return heads;
 }
 
-/** Index once so unrelated remotes do not rescan the checkout snapshot. */
-export function groupRemoteRefNamespaces(refs: Iterable<string>): Map<string, string[]> {
-  const groups = new Map<string, string[]>();
-  for (const ref of refs) {
-    if (!ref.startsWith(REMOTES)) continue;
-    const key = foldRefName(ref.slice(REMOTES.length).split("/", 1)[0]!);
-    const group = groups.get(key) ?? [];
-    group.push(ref);
-    groups.set(key, group);
-  }
-  return groups;
-}
-
-export type PartialRemoteFetch = {
+export type ReviewedRemoteFetch = {
   fetchedRefs: ReadonlyMap<string, string>;
   heldBackRefs: ReadonlySet<string>;
   heldBackBranches: string[];
   refspecs: string[];
+  prune: string[];
+  pruneFailed?: true;
 };
+
+export type LocalTrackingRef = { name: string; oid: string; symbolic: boolean };
+
+export function parseTrackingRefs(stdout: string): LocalTrackingRef[] | null {
+  const refs: LocalTrackingRef[] = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    if (line === "") continue;
+    const [name, oid, symbolic, extra] = line.split("\0");
+    if (extra !== undefined || !name?.startsWith(REMOTES) || name.includes("\uFFFD") ||
+        !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(oid ?? "") || symbolic === undefined) return null;
+    refs.push({ name, oid: oid!, symbolic: symbolic !== "" });
+  }
+  return refs;
+}
 
 /** Review exact destination spellings, including parent directories. A loose
  * ref under 'Team/one' can make Git enumerate a new 'team/two' as 'Team/two'.
  * Include packed and symbolic refs so a later loose write cannot shadow them. */
-export function planPartialRemoteFetch(
+export function planReviewedRemoteFetch(
   remote: string,
   heads: ReadonlyMap<string, string>,
-  localRefs: Iterable<string>
-): PartialRemoteFetch | null {
+  localRefs: readonly LocalTrackingRef[]
+): ReviewedRemoteFetch {
   const prefix = trackingPrefix(remote);
   const candidates = [...heads.keys()].map((source) => ({
     source, destination: prefix + source.slice(HEADS.length)
@@ -94,18 +106,18 @@ export function planPartialRemoteFetch(
     }
     return false;
   };
-  for (const ref of localRefs) add(ref);
+  for (const { name } of localRefs) add(name);
   for (const { destination } of candidates) add(destination);
 
+  const symbolicRefs = new Set(localRefs.filter((ref) => ref.symbolic).map((ref) => ref.name));
   const heldBackRefs = new Set<string>();
   const heldBackBranches = [];
   for (const { source, destination } of candidates) {
-    if (collides(destination)) {
+    if (collides(destination) || symbolicRefs.has(destination)) {
       heldBackRefs.add(destination);
       heldBackBranches.push(source.slice(HEADS.length));
     }
   }
-  if (heldBackBranches.length === 0) return null;
   const fetchedRefs = new Map<string, string>();
   const refspecs = [];
   for (const { source, destination } of candidates) {
@@ -114,31 +126,41 @@ export function planPartialRemoteFetch(
       refspecs.push(`+${source}:${destination}`);
     }
   }
-  for (const ref of localRefs) {
-    if (collides(ref)) heldBackRefs.add(ref);
+  const prune: string[] = [];
+  for (const { name, oid, symbolic } of localRefs) {
+    const ambiguous = collides(name);
+    if (ambiguous) heldBackRefs.add(name);
+    // Pruning uses the same advertisement as the selected fetch and an OID
+    // lease. Skip symbolic refs, ambiguous names, and other remote namespaces.
+    if (heldBackBranches.length === 0 && !symbolic && !ambiguous &&
+        name.startsWith(prefix) && !fetchedRefs.has(name)) {
+      prune.push(`delete ${name} ${oid}`);
+    }
   }
-  return { fetchedRefs, heldBackRefs, heldBackBranches, refspecs };
+  return { fetchedRefs, heldBackRefs, heldBackBranches, refspecs, prune };
 }
 
-export function partialFetchBlock(
-  partial: PartialRemoteFetch | undefined,
+export function reviewedFetchBlock(
+  reviewed: ReviewedRemoteFetch | undefined,
   ref: string,
   source?: string
 ): {
   outcome: "skipped";
-  reason: "ref_case_collision" | "upstream_not_fetched";
+  reason: "ref_case_collision" | "upstream_not_fetched" | "no_upstream";
   message: string;
 } | null {
-  if (partial === undefined) return null;
-  const fetched = partial.fetchedRefs.get(ref);
+  if (reviewed === undefined) return null;
+  const fetched = reviewed.fetchedRefs.get(ref);
   if (fetched !== undefined && (source === undefined || fetched === source)) return null;
-  return partial.heldBackRefs.has(ref) ? {
+  if (reviewed.heldBackRefs.has(ref)) return {
     outcome: "skipped",
     reason: "ref_case_collision",
     message: "The upstream branch was held back because its name collides on this filesystem."
-  } : {
+  };
+  if (reviewed.heldBackBranches.length > 0 || reviewed.pruneFailed) return {
     outcome: "skipped",
     reason: "upstream_not_fetched",
     message: "The upstream branch was outside the verified fetch."
   };
+  return { outcome: "skipped", reason: "no_upstream", message: "The branch has no usable upstream." };
 }

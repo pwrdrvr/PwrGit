@@ -250,7 +250,9 @@ describe("bulk repository synchronization", () => {
     expect(progress.filter((event) => event.worktreeResult)).toHaveLength(2);
     expect(progress.map((event) => event.detail)).toContain("main: Fast-forwarding…");
     expect(fetches).toBe(1);
-    expect(fetchArgs).toEqual(["fetch", "--atomic", "--prune", "--progress", "origin"]);
+    expect(fetchArgs).toEqual(existsSync(join(repo.input.path, ".git", "REFS"))
+      ? ["fetch", "--atomic", "--no-prune", "--no-prune-tags", "--no-write-fetch-head", "--refmap=", "--stdin", "--progress", "origin"]
+      : ["fetch", "--atomic", "--prune", "--progress", "origin"]);
     expect(summary.counts.worktrees.updated).toBe(2);
     expect(summary.results[0]?.outcome).toBe("success");
     expect(git(repo.input.path, "rev-parse", "HEAD")).toBe(mainHead);

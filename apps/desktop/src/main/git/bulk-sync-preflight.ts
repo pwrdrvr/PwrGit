@@ -2,7 +2,7 @@ import { readFile, stat, access, lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { BulkSyncRemoteResult, BulkSyncWorktreeResult } from "@pwrgit/shared";
 import { NO_OPTIONAL_LOCKS, type GitExec } from "./dugite";
-import { partialFetchBlock, standardFetchMapping, type PartialRemoteFetch } from "./bulk-fetch-collisions";
+import { reviewedFetchBlock, standardFetchMapping, type ReviewedRemoteFetch } from "./bulk-fetch-collisions";
 import { parseStatus } from "./worktree-state";
 
 export const BULK_OPERATION_STATE_PATHS = [
@@ -218,11 +218,11 @@ export async function inspectScheduledWorktree(
   snapshot: BulkSyncSnapshot | null,
   path: string,
   remotes: ReadonlyMap<string, BulkSyncRemoteResult>,
-  partialFetches: ReadonlyMap<string, PartialRemoteFetch> = new Map()
+  reviewedFetches: ReadonlyMap<string, ReviewedRemoteFetch> = new Map()
 ): Promise<ReadOnlyResult | null> {
   if (snapshot === null) return null;
   const ref = snapshot.checkouts.get(resolve(path));
-  if (partialFetches.size > 0 && (ref === undefined || snapshot.checkoutDependent)) return null;
+  if (reviewedFetches.size > 0 && (ref === undefined || snapshot.checkoutDependent)) return null;
   if (ref?.track === "<" || ref?.track === "<>") return null;
   const live = await probePullCheckout(git, path);
   if (live === null) return null;
@@ -247,7 +247,7 @@ export async function inspectScheduledWorktree(
   const [name, oid, upstreamName, remoteName, track, current] = fields;
   if (current !== "*" || name !== ref.name || oid !== head ||
     upstreamName !== ref.upstream || remoteName !== ref.remote) return null;
-  const blockedUpstream = partialFetchBlock(partialFetches.get(ref.remote), ref.upstream);
+  const blockedUpstream = upstreamName === "" ? null : reviewedFetchBlock(reviewedFetches.get(ref.remote), upstreamName);
   if (blockedUpstream !== null) return { branch, ...blockedUpstream };
   if (track === "") {
     if (upstreamName !== "" || remoteName !== "") {
@@ -278,14 +278,11 @@ export async function inspectReadOnlyWorktree(
   snapshot: BulkSyncSnapshot | null,
   path: string,
   remotes: ReadonlyMap<string, BulkSyncRemoteResult>,
-  partialFetches: ReadonlyMap<string, PartialRemoteFetch>
+  reviewedFetches: ReadonlyMap<string, ReviewedRemoteFetch>
 ): Promise<ReadOnlyResult | null> {
   const resolvedPath = resolve(path);
   const ref = snapshot?.checkouts.get(resolvedPath);
   if (ref?.track === "<" || ref?.track === "<>") return null;
-  // Use the full inspection if a partial fetch could affect a tracking
-  // route we can't verify from the primary checkout's snapshot.
-  if (partialFetches.size > 0 && (ref === undefined || snapshot?.checkoutDependent)) return null;
   // The filesystem path is only authoritative for normal Git discovery.
   if (["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"].some((key) => process.env[key] !== undefined)) return null;
 
@@ -325,7 +322,7 @@ export async function inspectReadOnlyWorktree(
     branch, outcome: "skipped", reason: "no_head", message: "The checked-out branch has no commit to fast-forward."
   };
   if (live.head === "") return null;
-  const partial = ref === undefined ? undefined : partialFetches.get(ref.remote);
+  const partial = ref === undefined ? undefined : reviewedFetches.get(ref.remote);
   if (!live.hasUpstream && partial !== undefined) return null;
   if (!live.hasUpstream) return {
     branch, outcome: "skipped", reason: "no_upstream", message: "The branch has no usable upstream."
@@ -335,7 +332,11 @@ export async function inspectReadOnlyWorktree(
   const upstreamName = lines.find((line) => line.startsWith("# branch.upstream "))?.slice(18).trim() ?? "";
   const expectedUpstream = ref.upstream.replace(/^refs\/(?:remotes|heads)\//, "");
   if (upstreamName !== expectedUpstream) return null;
-  const blocked = partialFetchBlock(partial, ref.upstream);
+  if (snapshot.checkoutDependent && resolvedPath !== snapshot.path) {
+    const config = await readConfiguration(git, path);
+    if (config === null || trackingConfiguration(config) !== snapshot.configuration) return null;
+  }
+  const blocked = reviewedFetchBlock(partial, ref.upstream);
   if (blocked !== null) return { branch, ...blocked };
   const upstream = snapshot.refs.get(ref.upstream);
   if (live.upstreamGone && upstream === undefined && ref.upstream.startsWith("refs/remotes/")) return {
@@ -344,10 +345,6 @@ export async function inspectReadOnlyWorktree(
   if (live.upstreamGone || live.behind !== 0) return null;
   const remote = remotes.get(ref.remote);
   if (remote?.outcome !== "fetched" && remote?.reason !== "unchanged") return null;
-  if (snapshot.checkoutDependent && resolvedPath !== snapshot.path) {
-    const config = await readConfiguration(git, path);
-    if (config === null || trackingConfiguration(config) !== snapshot.configuration) return null;
-  }
   if (upstream?.oid === ref.oid && live.ahead === 0) return {
     branch, outcome: "up_to_date", beforeHead: ref.oid, afterHead: ref.oid
   };

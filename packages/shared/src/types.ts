@@ -2308,6 +2308,7 @@ export type BulkSyncRemoteResult = {
     | "unchanged"
     | "authentication"
     | "fetch_failed"
+    | "prune_failed"
     | "cancelled";
   message?: string;
   /** Advertised branch names omitted because their local destinations collide. */

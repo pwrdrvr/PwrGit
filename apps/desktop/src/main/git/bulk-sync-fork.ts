@@ -17,7 +17,7 @@ import {
   type GitExec,
   type GitOutput
 } from "./dugite";
-import { partialFetchBlock, type PartialRemoteFetch } from "./bulk-fetch-collisions";
+import { reviewedFetchBlock, type ReviewedRemoteFetch } from "./bulk-fetch-collisions";
 import {
   BULK_OPERATION_STATE_PATHS,
   HEAD_REVISIONS,
@@ -427,7 +427,7 @@ export async function tryBulkForkSync(
   worktree: WorktreeInput,
   forkSync: BulkSyncForkConfig,
   fetched: ReadonlyMap<string, BulkSyncRemoteResult>,
-  partialFetches: ReadonlyMap<string, PartialRemoteFetch>,
+  reviewedFetches: ReadonlyMap<string, ReviewedRemoteFetch>,
   signal: AbortSignal | undefined,
   report: (detail: string) => void,
   runRepoPush: <T>(operation: () => Promise<T>) => Promise<T>,
@@ -462,7 +462,7 @@ export async function tryBulkForkSync(
   const { source, tracked } = fork;
   forkSync.onDiscoverSiblings?.(tracked.remote, source.remote);
 
-  const blockedSource = partialFetchBlock(partialFetches.get(source.remote), source.ref);
+  const blockedSource = reviewedFetchBlock(reviewedFetches.get(source.remote), source.ref);
   if (blockedSource !== null) return worktreeResult(worktree, {
     branch: fork.branch, forkSource: source.label, ...blockedSource
   });
@@ -759,8 +759,8 @@ export async function tryBulkForkSync(
         results.push({ outcome: "stopped", remote: target.remote, branch: target.branch });
         continue;
       }
-      const blockedTarget = partialFetchBlock(
-        partialFetches.get(target.remote), `refs/remotes/${target.remote}/${target.branch}`
+      const blockedTarget = reviewedFetchBlock(
+        reviewedFetches.get(target.remote), `refs/remotes/${target.remote}/${target.branch}`
       );
       if (blockedTarget !== null) {
         results.push({

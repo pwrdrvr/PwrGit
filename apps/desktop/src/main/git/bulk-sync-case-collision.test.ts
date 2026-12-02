@@ -175,6 +175,91 @@ describe("bulk sync with case-distinct refs, with Git as the oracle", () => {
     }
   });
 
+  it("reviews refs created by another client while waiting for the advertisement", async () => {
+    const single = join(root, "concurrent-local.git");
+    git(root, "clone", "--bare", "--single-branch", "--branch", "main", remote, single);
+    git(publisher, "push", single, `${lowerTip}:refs/heads/${lower}`);
+    const { path, input } = checkout(single);
+    let changed = false;
+    const sync: GitExec = async (args, cwd, options) => {
+      const result = await systemGit(args, cwd, options);
+      if (!changed && args[0] === "ls-remote") {
+        git(path, "update-ref", tracked(upper), base);
+        changed = true;
+      }
+      return result;
+    };
+    const summary = await bulkSyncRepositories(sync, [input], { operationId: "local-race", mode: "soft-pull" });
+    expect(git(path, "rev-parse", "HEAD")).toBe(main);
+    if (caseInsensitive) {
+      expect(changed).toBe(true);
+      expect(git(path, "for-each-ref", "--format=%(refname) %(objectname)", tracked(upper)))
+        .toBe(`${tracked(upper)} ${base}`);
+      expect(summary.results[0]?.remotes[0]?.heldBackBranches).toEqual([lower]);
+    }
+  });
+
+  it("keeps the advertised tip when the publisher adds an alias after preflight", async () => {
+    const single = join(root, "concurrent-remote.git");
+    git(root, "clone", "--bare", "--single-branch", "--branch", "main", remote, single);
+    git(publisher, "push", single, `${lowerTip}:refs/heads/temp-tip`);
+    git(single, "pack-refs", "--all");
+    const { path, input } = checkout(single);
+    git(path, "fetch", "upstream", "main");
+    const fetchHead = readFileSync(join(path, ".git", "FETCH_HEAD"), "utf8");
+    const topic = join(root, `late-alias-${count}`);
+    git(path, "worktree", "add", "-b", "late-alias", topic);
+    git(topic, "config", "branch.late-alias.remote", "upstream");
+    git(topic, "config", "branch.late-alias.merge", "refs/heads/MAIN");
+    input.worktrees.push({ id: topic, branch: "late-alias", path: topic });
+    let changed = false;
+    const sync: GitExec = async (args, cwd, options) => {
+      const result = await systemGit(args, cwd, options);
+      if (!changed && args[0] === "ls-remote") {
+        // Introduce MAIN with a different tip. Keep the packed inventory
+        // sorted so the remote can represent both names on every filesystem.
+        const packed = join(single, "packed-refs");
+        const [header, ...refs] = readFileSync(packed, "utf8").trimEnd().split("\n");
+        const added = `${lowerTip} refs/heads/MAIN`;
+        writeFileSync(packed, [header, added, ...refs, ""].join("\n"));
+        changed = true;
+      }
+      return result;
+    };
+    const summary = await bulkSyncRepositories(sync, [input], { operationId: "remote-race", mode: "soft-pull" });
+    expect(git(path, "rev-parse", tracked("main"))).toBe(main);
+    expect(git(path, "rev-parse", "HEAD")).toBe(main);
+    if (caseInsensitive) {
+      expect(changed).toBe(true);
+      expect(readFileSync(join(path, ".git", "FETCH_HEAD"), "utf8")).toBe(fetchHead);
+      expect(summary.results[0]?.remotes[0]?.outcome).toBe("fetched");
+      expect(git(path, "for-each-ref", "--format=%(refname)", tracked("MAIN"))).toBe("");
+      expect(git(topic, "rev-parse", "HEAD")).toBe(base);
+      expect(summary.results[0]?.worktrees[1]).toMatchObject({ outcome: "skipped", reason: "no_upstream" });
+    }
+  });
+
+  it("prunes against the reviewed tip and preserves a concurrent tracking-ref update", async () => {
+    const single = join(root, "prune-race.git");
+    git(root, "clone", "--bare", "--single-branch", "--branch", "main", remote, single);
+    const { path, input } = checkout(single);
+    if (!caseInsensitive) return; // The leased prune applies to the guarded files path.
+    const newer = git(path, "commit-tree", `${base}^{tree}`, "-p", base, "-m", "updated elsewhere");
+    const topic = join(root, `prune-topic-${count}`);
+    git(path, "worktree", "add", "-b", "prune-topic", topic);
+    git(topic, "branch", "--set-upstream-to=upstream/stale");
+    input.worktrees.push({ id: topic, branch: "prune-topic", path: topic });
+    const sync: GitExec = async (args, cwd, options) => {
+      if (args[0] === "fetch") git(path, "update-ref", tracked("stale"), newer, base);
+      return systemGit(args, cwd, options);
+    };
+    const summary = await bulkSyncRepositories(sync, [input], { operationId: "prune-race", mode: "soft-pull" });
+    expect(git(path, "for-each-ref", "--format=%(objectname)", tracked("stale"))).toBe(newer);
+    expect(git(path, "rev-parse", "HEAD")).toBe(main);
+    expect(git(topic, "rev-parse", "HEAD")).toBe(base);
+    expect(summary.results[0]?.remotes[0]).toMatchObject({ outcome: "fetched", reason: "prune_failed" });
+  });
+
   it("leaves a genuine Git lock in place and reports a fetch failure", async () => {
     const unambiguous = join(root, "unambiguous.git");
     git(root, "clone", "--bare", "--single-branch", "--branch", "main", remote, unambiguous);

@@ -277,7 +277,7 @@ function RepoResultDetails({ result, includeAll = false }: {
   includeAll?: boolean;
 }) {
   const remoteDetails = result.remotes.filter(
-    (remote) => includeAll || remote.outcome !== "fetched" || remote.heldBackBranches !== undefined
+    (remote) => includeAll || remote.outcome !== "fetched" || remote.heldBackBranches !== undefined || remote.reason === "prune_failed"
   );
   const worktreeDetails = result.worktrees.filter(
     (worktree) => includeAll || worktree.outcome !== "up_to_date"

@@ -71,13 +71,22 @@ of one spelling can still overwrite an already present loose alias.
 Reftable and the files backend on case-sensitive storage can store both
 names.
 
-Bulk fetch and Try pull check the shared ref store and review advertised heads
-against local tracking names for the standard branch mapping. If names
-collide, the partial fetch passes the reviewed, unambiguous mappings through
-stdin in one atomic transaction. It suspends pruning so existing aliases and
-stale tracking refs stay intact. Pull and fork sync only use refs covered by
-that fetch. The result lists the advertised branches held back. Collision
-detection uses ref spellings. Git owns lock creation and cleanup.
+Bulk fetch and Try pull check the shared ref store for the standard branch
+mapping. For a case-folding files store, they list the remote branches, then
+read the live tracking refs and compare their spellings, including Unicode
+case folds and parent directories. The fetch passes only the reviewed,
+unambiguous mappings through stdin in one atomic transaction. Names
+introduced in a later advertisement cannot widen that transaction.
+
+When the review is clear, a second local transaction prunes stale direct
+tracking refs using each reviewed object ID as a lease. A concurrent change
+to one of those refs aborts the prune and leaves the fetched branches
+available. A collision suspends pruning and lists the held-back branches in
+the result. Pull and fork sync use the reviewed ref set. The exact refspec
+fetch preserves the prior `FETCH_HEAD` and existing symbolic remote HEAD
+aliases. Git owns lock
+creation and cleanup.
+
 
 ## Every long-running remote command registers an activity
 
