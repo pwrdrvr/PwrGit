@@ -93,20 +93,21 @@ relevant, distinguishing `0001_init.sql` from later migrations. Explain
 changes in methodology before comparing with a past result. Date historical
 results and tie them to their commits.
 
-## Optional loccount comparison
+## loccount cross-check
 
-If requested or useful, compare Eric S. Raymond's
-[loccount](https://gitlab.com/esr/loccount) with `cloc` on the same selection.
-An operator may already have `~/.local/bin/loccount`. Check with `loccount -V`.
-Do not install or update tools without the appropriate authorization.
+For a standard snapshot, also report SLOC from Eric S. Raymond's
+[loccount](https://gitlab.com/esr/loccount) when installed. Pass the same
+pinned file selection to both tools. Use the requested tool if the user
+specifies one. Check `loccount -V` and look in `~/.local/bin/` if it is absent
+from `PATH`. Do not install or update tools without authorization.
 
-Loccount's `--no-duplicates` is its closest counterpart to `cloc`'s default;
-its own default counts copies. `-j` emits JSON lines, and `-k` is needed when
-passing explicit paths inside a Git checkout. Check the operating system's
-argument limit before passing a large list; do not naively split invocations
-and sum them, because that loses global duplicate handling. A directory-mode
-run can be used with documented exclusions and limitations if it cannot accept
-the list.
+Use `--no-duplicates` to count identical files once, as `cloc` does by
+default. The tools may retain different copies. Use `-j` for aggregate JSON
+lines. Run `-i` separately when per-file counts are needed and reconcile
+them to the aggregates. Use `-k` when passing explicit paths inside a Git
+checkout. Check the operating system's argument limit before passing a large
+list. Preserve global deduplication by passing the whole list in one
+invocation, or use directory mode with documented exclusions and limitations.
 
 Even with the same paths, loccount may skip hidden paths, README files,
 symlinks and generated files, and its language identification differs. Capture
@@ -118,9 +119,21 @@ cause without evidence.
 
 ## Comparisons and reporting
 
-Lead with a compact snapshot: repo and commit, total, product/test/E2E split,
-ratio, and change from a comparable earlier snapshot. Follow with the requested
-language and bucket tables, explicit exclusions and material limitations.
+Lead with the repo and pinned commit, `cloc` code lines and `loccount` SLOC
+when available, product source, combined test lines, and test-to-product
+ratio. Use `cloc` for the category table and ratio by default. Label the
+table with the tool's metric. Give the change from a comparable earlier
+snapshot when available.
+
+Use one compact category table with columns for category, files, and lines.
+Start with a single **Product source** row. Follow it with unit tests and
+support, E2E and integration tests, design, scripts and CI, docs, and a total
+row. Group small remaining categories under Other when useful and identify
+material generated and vendored items below. Put the main, renderer
+(including CSS), preload, shared package, and MCP breakdown in a short
+paragraph below the table. Follow with language counts, exclusions, and
+material scanner limitations.
+
 Use verified commits and matching scope when comparing PwrGit with PwrAgnt or
 other projects. For questions about completeness or coverage, compare actual
 capabilities or coverage evidence separately. Recheck historical figures and
