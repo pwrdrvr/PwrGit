@@ -86,6 +86,9 @@ match the face. Verb, scope, interval and view live in
 - **The timer runs the face**: its verb and scope, read at each tick. A
   timed pull is the same soft pull (fast-forward only clean, tracked
   branches). 0.45.0 always fetched, so a face set to Pull never pulled.
+- **Long syncs leave a full interval idle.** When a bulk run takes more than
+  20% of the configured interval, the automatic timer restarts at completion.
+  Shorter runs and runs at exactly 20% keep the current cadence.
 - **The run is not the dialog.** `BulkSyncDialog` owns the operation and
   draws it as `dialog`, `toast` or `hidden`; unmounting it still cancels. So
   while a run is live, Escape and a backdrop click **minimise**, never
@@ -95,6 +98,8 @@ match the face. Verb, scope, interval and view live in
   remembered, instead of starting another; a timed tick skips it. Its hover
   card says "Click to open"; reopening a remembered toast (or doing nothing
   on a run already in one) broke that (`useBulkSyncRun.property.test.ts`).
+  A failed cancellation request leaves the run live and lets the user retry
+  Cancel. The original request's result ends the run and sets the cooldown.
 - **The face shows the live run's position**: "Pull recent 12/27", with the
   dialog's outcome bar along the split's bottom edge, a live hover card
   (`SyncRunCard`) and a hint on Show the running sync. All read one value:

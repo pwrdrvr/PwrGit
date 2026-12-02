@@ -35,6 +35,7 @@ export function BulkSyncToast({
   startedAt,
   durationMs,
   error,
+  cancelError = null,
   cancelling,
   onExpand,
   onCancel,
@@ -55,6 +56,7 @@ export function BulkSyncToast({
   startedAt: number;
   durationMs: number | null;
   error: string | null;
+  cancelError?: string | null;
   cancelling: boolean;
   onExpand: () => void;
   onCancel: () => void;
@@ -175,6 +177,11 @@ export function BulkSyncToast({
           ) : (
             <FinishedMeta counts={counts} />
           )}
+        </div>
+      )}
+      {cancelError !== null && (
+        <div className="bulk-sync-toast__meta" role="status" onClick={onExpand}>
+          {cancelError}
         </div>
       )}
       {total > 0 && (live || hasFailures) && (
