@@ -118,6 +118,7 @@ import {
   type SelectionModifiers
 } from "./repo-view";
 import { useHoverStableOrder } from "./useHoverStableOrder";
+import { useAutomaticSyncPauses } from "./useAutomaticSyncPauses";
 import { useListReorder, type ListReorder } from "./useListReorder";
 import { FinishedAfterDaysContext, useFinishedAfterDaysSetting } from "./finished-after";
 import { useChangeRequestSelection } from "../change-request/change-request-selection";
@@ -648,6 +649,9 @@ export function Sidebar({
     repos,
     recentRepos: recent
   });
+  // Scheduled-sync pauses main recorded for this profile: the row's badge and
+  // menu, and the one alert when a pause first lands.
+  const syncPauses = useAutomaticSyncPauses(activeProfile?.id ?? null);
   // The run a progress report belongs to; the hook drops any other's.
   const bulkRunKey = bulk.run?.key ?? -1;
   // Where a window with no remembered lens lands, decided once — the first
@@ -1324,6 +1328,7 @@ export function Sidebar({
       setMaintenance({ repo: { id: repo.id, name: repo.name } }),
     openPruneWorktrees: () => setMaintenance({ worktrees: true }),
     hideRepo,
+    resumeScheduledSync: (repo) => syncPauses.resume(repo.id),
     openRemoveRepo: (repo) => setRemoving(repo),
     revealWorktree: (repo, worktreeId) => {
       const worktree = repo.worktrees.find(
@@ -1387,6 +1392,7 @@ export function Sidebar({
         dragging={repoDrag.dragId === repo.id}
         dropPosition={lineTarget?.id === repo.id ? lineTarget.position : null}
         focusable={repoTabStopId === repo.id}
+        syncPause={syncPauses.pauses.get(repo.id)}
         platform={platform}
         callbacksRef={repoRowCallbacksRef}
       />
@@ -1816,6 +1822,7 @@ type SidebarRepoRowCallbacks = {
   openCleanUpBranches: (repo: Repo) => void;
   openPruneWorktrees: () => void;
   hideRepo: (repo: Repo) => void;
+  resumeScheduledSync: (repo: Repo) => void;
   openRemoveRepo: (repo: Repo) => void;
   revealWorktree: (repo: Repo, worktreeId: string) => void;
   createWorktreeFromRef: (
@@ -1856,6 +1863,7 @@ type MemoizedRepoRowProps = {
   dragging: boolean;
   dropPosition: RepoRowProps["dropPosition"];
   focusable: boolean;
+  syncPause: RepoRowProps["syncPause"];
   platform: string | undefined;
   callbacksRef: RefObject<SidebarRepoRowCallbacks>;
 };
@@ -1902,6 +1910,7 @@ function areMemoizedRepoRowPropsEqual(
     prev.dragging === next.dragging &&
     prev.dropPosition === next.dropPosition &&
     prev.focusable === next.focusable &&
+    prev.syncPause === next.syncPause &&
     prev.platform === next.platform
   );
 }
@@ -1929,6 +1938,7 @@ const MemoizedRepoRow = memo(function MemoizedRepoRow({
   dragging,
   dropPosition,
   focusable,
+  syncPause,
   platform,
   callbacksRef
 }: MemoizedRepoRowProps) {
@@ -1988,6 +1998,8 @@ const MemoizedRepoRow = memo(function MemoizedRepoRow({
       onPruneWorktrees={() => cb.current.openPruneWorktrees()}
       onHideRepo={() => cb.current.hideRepo(repo)}
       onRemoveRepo={() => cb.current.openRemoveRepo(repo)}
+      syncPause={syncPause}
+      onResumeScheduledSync={() => cb.current.resumeScheduledSync(repo)}
       onRevealWorktree={(worktreeId) => cb.current.revealWorktree(repo, worktreeId)}
       onCreateWorktreeFromRef={(branch, newBranch, startPoint, changeRequest) =>
         cb.current.createWorktreeFromRef(

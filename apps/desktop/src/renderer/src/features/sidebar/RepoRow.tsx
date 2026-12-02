@@ -11,6 +11,7 @@ import {
 } from "react";
 import {
   RECENT_DAYS,
+  type AutomaticSyncPause,
   type LocalBranchSummary,
   type TagSummary,
   type Repo,
@@ -23,6 +24,7 @@ import { dispatch } from "../../lib/pwrgit";
 import { ContextMenu, type MenuItem } from "../shell/ContextMenu";
 import { forkMenuLabel } from "../shell/worktree-menu-items";
 import { repoMenuItems } from "./repo-menu-items";
+import { SyncPauseBadge } from "./SyncPauseBadge";
 import {
   currentPlatform,
   hasPrimaryModifier,
@@ -161,6 +163,8 @@ export function RepoRow({
   onPruneWorktrees,
   onHideRepo,
   onRemoveRepo,
+  syncPause,
+  onResumeScheduledSync,
   arrangeable,
   moveRoom = NO_MOVE_ROOM,
   onMoveRepo,
@@ -236,6 +240,9 @@ export function RepoRow({
   /** Take this repository out of the profile's window, search and bulk
    *  actions; it stays on disk. */
   onHideRepo?: (() => void) | undefined;
+  /** Main paused this repository's scheduled fetch and pull. */
+  syncPause?: AutomaticSyncPause | undefined;
+  onResumeScheduledSync?: (() => void) | undefined;
   /** Open the guided removal review for this repository. */
   onRemoveRepo?: (() => void) | undefined;
   /** The repository is pinned, so it has a place in the hand order: it
@@ -377,6 +384,7 @@ export function RepoRow({
       arrangeable,
       moveRoom,
       removeHint: removeRepoHint(repo),
+      syncPause: syncPause ?? null,
       actions: {
         onTogglePin: keepingFocus(onToggleRepoPin),
         onMove: (direction) => keepingFocus(() => void onMoveRepo?.(direction))(),
@@ -394,6 +402,7 @@ export function RepoRow({
             repoId: repo.id,
             force: true
           }),
+        onResumeScheduledSync: () => onResumeScheduledSync?.(),
         onHide: () => onHideRepo?.(),
         onRemove: () => onRemoveRepo?.()
       }
@@ -790,6 +799,7 @@ export function RepoRow({
     // the visibility button that refreshes them.
     repo.identity === undefined ? null : identityDescription(repo.identity),
     showPinVia && pinVia !== null ? pinVia.description : null,
+    syncPause === undefined ? null : "scheduled sync paused",
     focusReason === undefined
       ? null
       : FOCUS_REASON_COPY[focusReason].description
@@ -904,6 +914,13 @@ export function RepoRow({
             branch={primaryPull.branch}
             tip={tip}
             placement="repo"
+          />
+        )}
+        {syncPause !== undefined && (
+          <SyncPauseBadge
+            pause={syncPause}
+            repoName={repo.name}
+            onResume={() => onResumeScheduledSync?.()}
           />
         )}
         {forgeChip !== null && (
