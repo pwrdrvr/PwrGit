@@ -300,8 +300,10 @@ export function planTargetedReviewedFetch(
   targets: readonly TargetedRemoteRef[],
   localRefs: readonly LocalTrackingRef[],
   advertisedHeads?: ReadonlyMap<string, string>,
-  leaseOids?: ReadonlyMap<string, string>
+  leaseOids?: ReadonlyMap<string, string>,
+  options?: { caseFolding?: boolean }
 ): TargetedReviewedFetch {
+  const caseFolding = options?.caseFolding ?? true;
   const present: TargetedRemoteRef[] = [];
   const missingTargets: TargetedRemoteRef[] = [];
   if (advertisedHeads === undefined) {
@@ -323,13 +325,16 @@ export function planTargetedReviewedFetch(
     }
   };
   const collides = (ref: string): boolean => {
+    if (!caseFolding) return false;
     for (const path of refPrefixes(ref)) {
       if (spellings.get(foldRefName(path)) === null) return true;
     }
     return false;
   };
-  for (const { name } of localRefs) add(name);
-  for (const { destination } of present) add(destination);
+  if (caseFolding) {
+    for (const { name } of localRefs) add(name);
+    for (const { destination } of present) add(destination);
+  }
 
   const symbolicRefs = new Set(
     localRefs.filter((ref) => ref.symbolic).map((ref) => ref.name)

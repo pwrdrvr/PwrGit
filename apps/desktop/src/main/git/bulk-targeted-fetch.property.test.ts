@@ -301,6 +301,48 @@ describe("planTargetedReviewedFetch properties", () => {
     expect(reviewed.absentRefs).toEqual(new Set(["refs/remotes/origin/MAIN"]));
     expect(reviewed.prune).toEqual([]);
   });
+
+  it("never holds back case-distinct branches when caseFolding is false", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(branchArb, { minLength: 1, maxLength: 6 }),
+        fc.uniqueArray(branchArb, { maxLength: 8 }),
+        fc.uniqueArray(branchArb, { maxLength: 6 }),
+        (targetBranches, localBranches, remoteBranches) => {
+          const targets: TargetedRemoteRef[] = targetBranches.map((branch) => ({
+            source: `refs/heads/${branch}`,
+            destination: `refs/remotes/origin/${branch}`
+          }));
+          const localRefs: LocalTrackingRef[] = localBranches.map((branch, index) => ({
+            name: `refs/remotes/origin/${branch}`,
+            oid: oid(String((index % 9) + 1)),
+            symbolic: false
+          }));
+          const advertised = new Map(
+            remoteBranches.map((branch, index) => [`refs/heads/${branch}`, oid(String((index % 9) + 1))])
+          );
+
+          const reviewed = planTargetedReviewedFetch(
+            targets,
+            localRefs,
+            advertised,
+            undefined,
+            { caseFolding: false }
+          );
+
+          expect(reviewed.heldBackBranches).toEqual([]);
+          const expectedPresent = targets.filter((t) => advertised.has(t.source));
+          expect(reviewed.safeTargets).toEqual(expectedPresent);
+          const localNames = new Set(localRefs.map((ref) => ref.name));
+          const expectedPruned = targets
+            .filter((t) => !advertised.has(t.source) && localNames.has(t.destination))
+            .map((t) => t.destination);
+          expect(reviewed.prune.map((line) => line.split(" ")[1])).toEqual(expectedPruned);
+        }
+      ),
+      { numRuns: 200 }
+    );
+  });
 });
 
 describe("targeted bulk sync, with real Git as the oracle", () => {

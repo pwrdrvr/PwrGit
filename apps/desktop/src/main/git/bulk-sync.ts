@@ -494,7 +494,13 @@ async function fetchTargetedRemote(
     liveLocal = snapshotTrackingRefsFor(snapshot, remote.name);
   }
 
-  const resolved = planTargetedReviewedFetch(targets, liveLocal, advertisement.heads, leaseOids);
+  const resolved = planTargetedReviewedFetch(
+    targets,
+    liveLocal,
+    advertisement.heads,
+    leaseOids,
+    { caseFolding: foldingStore !== null }
+  );
   const heldBack = heldBackDetail(resolved);
   if (resolved.refspecs.length === 0 && heldBack !== undefined) {
     reviewedFetches.set(remote.name, resolved);

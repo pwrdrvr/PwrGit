@@ -140,10 +140,58 @@ describe("bulk sync with case-distinct refs, with Git as the oracle", () => {
       }
     } else {
       expect(result.remotes[0]).toEqual({ outcome: "fetched", remote: "upstream" });
-      expect(git(path, "rev-parse", tracked(upper))).toBe(upperTip);
+      expect(git(path, "rev-parse", tracked(upper))).toBe(mode === "fetch" ? upperTip : base);
       expect(git(path, "rev-parse", tracked(lower))).toBe(lowerTip);
       if (mode === "soft-pull") expect(git(topic, "rev-parse", "HEAD")).toBe(lowerTip);
     }
+  });
+
+  it("does not hold back case-distinct branches during soft-pull fallback on a case-sensitive store (reftable)", async () => {
+    const path = join(root, `reftable-soft-pull-${count++}`);
+    expect(await systemGit(["init", "--ref-format=reftable", "-b", "main", path], root))
+      .toMatchObject({ ok: true, value: { exitCode: 0 } });
+    git(path, "remote", "add", "upstream", remote);
+    git(path, "fetch", "--no-tags", "upstream", base);
+    git(path, "update-ref", "refs/heads/main", base);
+    git(path, "update-ref", tracked("main"), base);
+    git(path, "update-ref", tracked(upper), base);
+    const staleTip = git(path, "commit-tree", `${base}^{tree}`, "-p", base, "-m", "old remote work");
+    git(path, "update-ref", tracked("stale"), staleTip);
+    git(path, "branch", "--set-upstream-to=upstream/main");
+
+    const topic = join(root, `reftable-topic-${count}`);
+    git(path, "worktree", "add", "-b", "topic", topic);
+    git(topic, "config", "branch.topic.remote", "upstream");
+    git(topic, "config", "branch.topic.merge", `refs/heads/${lower}`);
+
+    const leftover = join(root, `reftable-leftover-${count}`);
+    git(path, "worktree", "add", "-b", "leftover", leftover);
+    git(leftover, "branch", "--set-upstream-to=upstream/stale");
+
+    const input: BulkSyncRepoInput = {
+      id: path,
+      name: "Example",
+      path,
+      worktrees: [
+        { id: path, branch: "main", path },
+        { id: topic, branch: "topic", path: topic },
+        { id: leftover, branch: "leftover", path: leftover }
+      ]
+    };
+
+    const summary = await bulkSyncRepositories(systemGit, [input], {
+      operationId: "reftable-soft-pull",
+      mode: "soft-pull"
+    });
+    const result = summary.results[0]!;
+    expect(result.remotes[0]).toEqual({ outcome: "fetched", remote: "upstream" });
+    expect(git(path, "rev-parse", tracked("main"))).toBe(main);
+    expect(git(path, "rev-parse", "HEAD")).toBe(main);
+    expect(git(path, "rev-parse", tracked(upper))).toBe(base);
+    expect(git(path, "rev-parse", tracked(lower))).toBe(lowerTip);
+    expect(git(topic, "rev-parse", "HEAD")).toBe(lowerTip);
+    expect(git(path, "for-each-ref", "--format=%(refname)", tracked("stale"))).toBe("");
+    expect(git(leftover, "rev-parse", "HEAD")).toBe(base);
   });
 
   it("fetches both spellings on reftable", async () => {
