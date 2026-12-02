@@ -35,7 +35,7 @@ export function BulkSyncToast({
   startedAt,
   durationMs,
   error,
-  cancelError,
+  cancelError = null,
   cancelling,
   onExpand,
   onCancel,
@@ -75,7 +75,6 @@ export function BulkSyncToast({
   const live = phase === "running" || phase === "cancelling";
   const finished = finishedCount(counts);
   const total = finished + inFlight + queued;
-  const notice = error ?? cancelError ?? null;
   const headline = error !== null
     ? `${title} stopped`
     : live
@@ -169,15 +168,20 @@ export function BulkSyncToast({
           card's full width instead of the room left beside the actions. A
           pointer target only: the headline button and Show details are the
           keyboard's way in. */}
-      {(notice !== null || live || finished > 0) && (
+      {(error !== null || live || finished > 0) && (
         <div className="bulk-sync-toast__meta" onClick={onExpand}>
-          {notice !== null ? (
-            notice
+          {error !== null ? (
+            error
           ) : live ? (
             <LiveMeta finished={finished} total={total} failed={counts.failed} />
           ) : (
             <FinishedMeta counts={counts} />
           )}
+        </div>
+      )}
+      {cancelError !== null && (
+        <div className="bulk-sync-toast__meta" role="status" onClick={onExpand}>
+          {cancelError}
         </div>
       )}
       {total > 0 && (live || hasFailures) && (

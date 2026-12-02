@@ -183,13 +183,32 @@ async function expectCancelKeepsRunLive(cancelAfter: number, finishAfter: number
       ok: false, error: { kind: "remote", code: "unavailable", message: "Cancellation request failed." }
     }));
 
+    expect(container.textContent).toContain("Cancellation request failed.");
+    if (view === "toast") {
+      const toast = container.querySelector(".bulk-sync-toast");
+      expect(toast?.textContent).toContain("0 of 2");
+      await act(async () => {
+        progressHandler?.({
+          operationId: launches()[0]![1].operationId,
+          mode: "fetch",
+          phase: "repo_completed",
+          totalRepos: 2,
+          completedRepos: 1,
+          repoId: failedResult.repoId,
+          repoName: failedResult.name,
+          result: failedResult
+        });
+        vi.advanceTimersToNextFrame();
+      });
+      expect(toast?.textContent).toContain("1 of 2 · 1 failed");
+      expect(toast?.textContent).toContain("Cancellation request failed.");
+    }
+
     // Opening the live run again cannot dispatch a replacement before the original reply.
-    const cancelNotice = container.textContent;
     await act(async () => button("Sync")!.click());
     await advance(finishAfter);
     expect(launches()).toHaveLength(1);
     expect(button("Cancel")?.disabled).toBe(false);
-    expect(cancelNotice).toContain("Cancellation request failed.");
 
     await act(async () => bulk.resolve({ ok: true, value: summary([safeResult]) }));
     await act(async () => button("Close")!.click());
@@ -237,8 +256,8 @@ describe("BulkSyncDialog", () => {
     ), { numRuns: 20 });
   });
 
-  it("keeps a run live when Cancel fails immediately and Sync is clicked again", async () => {
-    await expectCancelKeepsRunLive(0, 12_001, "dialog");
+  it.each(["dialog", "toast"] as const)("keeps live progress when Cancel fails in the %s", async (view) => {
+    await expectCancelKeepsRunLive(0, 12_001, view);
   });
 
   it("shows native Windows paths while keeping Git paths in the results", async () => {
