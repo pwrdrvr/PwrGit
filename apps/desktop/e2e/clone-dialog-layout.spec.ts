@@ -69,7 +69,9 @@ type Rect = { x: number; y: number; w: number; h: number };
 type Command =
   | { kind: "type"; text: string }
   | { kind: "answerCheck"; outcome: "found" | "notFound" | "failed" }
-  | { kind: "answerSearch"; rows: 0 | 1 | 3 }
+  /** `skip`: the Enterprise instance fails beside github.com's rows, which
+   *  the box names on a line of its own. */
+  | { kind: "answerSearch"; rows: 0 | 1 | 3; skip?: boolean }
   | { kind: "pick" }
   | { kind: "cloneFrom"; card: "The original" | "Your fork"; required?: true }
   | { kind: "resize"; width: number; height: number }
@@ -103,7 +105,11 @@ const command: fc.Arbitrary<Command> = fc.oneof(
     kind: fc.constant("answerCheck" as const),
     outcome: fc.constantFrom("found" as const, "notFound" as const, "failed" as const)
   }),
-  fc.record({ kind: fc.constant("answerSearch" as const), rows: fc.constantFrom(0 as const, 1 as const, 3 as const) }),
+  fc.record({
+    kind: fc.constant("answerSearch" as const),
+    rows: fc.constantFrom(0 as const, 1 as const, 3 as const),
+    skip: fc.boolean()
+  }),
   fc.constant({ kind: "pick" as const }),
   fc.record({
     kind: fc.constant("cloneFrom" as const),
@@ -276,17 +282,29 @@ async function replay(
       }
       case "answerSearch": {
         if (!(await waitForPending(page, "repo:searchCloneSources"))) continue;
-        const rows = await harness(
+        const request = (await harness(page, (h) => h.pending())).find(
+          (p) => p.name === "repo:searchCloneSources"
+        )!.request as { host?: string };
+        // Only an All search names instances it skipped.
+        const skip = cmd.skip === true && request.host === "all";
+        const answer = await harness(
           page,
           (h, arg) => {
-            const [n, host] = arg as [number, string];
-            return [["northwind/next-web", "github.com"], ["northwind/next-web", host], ["o-dev/next-sandbox", "github.com"]]
+            const [n, host, skipped] = arg as [number, string, boolean];
+            const rows = [["northwind/next-web", "github.com"], ["northwind/next-web", host], ["o-dev/next-sandbox", "github.com"]]
+              .filter(([, hostname]) => !skipped || hostname !== host)
               .slice(0, n)
               .map(([slug, hostname]) => h.repository(slug!, hostname));
+            return {
+              repositories: rows,
+              skipped: skipped
+                ? [{ host: "github", hostname: host, code: "forge_login_required", message: "GitHub authentication is required." }]
+                : []
+            };
           },
-          [cmd.rows, ENTERPRISE_HOST]
+          [cmd.rows, ENTERPRISE_HOST, skip]
         );
-        await harness(page, (h, r) => h.settle("repo:searchCloneSources", r), rows);
+        await harness(page, (h, r) => h.settle("repo:searchCloneSources", r), answer);
         break;
       }
       case "pick": {
@@ -375,6 +393,23 @@ const PINNED: Record<string, Scenario> = {
       { kind: "answerSearch", rows: 1 },
       { kind: "scope", hostname: ENTERPRISE_HOST },
       { kind: "answerSearch", rows: 0 }
+    ]
+  },
+  // An All search that could not ask the Enterprise instance names it on a
+  // line inside the box: beside three rows, beside none, and when the next
+  // answer has no skip. None of it may resize the box.
+  "a skipped instance is named inside the box": {
+    extraOrgs: 0,
+    width: 940,
+    height: 700,
+    commands: [
+      { kind: "type", text: "next" },
+      { kind: "answerSearch", rows: 3, skip: true },
+      { kind: "type", text: "web/no-such-repo" },
+      { kind: "answerSearch", rows: 0, skip: true },
+      { kind: "answerCheck", outcome: "notFound" },
+      { kind: "type", text: "next" },
+      { kind: "answerSearch", rows: 3 }
     ]
   },
   // Twelve organizations' "Fork into" pills, hidden while the original is
@@ -515,6 +550,43 @@ test.describe("Clone dialog layout", () => {
     await frames(page);
     const after = (await harness(page, (h) => h.measure()))!;
     expect(after.belowTop! + after.bodyScrollTop).toBe(atPick.belowTop! + atPick.bodyScrollTop);
+  });
+
+  test("an instance that fails beside another's rows is named, with its sign-in command", async () => {
+    await resize(app, page, 940, 700);
+    await harness(page, (h) => h.mount({}));
+    await settled(page);
+    const results = page.locator(".clone-source-results");
+    const before = (await results.boundingBox())!;
+    await page.locator("#clone-source").fill("next");
+    expect(await waitForPending(page, "repo:searchCloneSources", true)).toBe(true);
+    await harness(page, (h, host) => h.settle("repo:searchCloneSources", {
+      repositories: [
+        h.repository("northwind/next-web", "github.com", { description: "Storefront for the spring catalogue" }),
+        h.repository("northwind/next-api", "github.com", { description: "Orders and inventory API" }),
+        h.repository("o-dev/next-sandbox", "github.com", { description: "Scratch space" }),
+        h.repository("northwind/next-docs", "github.com", { description: "Handbook" })
+      ],
+      skipped: [{ host: "github", hostname: host, code: "forge_login_required", message: "GitHub authentication is required." }]
+    }), ENTERPRISE_HOST);
+    await expect(page.locator(".clone-source-row")).toHaveCount(4);
+    const notice = results.locator(".clone-skipped");
+    await expect(notice).toHaveText(
+      `Not searched: ${ENTERPRISE_HOST} (signed out: run gh auth login --hostname ${ENTERPRISE_HOST})`
+    );
+    // Pinned in view at the box's foot over a list that scrolls.
+    const box = (await results.boundingBox())!;
+    const line = (await notice.boundingBox())!;
+    expect(box.height).toBe(before.height);
+    expect(box.y).toBe(before.y);
+    expect(line.y + line.height).toBeLessThanOrEqual(box.y + box.height);
+    expect(line.y + line.height).toBeGreaterThan(box.y + box.height - 4);
+    const shots = process.env["PWRGIT_HARNESS_SHOTS"];
+    if (shots) {
+      mkdirSync(shots, { recursive: true });
+      await page.mouse.move(0, 0);
+      await page.locator(".clone-dialog").screenshot({ path: join(shots, "clone-skipped-instance.png") });
+    }
   });
 
   for (const [name, pinned] of Object.entries(PINNED)) {

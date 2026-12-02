@@ -66,6 +66,11 @@ one click away. A pick never reorders them. Held rows from an instance that
 leaves the search (signed out or switched off mid-dialog) are dropped.
 `clone-search.model.test.tsx` models the box's rows, highlight and picks
 through late, out-of-order and failed answers (`MBT_RUNS=300` locally).
+**An All search names every instance it could not ask.** Main returns
+`skipped` beside the rows, and the box pins one muted line to its foot
+(`.clone-skipped`), with the sign-in command for a lapsed sign-in. Dropping a
+failed instance whenever another answered made a repository on it read as
+missing (`clone-service.search-skips.property.test.ts`).
 
 **"Search in" is drawn from the first frame at a fixed width**, so CLI
 discovery that lands while the dialog is open changes its options, not the

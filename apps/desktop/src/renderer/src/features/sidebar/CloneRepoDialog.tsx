@@ -38,6 +38,7 @@ import {
   localRepositoryPath,
   moveCloneSelection,
   rankCloneRepositories,
+  skippedInstancesLine,
   sshHostVerificationCommand,
   unverifiedCloneRepository
 } from "./clone-dialog";
@@ -796,6 +797,14 @@ export function CloneRepoDialog({
   // One line for every reason the list is empty, so the states cannot
   // contradict each other. `checkError` wins over a bare "no matches": when
   // the box holds an exact slug, why THAT lookup failed is the useful answer.
+  // "No repositories match" is not true of a search no instance answered.
+  const searchFailure = search.error ?? (
+    search.repositories.length === 0 &&
+    search.skipped.length > 0 &&
+    instances.every((i) => search.skipped.some((skip) => skip.hostname === i.hostname))
+      ? "No forge instance could be searched."
+      : null
+  );
   const emptyMessage =
     checkError ??
     (scopeUnavailable ? `${scopeHostname} is unavailable. Choose another forge to search.` : null) ??
@@ -807,7 +816,7 @@ export function CloneRepoDialog({
       cliLabel: cliProtocolLabel(activeHost).label,
       query: sourceQuery,
       searching: search.searching,
-      searchError: search.error,
+      searchError: searchFailure,
       owners: searchOwners
     });
 
@@ -826,6 +835,10 @@ export function CloneRepoDialog({
     catalogError === null &&
     inventory.length > 0 &&
     !scopeUnavailable;
+  /** Every instance the answered All search asked that failed. Without it a
+   *  lapsed Enterprise sign-in beside github.com's rows read as "that
+   *  repository does not exist". */
+  const skippedLine = showInventory || checking ? null : skippedInstancesLine(search.skipped);
   const scopeLead = instances.length === 0
     ? "No signed-in forge to search"
     : scope !== undefined && instances.length > 1
@@ -1219,13 +1232,20 @@ export function CloneRepoDialog({
               {!showInventory && sourceResults.length === 0 && slotMessage !== null && (
                 <div
                   className={`clone-empty clone-empty--slot${
-                    !checking && (catalogError ?? checkError ?? search.error)
+                    !checking && (catalogError ?? checkError ?? searchFailure)
                       ? " clone-empty--error"
                       : ""
                   }`}
                   {...clampedTooltip(tip, slotMessage)}
                 >
                   <span>{slotMessage}</span>
+                </div>
+              )}
+              {/* Pinned to the box's foot inside its fixed height, so it
+                  stays in view over many rows and moves nothing below. */}
+              {skippedLine !== null && (
+                <div className="clone-skipped" role="status" {...clampedTooltip(tip, skippedLine)}>
+                  {skippedLine}
                 </div>
               )}
             </div>

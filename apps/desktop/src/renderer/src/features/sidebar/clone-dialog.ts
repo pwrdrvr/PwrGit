@@ -10,6 +10,7 @@ import {
   parseForgeRemote,
   type CloneDestination,
   type CloneRepository,
+  type CloneSearchSkip,
   type ForgeHost,
   type ForgeHostMap,
   type ForgeKind,
@@ -67,6 +68,24 @@ export function cloneSearchInstances(statuses: readonly ForgeStatus[]): CloneSea
     }
   }
   return rows;
+}
+
+/**
+ * One line naming every instance an All search asked that failed, or null.
+ *
+ * Drawn under the rows, so a repository missing from them is not read as
+ * "does not exist" when its instance was never searched. A lapsed sign-in
+ * names the CLI command that fixes it.
+ */
+export function skippedInstancesLine(skipped: readonly CloneSearchSkip[]): string | null {
+  if (skipped.length === 0) return null;
+  const reasons = skipped.map((skip) => {
+    if (skip.code === "forge_login_required" && skip.host !== "other") {
+      return `${skip.hostname} (signed out: run ${forgeSignInCommand(skip.host, skip.hostname)})`;
+    }
+    return `${skip.hostname} (${skip.message})`;
+  });
+  return `Not searched: ${reasons.join("; ")}`;
 }
 
 /** `gh repo clone X` / `glab repo clone X` pasted straight from a terminal.

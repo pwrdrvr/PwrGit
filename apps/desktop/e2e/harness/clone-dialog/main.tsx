@@ -7,6 +7,7 @@ import {
   ok,
   type CloneDestination,
   type CloneRepository,
+  type CloneSearchResult,
   type ForgeOwner,
   type ForgeStatus,
   type ForkPreflight,
@@ -156,8 +157,9 @@ const bridge = {
           : err({ kind: "remote", code: outcome.code, message: outcome.message });
       }
       case "repo:searchCloneSources": {
-        const rows = await hold<CloneRepository[]>(name, request);
-        return ok(rows);
+        // Rows alone, or rows with the instances an All search skipped.
+        const answer = await hold<CloneRepository[] | CloneSearchResult>(name, request);
+        return ok(Array.isArray(answer) ? { repositories: answer, skipped: [] } : answer);
       }
       default:
         return ok(null);

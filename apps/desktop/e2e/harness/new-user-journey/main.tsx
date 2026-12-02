@@ -137,7 +137,7 @@ const bridge = {
       case "forge:hosts":
         return ok({ hosts: [], overrides: {} });
       case "repo:searchCloneSources":
-        return ok([atlas]);
+        return ok({ repositories: [atlas], skipped: [] });
       case "repo:checkCloneSource":
         return ok(atlas);
       case "repo:forkTargets":

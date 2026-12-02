@@ -20,6 +20,7 @@ it("preserves a search typed before the catalog chooses the usable forge", async
   dispatchMock.mockImplementation((channel: string) => {
     if (channel === "repo:cloneCatalog") return catalog;
     if (channel === "forge:hosts") return Promise.resolve(ok({ overrides: {} }));
+    if (channel === "repo:searchCloneSources") return Promise.resolve(ok({ repositories: [], skipped: [] }));
     return Promise.resolve(ok([]));
   });
   const container = document.createElement("div");
@@ -115,6 +116,7 @@ it("forks the seeded checkout in place, and only while it is the source", async 
     // asked at all, and after opting out it is enough that it was.
     if (channel === "repo:forkPreflight") return new Promise(() => undefined);
     if (channel === "repo:forkCheckout") return new Promise(() => undefined);
+    if (channel === "repo:searchCloneSources") return Promise.resolve(ok({ repositories: [], skipped: [] }));
     return Promise.resolve(ok([]));
   });
   const container = document.createElement("div");
@@ -178,6 +180,7 @@ it("forks the seeded checkout in place, and only while it is the source", async 
     if (channel === "forge:hosts") return Promise.resolve(ok({ overrides: {} }));
     if (channel === "repo:forkPreflight") return new Promise(() => undefined);
     if (channel === "repo:forkCheckoutPreflight") return new Promise(() => undefined);
+    if (channel === "repo:searchCloneSources") return Promise.resolve(ok({ repositories: [], skipped: [] }));
     return Promise.resolve(ok([]));
   });
   const container2 = document.createElement("div");
@@ -270,8 +273,8 @@ it("Enter while the next query is asked does not pick the last query's rows", as
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
     await act(async () => {
       for (const resolve of held.splice(0)) {
-        resolve(ok([{ name: "kite", owner: "glide", nameWithOwner: "glide/kite", visibility: "public",
-          host: "github", hostname: "github.com", sshUrl: "", httpsUrl: "", localPaths: [] }]));
+        resolve(ok({ repositories: [{ name: "kite", owner: "glide", nameWithOwner: "glide/kite", visibility: "public",
+          host: "github", hostname: "github.com", sshUrl: "", httpsUrl: "", localPaths: [] }], skipped: [] }));
       }
     });
     expect(container.querySelectorAll(".clone-source-row")).toHaveLength(1);

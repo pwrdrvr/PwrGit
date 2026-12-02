@@ -1731,6 +1731,27 @@ export type ForgeOwner = {
   host: ForgeKind;
 };
 
+/** One instance an All search asked that did not answer. */
+export type CloneSearchSkip = {
+  host: ForgeHost;
+  hostname: string;
+  /** `forge_login_required` when its sign-in has lapsed; the dialog then
+   *  names the CLI command that fixes it. */
+  code: string;
+  message: string;
+};
+
+/**
+ * What `repo:searchCloneSources` answers: the rows, and every instance asked
+ * that failed. An All search used to drop a failing instance whenever another
+ * one returned rows, so an expired Enterprise sign-in looked like "that
+ * repository does not exist".
+ */
+export type CloneSearchResult = {
+  repositories: CloneRepository[];
+  skipped: CloneSearchSkip[];
+};
+
 /**
  * What the clone and fork dialogs need to *open*, and nothing more.
  *

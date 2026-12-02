@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { CloneCatalog, CloneRepository, ForgeKind, ProfileId } from "@pwrgit/shared";
+import type { CloneCatalog, CloneRepository, CloneSearchSkip, ForgeKind, ProfileId } from "@pwrgit/shared";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 
 /** CLI enumeration can finish after the initial catalog read. Refresh both
@@ -65,9 +65,13 @@ export type CloneSearch = {
    *  and a box that looks idle during it reads as "found nothing". */
   searching: boolean;
   error: string | null;
+  /** Instances the answered All search asked that failed, so the dialog can
+   *  say what was not searched rather than let a missing row read as "does
+   *  not exist". Held with the rows it came with. */
+  skipped: CloneSearchSkip[];
 };
 
-const IDLE: CloneSearch = { repositories: [], query: "", searching: false, error: null };
+const IDLE: CloneSearch = { repositories: [], query: "", searching: false, error: null, skipped: [] };
 
 /**
  * Repositories matching what is in the search box, from the forge's own
@@ -109,14 +113,16 @@ export function useCloneSearch(input: {
       : instanceSet === undefined
         ? null
         : new Set(instanceSet.split(",").filter(Boolean).map((entry) => entry.slice(entry.indexOf("|") + 1)));
-    const keep = (rows: CloneRepository[]) =>
+    const keep = <T extends { hostname: string }>(rows: T[]) =>
       asked === null ? rows : rows.filter((row) => asked.has(row.hostname));
     if (hold && trimmed !== "") {
       setState((current) => {
         const rows = keep(current.repositories);
-        return !current.searching && rows.length === current.repositories.length
+        const skipped = keep(current.skipped);
+        return !current.searching && rows.length === current.repositories.length &&
+          skipped.length === current.skipped.length
           ? current
-          : { ...current, repositories: rows, searching: false };
+          : { ...current, repositories: rows, skipped, searching: false };
       });
       return;
     }
@@ -128,7 +134,8 @@ export function useCloneSearch(input: {
       repositories: keep(current.repositories),
       query: current.query,
       searching: true,
-      error: null
+      error: null,
+      skipped: keep(current.skipped)
     }));
     let active = true;
     const timeout = window.setTimeout(() => {
@@ -140,7 +147,13 @@ export function useCloneSearch(input: {
       }).then((result) => {
         if (!active) return;
         if (result.ok) {
-          setState({ repositories: result.value, query: trimmed, searching: false, error: null });
+          setState({
+            repositories: result.value.repositories,
+            query: trimmed,
+            searching: false,
+            error: null,
+            skipped: result.value.skipped
+          });
         } else {
           setState({
             repositories: [],
@@ -148,7 +161,8 @@ export function useCloneSearch(input: {
             searching: false,
             error: host !== "all" && FORGE_UNASKED_CODES.has(result.error.code)
               ? null
-              : result.error.message
+              : result.error.message,
+            skipped: []
           });
         }
       });

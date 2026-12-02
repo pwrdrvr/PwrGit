@@ -40,6 +40,9 @@ import { CloneRepoDialog } from "./CloneRepoDialog";
  *      query: only the exact name or rows answering what is typed.
  *  P4. Once nothing is in flight, the list is the latest answer (plus the
  *      confirmed exact name, if any).
+ *  P6. Once nothing is in flight, every instance the latest All answer says
+ *      failed is named in the box, a lapsed sign-in with its CLI command,
+ *      also beside other instances' rows.
  *
  * Every host, account and repository is contrived. `MBT_RUNS` widens it.
  */
@@ -53,7 +56,7 @@ type Req = { id: number; query: string; host: string; hostname?: string; asked: 
 type World = {
   labPresent: boolean;
   pending: (Req & { resolve: (value: unknown) => void })[];
-  latest: { query: string; scope: string; rows: string[] } | null;
+  latest: { query: string; scope: string; rows: string[]; skipped: { hostname: string; code: string }[] } | null;
   nextId: number;
 };
 let world: World;
@@ -146,7 +149,7 @@ function askedNow(): string[] {
 
 type Cmd =
   | { kind: "type"; text: string }
-  | { kind: "answer"; which: "latest" | "oldest"; mask: number; fail?: boolean }
+  | { kind: "answer"; which: "latest" | "oldest"; mask: number; fail?: boolean; down?: number }
   | { kind: "arrow"; dir: 1 | -1 }
   | { kind: "hover"; index: number }
   | { kind: "enter" }
@@ -159,7 +162,10 @@ const cmd: fc.Arbitrary<Cmd> = fc.oneof(
   { weight: 3, arbitrary: fc.record({ kind: fc.constant("type" as const), text: fc.constantFrom(...TEXTS) }) },
   { weight: 4, arbitrary: fc.record({
     kind: fc.constant("answer" as const), which: fc.constantFrom("latest" as const, "oldest" as const), mask: fc.nat(255),
-    fail: fc.boolean()
+    fail: fc.boolean(),
+    // Instances of an All search that fail (bit i = the i-th asked), the
+    // rest answering beside them.
+    down: fc.nat(3)
   }) },
   { weight: 2, arbitrary: fc.record({ kind: fc.constant("arrow" as const), dir: fc.constantFrom(1 as const, -1 as const) }) },
   fc.record({ kind: fc.constant("hover" as const), index: fc.nat(5) }),
@@ -206,16 +212,27 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
         if (world.pending.length === 0) continue;
         const req = c.which === "latest" ? world.pending.at(-1)! : world.pending[0]!;
         world.pending.splice(world.pending.indexOf(req), 1);
-        // Main answers only from the instances this request asked.
-        const pool = SLUGS.flatMap((slug) => req.asked.map((host) => [slug, host] as const));
+        // Main answers only from the instances this request asked. An All
+        // search names the instances that failed beside the others' rows: a
+        // lapsed sign-in on github.com, a broken forge on the other.
+        const failed = req.hostname === undefined
+          ? req.asked.filter((_, i) => ((c.down ?? 0) >> i) & 1)
+          : [];
+        const skipped = failed.map((hostname) => hostname === GH
+          ? { host: "github", hostname, code: "forge_login_required", message: "GitHub authentication is required." }
+          : { host: "github", hostname, code: "search_failed", message: "HTTP 502: Bad Gateway" });
+        const pool = SLUGS.flatMap((slug) => req.asked.filter((h) => !failed.includes(h)).map((host) => [slug, host] as const));
         const rows = c.fail === true ? [] : pool.filter((_, i) => (c.mask >> i) & 1).slice(0, 6);
         const isLatest = world.pending.every((p) => p.id < req.id);
         if (isLatest) {
-          world.latest = { query: req.query, scope: req.hostname ?? "", rows: rows.map(([s, h]) => `${s}@${h}`) };
+          world.latest = {
+            query: req.query, scope: req.hostname ?? "", rows: rows.map(([s, h]) => `${s}@${h}`),
+            skipped: c.fail === true ? [] : skipped
+          };
         }
         await act(async () => req.resolve(c.fail === true
           ? { ok: false, error: { kind: "remote", code: "lookup_failed", message: "HTTP 502: Bad Gateway" } }
-          : ok(rows.map(([s, h]) => repo(s, h)))));
+          : ok({ repositories: rows.map(([s, h]) => repo(s, h)), skipped })));
         break;
       }
       case "arrow":
@@ -310,6 +327,19 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
       // At most the confirmed exact name, which leads the list.
       expect({ label, extra: extra.filter((r) => r !== afterRows[0] || r.split("@")[0] !== world.latest!.query) },
         "nothing beyond the answer is listed").toEqual({ label, extra: [] });
+
+      // P6: every instance that failed is named, a lapsed sign-in with the
+      // command that fixes it.
+      const notice = container.querySelector(".clone-source-results .clone-skipped")?.textContent ?? "";
+      const unnamed = world.latest.skipped.filter(({ hostname, code }) =>
+        !notice.includes(hostname) ||
+        (code === "forge_login_required" && !notice.includes(`gh auth login --hostname ${hostname}`)));
+      expect({ label, unnamed }, "every instance that failed is named").toEqual({ label, unnamed: [] });
+      // ...and an answer with no failures names none: a held line from an
+      // earlier answer would say an instance was skipped that was searched.
+      if (world.latest.skipped.length === 0) {
+        expect({ label, notice }, "nothing is named when nothing failed").toEqual({ label, notice: "" });
+      }
     }
   }
 }
@@ -372,4 +402,19 @@ it("Enter while the next query is asked does not pick the last query's rows", as
     { kind: "type", text: "kite-" },
     { kind: "enter" }
   ]);
+});
+
+// An expired sign-in on github.com beside the Enterprise instance's rows was
+// dropped: the box listed northwind's rows and never said github.com was not
+// searched, so a repository only there read as "does not exist".
+it("an instance that fails beside another's rows is named in the box", async () => {
+  await replay(true, [
+    { kind: "type", text: "kite" }, { kind: "wait" },
+    { kind: "answer", which: "latest", mask: 0b1111, down: 0b01 }
+  ]);
+  expect(listed().length).toBeGreaterThan(0);
+  expect(listed().every((row) => row.endsWith(`@${LAB}`))).toBe(true);
+  expect(container.querySelector(".clone-skipped")?.textContent).toBe(
+    `Not searched: ${GH} (signed out: run gh auth login --hostname ${GH})`
+  );
 });

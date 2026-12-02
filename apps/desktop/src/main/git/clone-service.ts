@@ -34,6 +34,8 @@ import {
   type CloneProgress,
   type CloneProtocol,
   type CloneRepository,
+  type CloneSearchResult,
+  type CloneSearchSkip,
   type ClonedRepo,
   type ForgeHost,
   type ForgeHostMap,
@@ -559,7 +561,7 @@ export class CloneService {
     input: string,
     host: ForgeHost | "all" = "github",
     hostname?: string
-  ): Promise<Result<CloneRepository[]>> {
+  ): Promise<Result<CloneSearchResult>> {
     const profile = this.profiles.get(profileId);
     if (profile === null) {
       return err({
@@ -569,7 +571,7 @@ export class CloneService {
       });
     }
     const parsed = parseSearchInput(input);
-    if (parsed === null) return ok([]);
+    if (parsed === null) return ok({ repositories: [], skipped: [] });
     const forges = await this.statuses();
     if (host !== "all" && host !== "other") {
       const unavailable = forgeUnavailable(forges, host, hostname);
@@ -604,8 +606,20 @@ export class CloneService {
       }
     });
     const repositories = answers.flatMap((answer) => answer.ok ? answer.value : []);
-    const failure = answers.find((answer) => !answer.ok);
-    return repositories.length === 0 && failure ? failure : ok(repositories);
+    // A scoped search has one instance, and its failure is the answer.
+    if (host !== "all") {
+      const failure = answers.find((answer) => !answer.ok);
+      return failure ?? ok({ repositories, skipped: [] });
+    }
+    // All names every instance that did not answer, also beside another
+    // instance's rows. Dropping it whenever any rows came back is how an
+    // expired Enterprise sign-in read as "that repository does not exist".
+    const skipped = answers.flatMap((answer, index): CloneSearchSkip[] => {
+      if (answer.ok) return [];
+      const target = targets[index]!;
+      return [{ host: target.host, hostname: target.hostname, code: answer.error.code, message: answer.error.message }];
+    });
+    return ok({ repositories, skipped });
   }
 
   destinations(

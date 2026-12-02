@@ -35,7 +35,7 @@ const bridge = {
       case "forge:hosts": return ok({ overrides: {} });
       case "repo:cloneDestinations":
         return ok([{ path: "/Users/dana/src/acme", root: "/Users/dana/src", relativePath: "acme", repoCount: 4 }]);
-      case "repo:searchCloneSources": return ok([api]);
+      case "repo:searchCloneSources": return ok({ repositories: [api], skipped: [] });
       case "repo:checkCloneSource": return ok(api);
       case "repo:forkTargets": return ok([]);
       case "remote:deepenHistory": return new Promise(() => undefined);
