@@ -26,9 +26,15 @@ HTTP Session in Settings first; supply its short-lived bootstrap credential
 separately when the host prompts. Browser OAuth is not used over IPC.
 
 The desktop exposes app-backed tools for profiles, repositories, recent visits,
-worktrees, refresh and navigation, plus bounded repository discovery, checkout
-location, metadata and read-only live forge status. Tools retain their schemas,
-annotations and structured/text output.
+worktrees, refresh and navigation, sparse-checkout inspection/planning/apply
+(`pwrgit_app_sparse_checkout_inspect`, `pwrgit_app_sparse_checkout_list_dirs`,
+`pwrgit_app_sparse_checkout_plan`, and `pwrgit_app_sparse_checkout_apply`), plus
+bounded repository discovery, checkout location, metadata and read-only live
+forge status. Sparse-checkout apply is scoped to one worktree, requires
+`repository.clone`, a fresh plan fingerprint, and explicit confirmation (plus
+explicit opt-in before replacing legacy non-cone rules or removing tracked
+directories that contain ignored files). Tools retain their schemas, annotations
+and structured/text output.
 
 Use `pwrgit_find_checkout` to locate an existing clone. To acquire a missing
 checkout, use Clone or Fork in the desktop app. Agent-initiated checkout tools

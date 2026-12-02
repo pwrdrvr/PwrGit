@@ -1,4 +1,12 @@
 import type { StackAction, StackApplied, StackConflict, StackPlanPreview, StackSnapshot } from "./stacks";
+import type {
+  SparseCheckoutAction,
+  SparseCheckoutApplyRequest,
+  SparseCheckoutApplyResult,
+  SparseCheckoutPlan,
+  SparseCheckoutStatus,
+  SparseDirectoryListing
+} from "./sparse-checkout";
 // Typed Commands + Events registry — the single source of truth for the
 // command-bus across main / preload / renderer.
 //
@@ -1745,6 +1753,31 @@ export interface Commands {
   "worktree:setOrder": {
     req: { repoId: string; orderedWorktreeIds: string[] };
     res: null;
+  };
+  /** Inspect one worktree's sparse-checkout mode, cones, and cheap checkout-cost evidence. */
+  "worktree:sparseInspect": {
+    req: { worktreeId: string };
+    res: SparseCheckoutStatus;
+  };
+  /** List immediate child directories under `parentDir` from HEAD for cone picking. */
+  "worktree:sparseListDirs": {
+    req: {
+      worktreeId: string;
+      parentDir?: string;
+      query?: string;
+      limit?: number;
+    };
+    res: SparseDirectoryListing;
+  };
+  /** Review a sparse-checkout cone change or full-checkout restore for one worktree. */
+  "worktree:sparsePlan": {
+    req: { worktreeId: string; action: SparseCheckoutAction };
+    res: SparseCheckoutPlan;
+  };
+  /** Apply a reviewed sparse-checkout cone change or restore full checkout for one worktree. */
+  "worktree:sparseApply": {
+    req: SparseCheckoutApplyRequest;
+    res: SparseCheckoutApplyResult;
   };
   /** Persist the user's hand-arranged repo order within a profile. */
   "repo:setOrder": {

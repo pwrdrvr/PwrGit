@@ -3,6 +3,7 @@ import type { Worktree } from "@pwrgit/shared";
 import type { MenuItem } from "./ContextMenu";
 import {
   MISSING_RESET_HINT,
+  MISSING_SPARSE_HINT,
   PRIMARY_REMOVE_HINT,
   worktreeMenuItems
 } from "./worktree-menu-items";
@@ -76,11 +77,12 @@ describe("worktreeMenuItems", () => {
     expect(reset.hint).toBe(MISSING_RESET_HINT);
   });
 
-  it("puts Fork before Reset where the surface offers it", () => {
+  it("puts Fork before Sparse checkout and Reset where the surface offers them", () => {
     const items = worktreeMenuItems({
       worktree: worktree(),
       platform: "darwin",
       fork: { label: "Fork acme/widget…", onSelect: vi.fn() },
+      onSparseCheckout: vi.fn(),
       onResetToRemote: vi.fn()
     });
     expect(labels(items)).toEqual([
@@ -89,7 +91,20 @@ describe("worktreeMenuItems", () => {
       "Reveal in Finder",
       "—",
       "Fork acme/widget…",
+      "Sparse checkout…",
       "Reset to remote branch…"
     ]);
+  });
+
+  it("keeps Sparse checkout on a missing checkout, disabled, with its reason", () => {
+    const sparse = entry(
+      worktreeMenuItems({
+        worktree: worktree({ missing: true }),
+        onSparseCheckout: vi.fn()
+      }),
+      "Sparse checkout…"
+    );
+    expect(sparse.disabled).toBe(true);
+    expect(sparse.hint).toBe(MISSING_SPARSE_HINT);
   });
 });

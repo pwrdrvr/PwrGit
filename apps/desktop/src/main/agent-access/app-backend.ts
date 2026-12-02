@@ -1,9 +1,23 @@
-import { err, ok } from "@pwrgit/shared";
+import { err, ok, type PwrGitError } from "@pwrgit/shared";
 import type { AppBackend, AppCatalog } from "@pwrgit/mcp-server";
 import type { CommandBus } from "../command-bus";
 import type { DB } from "../persistence/db";
 import type { RepoIndexer } from "../git/repo-indexer";
 import type { ProfileService } from "../profiles/profile-service";
+
+function sparseCheckoutError(error: Pick<PwrGitError, "kind" | "code" | "message">): Error {
+  // Only expose typed application codes and application-authored validation
+  // guidance across MCP; never relay raw Git stderr.
+  const code = /^[a-z][a-z0-9_]{0,63}$/.test(error.code)
+    ? error.code
+    : "sparse_checkout_failed";
+  if (error.kind === "validation" || error.kind === "repo") {
+    return new Error(`${code}: ${error.message}`);
+  }
+  return new Error(
+    `${code}: Sparse checkout operation failed. See the PwrGit desktop log for details.`
+  );
+}
 
 type Navigation = { selectedWorktreeId: string | null; visits: Record<string, number> };
 export function createAppBackend(
@@ -66,6 +80,48 @@ export function createAppBackend(
     async refresh(repo) {
       const result = await bus.dispatch("repo:refreshWorktrees", { repoId: repo.id });
       if (!result.ok) throw new Error(result.error.message);
+    },
+    sparseCheckout: {
+      async inspect(_repo, worktree) {
+        const result = await bus.dispatch("worktree:sparseInspect", {
+          worktreeId: worktree.id
+        });
+        if (!result.ok) throw sparseCheckoutError(result.error);
+        return result.value as unknown as Record<string, unknown>;
+      },
+      async listDirs(_repo, worktree, input) {
+        const result = await bus.dispatch("worktree:sparseListDirs", {
+          worktreeId: worktree.id,
+          ...(input.parentDir === undefined ? {} : { parentDir: input.parentDir }),
+          ...(input.query === undefined ? {} : { query: input.query }),
+          ...(input.limit === undefined ? {} : { limit: input.limit })
+        });
+        if (!result.ok) throw sparseCheckoutError(result.error);
+        return result.value as unknown as Record<string, unknown>;
+      },
+      async plan(_repo, worktree, action) {
+        const result = await bus.dispatch("worktree:sparsePlan", {
+          worktreeId: worktree.id,
+          action
+        });
+        if (!result.ok) throw sparseCheckoutError(result.error);
+        return result.value as unknown as Record<string, unknown>;
+      },
+      async apply(_repo, worktree, input, authorizeWrite) {
+        const result = await bus.dispatch(
+          "worktree:sparseApply",
+          {
+            worktreeId: worktree.id,
+            action: input.action,
+            expectedFingerprint: input.expectedFingerprint,
+            allowLegacyNonConeConversion: input.allowLegacyNonConeConversion,
+            allowIgnoredRemoval: input.allowIgnoredRemoval
+          },
+          { authorizeSparseApply: authorizeWrite }
+        );
+        if (!result.ok) throw sparseCheckoutError(result.error);
+        return result.value as unknown as Record<string, unknown>;
+      }
     }
   };
 }

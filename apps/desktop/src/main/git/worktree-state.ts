@@ -256,6 +256,16 @@ export class WorktreeStateService {
     | null = null;
   private upstreamGone: ((change: UpstreamGoneChange) => void) | null = null;
   private forkSource: ForkSourceProbe | null = null;
+  private statusDurationListener:
+    | ((worktreeId: string, durationMs: number) => void)
+    | null = null;
+
+  /** Observe the wall time of each `git status` probe without extra Git spawns. */
+  onStatusDuration(
+    listener: (worktreeId: string, durationMs: number) => void
+  ): void {
+    this.statusDurationListener = listener;
+  }
 
   /** Count each branch against its fork's source as part of every probe. */
   setForkSourceProbe(probe: ForkSourceProbe): void {
@@ -562,6 +572,7 @@ export class WorktreeStateService {
     // that repo's branch and dirt as this row's.
     if (!checkoutExists(wt.path)) return this.markMissing(wt);
 
+    const statusStartedAt = performance.now();
     const statusRaw = await this.git(
       [
         "status",
@@ -578,6 +589,7 @@ export class WorktreeStateService {
       wt.path,
       NO_OPTIONAL_LOCKS
     );
+    const statusDurationMs = performance.now() - statusStartedAt;
     // Preserve cached state for transient Git failures, but check for deletion
     // again: a focus refresh can share this in-flight probe rather than start
     // another one after the checkout disappeared.
@@ -585,6 +597,7 @@ export class WorktreeStateService {
       ? requireExit0(statusRaw.value, ["status"])
       : statusRaw;
     if (!status.ok) return this.cachedUnlessMissing(wt);
+    this.statusDurationListener?.(worktreeId, statusDurationMs);
     if (wt.missing === 1) {
       this.db
         .prepare("UPDATE worktrees SET missing = 0 WHERE id = ?")

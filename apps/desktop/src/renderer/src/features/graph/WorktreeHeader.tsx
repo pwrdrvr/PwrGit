@@ -63,6 +63,8 @@ import {
   type PullChoice
 } from "./pull-choice";
 import { openResetToRemote } from "./reset-to-remote";
+import { openSparseCheckout } from "./sparse-checkout";
+import { SparseCheckoutChip } from "./SparseCheckoutChip";
 import { SshRemoteRecoveryDialog } from "./SshRemoteRecoveryDialog";
 import { ForkCheckoutDialog } from "../sidebar/ForkCheckoutDialog";
 import { routeBranch } from "../sidebar/fork-checkout-dialog";
@@ -2124,6 +2126,11 @@ export function WorktreeHeader({
           hooksShadowed={repositorySetup?.hooks.lfsShadowed ?? false}
           {...(onOpenSetup === undefined ? {} : { onOpenSetup: () => onOpenSetup() })}
         />
+        <SparseCheckoutChip
+          worktree={worktree}
+          repoName={repo.name}
+          onComplete={(summary) => showFlash({ text: summary, tone: "ok" }, 2600)}
+        />
         {(repositorySetup?.hooks.active.length ?? 0) > 0 && <button type="button" className="discovery-hooks-chip" title={`${repositorySetup?.hooks.displayDirectory} · ${repositorySetup?.hooks.worktreeCount} worktrees`} onClick={() => onOpenSetup?.()}>hooks {repositorySetup?.hooks.active.length}</button>}
         {/* A bare `gh pr create` here would pick a repository by remote NAME
             (`upstream` first), or the user told PwrGit the fork moved on and
@@ -2368,6 +2375,14 @@ export function WorktreeHeader({
             label: forkMenuLabel(repo),
             onSelect: () => setForkPrompt({ tracking: null })
           }}
+          onSparseCheckout={() =>
+            openSparseCheckout({
+              worktree,
+              repoName: repo.name,
+              onComplete: (summary) =>
+                showFlash({ text: summary, tone: "ok" }, 2600)
+            })
+          }
           onResetToRemote={() =>
             openResetToRemote({
               worktree,

@@ -47,6 +47,7 @@ import { samePayload } from "../../lib/samePayload";
 import { ContextMenu, type MenuItem } from "../shell/ContextMenu";
 import { forkMenuLabel, worktreeMenuItems } from "../shell/worktree-menu-items";
 import { openResetToRemote } from "../graph/reset-to-remote";
+import { openSparseCheckout } from "../graph/sparse-checkout";
 import { ReadError } from "../shell/ReadError";
 import {
   parseFocusVisits,
@@ -1188,6 +1189,7 @@ export function Sidebar({
       worktree: w,
       platform,
       fork: { label: forkMenuLabel(repo), onSelect: () => onForkCheckout(repo) },
+      onSparseCheckout: () => openSparseCheckout({ worktree: w, repoName: repo.name }),
       onResetToRemote: () => openResetToRemote({ worktree: w }),
       onRemove: () => onRemoveWorktree(w.id)
     });

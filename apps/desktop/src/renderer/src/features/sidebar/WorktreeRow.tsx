@@ -19,6 +19,7 @@ import {
   useViewportTooltip
 } from "../../lib/useViewportTooltip";
 import { openResetToRemote } from "../graph/reset-to-remote";
+import { openSparseCheckout } from "../graph/sparse-checkout";
 import { WorktreeMenu } from "../shell/WorktreeMenu";
 import { PrChip } from "./PrChip";
 import {
@@ -463,6 +464,7 @@ export function WorktreeRow({
         {...(forkLabel === undefined || onFork === undefined
           ? {}
           : { fork: { label: forkLabel, onSelect: onFork } })}
+        onSparseCheckout={() => openSparseCheckout({ worktree })}
         onResetToRemote={() => openResetToRemote({ worktree })}
         onRemove={onRemove}
       />
