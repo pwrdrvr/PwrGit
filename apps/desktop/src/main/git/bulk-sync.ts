@@ -27,8 +27,8 @@ import {
 } from "./dugite";
 import { formatPullDuration, PullWatchdog } from "./pull-watchdog";
 import {
-  BULK_OPERATION_STATE_PATHS, readBulkSyncSnapshot, readBulkSyncRefs,
-  bulkSyncRefsChanged, remoteTipsUnchanged, inspectReadOnlyWorktree, type BulkSyncSnapshot
+  BULK_OPERATION_STATE_PATHS, HEAD_REVISIONS, readBulkSyncSnapshot, readBulkSyncRefs, readFetchRefs,
+  bulkSyncRefsChanged, remoteTipsUnchanged, inspectReadOnlyWorktree, inspectScheduledWorktree, type BulkSyncSnapshot
 } from "./bulk-sync-preflight";
 import {
   repoMaySyncFork,
@@ -43,7 +43,7 @@ export const BULK_SYNC_CONCURRENCY = 3;
 /** Each repository worker runs at most four independent checkout operations. */
 export const BULK_WORKTREE_CONCURRENCY = 4;
 
-const HEAD_REVISIONS = ["--revs-only", "HEAD", "--symbolic-full-name", "HEAD", "--"];
+const FETCH_MAINTENANCE_INTERVAL_MS = 60 * 60 * 1000;
 
 export type BulkSyncRepoInput = {
   id: string;
@@ -79,6 +79,9 @@ export type BulkSyncOptions = {
     repo: BulkSyncRepoInput,
     work: (pause?: AutomaticSyncPause) => Promise<void>
   ) => Promise<void>;
+  /** Shared across scheduled cycles. A due fetch gives Git its usual chance
+   * to run auto-maintenance, under the same repository lock as the fetch. */
+  lastScheduledMaintenance?: Map<string, number>;
   onRepoCompleted?: (
     repo: BulkSyncRepoInput,
     result: BulkSyncRepoResult
@@ -269,19 +272,18 @@ function cancelledRemote(remote: string): BulkSyncRemoteResult {
 async function fetchConfiguredRemotes(
   git: GitExec,
   repo: BulkSyncRepoInput,
+  remotes: ConfiguredRemote[],
   signal: AbortSignal | undefined,
   report: ReportProgress,
-  snapshot: BulkSyncSnapshot | null
-): Promise<Result<BulkSyncRemoteResult[]>> {
-  report({ detail: "Reading remote configuration…" });
-  const listed = snapshot === null ? await configuredRemotes(git, repo.path) : ok(snapshot.remotes);
-  if (!listed.ok) return listed;
+  snapshot: BulkSyncSnapshot | null,
+  lastMaintenance: Map<string, number> | undefined
+): Promise<BulkSyncRemoteResult[]> {
   const results: BulkSyncRemoteResult[] = [];
   const complete = (result: BulkSyncRemoteResult): void => {
     results.push(result);
     report({ remoteResult: result });
   };
-  for (const remote of listed.value) {
+  for (const remote of remotes) {
     if (remote.configError) {
       complete({
         remote: remote.name,
@@ -321,11 +323,21 @@ async function fetchConfiguredRemotes(
     }
     if (raw === undefined) {
       report({ detail: `Fetching ${remote.name}…` });
-      raw = await git(
-        ["fetch", "--atomic", "--prune", "--progress", remote.name],
-        repo.path,
-        signal === undefined ? undefined : { signal }
-      );
+      const last = lastMaintenance?.get(repo.path);
+      const elapsed = last === undefined ? Infinity : Date.now() - last;
+      const deferMaintenance = elapsed >= 0 && elapsed < FETCH_MAINTENANCE_INTERVAL_MS;
+      const args = ["fetch", "--atomic", "--prune", "--progress"];
+      const fetchOptions = signal === undefined ? undefined : { signal };
+      raw = await git([...args, ...(deferMaintenance ? ["--no-auto-maintenance"] : []), remote.name], repo.path, fetchOptions);
+      // Older installed Git calls the same option --no-auto-gc. Usage
+      // errors occur before a transfer or a ref update.
+      if (deferMaintenance && raw.ok && raw.value.exitCode === 129 &&
+        raw.value.stderr.includes("no-auto-maintenance")) {
+        raw = await git([...args, "--no-auto-gc", remote.name], repo.path, fetchOptions);
+      }
+      if (!deferMaintenance && raw.ok && raw.value.exitCode === 0 && !isAborted(signal)) {
+        lastMaintenance?.set(repo.path, Date.now());
+      }
     }
     if (isAborted(signal)) {
       complete(cancelledRemote(remote.name));
@@ -347,7 +359,7 @@ async function fetchConfiguredRemotes(
     }
     complete({ remote: remote.name, outcome: "fetched" });
   }
-  return ok(results);
+  return results;
 }
 
 function worktreeResult(
@@ -851,10 +863,12 @@ async function syncRepo(
 ): Promise<BulkSyncRepoResult> {
   if (isAborted(options.signal)) return cancelledRepo(repo);
   const git = watchedGit(exec, options.signal);
+  const automatic = options.withAutomaticSync !== undefined;
+  report({ detail: "Reading remote configuration…" });
   let snapshot = options.mode === "soft-pull" && repo.worktrees.length > 0
     ? await readBulkSyncSnapshot(git, repo.path) : null;
-  const fetched = await fetchConfiguredRemotes(git, repo, options.signal, report, snapshot);
-  if (!fetched.ok) {
+  const remotes = snapshot === null ? await configuredRemotes(git, repo.path) : ok(snapshot.remotes);
+  if (!remotes.ok) {
     if (isAborted(options.signal)) return cancelledRepo(repo);
     return {
       repoId: repo.id,
@@ -866,18 +880,30 @@ async function syncRepo(
       message: "Git could not read or fetch the repository's remotes."
     };
   }
+  const beforeFetch = automatic && options.mode === "fetch" &&
+    remotes.value.some((remote) => !remote.skipFetchAll && !remote.configError)
+    ? await readFetchRefs(git, repo.path) : null;
+  const fetched = await fetchConfiguredRemotes(
+    git, repo, remotes.value, options.signal, report, snapshot,
+    automatic ? options.lastScheduledMaintenance : undefined
+  );
   let worktrees: BulkSyncWorktreeResult[] = [];
   let refsChanged: boolean | undefined;
+  const anyFetched = fetched.some((remote) => remote.outcome === "fetched");
+  if (beforeFetch !== null && anyFetched) {
+    const afterFetch = await readFetchRefs(git, repo.path);
+    if (afterFetch !== null) refsChanged = beforeFetch !== afterFetch;
+  }
   if (options.mode === "soft-pull") {
     // Fetch may have added, deleted or rewritten upstream tips. Read them in
     // one batch again before selecting checkouts that actually need a pull.
-    if (snapshot !== null && fetched.value.some((remote) => remote.outcome === "fetched")) {
+    if (snapshot !== null && anyFetched) {
       const refs = await readBulkSyncRefs(git, repo.path);
       refsChanged = refs === null ? undefined : bulkSyncRefsChanged(snapshot.refs, refs.refs);
       snapshot = refs === null ? null : { ...snapshot, ...refs };
     }
     const fetchedByName = new Map(
-      fetched.value.map((result) => [result.remote, result])
+      fetched.map((result) => [result.remote, result])
     );
     const runWorktree: LockRunner =
       options.runWorktree ?? ((_id, operation) => operation());
@@ -919,8 +945,10 @@ async function syncRepo(
           maySyncFork &&
           repo.forkSync !== undefined &&
           worktreeMayHaveForkSource(snapshot, worktree.path, repo.forkSync);
+        const inspectIdle = () =>
+          (automatic ? inspectScheduledWorktree : inspectReadOnlyWorktree)(git, snapshot, worktree.path, fetchedByName);
         if (!checkFork) {
-          const readOnly = await inspectReadOnlyWorktree(git, snapshot, worktree.path, fetchedByName);
+          const readOnly = await inspectIdle();
           if (readOnly !== null && !isAborted(options.signal)) return worktreeResult(worktree, readOnly);
         }
         if (maySyncFork && repo.forkSync !== undefined) {
@@ -932,9 +960,14 @@ async function syncRepo(
             fetchedByName,
             options.signal,
             reportWorktree,
-            runRepoPush
+            runRepoPush,
+            automatic
           );
           if (forked !== null) return forked;
+          if (automatic && checkFork && !isAborted(options.signal)) {
+            const readOnly = await inspectIdle();
+            if (readOnly !== null && !isAborted(options.signal)) return worktreeResult(worktree, readOnly);
+          }
         }
         return softPullWorktree(git, exec, worktree, fetchedByName, options.signal, reportWorktree);
       });
@@ -954,8 +987,8 @@ async function syncRepo(
     repoId: repo.id,
     name: repo.name,
     path: repo.path,
-    outcome: repoOutcome(options.mode, fetched.value, worktrees),
-    remotes: fetched.value,
+    outcome: repoOutcome(options.mode, fetched, worktrees),
+    remotes: fetched,
     worktrees,
     ...(refsChanged === undefined ? {} : { refsChanged })
   };

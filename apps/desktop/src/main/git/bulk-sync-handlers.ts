@@ -154,6 +154,7 @@ export function registerBulkSyncHandlers(
   >();
   const automaticProfiles = new Set<string>();
   const pauses = new AutomaticSyncPauses(db);
+  const lastScheduledMaintenance = new Map<string, number>();
 
   bus.register("remote:listAutomaticSyncPauses", ({ profileId }) =>
     ok({ pauses: pauses.list(profileId) }));
@@ -314,7 +315,8 @@ export function registerBulkSyncHandlers(
         mode: req.mode,
         signal: controller.signal,
         ...(automatic ? {
-          withAutomaticSync: (repo, work) => pauses.run(req.profileId, repo, req.mode, work)
+          withAutomaticSync: (repo, work) => pauses.run(req.profileId, repo, req.mode, work),
+          lastScheduledMaintenance
         } : {}),
         runRepository: (repoId, operation) =>
           operations.runRepository(repoId, operation),

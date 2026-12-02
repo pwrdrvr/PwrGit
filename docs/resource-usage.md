@@ -97,44 +97,69 @@ file were both reported after priming. This result was measured on macOS with
 a working built-in file system monitor. Sparse checkout with a sparse index
 also reduced status cost when the work involved only a subset of manifests.
 
-## Bulk-pull change detection
+## Bulk sync change detection
 
 Bulk pull reads effective configuration and local refs in batches. Remotes
 with automatic tag following retain the ordinary atomic pruning fetch, since
 a new tag can be published without changing any branch tip. A second ref batch
-compares branch and tag names/ids to decide whether indexing and family-state
-recomputation are necessary. For an ordinary wildcard remote explicitly set to
-`tagOpt=--no-tags`, one `ls-remote` can skip fetch when branch tips are equal.
-Custom mappings and explicit tag-pruning configuration retain ordinary fetch.
-An explicit bulk Fetch always fetches.
+compares branch and tag refs. For an ordinary wildcard remote explicitly set
+to `tagOpt=--no-tags`, one `ls-remote` can skip fetch when branch tips are
+equal. Custom mappings and tag pruning retain Git's fetch behavior.
 
-Current, ahead-only, detached and untracked checkouts get one lightweight
-`status --porcelain=v2 --branch --untracked-files=no` under their checkout lock.
-This revalidates HEAD and its live upstream relationship after networking and
-queue waits, and detects unmerged index entries even without operation markers.
-A pruned upstream can also use this path when both the ref batch and live
-status show it missing.
-Changed, pending, diverged or uncertain checkouts retain the full safety checks
-and the second inspection immediately before mutation. Cleaning a blocked
-checkout or resetting a local branch does not require another remote change.
+Scheduled bulk Fetch always runs the configured fetch. It compares local ref
+names, object IDs, and symbolic targets before and after the transfers.
+Equality skips branch indexing and worktree state recomputation. A changed
+ref, including a newly followed tag, or an unavailable comparison keeps the
+family refresh. Direct symbolic target probes are bounded at eight per ref
+listing. Manual Fetch continues to refresh the family after a fetch.
+Published-tag checks follow their own hourly cadence and setting.
 
-Conditional includes and worktree configuration add an effective-configuration
-probe for each candidate linked checkout. Identity-only differences still use
-the shortcut; tracking differences retain the ordinary inspection path. Custom
-fetch mappings retain the ordinary fetch path. Unchanged refs skip branch-index
-and full worktree-state recomputation, including after a no-change fetch.
-Changed refs (including newly followed tags), unavailable comparisons and
-checkout updates retain the family refresh, since default-branch movement can
-affect siblings' badges too. Larger families share a Git ancestry comparison
-against a verified default commit. Each sibling still checks its own live
-status and uses checkout-local ancestry if its tip is outside the batch,
-the default moved, or the repository has special history settings. A current
-single-remote repository uses four Git
-processes plus one lightweight status per checkout; the explicit no-tags route
-uses three plus one per checkout. Published-tag checks retain their own hourly cadence and
-setting. The process-count oracle is
-`bulk-sync-preflight.property.test.ts`; actual energy savings still need a new
-representative recording.
+Scheduled bulk Pull settles a checkout with nothing to apply using its live
+HEAD and upstream, Git operation paths, and `git ls-files --unmerged`. The
+probe resolves tracking in each checkout, so worktree-specific config applies.
+An idle fork-aware pull also verifies the live source tip. A possible
+fast-forward still runs the full status and safety checks twice before
+merging. If the cheaper probe cannot settle the checkout, the full
+inspection decides the outcome. Manual bulk Pull still uses the status-based
+preflight.
+
+The first successful scheduled transfer and the first one due an hour later
+give Git its usual auto-maintenance opportunity. The intervening scheduled
+bulk transfers pass `--no-auto-maintenance`. Git continues to decide whether
+configured tasks are due. The cadence is in memory and starts again after an
+app restart. Only a successful transfer advances the maintenance window.
+Manual commands, the on-demand fetch performed by a
+remote-tip check, and the checkout-local refetch after a fork push use their
+ordinary Git maintenance behavior.
+
+### Scheduled sync measurements
+
+The comparison used the registered sync handler, branch indexer, and worktree
+refresher on macOS arm64 with Git 2.56.0, using PR #726's `f27fd010` as the
+baseline. Each disposable
+repository used a local bare remote, a clean checkout, and filesystem monitor
+and untracked cache disabled. Samples are medians of three warm no-op cycles.
+Process counts include app-launched Git and Trace2 child starts. CPU is user
+plus system time for those Git invocations and their waited-for descendants.
+The separately scheduled published-tag check was disabled for the comparison.
+
+| Tracked paths per worktree | Worktrees | Fetch processes | Fetch CPU seconds | Pull processes | Pull CPU seconds |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 16,000 | 1 | 13 → 9 | 0.257 → 0.045 | 8 → 9 | 0.234 → 0.049 |
+| 32,000 | 1 | 13 → 9 | 0.489 → 0.053 | 8 → 9 | 0.426 → 0.052 |
+| 64,000 | 1 | 13 → 9 | 0.900 → 0.070 | 8 → 9 | 0.823 → 0.052 |
+| 16,000 | 2 | 20 → 9 | 0.679 → 0.060 | 9 → 12 | 0.624 → 0.065 |
+| 16,000 | 4 | 32 → 9 | 1.793 → 0.045 | 11 → 18 | 1.697 → 0.101 |
+
+Every idle cycle in the table went from one status scan per checkout to zero.
+Pull exchanged each scan for three plumbing invocations. In a separate
+direct-fetch probe, the flag removed one maintenance child per transfer and
+reduced median CPU time from 31.7 to 21.9 ms. A targeted tip-check fetch and
+the fork push refetch each started one maintenance child with auto-maintenance
+enabled. Advertisement-only checks and fetches with `maintenance.auto=false`
+started none. The real-Git regression tests in
+`bulk-sync-preflight.property.test.ts` also cover tag following during
+maintenance-free intervals and the return of an auto-maintenance run when due.
 
 ## Initial investigation, November 15, 2026
 
