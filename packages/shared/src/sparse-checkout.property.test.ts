@@ -7,6 +7,7 @@ import {
   canonicalizeConeDirectories,
   classifyCheckoutCost,
   coneCoverageForDirectory,
+  createConeMatcher,
   isPathInCone,
   normalizeConeDirectory,
   parseSparseCheckoutPatterns
@@ -129,6 +130,18 @@ describe("sparse-checkout pure rules (property)", () => {
           if (coverage === "included") {
             expect(isPathInCone(`${dir}/sub/${fileName}`, cones)).toBe(true);
           }
+
+          // O(depth) ConeMatcher must match the reference linear predicates identically.
+          const matcher = createConeMatcher(cones);
+          expect(matcher.isPathInCone(fileName)).toBe(isPathInCone(fileName, cones));
+          expect(matcher.isPathInCone(`${dir}/${fileName}`)).toBe(
+            isPathInCone(`${dir}/${fileName}`, cones)
+          );
+          expect(matcher.isPathInCone(`${dir}/sub/${fileName}`)).toBe(
+            isPathInCone(`${dir}/sub/${fileName}`, cones)
+          );
+          expect(matcher.coverageForDirectory(dir)).toBe(coverage);
+          expect(matcher.hasDirectCone(dir)).toBe(cones.includes(dir));
         }
       )
     );
@@ -154,10 +167,28 @@ describe("sparse-checkout pure rules (property)", () => {
       "/*\n!/*/\n/src/*.ts\n",
       "/*\n/src/\n", // missing !/*/
       "/*\n!/*/\n!/src/*/\n", // missing /src/ parent
+      "/*\n!/*/\n/a/\n!/a/*/\n", // dangling excluded parent with no leaf cone
+      "/*\n!/*/\n/a/b/\n", // missing /a/ and !/a/*/ ancestor rules
       ""
     ]) {
-      expect(parseSparseCheckoutPatterns(nonCone).isCone).toBe(false);
+      expect(parseSparseCheckoutPatterns(nonCone).isCone, nonCone).toBe(false);
     }
+
+    // Git writes `/app/\[slug]/` (escaping `[` but leaving `]` unescaped).
+    expect(
+      parseSparseCheckoutPatterns("/*\n!/*/\n/app/\n!/app/*/\n/app/\\[slug]/\n")
+    ).toEqual({
+      isCone: true,
+      cones: ["app/[slug]"]
+    });
+
+    // Overlapping leaf cones canonicalize to the minimal parent cone set.
+    expect(
+      parseSparseCheckoutPatterns("/*\n!/*/\n/a/\n/a/b/\n")
+    ).toEqual({
+      isCone: true,
+      cones: ["a"]
+    });
   });
 
   it("classifyCheckoutCost is monotonic and flags any single threshold breach", () => {

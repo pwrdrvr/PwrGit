@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Sparse checkout harness</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 16px;
+        background: var(--bg-app);
+        color: var(--text-primary);
+      }
+      .sparse-harness {
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+      .sparse-harness__section {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .sparse-harness__caption {
+        font: 600 11px/1.3 var(--font-mono);
+        color: var(--text-muted);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      .sparse-harness__header-box {
+        border: 1px solid var(--border-subtle);
+        border-radius: 8px;
+        background: var(--bg-panel);
+        overflow: hidden;
+      }
+      .sparse-harness__header-box > .pane {
+        min-width: 0;
+        width: auto;
+      }
+      .sparse-harness__dialog-stage {
+        position: relative;
+        width: 720px;
+        height: 760px;
+        border: 1px solid var(--border-subtle);
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      .sparse-harness__dialog-stage .overlay-backdrop {
+        position: absolute;
+        inset: 0;
+        padding: 16px;
+      }
+      .sparse-harness__dialog-stage .modal.sparse-dialog {
+        max-height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

@@ -9,6 +9,7 @@ import type { CheckoutCostTracker } from "./checkout-cost";
 import {
   applySparseCheckout,
   inspectSparseCheckout,
+  isWorktreeConfigEnabled,
   listSparseDirectories,
   planSparseCheckout,
   type SparseWorktreeTarget
@@ -131,11 +132,10 @@ export function registerSparseCheckoutHandlers(
     // If extensions.worktreeConfig is not yet enabled, Git writes to the shared
     // repository config — acquire repository -> worktree lock order. Otherwise
     // only this worktree's config.worktree, index, and files are modified.
-    const preInspect = await inspectSparseCheckout(boundedReadGit, target, {
-      costTracker
-    });
-    const needsRepoLock =
-      !preInspect.ok || !preInspect.value.worktreeConfigEnabled;
+    const needsRepoLock = !(await isWorktreeConfigEnabled(
+      boundedReadGit,
+      target.path
+    ));
 
     const runApply = async () => {
       // Re-resolve inside the lock in case the worktree was removed or went missing.

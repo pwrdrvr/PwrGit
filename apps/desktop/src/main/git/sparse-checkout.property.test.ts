@@ -755,10 +755,10 @@ describe("sparse-checkout Git oracle, model, and scaling tests", () => {
     const nestedWt = join(repo, "manifests/p/PwrDrvr/.claude/worktrees/agent1");
     runFixtureGit(repo, ["worktree", "add", "-q", "-b", "nested-kept", nestedWt]);
 
-    const ignoredStatusCalls: string[][] = [];
+    const statusCalls: string[][] = [];
     const spyingGit: GitExec = (args, cwd, opts) => {
-      if (args[0] === "status" && args.includes("--ignored=matching")) {
-        ignoredStatusCalls.push(args);
+      if (args[0] === "status") {
+        statusCalls.push(args);
       }
       return baseGit(args, cwd, opts);
     };
@@ -767,9 +767,9 @@ describe("sparse-checkout Git oracle, model, and scaling tests", () => {
       directories: ["manifests/p/PwrDrvr"]
     });
     expect(narrowPlan.ok).toBe(true);
-    expect(ignoredStatusCalls.length).toBe(1);
-    expect(ignoredStatusCalls[0]).toContain(":(top,literal)manifests");
-    expect(ignoredStatusCalls[0]).toContain(
+    expect(statusCalls.length).toBe(1);
+    expect(statusCalls[0]).toContain("--ignored=matching");
+    expect(statusCalls[0]).toContain(
       ":(exclude,top,literal)manifests/p/PwrDrvr/.claude/worktrees/agent1"
     );
   });
@@ -942,5 +942,156 @@ describe("sparse-checkout Git oracle, model, and scaling tests", () => {
     } finally {
       db.close();
     }
+  });
+
+  it("oracle: round-trips bracket ([slug]), space, Unicode, and leading-quote cone directories with real Git", async () => {
+    const root = makeTempDir("pg-sparse-special-");
+    const repo = initRepo(root, {
+      "README.md": "# special\n",
+      "app/[slug]/page.tsx": "export default 1;\n",
+      "my dir/file.txt": "space\n",
+      "café/menu.txt": "unicode\n",
+      '"quoted"/item.txt': "quoted\n",
+      "other/drop.txt": "drop\n"
+    });
+    const git = createSystemGit();
+    const target = targetOf("wt-special", repo, "main", true, []);
+    const wanted = ['"quoted"', "app/[slug]", "café", "my dir"];
+
+    const plan = await planSparseCheckout(git, target, {
+      kind: "set_cones",
+      directories: wanted,
+      sparseIndex: true
+    });
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    expect(plan.value.blockers).toEqual([]);
+
+    const applied = await applySparseCheckout(git, target, {
+      worktreeId: target.id,
+      action: { kind: "set_cones", directories: wanted, sparseIndex: true },
+      expectedFingerprint: plan.value.fingerprint
+    });
+    expect(applied.ok).toBe(true);
+    if (!applied.ok) return;
+    expect(applied.value.status.mode).toBe("cone");
+    expect(applied.value.status.cones).toEqual([...wanted].sort());
+    expect(existsSync(join(repo, "app/[slug]/page.tsx"))).toBe(true);
+    expect(existsSync(join(repo, '"quoted"/item.txt'))).toBe(true);
+    expect(existsSync(join(repo, "other/drop.txt"))).toBe(false);
+
+    // Re-planning the identical cones must recognize the checkout as a no-op.
+    const repeatPlan = await planSparseCheckout(git, target, {
+      kind: "set_cones",
+      directories: wanted,
+      sparseIndex: true
+    });
+    expect(repeatPlan.ok).toBe(true);
+    if (!repeatPlan.ok) return;
+    expect(repeatPlan.value.isNoOp).toBe(true);
+  });
+
+  it("oracle: detects ignored files deleted by Git in excluded tracked dirs even when only adding a cone", async () => {
+    const root = makeTempDir("pg-sparse-add-ign-");
+    const repo = initRepo(root, SAMPLE_TREE_FILES);
+    const git = createSystemGit();
+    const target = targetOf("wt-main", repo, "main", true, []);
+
+    const first = await applySparseCheckout(git, target, {
+      worktreeId: target.id,
+      action: { kind: "set_cones", directories: ["manifests/p/PwrDrvr"], sparseIndex: true },
+      allowIgnoredRemoval: true
+    });
+    expect(first.ok).toBe(true);
+
+    // While in cone `manifests/p/PwrDrvr`, an ignored file appears inside
+    // tracked directory `packages/core` (already outside the active cone).
+    mkdirSync(join(repo, "packages/core"), { recursive: true });
+    writeFileSync(join(repo, "packages/core/.env"), "SECRET=keep\n", "utf8");
+
+    // Adding a new cone (`packages/ui`) leaves `removedCones` empty, yet Git's
+    // `sparse-checkout set` still removes `packages/core/.env` on disk.
+    const addPlan = await planSparseCheckout(git, target, {
+      kind: "set_cones",
+      directories: ["manifests/p/PwrDrvr", "packages/ui"],
+      sparseIndex: true
+    });
+    expect(addPlan.ok).toBe(true);
+    if (!addPlan.ok) return;
+    expect(addPlan.value.removedCones).toEqual([]);
+    expect(addPlan.value.requiresIgnoredRemovalConfirm).toBe(true);
+    expect(addPlan.value.ignoredRisk.samplePaths).toContain("packages/core/.env");
+
+    // Without explicit opt-in, apply refuses and preserves `packages/core/.env`.
+    const blocked = await applySparseCheckout(git, target, {
+      worktreeId: target.id,
+      action: { kind: "set_cones", directories: ["manifests/p/PwrDrvr", "packages/ui"], sparseIndex: true },
+      expectedFingerprint: addPlan.value.fingerprint
+    });
+    expect(blocked.ok).toBe(false);
+    expect(existsSync(join(repo, "packages/core/.env"))).toBe(true);
+  });
+
+  it("oracle: rename outside->inside plus unstaged delete inside (2 RD) does not misreport unstaged_deletion_outside_cone", async () => {
+    const root = makeTempDir("pg-sparse-rename-del-");
+    const repo = initRepo(root, SAMPLE_TREE_FILES);
+    const git = createSystemGit();
+    const target = targetOf("wt-main", repo, "main", true, []);
+
+    runFixtureGit(repo, ["mv", "packages/core/index.ts", "manifests/p/PwrDrvr/moved.ts"]);
+    rmSync(join(repo, "manifests/p/PwrDrvr/moved.ts"));
+
+    const plan = await planSparseCheckout(git, target, {
+      kind: "set_cones",
+      directories: ["manifests/p/PwrDrvr"],
+      sparseIndex: true
+    });
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    const codes = plan.value.blockers.map((b) => b.code);
+    expect(codes).toContain("staged_outside_cone");
+    expect(codes).not.toContain("unstaged_deletion_outside_cone");
+  });
+
+  it("scaling: inspectSparseCheckout on full checkout and planSparseCheckout stay within minimal Git process budgets", async () => {
+    const root = makeTempDir("pg-sparse-budget-");
+    const repo = initRepo(root, SAMPLE_TREE_FILES);
+    const baseGit = createSystemGit();
+    const calls: string[][] = [];
+    const countedGit: GitExec = (args, cwd, opts) => {
+      calls.push([...args]);
+      return baseGit(args, cwd, opts);
+    };
+    const target = targetOf("wt-main", repo, "main", true, []);
+
+    // Warm sparse-index capability probe.
+    await inspectSparseCheckout(countedGit, target);
+    calls.length = 0;
+
+    // 1. Inspecting a full checkout should not spawn `rev-parse --git-path` (<= 2 Git spawns).
+    const fullInspected = await inspectSparseCheckout(countedGit, target);
+    expect(fullInspected.ok).toBe(true);
+    expect(calls.length).toBeLessThanOrEqual(2);
+
+    // 2. Planning a normal full->cone checkout should run at most 1 `git status` process.
+    calls.length = 0;
+    const plan = await planSparseCheckout(countedGit, target, {
+      kind: "set_cones",
+      directories: ["manifests/p/PwrDrvr"],
+      sparseIndex: true
+    });
+    expect(plan.ok).toBe(true);
+    const statusCalls = calls.filter((a) => a[0] === "status");
+    expect(statusCalls.length).toBe(1);
+
+    // 3. No-op apply (disable on already-full checkout) should not re-inspect after plan.
+    calls.length = 0;
+    const noopApplied = await applySparseCheckout(countedGit, target, {
+      worktreeId: target.id,
+      action: { kind: "disable" }
+    });
+    expect(noopApplied.ok).toBe(true);
+    const configCalls = calls.filter((a) => a[0] === "config");
+    expect(configCalls.length).toBe(1);
   });
 });

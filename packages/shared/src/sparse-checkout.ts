@@ -222,18 +222,84 @@ export function canonicalizeConeDirectories(
     return depthDiff !== 0 ? depthDiff : a < b ? -1 : a > b ? 1 : 0;
   });
 
+  const accepted = new Set<string>();
   const cones: string[] = [];
   const subsumed: Array<{ path: string; coveredBy: string }> = [];
   for (const candidate of ordered) {
-    const parent = cones.find((existing) => candidate.startsWith(`${existing}/`));
+    let parent: string | undefined;
+    let slash = candidate.indexOf("/");
+    while (slash !== -1) {
+      const prefix = candidate.slice(0, slash);
+      if (accepted.has(prefix)) {
+        parent = prefix;
+        break;
+      }
+      slash = candidate.indexOf("/", slash + 1);
+    }
     if (parent !== undefined) {
       subsumed.push({ path: candidate, coveredBy: parent });
     } else {
+      accepted.add(candidate);
       cones.push(candidate);
     }
   }
   cones.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   return { ok: true, cones, subsumed };
+}
+
+export type ConeMatcher = {
+  isPathInCone(relPath: string): boolean;
+  coverageForDirectory(dirPath: string): "included" | "ancestor" | "excluded";
+  hasDirectCone(dirPath: string): boolean;
+};
+
+/**
+ * Build an O(depth)-per-query cone matcher from canonical cone directories so
+ * large cone lists and large status/directory outputs never degrade to O(n * k).
+ */
+export function createConeMatcher(cones: readonly string[]): ConeMatcher {
+  const coneSet = new Set<string>();
+  const ancestorSet = new Set<string>();
+  for (const cone of cones) {
+    const clean = cone.replace(/^\/+|\/+$/g, "");
+    if (clean.length === 0) continue;
+    coneSet.add(clean);
+    let slash = clean.indexOf("/");
+    while (slash !== -1) {
+      ancestorSet.add(clean.slice(0, slash));
+      slash = clean.indexOf("/", slash + 1);
+    }
+  }
+
+  const isIncludedDir = (cleanDir: string): boolean => {
+    if (coneSet.has(cleanDir)) return true;
+    let slash = cleanDir.indexOf("/");
+    while (slash !== -1) {
+      if (coneSet.has(cleanDir.slice(0, slash))) return true;
+      slash = cleanDir.indexOf("/", slash + 1);
+    }
+    return false;
+  };
+
+  return {
+    isPathInCone(relPath: string): boolean {
+      const clean = relPath.replace(/^\/+|\/+$/g, "");
+      const slash = clean.lastIndexOf("/");
+      if (slash === -1) return true;
+      const dir = clean.slice(0, slash);
+      return ancestorSet.has(dir) || isIncludedDir(dir);
+    },
+    coverageForDirectory(dirPath: string): "included" | "ancestor" | "excluded" {
+      const clean = dirPath.replace(/^\/+|\/+$/g, "");
+      if (clean.length === 0) return "ancestor";
+      if (isIncludedDir(clean)) return "included";
+      if (ancestorSet.has(clean)) return "ancestor";
+      return "excluded";
+    },
+    hasDirectCone(dirPath: string): boolean {
+      return coneSet.has(dirPath.replace(/^\/+|\/+$/g, ""));
+    }
+  };
 }
 
 /**
@@ -288,7 +354,9 @@ function hasUnescapedGlob(raw: string): boolean {
       i += 1;
       continue;
     }
-    if (ch === "*" || ch === "?" || ch === "[" || ch === "]") return true;
+    // Git's cone writer escapes `*`, `?`, and `[` (e.g. `/app/\[slug]/`) while
+    // leaving `]` unescaped, because `]` is only a glob delimiter with `[`.
+    if (ch === "*" || ch === "?" || ch === "[") return true;
   }
   return false;
 }
@@ -360,11 +428,34 @@ export function parseSparseCheckoutPatterns(content: string):
   }
 
   // Leaf cones are included directories whose children were NOT excluded.
-  const leafCones = [...included]
-    .filter((dir) => !excludedChildrenOf.has(dir))
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const rawLeafCones = [...included].filter((dir) => !excludedChildrenOf.has(dir));
+  const canonical = canonicalizeConeDirectories(rawLeafCones);
+  if (!canonical.ok) {
+    return { isCone: false, rawPatterns };
+  }
 
-  return { isCone: true, cones: leafCones };
+  // Verify the cone file has exact ancestor prefixes (`/<anc>/` + `!/<anc>/*/`)
+  // for every leaf cone and no dangling excluded parent without a child cone.
+  const requiredAncestors = new Set<string>();
+  for (const cone of canonical.cones) {
+    let slash = cone.indexOf("/");
+    while (slash !== -1) {
+      requiredAncestors.add(cone.slice(0, slash));
+      slash = cone.indexOf("/", slash + 1);
+    }
+  }
+  for (const anc of requiredAncestors) {
+    if (!included.has(anc) || !excludedChildrenOf.has(anc)) {
+      return { isCone: false, rawPatterns };
+    }
+  }
+  for (const dir of excludedChildrenOf) {
+    if (!requiredAncestors.has(dir)) {
+      return { isCone: false, rawPatterns };
+    }
+  }
+
+  return { isCone: true, cones: canonical.cones };
 }
 
 /**

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   canonicalizeConeDirectories,
-  coneCoverageForDirectory,
+  createConeMatcher,
   formatCheckoutCostSummary,
   normalizeConeDirectory,
   type SparseCheckoutAction,
@@ -114,6 +114,7 @@ export function SparseCheckoutDialog({
   const [confirmIgnored, setConfirmIgnored] = useState(false);
 
   const mounted = useRef(true);
+  const sessionRef = useRef(0);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -129,7 +130,7 @@ export function SparseCheckoutDialog({
   const modalRef = useModal<HTMLDivElement>({ onClose: safeClose });
 
   const loadDir = useCallback(
-    async (parentDir: string) => {
+    async (parentDir: string, session = sessionRef.current) => {
       setDirNodes((prev) => ({
         ...prev,
         [parentDir]: {
@@ -144,7 +145,7 @@ export function SparseCheckoutDialog({
         worktreeId: worktree.id,
         ...(parentDir.length > 0 ? { parentDir } : {})
       });
-      if (!mounted.current) return;
+      if (!mounted.current || sessionRef.current !== session) return;
       if (!res.ok) {
         setDirNodes((prev) => ({
           ...prev,
@@ -174,13 +175,25 @@ export function SparseCheckoutDialog({
   );
 
   useEffect(() => {
-    let active = true;
+    const session = ++sessionRef.current;
     setBusy("inspect");
     setError(null);
     setErrorCode(null);
+    setStatus(null);
+    setStep("configure");
+    setGoal("cone");
+    setSelectedCones([]);
+    setManualPath("");
+    setManualError(null);
+    setFilterText("");
+    setDirNodes({});
+    setExpanded({});
+    setPlan(null);
+    setConfirmLegacy(false);
+    setConfirmIgnored(false);
     void dispatch("worktree:sparseInspect", { worktreeId: worktree.id }).then(
       (res) => {
-        if (!active || !mounted.current) return;
+        if (!mounted.current || sessionRef.current !== session) return;
         setBusy(null);
         if (!res.ok) {
           setError(res.error.message);
@@ -195,11 +208,11 @@ export function SparseCheckoutDialog({
             (next.mode === "cone" ? next.sparseIndexEnabled : true)
         );
         setGoal("cone");
-        void loadDir("");
+        void loadDir("", session);
       }
     );
     return () => {
-      active = false;
+      sessionRef.current += 1;
     };
   }, [loadDir, worktree.id]);
 
@@ -207,6 +220,11 @@ export function SparseCheckoutDialog({
     const res = canonicalizeConeDirectories(selectedCones);
     return res.ok ? res : { ok: true as const, cones: [], subsumed: [] };
   }, [selectedCones]);
+
+  const coneMatcher = useMemo(
+    () => createConeMatcher(canonical.cones),
+    [canonical.cones]
+  );
 
   const toggleExpand = (dirPath: string) => {
     const nextOpen = !expanded[dirPath];
@@ -256,6 +274,7 @@ export function SparseCheckoutDialog({
 
   const runPlan = useCallback(async () => {
     if (busy !== null) return;
+    const session = sessionRef.current;
     setBusy("plan");
     setError(null);
     setErrorCode(null);
@@ -263,7 +282,7 @@ export function SparseCheckoutDialog({
       worktreeId: worktree.id,
       action: currentAction()
     });
-    if (!mounted.current) return;
+    if (!mounted.current || sessionRef.current !== session) return;
     setBusy(null);
     if (!res.ok) {
       setError(res.error.message);
@@ -282,6 +301,7 @@ export function SparseCheckoutDialog({
     if (plan.requiresLegacyConversionConfirm && !confirmLegacy) return;
     if (plan.requiresIgnoredRemovalConfirm && !confirmIgnored) return;
 
+    const session = sessionRef.current;
     setBusy("apply");
     setError(null);
     setErrorCode(null);
@@ -292,7 +312,7 @@ export function SparseCheckoutDialog({
       allowLegacyNonConeConversion: confirmLegacy,
       allowIgnoredRemoval: confirmIgnored
     });
-    if (!mounted.current) return;
+    if (!mounted.current || sessionRef.current !== session) return;
     setBusy(null);
     if (!res.ok) {
       setError(res.error.message);
@@ -365,8 +385,8 @@ export function SparseCheckoutDialog({
       <>
         {visible.map((entry) => {
           const isOpen = expanded[entry.path] === true;
-          const coverage = coneCoverageForDirectory(entry.path, canonical.cones);
-          const directlySelected = canonical.cones.includes(entry.path);
+          const coverage = coneMatcher.coverageForDirectory(entry.path);
+          const directlySelected = coneMatcher.hasDirectCone(entry.path);
           const coveredByParent = coverage === "included" && !directlySelected;
           return (
             <div key={entry.path}>
@@ -428,7 +448,7 @@ export function SparseCheckoutDialog({
 
   return (
     <div
-      className="modal-backdrop"
+      className="overlay-backdrop"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) safeClose();
       }}
@@ -439,6 +459,7 @@ export function SparseCheckoutDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="sparse-dialog-title"
+        tabIndex={-1}
       >
         <div className="sparse-dialog__head">
           <div className="sparse-dialog__title-row">
@@ -568,7 +589,7 @@ export function SparseCheckoutDialog({
                     />
                     <button
                       type="button"
-                      className="btn"
+                      className="modal__cancel"
                       onClick={addManualPath}
                     >
                       Add folder
@@ -779,7 +800,7 @@ export function SparseCheckoutDialog({
               {errorCode === "plan_stale" && (
                 <button
                   type="button"
-                  className="btn sparse-refresh-btn"
+                  className="modal__cancel sparse-refresh-btn"
                   onClick={() => void runPlan()}
                 >
                   Refresh review
@@ -794,7 +815,7 @@ export function SparseCheckoutDialog({
             <>
               <button
                 type="button"
-                className="btn"
+                className="modal__cancel"
                 aria-disabled={busy === "apply"}
                 onClick={() => {
                   if (busy === "apply") return;
@@ -807,7 +828,7 @@ export function SparseCheckoutDialog({
               </button>
               <button
                 type="button"
-                className="btn"
+                className="modal__cancel"
                 aria-disabled={busy === "apply"}
                 onClick={safeClose}
               >
@@ -815,7 +836,7 @@ export function SparseCheckoutDialog({
               </button>
               <button
                 type="button"
-                className="btn btn--primary"
+                className="modal__create"
                 aria-busy={busy === "apply"}
                 aria-disabled={!canApply}
                 disabled={!canApply}
@@ -832,14 +853,14 @@ export function SparseCheckoutDialog({
             <>
               <button
                 type="button"
-                className="btn"
+                className="modal__cancel"
                 onClick={safeClose}
               >
                 Cancel
               </button>
               <button
                 type="button"
-                className="btn btn--primary"
+                className="modal__create"
                 aria-busy={busy === "plan"}
                 aria-disabled={status === null || busy !== null}
                 disabled={status === null || busy !== null}

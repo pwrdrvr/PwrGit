@@ -9764,9 +9764,11 @@ a.forge-chip:focus-visible {
 .wt-header.fit-chip-short .sync-chip[data-short]::after {
   content: attr(data-short);
 }
-/* The LFS chip cannot shrink, and while it is hidden the sticky toast still
-   carries a broken setup at any width. */
-.wt-header.fit-no-lfs .wt-header__state .lfs-chip {
+/* The LFS and sparse-checkout chips cannot shrink; while hidden at narrow
+   widths, LFS still carries a broken setup in its sticky toast and Sparse
+   checkout remains reachable from the worktree menu. */
+.wt-header.fit-no-lfs .wt-header__state .lfs-chip,
+.wt-header.fit-no-lfs .wt-header__state .sparse-chip {
   display: none;
 }
 /* ↓behind survives this step as the Pull button's `.is-behind` accent. The
@@ -23560,14 +23562,16 @@ button.agent-auth-node:focus-visible,
   outline-offset: 1px;
 }
 
-.sparse-dialog {
+.modal.sparse-dialog {
   width: min(620px, 94vw);
-  max-height: min(760px, 88vh);
+  max-height: min(740px, 88vh);
   display: flex;
   flex-direction: column;
   gap: 12px;
+  overflow: clip;
 }
 .sparse-dialog__head {
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -23615,6 +23619,7 @@ button.agent-auth-node:focus-visible,
   border: 1px solid var(--border-subtle);
 }
 .sparse-dialog__body {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -23904,9 +23909,10 @@ button.agent-auth-node:focus-visible,
   margin-left: 8px;
 }
 .sparse-dialog__foot {
+  flex: 0 0 auto;
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  padding-top: 6px;
+  padding-top: 8px;
   border-top: 1px solid var(--border-subtle);
 }

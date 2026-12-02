@@ -440,4 +440,125 @@ describe("SparseCheckoutDialog", () => {
     ) as HTMLButtonElement;
     expect(applyBtn.disabled).toBe(true);
   });
+
+  it("resets review/tree state and ignores stale loadDir replies when worktree prop changes", async () => {
+    let resolveWt1Dirs!: (value: unknown) => void;
+    const wt2Status: SparseCheckoutStatus = {
+      ...largeFullStatus,
+      worktreeId: "wt-2",
+      worktreePath: "/repos/second-wt",
+      branch: "feature/two",
+      cost: {
+        indexEntries: 20,
+        indexBytes: 2048,
+        lastStatusDurationMs: 10,
+        level: "normal",
+        reasons: []
+      }
+    };
+    const wt1Plan: SparseCheckoutPlan = {
+      fingerprint: "c".repeat(64),
+      worktreeId: "wt-1",
+      worktreePath: "/repos/winget-pkgs",
+      head: largeFullStatus.head,
+      currentMode: "full",
+      currentCones: [],
+      legacyPatterns: [],
+      targetMode: "cone",
+      targetCones: [],
+      addedCones: [],
+      removedCones: [],
+      subsumedCones: [],
+      willUseSparseIndex: true,
+      willEnableWorktreeConfig: true,
+      siblingWorktreeCount: 0,
+      isNoOp: false,
+      requiresLegacyConversionConfirm: false,
+      requiresIgnoredRemovalConfirm: false,
+      blockers: [],
+      warnings: [],
+      dirtyOutsideTarget: [],
+      ignoredRisk: {
+        directories: [],
+        samplePaths: [],
+        totalIgnoredEntries: 0,
+        truncated: false,
+        willDeleteIgnored: false
+      },
+      tradeoffs: ["Scoped."],
+      cost: largeFullStatus.cost
+    };
+
+    bridge.dispatch.mockImplementation((cmd: string, req: { worktreeId: string }) => {
+      if (cmd === "worktree:sparseInspect") {
+        return Promise.resolve(ok(req.worktreeId === "wt-1" ? largeFullStatus : wt2Status));
+      }
+      if (cmd === "worktree:sparseListDirs") {
+        if (req.worktreeId === "wt-1") {
+          return new Promise((resolve) => {
+            resolveWt1Dirs = resolve;
+          });
+        }
+        return Promise.resolve(
+          ok({
+            worktreeId: "wt-2",
+            parentDir: "",
+            head: wt2Status.head,
+            entries: [{ path: "wt2-folder", name: "wt2-folder" }],
+            total: 1,
+            truncated: false
+          })
+        );
+      }
+      if (cmd === "worktree:sparsePlan") {
+        return Promise.resolve(ok(wt1Plan));
+      }
+      throw new Error(`Unexpected command ${cmd}`);
+    });
+
+    act(() => {
+      root.render(
+        <SparseCheckoutDialog worktree={baseWorktree} onClose={vi.fn()} />
+      );
+    });
+    await flush();
+
+    // Advance wt-1 into review step while wt-1's root listDirs is still pending.
+    const reviewBtn = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "Review change"
+    )!;
+    act(() => {
+      reviewBtn.click();
+    });
+    await flush();
+    expect(container.textContent).toContain("What to expect");
+
+    // Switch dialog to wt-2 without unmounting.
+    const wt2 = { ...baseWorktree, id: "wt-2", branch: "feature/two", path: "/repos/second-wt" };
+    act(() => {
+      root.render(
+        <SparseCheckoutDialog worktree={wt2} onClose={vi.fn()} />
+      );
+    });
+    await flush();
+
+    // Now resolve the stale wt-1 directory listing after switching to wt-2.
+    act(() => {
+      resolveWt1Dirs(
+        ok({
+          worktreeId: "wt-1",
+          parentDir: "",
+          head: largeFullStatus.head,
+          entries: [{ path: "stale-wt1-folder", name: "stale-wt1-folder" }],
+          total: 1,
+          truncated: false
+        })
+      );
+    });
+    await flush();
+
+    expect(container.textContent).toContain("wt2-folder");
+    expect(container.textContent).not.toContain("stale-wt1-folder");
+    expect(container.textContent).not.toContain("What to expect");
+  });
 });

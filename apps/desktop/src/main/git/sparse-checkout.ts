@@ -5,10 +5,9 @@ import {
   LARGE_CHECKOUT_INDEX_ENTRIES,
   canonicalizeConeDirectories,
   classifyCheckoutCost,
-  coneCoverageForDirectory,
+  createConeMatcher,
   err,
   formatCheckoutCostSummary,
-  isPathInCone,
   normalizeConeDirectory,
   ok,
   parseSparseCheckoutPatterns,
@@ -235,6 +234,23 @@ function assessCost(
 }
 
 /**
+ * Cheap 1-spawn check for whether `extensions.worktreeConfig` is already
+ * enabled in this repository, used to decide repository vs worktree lock scope
+ * without running a full `inspectSparseCheckout` before acquiring the lock.
+ */
+export async function isWorktreeConfigEnabled(
+  git: GitExec,
+  cwd: string
+): Promise<boolean> {
+  const res = await git(
+    ["config", "--bool", "extensions.worktreeConfig"],
+    cwd,
+    NO_OPTIONAL_LOCKS
+  );
+  return res.ok && res.value.exitCode === 0 && res.value.stdout.trim() === "true";
+}
+
+/**
  * Inspect one worktree's sparse-checkout state, cone directories (or legacy
  * non-cone patterns), sparse-index status, worktree-config isolation, and cheap
  * checkout-cost evidence without scanning the working tree.
@@ -244,15 +260,13 @@ export async function inspectSparseCheckout(
   worktree: SparseWorktreeTarget,
   options: SparseCheckoutOptions = {}
 ): Promise<Result<SparseCheckoutStatus>> {
-  const [configRes, head, sparseFilePath, sparseIndexSupported] =
-    await Promise.all([
-      readSparseConfig(git, worktree.path),
-      resolveHead(git, worktree.path),
-      resolveSparseCheckoutFile(git, worktree.path),
-      options.sparseIndexSupported !== undefined
-        ? Promise.resolve(options.sparseIndexSupported)
-        : probeSparseIndexSupport(git, worktree.path)
-    ]);
+  const [configRes, head, sparseIndexSupported] = await Promise.all([
+    readSparseConfig(git, worktree.path),
+    resolveHead(git, worktree.path),
+    options.sparseIndexSupported !== undefined
+      ? Promise.resolve(options.sparseIndexSupported)
+      : probeSparseIndexSupport(git, worktree.path)
+  ]);
 
   if (!configRes.ok) return configRes;
   const cfg = configRes.value;
@@ -265,6 +279,13 @@ export async function inspectSparseCheckout(
   let warning: string | undefined;
 
   if (cfg.sparseCheckout) {
+    const [sparseFilePath, listRes] = await Promise.all([
+      resolveSparseCheckoutFile(git, worktree.path),
+      git(["-c", "core.quotePath=false", "sparse-checkout", "list"], worktree.path, {
+        env: { GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" }
+      })
+    ]);
+
     let fileContent: string | null = null;
     if (sparseFilePath !== null && existsSync(sparseFilePath)) {
       try {
@@ -274,9 +295,6 @@ export async function inspectSparseCheckout(
       }
     }
 
-    const listRes = await git(["sparse-checkout", "list"], worktree.path, {
-      env: { GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" }
-    });
     const gitDisabledCone =
       listRes.ok && /disabling cone pattern matching/i.test(listRes.value.stderr);
 
@@ -558,28 +576,6 @@ async function trackedDirectoriesInHead(
   return ok(found);
 }
 
-/**
- * Compute the minimal directory roots that Git will drop or narrow when moving
- * from an existing cone checkout (`removedCones`) to `targetCones`. For each
- * removed cone, climb to its highest ancestor that becomes `"excluded"` under
- * `targetCones` (so ignored files inside dropped parent directories are scanned
- * too), falling back to the cone itself when the cone becomes an ancestor.
- */
-function droppedConeScanRoots(
-  removedCones: readonly string[],
-  targetCones: readonly string[]
-): string[] {
-  const roots: string[] = [];
-  for (const cone of removedCones) {
-    const highestExcluded = ancestorDirectories(cone, true).find(
-      (anc) => coneCoverageForDirectory(anc, targetCones) === "excluded"
-    );
-    roots.push(highestExcluded ?? cone);
-  }
-  const canonical = canonicalizeConeDirectories(roots);
-  return canonical.ok ? canonical.cones : [...new Set(roots)].sort();
-}
-
 function relativeDirsFromNestedExcludes(excludes: readonly string[]): string[] {
   const dirs: string[] = [];
   for (const spec of excludes) {
@@ -645,6 +641,15 @@ function computePlanFingerprint(payload: unknown): string {
   return createHash("sha256").update(JSON.stringify(payload), "utf8").digest("hex");
 }
 
+function formatSparseStdinLine(cone: string): string {
+  // `git sparse-checkout set --stdin` runs `unquote_c_style` whenever a line
+  // starts with `"`, so quote any leading-quote cone path to preserve it.
+  if (cone.startsWith('"')) {
+    return `"${cone.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+  }
+  return cone;
+}
+
 /**
  * Dry-run / review a sparse-checkout cone change or full-checkout restore for
  * one worktree, checking dirty regions, staged/unstaged/untracked/unmerged
@@ -657,6 +662,16 @@ export async function planSparseCheckout(
   action: SparseCheckoutAction,
   options: SparseCheckoutOptions = {}
 ): Promise<Result<SparseCheckoutPlan>> {
+  const res = await planSparseCheckoutWithStatus(git, worktree, action, options);
+  return res.ok ? ok(res.value.plan) : res;
+}
+
+async function planSparseCheckoutWithStatus(
+  git: GitExec,
+  worktree: SparseWorktreeTarget,
+  action: SparseCheckoutAction,
+  options: SparseCheckoutOptions = {}
+): Promise<Result<{ plan: SparseCheckoutPlan; status: SparseCheckoutStatus }>> {
   const inspected = await inspectSparseCheckout(git, worktree, options);
   if (!inspected.ok) return inspected;
   const status = inspected.value;
@@ -684,18 +699,21 @@ export async function planSparseCheckout(
       status.sparseIndexSupported && (action.sparseIndex ?? true);
   }
 
+  const currentMatcher = createConeMatcher(status.cones);
+  const targetMatcher = createConeMatcher(targetCones);
+
   const addedCones =
     targetMode === "cone"
       ? targetCones.filter(
           (cone) =>
             status.mode !== "cone" ||
-            coneCoverageForDirectory(cone, status.cones) !== "included"
+            currentMatcher.coverageForDirectory(cone) !== "included"
         )
       : [];
   const removedCones =
     targetMode === "cone" && status.mode === "cone"
       ? status.cones.filter(
-          (cone) => coneCoverageForDirectory(cone, targetCones) !== "included"
+          (cone) => targetMatcher.coverageForDirectory(cone) !== "included"
         )
       : [];
 
@@ -713,36 +731,80 @@ export async function planSparseCheckout(
   const warnings: SparseCheckoutIssue[] = [];
   const dirtyOutsideTarget: SparseCheckoutDirtyPath[] = [];
 
+  // Any non-noop cone apply invokes `unpack_trees`, which removes ignored files
+  // inside any excluded tracked directory currently on disk (even when adding
+  // a new cone). Gather status + ignored entries in a single `git status` pass
+  // unless the active index exceeds the large-checkout threshold.
+  const mayDeleteIgnored =
+    targetMode === "cone" && !isNoOp && status.head !== null;
+  const isHugeCheckout =
+    status.cost.indexEntries !== null &&
+    status.cost.indexEntries >= LARGE_CHECKOUT_INDEX_ENTRIES;
+  const includeIgnoredInStatus = mayDeleteIgnored && !isHugeCheckout;
+
   // Read live status without optional locks so planning never contends with
   // other Git readers and never walks into nested agent worktrees.
   const liveNestedExcludes = await nestedWorktreeExcludes(worktree.path);
   const nestedExcludes =
     liveNestedExcludes.length === 0 ? [] : ["--", ...liveNestedExcludes];
-  const statusRes = await git(
-    [
-      "status",
-      "--porcelain=v2",
-      "-z",
-      "--untracked-files=normal",
-      "--ignore-submodules=none",
-      ...nestedExcludes
-    ],
-    worktree.path,
-    NO_OPTIONAL_LOCKS
-  );
-  if (!statusRes.ok) return statusRes;
-  const checkedStatus = requireExit0(statusRes.value, ["status"]);
-  if (!checkedStatus.ok) return checkedStatus;
+  const baseStatusArgs = [
+    "status",
+    "--porcelain=v2",
+    "-z",
+    "--untracked-files=normal",
+    "--ignore-submodules=none"
+  ];
 
-  const porcelain = parsePorcelainV2Z(checkedStatus.value.stdout);
+  let statusStdout = "";
+  let ignoredScanFailed = false;
+  if (includeIgnoredInStatus) {
+    const combinedRes = await git(
+      [...baseStatusArgs, "--ignored=matching", ...nestedExcludes],
+      worktree.path,
+      NO_OPTIONAL_LOCKS
+    );
+    if (combinedRes.ok && combinedRes.value.exitCode === 0) {
+      statusStdout = combinedRes.value.stdout;
+    } else {
+      // Fail safe on ignored-file verification while still inspecting dirty state.
+      ignoredScanFailed = true;
+      const fallbackRes = await git(
+        [...baseStatusArgs, ...nestedExcludes],
+        worktree.path,
+        NO_OPTIONAL_LOCKS
+      );
+      if (!fallbackRes.ok) return fallbackRes;
+      const checkedFallback = requireExit0(fallbackRes.value, ["status"]);
+      if (!checkedFallback.ok) return checkedFallback;
+      statusStdout = checkedFallback.value.stdout;
+    }
+  } else {
+    const statusRes = await git(
+      [...baseStatusArgs, ...nestedExcludes],
+      worktree.path,
+      NO_OPTIONAL_LOCKS
+    );
+    if (!statusRes.ok) return statusRes;
+    const checkedStatus = requireExit0(statusRes.value, ["status"]);
+    if (!checkedStatus.ok) return checkedStatus;
+    statusStdout = checkedStatus.value.stdout;
+  }
+
+  const porcelain = parsePorcelainV2Z(statusStdout);
   const unmergedPaths: string[] = [];
   const stagedOutside: string[] = [];
   const unstagedDeletedOutside: string[] = [];
   const unstagedModifiedOutside: string[] = [];
   const untrackedOutside: string[] = [];
+  const ignoredEntries: Extract<ParsedPorcelainEntry, { kind: "ignored" }>[] = [];
   let restorePreservedDirtyCount = 0;
 
   for (const entry of porcelain) {
+    if (entry.kind === "ignored") {
+      ignoredEntries.push(entry);
+      continue;
+    }
+
     if (entry.kind === "unmerged") {
       unmergedPaths.push(entry.path);
       dirtyOutsideTarget.push({
@@ -763,8 +825,8 @@ export async function planSparseCheckout(
     // targetMode === "cone"
     if (entry.kind === "untracked") {
       const outside = entry.isDir
-        ? coneCoverageForDirectory(entry.path, targetCones) === "excluded"
-        : !isPathInCone(entry.path, targetCones);
+        ? targetMatcher.coverageForDirectory(entry.path) === "excluded"
+        : !targetMatcher.isPathInCone(entry.path);
       if (outside) {
         untrackedOutside.push(entry.isDir ? `${entry.path}/` : entry.path);
         dirtyOutsideTarget.push({
@@ -777,34 +839,38 @@ export async function planSparseCheckout(
     }
 
     if (entry.kind === "changed") {
-      const pathOutside = !isPathInCone(entry.path, targetCones);
+      const pathOutside = !targetMatcher.isPathInCone(entry.path);
       const origOutside =
-        entry.origPath !== undefined && !isPathInCone(entry.origPath, targetCones);
+        entry.origPath !== undefined && !targetMatcher.isPathInCone(entry.origPath);
       if (!pathOutside && !origOutside) continue;
 
-      const labelPath = pathOutside ? entry.path : entry.origPath!;
       if (entry.x !== "." && entry.x !== "?") {
-        stagedOutside.push(labelPath);
+        const stagedPath = pathOutside ? entry.path : entry.origPath!;
+        stagedOutside.push(stagedPath);
         dirtyOutsideTarget.push({
-          path: labelPath,
+          path: stagedPath,
           category: "staged",
           effect: "staged_hidden_from_disk"
         });
       }
-      if (entry.y === "D") {
-        unstagedDeletedOutside.push(labelPath);
-        dirtyOutsideTarget.push({
-          path: labelPath,
-          category: "unstaged_deleted",
-          effect: "unstaged_deletion_wiped"
-        });
-      } else if (entry.y !== "." && entry.y !== "?") {
-        unstagedModifiedOutside.push(labelPath);
-        dirtyOutsideTarget.push({
-          path: labelPath,
-          category: "unstaged_modified",
-          effect: "kept_on_disk_expands_index"
-        });
+      // Worktree-vs-index changes (`entry.y`) always belong to `entry.path`,
+      // never to a rename's `origPath`.
+      if (pathOutside) {
+        if (entry.y === "D") {
+          unstagedDeletedOutside.push(entry.path);
+          dirtyOutsideTarget.push({
+            path: entry.path,
+            category: "unstaged_deleted",
+            effect: "unstaged_deletion_wiped"
+          });
+        } else if (entry.y !== "." && entry.y !== "?") {
+          unstagedModifiedOutside.push(entry.path);
+          dirtyOutsideTarget.push({
+            path: entry.path,
+            category: "unstaged_modified",
+            effect: "kept_on_disk_expands_index"
+          });
+        }
       }
     }
   }
@@ -848,7 +914,7 @@ export async function planSparseCheckout(
         ...relativeDirsFromNestedExcludes(liveNestedExcludes)
       ])
     ]
-      .filter((dir) => coneCoverageForDirectory(dir, targetCones) === "excluded")
+      .filter((dir) => targetMatcher.coverageForDirectory(dir) === "excluded")
       .sort();
     if (nestedRelDirs.length > 0) {
       const candidateAncestors = nestedRelDirs.flatMap((dir) =>
@@ -865,7 +931,8 @@ export async function planSparseCheckout(
       const blockedNested = nestedRelDirs.filter((dir) =>
         ancestorDirectories(dir, true).some(
           (anc) =>
-            tracked.has(anc) && coneCoverageForDirectory(anc, targetCones) === "excluded"
+            tracked.has(anc) &&
+            targetMatcher.coverageForDirectory(anc) === "excluded"
         )
       );
       if (blockedNested.length > 0) {
@@ -945,125 +1012,84 @@ export async function planSparseCheckout(
     };
     warnings.push({ code, message: reason });
   };
-  const dropsDirectories =
-    targetMode === "cone" &&
-    !isNoOp &&
-    status.head !== null &&
-    (status.mode === "full" ||
-      status.mode === "non_cone" ||
-      removedCones.length > 0);
 
-  if (dropsDirectories && status.head !== null) {
-    const isHugeFullCheckout =
-      status.mode === "full" &&
-      status.cost.indexEntries !== null &&
-      status.cost.indexEntries >= LARGE_CHECKOUT_INDEX_ENTRIES;
-
-    if (isHugeFullCheckout) {
+  if (mayDeleteIgnored && status.head !== null) {
+    if (isHugeCheckout) {
       markUnverifiedIgnoredRisk(
         "ignored_files_removed_large_checkout",
         "Skipped full ignored-file scan to avoid a slow walk on this large checkout. Git permanently deletes ignored files (such as .env files, local caches, or build output) inside any tracked folder removed from the cone."
       );
-    } else {
-      const scanPathspecs =
-        status.mode === "cone" && removedCones.length > 0
-          ? [
-              "--",
-              ...droppedConeScanRoots(removedCones, targetCones).map(
-                (dir) => `:(top,literal)${dir}`
-              ),
-              ...liveNestedExcludes
-            ]
-          : nestedExcludes;
-      const ignoredRes = await git(
-        [
-          "status",
-          "--porcelain=v2",
-          "-z",
-          "--ignored=matching",
-          "--untracked-files=normal",
-          "--ignore-submodules=none",
-          ...scanPathspecs
-        ],
-        worktree.path,
-        NO_OPTIONAL_LOCKS
+    } else if (ignoredScanFailed) {
+      markUnverifiedIgnoredRisk(
+        "ignored_files_scan_failed",
+        "Could not verify ignored files in folders leaving the cone. Git permanently deletes ignored files (such as .env files, local caches, or build output) inside tracked folders removed from the cone."
       );
-      if (!ignoredRes.ok || ignoredRes.value.exitCode !== 0) {
-        markUnverifiedIgnoredRisk(
-          "ignored_files_scan_failed",
-          "Could not verify ignored files in folders leaving the cone. Git permanently deletes ignored files (such as .env files, local caches, or build output) inside tracked folders removed from the cone."
-        );
-      } else {
-        const ignoredEntries = parsePorcelainV2Z(ignoredRes.value.stdout).filter(
-          (entry): entry is Extract<ParsedPorcelainEntry, { kind: "ignored" }> =>
-            entry.kind === "ignored"
-        );
-        const outsideIgnored = ignoredEntries.filter((entry) =>
-          entry.isDir
-            ? coneCoverageForDirectory(entry.path, targetCones) === "excluded"
-            : !isPathInCone(entry.path, targetCones)
-        );
-        if (outsideIgnored.length > 0) {
-          const uniqueAncestors = [
-            ...new Set(
-              outsideIgnored.flatMap((entry) =>
-                ancestorDirectories(entry.path, entry.isDir)
-              )
+    } else {
+      const outsideIgnored = ignoredEntries.filter((entry) =>
+        entry.isDir
+          ? targetMatcher.coverageForDirectory(entry.path) === "excluded"
+          : !targetMatcher.isPathInCone(entry.path)
+      );
+      if (outsideIgnored.length > 0) {
+        const uniqueAncestors = [
+          ...new Set(
+            outsideIgnored.flatMap((entry) =>
+              ancestorDirectories(entry.path, entry.isDir)
             )
-          ];
-          if (uniqueAncestors.length > MAX_IGNORED_ANCESTOR_PROBES) {
+          )
+        ];
+        if (uniqueAncestors.length > MAX_IGNORED_ANCESTOR_PROBES) {
+          markUnverifiedIgnoredRisk(
+            "ignored_files_probe_limit_exceeded",
+            "Too many ignored directories exist outside the selected folders to verify individually. Git permanently deletes ignored files (such as .env files, local caches, or build output) inside tracked folders removed from the cone."
+          );
+        } else {
+          const trackedAncestorsRes = await trackedDirectoriesInHead(
+            git,
+            worktree.path,
+            status.head,
+            uniqueAncestors
+          );
+          if (!trackedAncestorsRes.ok) {
             markUnverifiedIgnoredRisk(
-              "ignored_files_probe_limit_exceeded",
-              "Too many ignored directories exist outside the selected folders to verify individually. Git permanently deletes ignored files (such as .env files, local caches, or build output) inside tracked folders removed from the cone."
+              "ignored_files_probe_failed",
+              "Could not verify which ignored folders live inside tracked directories leaving the cone. Git permanently deletes ignored files (such as .env files, local caches, or build output) inside tracked folders removed from the cone."
             );
           } else {
-            const trackedAncestorsRes = await trackedDirectoriesInHead(
-              git,
-              worktree.path,
-              status.head,
-              uniqueAncestors
-            );
-            if (!trackedAncestorsRes.ok) {
-              markUnverifiedIgnoredRisk(
-                "ignored_files_probe_failed",
-                "Could not verify which ignored folders live inside tracked directories leaving the cone. Git permanently deletes ignored files (such as .env files, local caches, or build output) inside tracked folders removed from the cone."
+            const trackedAncestors = trackedAncestorsRes.value;
+            const affectedDirs = new Set<string>();
+            const affectedPaths: string[] = [];
+            for (const entry of outsideIgnored) {
+              const matchingTracked = ancestorDirectories(
+                entry.path,
+                entry.isDir
+              ).find(
+                (anc) =>
+                  trackedAncestors.has(anc) &&
+                  targetMatcher.coverageForDirectory(anc) === "excluded"
               );
-            } else {
-              const trackedAncestors = trackedAncestorsRes.value;
-              const affectedDirs = new Set<string>();
-              const affectedPaths: string[] = [];
-              for (const entry of outsideIgnored) {
-                const matchingTracked = ancestorDirectories(
-                  entry.path,
-                  entry.isDir
-                ).find(
-                  (anc) =>
-                    trackedAncestors.has(anc) &&
-                    coneCoverageForDirectory(anc, targetCones) === "excluded"
-                );
-                if (matchingTracked !== undefined) {
-                  affectedDirs.add(matchingTracked);
-                  affectedPaths.push(entry.isDir ? `${entry.path}/` : entry.path);
-                }
+              if (matchingTracked !== undefined) {
+                affectedDirs.add(matchingTracked);
+                affectedPaths.push(entry.isDir ? `${entry.path}/` : entry.path);
               }
-              if (affectedPaths.length > 0) {
-                const sortedDirs = [...affectedDirs].sort();
-                ignoredRisk = {
-                  directories: sortedDirs.slice(0, MAX_SAMPLE_PATHS),
-                  samplePaths: affectedPaths.slice(0, MAX_SAMPLE_PATHS),
-                  totalIgnoredEntries: affectedPaths.length,
-                  truncated:
-                    affectedPaths.length > MAX_SAMPLE_PATHS ||
-                    sortedDirs.length > MAX_SAMPLE_PATHS,
-                  willDeleteIgnored: true
-                };
-                warnings.push({
-                  code: "ignored_files_will_be_deleted",
-                  message:
-                    "Git permanently deletes ignored files (such as .env files, caches, or build artifacts) inside tracked folders removed from the cone.",
-                  paths: ignoredRisk.samplePaths
-                });
-              }
+            }
+            if (affectedPaths.length > 0) {
+              const sortedDirs = [...affectedDirs].sort();
+              ignoredRisk = {
+                directories: sortedDirs.slice(0, MAX_SAMPLE_PATHS),
+                samplePaths: affectedPaths.slice(0, MAX_SAMPLE_PATHS),
+                totalIgnoredEntries: affectedPaths.length,
+                truncated:
+                  affectedPaths.length > MAX_SAMPLE_PATHS ||
+                  sortedDirs.length > MAX_SAMPLE_PATHS,
+                willDeleteIgnored: true
+              };
+              warnings.push({
+                code: "ignored_files_will_be_deleted",
+                message:
+                  "Git permanently deletes ignored files (such as .env files, caches, or build artifacts) inside tracked folders removed from the cone.",
+                paths: ignoredRisk.samplePaths
+              });
             }
           }
         }
@@ -1136,30 +1162,33 @@ export async function planSparseCheckout(
   });
 
   return ok({
-    fingerprint,
-    worktreeId: worktree.id,
-    worktreePath: worktree.path,
-    head: status.head,
-    currentMode: status.mode,
-    currentCones: status.cones,
-    legacyPatterns: status.legacyPatterns,
-    targetMode,
-    targetCones,
-    addedCones,
-    removedCones,
-    subsumedCones,
-    willUseSparseIndex,
-    willEnableWorktreeConfig: !status.worktreeConfigEnabled && !isNoOp,
-    siblingWorktreeCount: status.siblingWorktreeCount,
-    isNoOp,
-    requiresLegacyConversionConfirm,
-    requiresIgnoredRemovalConfirm,
-    blockers,
-    warnings,
-    dirtyOutsideTarget,
-    ignoredRisk,
-    tradeoffs,
-    cost: status.cost
+    status,
+    plan: {
+      fingerprint,
+      worktreeId: worktree.id,
+      worktreePath: worktree.path,
+      head: status.head,
+      currentMode: status.mode,
+      currentCones: status.cones,
+      legacyPatterns: status.legacyPatterns,
+      targetMode,
+      targetCones,
+      addedCones,
+      removedCones,
+      subsumedCones,
+      willUseSparseIndex,
+      willEnableWorktreeConfig: !status.worktreeConfigEnabled && !isNoOp,
+      siblingWorktreeCount: status.siblingWorktreeCount,
+      isNoOp,
+      requiresLegacyConversionConfirm,
+      requiresIgnoredRemovalConfirm,
+      blockers,
+      warnings,
+      dirtyOutsideTarget,
+      ignoredRisk,
+      tradeoffs,
+      cost: status.cost
+    }
   });
 }
 
@@ -1190,9 +1219,14 @@ export async function applySparseCheckout(
   options: SparseCheckoutOptions = {}
 ): Promise<Result<SparseCheckoutApplyResult>> {
   const started = performance.now();
-  const planned = await planSparseCheckout(git, worktree, request.action, options);
+  const planned = await planSparseCheckoutWithStatus(
+    git,
+    worktree,
+    request.action,
+    options
+  );
   if (!planned.ok) return planned;
-  const plan = planned.value;
+  const { plan, status } = planned.value;
 
   if (
     request.expectedFingerprint !== undefined &&
@@ -1241,11 +1275,9 @@ export async function applySparseCheckout(
   }
 
   if (plan.isNoOp) {
-    const fresh = await inspectSparseCheckout(git, worktree, options);
-    if (!fresh.ok) return fresh;
     return ok({
       worktreeId: worktree.id,
-      status: fresh.value,
+      status,
       warnings: [],
       durationMs: Math.round(performance.now() - started)
     });
@@ -1270,7 +1302,7 @@ export async function applySparseCheckout(
       args.push("--stdin");
       runRes = await git(args, worktree.path, {
         env: { LC_ALL: "C" },
-        input: `${plan.targetCones.join("\n")}\n`
+        input: `${plan.targetCones.map(formatSparseStdinLine).join("\n")}\n`
       });
     } else {
       runRes = await git(args, worktree.path, {
