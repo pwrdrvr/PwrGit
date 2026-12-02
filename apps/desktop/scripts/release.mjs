@@ -477,6 +477,8 @@ if (!signStageOnly) {
     "--filter",
     "@pwrgit/desktop",
     "--legacy",
+    // This filtered graph omits the root-only dependency-cruiser patch.
+    "--config.allowUnusedPatches=true",
   ];
   if (win) {
     deployArgs.push("--config.node-linker=hoisted");

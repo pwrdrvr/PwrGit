@@ -244,6 +244,11 @@ module.exports = {
     },
   ],
   options: {
+    // CI restores the previous main graph alongside its bytecode measurements.
+    // Each concurrent local invocation can opt into its own cache directory.
+    ...(process.env.PWRGIT_DEPCRUISE_CACHE ? {
+      cache: { folder: process.env.PWRGIT_DEPCRUISE_CACHE, strategy: "content" },
+    } : {}),
     /**
      * Generated single-file build of the MCP server. It is output, not source:
      * it inlines every dependency, including ws's optional native accelerators

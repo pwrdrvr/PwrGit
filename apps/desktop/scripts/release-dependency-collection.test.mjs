@@ -34,6 +34,14 @@ function writePackage(dir, manifest) {
   writeFileSync(join(dir, "package.json"), JSON.stringify(manifest));
 }
 
+test.each([false, true])("a filtered desktop deploy can omit root-only lint patches (Windows=%s)", (win) => {
+  const from = source.indexOf("const deployArgs =");
+  const to = source.indexOf("deployArgs.push(stageDir);", from);
+  const args = runInNewContext(source.slice(from, to) + "\ndeployArgs", { win });
+  expect(args).toContain("--config.allowUnusedPatches=true");
+  expect(readFileSync(join(repoRoot, "pnpm-workspace.yaml"), "utf8")).not.toMatch(/^allowUnusedPatches:/m);
+});
+
 test("the real electron-builder schema accepts the release configuration", async () => {
   const config = await getConfig(desktopRoot);
   await validateConfiguration(config, new DebugLogger());

@@ -1,6 +1,6 @@
 // The workflow passes JSON through the environment. Paths travel as discrete
 // process arguments on every OS, including Windows.
-import { reporterContract } from "./test-plan.mjs";
+import { reporterContract, unitFilesForPlatform } from "./test-plan.mjs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { isCliEntrypoint } from "../lib/cli-entrypoint.mjs";
@@ -15,7 +15,8 @@ export function laneCommand(kind, plan, platform, lane) {
   if (unit) {
     // A suite may contain exclusively platform-skipped or opt-in tests.
     // Keep a runnable reporter contract alongside such a narrowed selection.
-    const files = plan.unitFiles.length ? [...new Set([reporterContract, ...plan.unitFiles])] : [];
+    const selected = unitFilesForPlatform(plan, platform);
+    const files = selected.length ? [...new Set([reporterContract, ...selected])] : [];
     return ["vitest", "run", shard, "--reporter=default", "--reporter=./scripts/ci/vitest-ci-reporter.mjs", ...files];
   }
   // Playwright interprets positional filters as regular expressions against

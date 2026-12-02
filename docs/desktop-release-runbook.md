@@ -86,7 +86,8 @@ pnpm distribution:audit --output <ignored-directory>/distribution-audit.json
 RELEASE_TAG=vX.Y.Z pnpm release:check
 ```
 
-Before the metadata-only commit, require the latest `CI` push run for the exact
+Before the metadata-only commit, require the latest release-branch `CI` run
+(push, or manual branch dispatch on a maintenance branch) for the exact
 fetched release-branch source SHA to be completed successfully. Retain that SHA,
 run URL and conclusion, plus successful native transport CI for the same SHA.
 An older green main run or a PR run does not validate a newer source commit.
@@ -98,9 +99,9 @@ Commit the version and changelog together in an SSH-signed checkpoint and push
 it directly, without force, to `<release-branch>` (`main` for the active train).
 This is the maintainer-authorized default: do not create a routine release
 metadata PR and spend another PR CI run before the guarded release workflow.
-The metadata-only checkpoint may reuse its source parent's successful CI when
-only the version and changelog changed. Ordinary main-branch CI remains enabled,
-and the guarded tag workflow validates the actual release checkpoint again.
+A scoped success permits landing the metadata. Tagging requires a completed
+full product run. A version/changelog-only checkpoint may reuse that evidence
+from its direct parent. Otherwise wait for full CI on the landed SHA.
 
 Fetch immediately before pushing. If the remote advanced beyond the validated
 base, integrate and review the concurrent changes and require successful CI for
@@ -112,9 +113,19 @@ non-fast-forward rejection is a sync/validation issue, not a reason to force-pus
 After landing, fetch again, identify the actual remote commit, and verify its
 tree matches the intended metadata-only checkpoint on the CI-validated source.
 Review newly landed changes and require their exact-source CI before selecting
-the release commit. Rerun the metadata check there and create
-a signed annotated tag. Pushing the tag starts the workflow. A manual dispatch
-is allowed only for a tag that already exists in the repository.
+the release commit. Check out the landed SHA and rerun the metadata check.
+Before creating the signed annotated tag, verify the full run and retain its
+URL and SHA alongside the native transport evidence.
+
+```bash
+node scripts/release/check-full-ci.mjs <release-branch> <run-id>
+```
+
+The verifier checks the exact branch and commit, successful full-selection
+step and product gates. If no eligible run has full evidence, use
+`gh workflow run ci.yml --ref <release-branch>`, wait for completion, and
+verify the run before tagging. Pushing the tag starts the release workflow.
+Manual release dispatch requires a tag that already exists in the repository.
 
 Every workflow-created release starts as a GitHub Pre-release. Promotion to
 Latest is a separate maintainer action after verification; only suffix-free
