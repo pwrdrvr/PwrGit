@@ -83,37 +83,67 @@ export function SparseCheckoutChip({
   const tip = useViewportTooltip();
   const [status, setStatus] = useState<SparseCheckoutStatus | null>(null);
   const requestId = useRef(0);
+  const inFlight = useRef(false);
+  const queued = useRef(false);
+  const scheduled = useRef(false);
 
   const inspect = useCallback(async () => {
     if (worktree.missing === true) {
       setStatus(null);
       return;
     }
+    if (inFlight.current) {
+      queued.current = true;
+      return;
+    }
+    inFlight.current = true;
     const request = ++requestId.current;
-    const result = await dispatch("worktree:sparseInspect", {
-      worktreeId: worktree.id
-    });
-    if (request !== requestId.current) return;
-    if (result?.ok === true) {
-      setStatus(result.value);
-    } else {
-      setStatus(null);
+    try {
+      const result = await dispatch("worktree:sparseInspect", {
+        worktreeId: worktree.id
+      });
+      if (request !== requestId.current) return;
+      if (result?.ok === true) {
+        setStatus(result.value);
+      } else {
+        setStatus(null);
+      }
+    } finally {
+      inFlight.current = false;
+      if (queued.current && request === requestId.current) {
+        queued.current = false;
+        void inspect();
+      }
     }
   }, [worktree.id, worktree.missing]);
 
   useEffect(() => {
+    inFlight.current = false;
+    queued.current = false;
+    scheduled.current = false;
     setStatus(null);
     void inspect();
     const unsubWorktree = subscribe("worktree:changed", (event) => {
-      if (event.worktreeId === worktree.id) void inspect();
-    });
-    const unsubChanges = subscribe("changes:changed", (event) => {
-      if (event.worktreeId === worktree.id) void inspect();
+      if (event.worktreeId !== worktree.id) return;
+      if (inFlight.current) {
+        queued.current = true;
+        return;
+      }
+      if (scheduled.current) return;
+      scheduled.current = true;
+      const expectedRequest = requestId.current;
+      queueMicrotask(() => {
+        scheduled.current = false;
+        if (requestId.current !== expectedRequest) return;
+        void inspect();
+      });
     });
     return () => {
       requestId.current += 1;
+      inFlight.current = false;
+      queued.current = false;
+      scheduled.current = false;
       unsubWorktree();
-      unsubChanges();
     };
   }, [inspect, worktree.id]);
 

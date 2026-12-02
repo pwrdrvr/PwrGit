@@ -13,7 +13,10 @@ import {
 
 const bridge = vi.hoisted(() => ({
   dispatch: vi.fn(),
-  subscribe: vi.fn(() => () => undefined)
+  subscribe: vi.fn(
+    (_channel: string, _cb: (payload: unknown) => void): (() => void) =>
+      () => undefined
+  )
 }));
 
 vi.mock("../../lib/pwrgit", () => ({
@@ -158,6 +161,39 @@ describe("SparseCheckoutChip", () => {
     expect(container.querySelector("button.sparse-chip")?.textContent).toBe(
       "sparse · 1 dir"
     );
+  });
+
+  it("ignores changes:changed and coalesces duplicate worktree:changed events", async () => {
+    const listeners = new Map<string, Set<(payload: unknown) => void>>();
+    bridge.subscribe.mockImplementation(
+      (channel: string, cb: (payload: unknown) => void) => {
+        const set = listeners.get(channel) ?? new Set();
+        set.add(cb);
+        listeners.set(channel, set);
+        return () => {
+          set.delete(cb);
+        };
+      }
+    );
+    bridge.dispatch.mockResolvedValue(ok(largeFullStatus));
+
+    act(() => {
+      root.render(<SparseCheckoutChip worktree={baseWorktree} repoName="winget-pkgs" />);
+    });
+    await flush();
+    expect(bridge.dispatch).toHaveBeenCalledTimes(1);
+    expect(listeners.has("changes:changed")).toBe(false);
+
+    // Emit 3 rapid duplicate worktree:changed events; they must coalesce into 1 inspect.
+    act(() => {
+      for (let i = 0; i < 3; i += 1) {
+        for (const cb of listeners.get("worktree:changed") ?? []) {
+          cb({ worktreeId: "wt-1" });
+        }
+      }
+    });
+    await flush();
+    expect(bridge.dispatch).toHaveBeenCalledTimes(2);
   });
 });
 

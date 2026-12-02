@@ -15,9 +15,12 @@ import fc from "fast-check";
 import {
   LARGE_CHECKOUT_INDEX_ENTRIES,
   canonicalizeConeDirectories,
-  isPathInCone
+  err,
+  isPathInCone,
+  ok
 } from "@pwrgit/shared";
 import { afterEach, describe, expect, it } from "vitest";
+import { openDatabase } from "../persistence/db";
 import type { GitExec } from "./dugite";
 import { CheckoutCostTracker, readGitIndexHeader } from "./checkout-cost";
 import {
@@ -28,6 +31,7 @@ import {
   type SparseWorktreeTarget
 } from "./sparse-checkout";
 import { createSystemGit } from "./test-support/system-git";
+import { WorktreeStateService } from "./worktree-state";
 
 const tempDirs: string[] = [];
 
@@ -666,5 +670,277 @@ describe("sparse-checkout Git oracle, model, and scaling tests", () => {
     expect(plan.value.requiresIgnoredRemovalConfirm).toBe(true);
     expect(plan.value.ignoredRisk.willDeleteIgnored).toBe(true);
     expect(plan.value.ignoredRisk.detectionSkippedReason).toBeTruthy();
+  });
+
+  it("oracle: scans dropped cone ancestor roots with literal pathspecs and keeps nested-worktree excludes", async () => {
+    const root = makeTempDir("pg-sparse-anc-");
+    const repo = initRepo(root, SAMPLE_TREE_FILES);
+    const baseGit = createSystemGit();
+    const target = targetOf("wt-main", repo, "main", true, []);
+
+    // Start in cone mode with manifests/p/PwrDrvr (ancestors manifests/ and manifests/p/ exist on disk).
+    const initialPlan = await planSparseCheckout(baseGit, target, {
+      kind: "set_cones",
+      directories: ["manifests/p/PwrDrvr"]
+    });
+    expect(initialPlan.ok).toBe(true);
+    if (!initialPlan.ok) return;
+    const appliedInitial = await applySparseCheckout(baseGit, target, {
+      worktreeId: target.id,
+      action: { kind: "set_cones", directories: ["manifests/p/PwrDrvr"] },
+      expectedFingerprint: initialPlan.value.fingerprint,
+      allowIgnoredRemoval: true
+    });
+    expect(appliedInitial.ok).toBe(true);
+
+    // Put ignored files in ancestor directories `manifests/` and `manifests/p/`.
+    writeFileSync(join(repo, "manifests/.env"), "ROOT_ANC=1\n", "utf8");
+    writeFileSync(join(repo, "manifests/p/.env"), "MID_ANC=1\n", "utf8");
+
+    // Switching to `tools/lint` drops `manifests/` and `manifests/p/` — must catch both ignored files!
+    const switchAction = {
+      kind: "set_cones" as const,
+      directories: ["tools/lint"]
+    };
+    const switchPlan = await planSparseCheckout(baseGit, target, switchAction);
+    expect(switchPlan.ok).toBe(true);
+    if (!switchPlan.ok) return;
+    expect(switchPlan.value.requiresIgnoredRemovalConfirm).toBe(true);
+    expect(switchPlan.value.ignoredRisk.willDeleteIgnored).toBe(true);
+    expect(switchPlan.value.ignoredRisk.samplePaths).toEqual(
+      expect.arrayContaining(["manifests/.env", "manifests/p/.env"])
+    );
+
+    // Refuses without opt-in; deletes on disk once explicitly confirmed.
+    const refused = await applySparseCheckout(baseGit, target, {
+      worktreeId: target.id,
+      action: switchAction,
+      expectedFingerprint: switchPlan.value.fingerprint
+    });
+    expect(refused.ok).toBe(false);
+    expect(existsSync(join(repo, "manifests/.env"))).toBe(true);
+    expect(existsSync(join(repo, "manifests/p/.env"))).toBe(true);
+
+    const confirmed = await applySparseCheckout(baseGit, target, {
+      worktreeId: target.id,
+      action: switchAction,
+      expectedFingerprint: switchPlan.value.fingerprint,
+      allowIgnoredRemoval: true
+    });
+    expect(confirmed.ok).toBe(true);
+    expect(existsSync(join(repo, "manifests/.env"))).toBe(false);
+    expect(existsSync(join(repo, "manifests/p/.env"))).toBe(false);
+
+    // Also verify nested-worktree excludes and :(top,literal) pathspecs are kept when narrowing a cone.
+    const restorePlan = await planSparseCheckout(baseGit, target, {
+      kind: "disable"
+    });
+    if (!restorePlan.ok) return;
+    await applySparseCheckout(baseGit, target, {
+      worktreeId: target.id,
+      action: { kind: "disable" },
+      expectedFingerprint: restorePlan.value.fingerprint
+    });
+    const broadPlan = await planSparseCheckout(baseGit, target, {
+      kind: "set_cones",
+      directories: ["manifests"]
+    });
+    if (!broadPlan.ok) return;
+    await applySparseCheckout(baseGit, target, {
+      worktreeId: target.id,
+      action: { kind: "set_cones", directories: ["manifests"] },
+      expectedFingerprint: broadPlan.value.fingerprint,
+      allowIgnoredRemoval: true
+    });
+    const nestedWt = join(repo, "manifests/p/PwrDrvr/.claude/worktrees/agent1");
+    runFixtureGit(repo, ["worktree", "add", "-q", "-b", "nested-kept", nestedWt]);
+
+    const ignoredStatusCalls: string[][] = [];
+    const spyingGit: GitExec = (args, cwd, opts) => {
+      if (args[0] === "status" && args.includes("--ignored=matching")) {
+        ignoredStatusCalls.push(args);
+      }
+      return baseGit(args, cwd, opts);
+    };
+    const narrowPlan = await planSparseCheckout(spyingGit, target, {
+      kind: "set_cones",
+      directories: ["manifests/p/PwrDrvr"]
+    });
+    expect(narrowPlan.ok).toBe(true);
+    expect(ignoredStatusCalls.length).toBe(1);
+    expect(ignoredStatusCalls[0]).toContain(":(top,literal)manifests");
+    expect(ignoredStatusCalls[0]).toContain(
+      ":(exclude,top,literal)manifests/p/PwrDrvr/.claude/worktrees/agent1"
+    );
+  });
+
+  it("oracle: checks >200 cones without false missing warnings and fails safe when ignored or cat-file probes fail", async () => {
+    const root = makeTempDir("pg-sparse-210-");
+    const files: Record<string, string> = {
+      "README.md": "root\n",
+      ".gitignore": ".env\n"
+    };
+    const dirs: string[] = [];
+    for (let i = 0; i < 210; i += 1) {
+      const dir = `d${String(i).padStart(3, "0")}`;
+      dirs.push(dir);
+      files[`${dir}/f.txt`] = "hi\n";
+    }
+    const repo = initRepo(root, files);
+    const baseGit = createSystemGit();
+    const target = targetOf("wt-210", repo, "main", true, []);
+
+    const bigPlan = await planSparseCheckout(baseGit, target, {
+      kind: "set_cones",
+      directories: dirs
+    });
+    expect(bigPlan.ok).toBe(true);
+    if (!bigPlan.ok) return;
+    expect(
+      bigPlan.value.warnings.some((w) => w.code === "cone_directory_not_in_head")
+    ).toBe(false);
+
+    // Failing `git status --ignored=matching` must fail safe (require confirmation).
+    const failIgnoredGit: GitExec = (args, cwd, opts) => {
+      if (args[0] === "status" && args.includes("--ignored=matching")) {
+        return Promise.resolve(
+          err({ kind: "git", code: "exit_128", message: "simulated status failure" })
+        );
+      }
+      return baseGit(args, cwd, opts);
+    };
+    const failedStatusPlan = await planSparseCheckout(failIgnoredGit, target, {
+      kind: "set_cones",
+      directories: ["d000"]
+    });
+    expect(failedStatusPlan.ok).toBe(true);
+    if (!failedStatusPlan.ok) return;
+    expect(failedStatusPlan.value.requiresIgnoredRemovalConfirm).toBe(true);
+    expect(failedStatusPlan.value.ignoredRisk.willDeleteIgnored).toBe(true);
+    expect(failedStatusPlan.value.ignoredRisk.detectionSkippedReason).toBeTruthy();
+
+    // Failing `cat-file --batch-check` during ignored-ancestor lookup must also fail safe.
+    writeFileSync(join(repo, "d001/.env"), "SECRET=1\n", "utf8");
+    let catFileCalls = 0;
+    const failCatFileOnIgnoredGit: GitExec = (args, cwd, opts) => {
+      if (args[0] === "cat-file") {
+        catFileCalls += 1;
+        // Call 1 checks targetCones; call 2 checks ignored ancestors.
+        if (catFileCalls === 2) {
+          return Promise.resolve(
+            err({ kind: "git", code: "exit_128", message: "simulated cat-file failure" })
+          );
+        }
+      }
+      return baseGit(args, cwd, opts);
+    };
+    const failedCatPlan = await planSparseCheckout(failCatFileOnIgnoredGit, target, {
+      kind: "set_cones",
+      directories: ["d000"]
+    });
+    expect(failedCatPlan.ok).toBe(true);
+    if (!failedCatPlan.ok) return;
+    expect(failedCatPlan.value.requiresIgnoredRemovalConfirm).toBe(true);
+    expect(failedCatPlan.value.ignoredRisk.willDeleteIgnored).toBe(true);
+  });
+
+  it("oracle: blocks narrowing when a live unindexed .git/worktrees worktree is nested inside a dropped tracked folder", async () => {
+    const root = makeTempDir("pg-sparse-nested-");
+    const repo = initRepo(root, SAMPLE_TREE_FILES);
+    const nested = join(repo, "packages/core/.claude/worktrees/agent1");
+    runFixtureGit(repo, ["worktree", "add", "-q", "-b", "nested-agent", nested]);
+
+    const git = createSystemGit();
+    // Deliberately pass empty siblingWorktreePaths to prove live `.git/worktrees` detection works.
+    const target = targetOf("wt-main", repo, "main", true, []);
+    const plan = await planSparseCheckout(git, target, {
+      kind: "set_cones",
+      directories: ["manifests/p/PwrDrvr"]
+    });
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    expect(plan.value.blockers).toContainEqual(
+      expect.objectContaining({
+        code: "nested_worktree_outside_cone",
+        paths: ["packages/core/.claude/worktrees/agent1"]
+      })
+    );
+
+    const applied = await applySparseCheckout(git, target, {
+      worktreeId: target.id,
+      action: { kind: "set_cones", directories: ["manifests/p/PwrDrvr"] },
+      expectedFingerprint: plan.value.fingerprint,
+      allowIgnoredRemoval: true
+    });
+    expect(applied.ok).toBe(false);
+    if (!applied.ok) {
+      expect(applied.error.code).toBe("nested_worktree_outside_cone");
+    }
+  });
+
+  it("status duration measurement excludes limitConcurrency queue wait time", async () => {
+    const root = makeTempDir("pg-sparse-timing-");
+    const repo = initRepo(root, SAMPLE_TREE_FILES);
+    const db = openDatabase(":memory:");
+    try {
+      db.prepare("INSERT INTO profiles(id, name, email, mono) VALUES ('p1', 'Test', 't@e.org', 'T')").run();
+      db.prepare("INSERT INTO repos(id, profile_id, name, path) VALUES ('r1', 'p1', 'repo', ?)").run(repo);
+      for (let i = 0; i < 9; i += 1) {
+        const wtPath = i === 0 ? repo : join(root, `wt-${i}`);
+        if (i > 0) {
+          mkdirSync(join(wtPath, ".git"), { recursive: true });
+        }
+        db.prepare(
+          "INSERT INTO worktrees(id, repo_id, branch, path, is_primary) VALUES (?, 'r1', 'main', ?, ?)"
+        ).run(`wt-${i}`, wtPath, i === 0 ? 1 : 0);
+      }
+
+      // 8 slow statuses occupy every concurrency slot for 120 ms; wt-8 queues
+      // behind them and executes its own git status in ~0 ms once admitted.
+      const fastPath = join(root, "wt-8");
+      let activeSlots = 0;
+      let allSlotsFilled!: () => void;
+      const slotsReady = new Promise<void>((resolve) => {
+        allSlotsFilled = resolve;
+      });
+      const fakeGit: GitExec = async (args, cwd) => {
+        if (args[0] === "status") {
+          if (cwd !== fastPath) {
+            activeSlots += 1;
+            if (activeSlots === 8) allSlotsFilled();
+            await new Promise((r) => setTimeout(r, 120));
+          }
+          return ok({
+            stdout: "# branch.oid 1111111111111111111111111111111111111111\n# branch.head main\n",
+            stderr: "",
+            exitCode: 0
+          });
+        }
+        if (args[0] === "rev-list") return ok({ stdout: "0\n", stderr: "", exitCode: 0 });
+        if (args[0] === "symbolic-ref") return ok({ stdout: "refs/heads/main\n", stderr: "", exitCode: 0 });
+        if (args[0] === "rev-parse") return ok({ stdout: "1111111111111111111111111111111111111111\n", stderr: "", exitCode: 0 });
+        return ok({ stdout: "", stderr: "", exitCode: 0 });
+      };
+
+      const state = new WorktreeStateService(db, fakeGit);
+      const recorded = new Map<string, number>();
+      state.onStatusDuration((id, ms) => recorded.set(id, ms));
+
+      const slowRuns = Array.from({ length: 8 }, (_, i) => state.compute(`wt-${i}`));
+      await slotsReady;
+      const queuedStart = performance.now();
+      await state.compute("wt-8");
+      const totalElapsed = performance.now() - queuedStart;
+      await Promise.all(slowRuns);
+
+      // wt-8 waited on the full 8-slot queue, yet its recorded status duration
+      // measures only execution inside the permit, not queue wait.
+      expect(totalElapsed).toBeGreaterThanOrEqual(80);
+      const queuedDuration = recorded.get("wt-8");
+      expect(queuedDuration).toBeDefined();
+      expect(queuedDuration!).toBeLessThan(60);
+    } finally {
+      db.close();
+    }
   });
 });

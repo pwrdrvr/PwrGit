@@ -1,5 +1,5 @@
-import { err, ok, type PwrGitError } from "@pwrgit/shared";
-import type { AppBackend, AppCatalog } from "@pwrgit/mcp-server";
+import { err, ok, type Err, type PwrGitError } from "@pwrgit/shared";
+import { McpAccessError, type AppBackend, type AppCatalog } from "@pwrgit/mcp-server";
 import type { CommandBus } from "../command-bus";
 import type { DB } from "../persistence/db";
 import type { RepoIndexer } from "../git/repo-indexer";
@@ -17,6 +17,30 @@ function sparseCheckoutError(error: Pick<PwrGitError, "kind" | "code" | "message
   return new Error(
     `${code}: Sparse checkout operation failed. See the PwrGit desktop log for details.`
   );
+}
+
+function sparseAuthRejection(cause: unknown): Err<PwrGitError> {
+  if (cause instanceof McpAccessError) {
+    return err({
+      kind: "validation",
+      code: cause.code,
+      message: cause.message
+    });
+  }
+  const rawMessage = cause instanceof Error ? cause.message : String(cause);
+  const prefixed = /^([a-z][a-z0-9_]{0,63}):\s*(.+)$/.exec(rawMessage);
+  if (prefixed !== null) {
+    return err({
+      kind: "validation",
+      code: prefixed[1]!,
+      message: prefixed[2]!
+    });
+  }
+  return err({
+    kind: "validation",
+    code: "authorization_failed",
+    message: rawMessage
+  });
 }
 
 type Navigation = { selectedWorktreeId: string | null; visits: Record<string, number> };
@@ -117,7 +141,16 @@ export function createAppBackend(
             allowLegacyNonConeConversion: input.allowLegacyNonConeConversion,
             allowIgnoredRemoval: input.allowIgnoredRemoval
           },
-          { authorizeSparseApply: authorizeWrite }
+          {
+            authorizeSparseApply: async (liveWorktreePath) => {
+              try {
+                await authorizeWrite(liveWorktreePath);
+                return undefined;
+              } catch (cause) {
+                return sparseAuthRejection(cause);
+              }
+            }
+          }
         );
         if (!result.ok) throw sparseCheckoutError(result.error);
         return result.value as unknown as Record<string, unknown>;

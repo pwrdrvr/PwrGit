@@ -110,10 +110,23 @@ export function registerSparseCheckoutHandlers(
     if (!found.ok) return found;
     const { row, target } = found.value;
 
+    const checkAuthorized = async (worktreePath: string) => {
+      if (ctx.authorizeSparseApply === undefined) return undefined;
+      try {
+        return await ctx.authorizeSparseApply(worktreePath);
+      } catch (cause) {
+        return err({
+          kind: "validation" as const,
+          code: "authorization_failed",
+          message:
+            cause instanceof Error ? cause.message : String(cause)
+        });
+      }
+    };
+
     // Optional MCP authorization hook verified inside the operation boundary.
-    if (ctx.authorizeSparseApply !== undefined) {
-      await ctx.authorizeSparseApply(target.path);
-    }
+    const preDenied = await checkAuthorized(target.path);
+    if (preDenied !== undefined) return preDenied;
 
     // If extensions.worktreeConfig is not yet enabled, Git writes to the shared
     // repository config — acquire repository -> worktree lock order. Otherwise
@@ -128,9 +141,8 @@ export function registerSparseCheckoutHandlers(
       // Re-resolve inside the lock in case the worktree was removed or went missing.
       const fresh = resolveWorktree(req.worktreeId);
       if (!fresh.ok) return fresh;
-      if (ctx.authorizeSparseApply !== undefined) {
-        await ctx.authorizeSparseApply(fresh.value.target.path);
-      }
+      const inLockDenied = await checkAuthorized(fresh.value.target.path);
+      if (inLockDenied !== undefined) return inLockDenied;
       const applied = await applySparseCheckout(git, fresh.value.target, req, {
         costTracker
       });

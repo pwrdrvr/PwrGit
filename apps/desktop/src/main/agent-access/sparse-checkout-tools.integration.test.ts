@@ -87,9 +87,10 @@ describe("MCP sparse-checkout tools integration", () => {
     // Put an ignored .env inside a tracked directory in linkedAllowed to verify explicit opt-in.
     writeFileSync(join(linkedAllowed, "packages/core/.env"), "SECRET=1\n");
 
-    // Symlink inside allowedRoot pointing outside should be blocked by canonical path check.
+    // Symlink inside allowedRoot pointing outside must be blocked by canonical path checks.
     const escapeLink = join(allowedRoot, "escape-link");
     symlinkSync(outsideRoot, escapeLink, "dir");
+    const symlinkedOutsideRepo = join(escapeLink, "private-repo");
 
     const db = openDatabase(":memory:");
     const profiles = new ProfileService(db);
@@ -115,9 +116,16 @@ describe("MCP sparse-checkout tools integration", () => {
     expect(indexedMain.ok).toBe(true);
     const indexedSecond = await indexer.indexRepoAt(secondProfile.id, secondProfileRepo);
     expect(indexedSecond.ok).toBe(true);
+    // Register a row whose stored path is under `allowedRoot` via symlink to `outsideRoot`.
+    db.prepare(
+      "INSERT INTO repos(id, profile_id, name, path) VALUES ('repo-escape', ?, 'escape', ?)"
+    ).run(firstProfile.id, symlinkedOutsideRepo);
+    db.prepare(
+      "INSERT INTO worktrees(id, repo_id, branch, path, is_primary) VALUES ('wt-escape', 'repo-escape', 'main', ?, 1)"
+    ).run(symlinkedOutsideRepo);
 
     const workRepos = indexer.listRepos(firstProfile.id);
-    const repo = workRepos[0]!;
+    const repo = workRepos.find((r) => r.name === "winget")!;
     const primaryWt = repo.worktrees.find((w) => w.isPrimary)!;
     const allowedWt = repo.worktrees.find(
       (w) => realpathSync.native(w.path) === linkedAllowed
@@ -218,10 +226,12 @@ describe("MCP sparse-checkout tools integration", () => {
       expect(deniedApply.isError).toBe(true);
       expect(JSON.stringify(deniedApply.content)).toContain("repository.clone");
 
-      // Scoped writer is DENIED inspecting out-of-scope linked worktree AND second-profile repo.
+      // Scoped writer is DENIED inspecting out-of-scope linked worktree, second-profile repo,
+      // and the symlinked repo under allowedRoot pointing into outsideRoot.
       for (const [rId, wId] of [
         [repo.id, outsideWt.id],
-        [privateRepo.id, privateWt.id]
+        [privateRepo.id, privateWt.id],
+        ["repo-escape", "wt-escape"]
       ]) {
         const denied = await writerClient.callTool({
           name: "pwrgit_app_sparse_checkout_inspect",
@@ -281,7 +291,7 @@ describe("MCP sparse-checkout tools integration", () => {
       });
       expect(primaryAfter.structuredContent).toMatchObject({ mode: "full" });
 
-      // Plan and apply restore full checkout on linkedAllowed.
+      // Plan restore full checkout on linkedAllowed.
       const restorePlan = await writerClient.callTool({
         name: "pwrgit_app_sparse_checkout_plan",
         arguments: {
@@ -293,9 +303,23 @@ describe("MCP sparse-checkout tools integration", () => {
       const restoreFp = (restorePlan.structuredContent as { fingerprint: string })
         .fingerprint;
 
-      // Revoking writer session blocks apply immediately!
-      policy.revokeSession(writerGrant.session.id);
-      const revokedApply = await writerClient.callTool({
+      // Exercise in-lock `destination_changed` rejection: hold the worktree queue lock so
+      // pre-dispatch authorization succeeds, then repoint the worktree row to another directory
+      // inside allowedRoot before releasing the lock. Must surface `destination_changed`, not `handler_threw`.
+      const alternateDir = join(allowedRoot, "alternate-dir");
+      mkdirSync(alternateDir, { recursive: true });
+      let releaseLock!: () => void;
+      const lockEntered = new Promise<void>((resolve) => {
+        void operations.run(allowedWt.id, async () => {
+          resolve();
+          await new Promise<void>((done) => {
+            releaseLock = done;
+          });
+        });
+      });
+      await lockEntered;
+
+      const destChangedCall = writerClient.callTool({
         name: "pwrgit_app_sparse_checkout_apply",
         arguments: {
           repoId: repo.id,
@@ -305,8 +329,57 @@ describe("MCP sparse-checkout tools integration", () => {
           confirm: true
         }
       });
+      // Wait briefly so the call passes pre-dispatch auth and queues on the worktree lock.
+      await new Promise((r) => setTimeout(r, 40));
+      db.prepare("UPDATE worktrees SET path = ? WHERE id = ?").run(
+        alternateDir,
+        allowedWt.id
+      );
+      releaseLock();
+      const destChangedRes = await destChangedCall;
+      expect(destChangedRes.isError).toBe(true);
+      const destChangedText = JSON.stringify(destChangedRes.content);
+      expect(destChangedText).toContain("destination_changed");
+      expect(destChangedText).not.toContain("handler_threw");
+      // Restore DB path before testing in-lock revocation.
+      db.prepare("UPDATE worktrees SET path = ? WHERE id = ?").run(
+        allowedWt.path,
+        allowedWt.id
+      );
+
+      // Exercise in-lock session revocation: hold the worktree lock while apply passes pre-dispatch
+      // authorization, then revoke the session before releasing the lock. Must surface `revoked_session`,
+      // not `handler_threw`, and leave linkedAllowed in cone mode.
+      let releaseRevokeLock!: () => void;
+      const revokeLockEntered = new Promise<void>((resolve) => {
+        void operations.run(allowedWt.id, async () => {
+          resolve();
+          await new Promise<void>((done) => {
+            releaseRevokeLock = done;
+          });
+        });
+      });
+      await revokeLockEntered;
+
+      const inLockRevokedCall = writerClient.callTool({
+        name: "pwrgit_app_sparse_checkout_apply",
+        arguments: {
+          repoId: repo.id,
+          worktreeId: allowedWt.id,
+          action: { kind: "disable" },
+          expectedFingerprint: restoreFp,
+          confirm: true
+        }
+      });
+      await new Promise((r) => setTimeout(r, 40));
+      policy.revokeSession(writerGrant.session.id);
+      releaseRevokeLock();
+      const revokedApply = await inLockRevokedCall;
       expect(revokedApply.isError).toBe(true);
-      expect(JSON.stringify(revokedApply.content)).toContain("revoked");
+      const revokedText = JSON.stringify(revokedApply.content);
+      expect(revokedText).toContain("revoked_session");
+      expect(revokedText).not.toContain("handler_threw");
+      expect(existsSync(join(linkedAllowed, "manifests/m/Mozilla/pkg.yaml"))).toBe(false);
     } finally {
       await readerClient.close();
       await writerClient.close();

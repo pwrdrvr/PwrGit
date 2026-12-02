@@ -28,7 +28,7 @@ import {
   type SparseDirectoryEntry,
   type SparseDirectoryListing
 } from "@pwrgit/shared";
-import { nestedWorktreePathspec } from "@pwrgit/mcp-server/nested-worktrees";
+import { nestedWorktreeExcludes } from "@pwrgit/mcp-server/nested-worktrees";
 import {
   NO_OPTIONAL_LOCKS,
   activeGitPath,
@@ -69,7 +69,9 @@ type ParsedPorcelainEntry =
 const MAX_DIR_LIST_LIMIT = 500;
 const DEFAULT_DIR_LIST_LIMIT = 200;
 const MAX_SAMPLE_PATHS = 50;
-const MAX_IGNORED_ANCESTOR_PROBES = 200;
+const CAT_FILE_BATCH_SIZE = 500;
+const MAX_IGNORED_ANCESTOR_PROBES = 5_000;
+const NESTED_EXCLUDE_PREFIX = ":(exclude,top,literal)";
 
 const sparseIndexSupportByExec = new WeakMap<GitExec, boolean>();
 let sparseIndexSupportByBinary: { path: string; supported: boolean } | null = null;
@@ -527,32 +529,67 @@ async function trackedDirectoriesInHead(
   cwd: string,
   head: string,
   candidates: readonly string[]
-): Promise<Set<string>> {
-  const unique = [...new Set(candidates)]
-    .filter((dir) => dir.length > 0 && !/[\r\n\0]/.test(dir))
-    .slice(0, MAX_IGNORED_ANCESTOR_PROBES);
-  if (unique.length === 0) return new Set();
-  // Use `cat-file --batch-check` instead of `ls-tree -d` because `ls-tree -d`
-  // silently suppresses a parent directory when a deeper nonexistent child path
-  // is also passed in the same pathspec list.
-  const input = `${unique.map((dir) => `${head}:${dir}`).join("\n")}\n`;
-  const res = await git(
-    ["cat-file", "--batch-check=%(objecttype)"],
-    cwd,
-    {
+): Promise<Result<Set<string>>> {
+  const unique = [...new Set(candidates)].filter(
+    (dir) => dir.length > 0 && !/[\r\n\0]/.test(dir)
+  );
+  if (unique.length === 0) return ok(new Set());
+  // Use `cat-file --batch-check` in bounded stdin chunks instead of `ls-tree -d`
+  // because `ls-tree -d` silently suppresses a parent directory when a deeper
+  // nonexistent child path is also passed in the same pathspec list.
+  const found = new Set<string>();
+  for (let offset = 0; offset < unique.length; offset += CAT_FILE_BATCH_SIZE) {
+    const batch = unique.slice(offset, offset + CAT_FILE_BATCH_SIZE);
+    const input = `${batch.map((dir) => `${head}:${dir}`).join("\n")}\n`;
+    const res = await git(["cat-file", "--batch-check=%(objecttype)"], cwd, {
       env: { GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" },
       input
-    }
-  );
-  if (!res.ok || res.value.exitCode !== 0) return new Set();
-  const lines = res.value.stdout.split(/\r?\n/);
-  const found = new Set<string>();
-  for (let i = 0; i < unique.length; i += 1) {
-    if (lines[i]?.trim() === "tree") {
-      found.add(unique[i]!);
+    });
+    if (!res.ok) return res;
+    const checked = requireExit0(res.value, ["cat-file", "--batch-check"]);
+    if (!checked.ok) return checked;
+    const lines = checked.value.stdout.split(/\r?\n/);
+    for (let i = 0; i < batch.length; i += 1) {
+      if (lines[i]?.trim() === "tree") {
+        found.add(batch[i]!);
+      }
     }
   }
-  return found;
+  return ok(found);
+}
+
+/**
+ * Compute the minimal directory roots that Git will drop or narrow when moving
+ * from an existing cone checkout (`removedCones`) to `targetCones`. For each
+ * removed cone, climb to its highest ancestor that becomes `"excluded"` under
+ * `targetCones` (so ignored files inside dropped parent directories are scanned
+ * too), falling back to the cone itself when the cone becomes an ancestor.
+ */
+function droppedConeScanRoots(
+  removedCones: readonly string[],
+  targetCones: readonly string[]
+): string[] {
+  const roots: string[] = [];
+  for (const cone of removedCones) {
+    const highestExcluded = ancestorDirectories(cone, true).find(
+      (anc) => coneCoverageForDirectory(anc, targetCones) === "excluded"
+    );
+    roots.push(highestExcluded ?? cone);
+  }
+  const canonical = canonicalizeConeDirectories(roots);
+  return canonical.ok ? canonical.cones : [...new Set(roots)].sort();
+}
+
+function relativeDirsFromNestedExcludes(excludes: readonly string[]): string[] {
+  const dirs: string[] = [];
+  for (const spec of excludes) {
+    if (!spec.startsWith(NESTED_EXCLUDE_PREFIX)) continue;
+    const normalized = normalizeConeDirectory(
+      spec.slice(NESTED_EXCLUDE_PREFIX.length)
+    );
+    if (normalized !== null) dirs.push(normalized);
+  }
+  return dirs;
 }
 
 function nestedSiblingRelativeDirs(
@@ -678,7 +715,9 @@ export async function planSparseCheckout(
 
   // Read live status without optional locks so planning never contends with
   // other Git readers and never walks into nested agent worktrees.
-  const nestedExcludes = await nestedWorktreePathspec(worktree.path);
+  const liveNestedExcludes = await nestedWorktreeExcludes(worktree.path);
+  const nestedExcludes =
+    liveNestedExcludes.length === 0 ? [] : ["--", ...liveNestedExcludes];
   const statusRes = await git(
     [
       "status",
@@ -797,22 +836,32 @@ export async function planSparseCheckout(
     });
   }
 
-  // Protect nested linked worktrees living inside tracked directories being removed.
+  // Protect nested linked worktrees (both indexed in SQLite and live on disk
+  // in `.git/worktrees`) living inside tracked directories being removed.
   if (targetMode === "cone" && status.head !== null) {
-    const nestedRelDirs = nestedSiblingRelativeDirs(
-      worktree.path,
-      worktree.siblingWorktreePaths
-    ).filter((dir) => coneCoverageForDirectory(dir, targetCones) === "excluded");
+    const nestedRelDirs = [
+      ...new Set([
+        ...nestedSiblingRelativeDirs(
+          worktree.path,
+          worktree.siblingWorktreePaths
+        ),
+        ...relativeDirsFromNestedExcludes(liveNestedExcludes)
+      ])
+    ]
+      .filter((dir) => coneCoverageForDirectory(dir, targetCones) === "excluded")
+      .sort();
     if (nestedRelDirs.length > 0) {
       const candidateAncestors = nestedRelDirs.flatMap((dir) =>
         ancestorDirectories(dir, true)
       );
-      const tracked = await trackedDirectoriesInHead(
+      const trackedRes = await trackedDirectoriesInHead(
         git,
         worktree.path,
         status.head,
         candidateAncestors
       );
+      if (!trackedRes.ok) return trackedRes;
+      const tracked = trackedRes.value;
       const blockedNested = nestedRelDirs.filter((dir) =>
         ancestorDirectories(dir, true).some(
           (anc) =>
@@ -857,12 +906,14 @@ export async function planSparseCheckout(
   }
 
   if (targetMode === "cone" && targetCones.length > 0 && status.head !== null) {
-    const existingCones = await trackedDirectoriesInHead(
+    const existingConesRes = await trackedDirectoriesInHead(
       git,
       worktree.path,
       status.head,
       targetCones
     );
+    if (!existingConesRes.ok) return existingConesRes;
+    const existingCones = existingConesRes.value;
     const missingCones = targetCones.filter((cone) => !existingCones.has(cone));
     if (missingCones.length > 0) {
       warnings.push({
@@ -883,6 +934,17 @@ export async function planSparseCheckout(
 
   // Investigate Git's deletion of ignored files inside dropped tracked directories.
   let ignoredRisk = emptyIgnoredRisk();
+  const markUnverifiedIgnoredRisk = (code: string, reason: string) => {
+    ignoredRisk = {
+      directories: [],
+      samplePaths: [],
+      totalIgnoredEntries: 0,
+      truncated: false,
+      willDeleteIgnored: true,
+      detectionSkippedReason: reason
+    };
+    warnings.push({ code, message: reason });
+  };
   const dropsDirectories =
     targetMode === "cone" &&
     !isNoOp &&
@@ -898,23 +960,20 @@ export async function planSparseCheckout(
       status.cost.indexEntries >= LARGE_CHECKOUT_INDEX_ENTRIES;
 
     if (isHugeFullCheckout) {
-      ignoredRisk = {
-        directories: [],
-        samplePaths: [],
-        totalIgnoredEntries: 0,
-        truncated: false,
-        willDeleteIgnored: true,
-        detectionSkippedReason:
-          "Skipped full ignored-file scan to avoid a slow walk on this large checkout. Git permanently deletes ignored files (such as .env files, local caches, or build output) inside any tracked folder removed from the cone."
-      };
-      warnings.push({
-        code: "ignored_files_removed_large_checkout",
-        message: ignoredRisk.detectionSkippedReason!
-      });
+      markUnverifiedIgnoredRisk(
+        "ignored_files_removed_large_checkout",
+        "Skipped full ignored-file scan to avoid a slow walk on this large checkout. Git permanently deletes ignored files (such as .env files, local caches, or build output) inside any tracked folder removed from the cone."
+      );
     } else {
       const scanPathspecs =
         status.mode === "cone" && removedCones.length > 0
-          ? ["--", ...removedCones]
+          ? [
+              "--",
+              ...droppedConeScanRoots(removedCones, targetCones).map(
+                (dir) => `:(top,literal)${dir}`
+              ),
+              ...liveNestedExcludes
+            ]
           : nestedExcludes;
       const ignoredRes = await git(
         [
@@ -929,7 +988,12 @@ export async function planSparseCheckout(
         worktree.path,
         NO_OPTIONAL_LOCKS
       );
-      if (ignoredRes.ok && ignoredRes.value.exitCode === 0) {
+      if (!ignoredRes.ok || ignoredRes.value.exitCode !== 0) {
+        markUnverifiedIgnoredRisk(
+          "ignored_files_scan_failed",
+          "Could not verify ignored files in folders leaving the cone. Git permanently deletes ignored files (such as .env files, local caches, or build output) inside tracked folders removed from the cone."
+        );
+      } else {
         const ignoredEntries = parsePorcelainV2Z(ignoredRes.value.stdout).filter(
           (entry): entry is Extract<ParsedPorcelainEntry, { kind: "ignored" }> =>
             entry.kind === "ignored"
@@ -940,48 +1004,67 @@ export async function planSparseCheckout(
             : !isPathInCone(entry.path, targetCones)
         );
         if (outsideIgnored.length > 0) {
-          const ancestorCandidates = outsideIgnored.flatMap((entry) =>
-            ancestorDirectories(entry.path, entry.isDir)
-          );
-          const trackedAncestors = await trackedDirectoriesInHead(
-            git,
-            worktree.path,
-            status.head,
-            ancestorCandidates
-          );
-          const affectedDirs = new Set<string>();
-          const affectedPaths: string[] = [];
-          for (const entry of outsideIgnored) {
-            const matchingTracked = ancestorDirectories(
-              entry.path,
-              entry.isDir
-            ).find(
-              (anc) =>
-                trackedAncestors.has(anc) &&
-                coneCoverageForDirectory(anc, targetCones) === "excluded"
+          const uniqueAncestors = [
+            ...new Set(
+              outsideIgnored.flatMap((entry) =>
+                ancestorDirectories(entry.path, entry.isDir)
+              )
+            )
+          ];
+          if (uniqueAncestors.length > MAX_IGNORED_ANCESTOR_PROBES) {
+            markUnverifiedIgnoredRisk(
+              "ignored_files_probe_limit_exceeded",
+              "Too many ignored directories exist outside the selected folders to verify individually. Git permanently deletes ignored files (such as .env files, local caches, or build output) inside tracked folders removed from the cone."
             );
-            if (matchingTracked !== undefined) {
-              affectedDirs.add(matchingTracked);
-              affectedPaths.push(entry.isDir ? `${entry.path}/` : entry.path);
+          } else {
+            const trackedAncestorsRes = await trackedDirectoriesInHead(
+              git,
+              worktree.path,
+              status.head,
+              uniqueAncestors
+            );
+            if (!trackedAncestorsRes.ok) {
+              markUnverifiedIgnoredRisk(
+                "ignored_files_probe_failed",
+                "Could not verify which ignored folders live inside tracked directories leaving the cone. Git permanently deletes ignored files (such as .env files, local caches, or build output) inside tracked folders removed from the cone."
+              );
+            } else {
+              const trackedAncestors = trackedAncestorsRes.value;
+              const affectedDirs = new Set<string>();
+              const affectedPaths: string[] = [];
+              for (const entry of outsideIgnored) {
+                const matchingTracked = ancestorDirectories(
+                  entry.path,
+                  entry.isDir
+                ).find(
+                  (anc) =>
+                    trackedAncestors.has(anc) &&
+                    coneCoverageForDirectory(anc, targetCones) === "excluded"
+                );
+                if (matchingTracked !== undefined) {
+                  affectedDirs.add(matchingTracked);
+                  affectedPaths.push(entry.isDir ? `${entry.path}/` : entry.path);
+                }
+              }
+              if (affectedPaths.length > 0) {
+                const sortedDirs = [...affectedDirs].sort();
+                ignoredRisk = {
+                  directories: sortedDirs.slice(0, MAX_SAMPLE_PATHS),
+                  samplePaths: affectedPaths.slice(0, MAX_SAMPLE_PATHS),
+                  totalIgnoredEntries: affectedPaths.length,
+                  truncated:
+                    affectedPaths.length > MAX_SAMPLE_PATHS ||
+                    sortedDirs.length > MAX_SAMPLE_PATHS,
+                  willDeleteIgnored: true
+                };
+                warnings.push({
+                  code: "ignored_files_will_be_deleted",
+                  message:
+                    "Git permanently deletes ignored files (such as .env files, caches, or build artifacts) inside tracked folders removed from the cone.",
+                  paths: ignoredRisk.samplePaths
+                });
+              }
             }
-          }
-          if (affectedPaths.length > 0) {
-            const sortedDirs = [...affectedDirs].sort();
-            ignoredRisk = {
-              directories: sortedDirs.slice(0, MAX_SAMPLE_PATHS),
-              samplePaths: affectedPaths.slice(0, MAX_SAMPLE_PATHS),
-              totalIgnoredEntries: affectedPaths.length,
-              truncated:
-                affectedPaths.length > MAX_SAMPLE_PATHS ||
-                sortedDirs.length > MAX_SAMPLE_PATHS,
-              willDeleteIgnored: true
-            };
-            warnings.push({
-              code: "ignored_files_will_be_deleted",
-              message:
-                "Git permanently deletes ignored files (such as .env files, caches, or build artifacts) inside tracked folders removed from the cone.",
-              paths: ignoredRisk.samplePaths
-            });
           }
         }
       }

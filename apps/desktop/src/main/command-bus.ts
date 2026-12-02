@@ -14,7 +14,9 @@ export type CommandContext = {
   /** Desktop-only MCP grant check immediately before a remote fork write. */
   authorizeFork?: () => Promise<void>;
   /** Desktop-only MCP grant check immediately before a sparse-checkout apply. */
-  authorizeSparseApply?: (worktreePath: string) => Promise<void>;
+  authorizeSparseApply?: (
+    worktreePath: string
+  ) => Promise<Err<PwrGitError> | undefined>;
   /** When MCP starts a checkout, its parent must still be a registered profile root. */
   checkCheckoutRoot?: (canonicalParent: string) => Err<PwrGitError> | undefined;
   /** Electron sender identity; absent for local/test transports. */
