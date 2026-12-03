@@ -676,7 +676,8 @@ export class CloneService {
      *  github.com/gitlab.com's repository of the same name. */
     hostname?: string
   ): Promise<Result<CloneRepository>> {
-    if (this.profiles.get(profileId) === null) {
+    const profile = this.profiles.get(profileId);
+    if (profile === null) {
       return err({
         kind: "profile",
         code: "not_found",
@@ -704,10 +705,17 @@ export class CloneService {
         message: unsupportedHostMessage("look up")
       });
     }
+    if (!profileAllowsForgeHost(profile.forgeHosts, provider.hostname)) {
+      return err({
+        kind: "remote",
+        code: "forge_host_off",
+        message: `${provider.hostname} is not enabled for this profile.`
+      });
+    }
     // The instance the provider actually points at, so a machine signed in
     // only to a company host is not told to sign in to github.com.
     const unavailable = forgeUnavailable(
-      await this.statuses(),
+      filterForgeStatusesForProfile(await this.statuses(), profile.forgeHosts),
       host,
       provider.hostname
     );

@@ -720,14 +720,18 @@ describe("clone search scoping (model-based bug hunt — GitHub & GitLab)", () =
             if (!search.ok) return;
             expect(askedHosts.sort()).toEqual(expectedSearchable);
 
-            // Explicitly asking for an excluded host is refused without spawning any CLI.
+            // Explicitly asking for an excluded host is refused without spawning any CLI
+            // for both searchSources and checkSource.
             if (allowedCanonical !== null) {
               const excluded = ALL_HOSTS.find((entry) => !allowedCanonical.has(entry.host));
               if (excluded !== undefined) {
                 askedHosts.length = 0;
-                const refused = await service.searchSources(profile.id, "iris", excluded.kind, excluded.host);
-                expect(refused.ok).toBe(false);
-                if (!refused.ok) expect(refused.error.code).toBe("forge_host_off");
+                const refusedSearch = await service.searchSources(profile.id, "iris", excluded.kind, excluded.host);
+                expect(refusedSearch.ok).toBe(false);
+                if (!refusedSearch.ok) expect(refusedSearch.error.code).toBe("forge_host_off");
+                const refusedCheck = await service.checkSource(profile.id, "tools/iris", excluded.kind, excluded.host);
+                expect(refusedCheck.ok).toBe(false);
+                if (!refusedCheck.ok) expect(refusedCheck.error.code).toBe("forge_host_off");
                 expect(askedHosts).toEqual([]);
               }
             }

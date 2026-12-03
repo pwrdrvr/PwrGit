@@ -8,7 +8,6 @@ import {
   isForgeKind,
   searchableForgeInstances,
   type CloneDestination,
-  type CloneCatalog,
   type CloneProtocol,
   type CloneRepository,
   type ForgeKind,
@@ -27,11 +26,12 @@ import {
   hoverTooltip,
   useViewportTooltip
 } from "../../lib/useViewportTooltip";
-import { useCloneSearch } from "./useCloneSearch";
+import { useCloneCatalog, useCloneSearch } from "./useCloneSearch";
 import {
   cloneDestinationLabel,
   cloneDestinationSelectionIndex,
   cloneRepositoryAtSelection,
+  cloneSearchInstances,
   defaultHostname,
   exactRepository,
   filterCloneDestinations,
@@ -111,8 +111,7 @@ export function ForkRepoDialog({
    *  can call it rather than overwrite it — see the call site. */
   const destinationTip = (destination: CloneDestination) =>
     hoverTooltip(tip, destination.path);
-  const [catalog, setCatalog] = useState<CloneCatalog | null>(null);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const { catalog, catalogError } = useCloneCatalog(profile.id);
   const [destinations, setDestinations] = useState<CloneDestination[]>([]);
   const [destinationsLoading, setDestinationsLoading] = useState(true);
   const [sourceQuery, setSourceQuery] = useState(
@@ -179,27 +178,6 @@ export function ForkRepoDialog({
   });
 
   useEffect(() => {
-    let active = true;
-    const read = () => {
-      void dispatch("repo:cloneCatalog", { profileId: profile.id }).then(
-        (result) => {
-          if (!active) return;
-          if (result.ok) setCatalog(result.value);
-          else setCatalogError(result.error.message);
-        }
-      );
-    };
-    const stopStatus = subscribe("forge:statusChanged", read);
-    const stopProfile = subscribe("profile:changed", read);
-    read();
-    return () => {
-      active = false;
-      stopStatus();
-      stopProfile();
-    };
-  }, [profile.id]);
-
-  useEffect(() => {
     const timeout = window.setTimeout(
       () => setDebouncedForkName(forkName),
       300
@@ -238,6 +216,7 @@ export function ForkRepoDialog({
 
   const forges = catalog?.forges ?? [];
   const searchable = useMemo(() => searchableForgeInstances(forges), [forges]);
+  const inventory = useMemo(() => cloneSearchInstances(forges), [forges]);
   // Only forges whose CLI is actually usable are offered — a host toggle that
   // leads straight to "install the CLI" is a dead end presented as a choice.
   const usableHosts = forges
@@ -375,6 +354,7 @@ export function ForkRepoDialog({
   // two forge round trips, and its answers only matter once a source is real.
   useEffect(() => {
     if (selectedSource === null) {
+      setChecking(false);
       setPreflight(null);
       setCheckoutPreflight(null);
       setCheckError(null);
@@ -506,7 +486,7 @@ export function ForkRepoDialog({
       });
     }
     return rows;
-  }, [search.repositories, search.query, host, sourceQuery, exact?.nameWithOwner, exact?.host]);
+  }, [search.repositories, search.query, host, sourceQuery, exact?.nameWithOwner, exact?.host, exact?.hostname]);
 
   const destinationResults = useMemo(
     () => filterCloneDestinations(destinations, destinationQuery),
@@ -679,18 +659,35 @@ export function ForkRepoDialog({
       : activeDestination === null ||
         (action.kind !== "reveal_existing" &&
           (nameProblem !== null || targetOwner === null)));
-  const sourceEmpty = sourceEmptyMessage({
-    catalogLoaded: catalog !== null,
-    catalogError,
-    status: forgeStatus,
-    cliLabel: cliLabel.label,
-    query: sourceQuery,
-    searching: search.searching,
-    searchError: search.error,
-    owners: (catalog?.owners ?? [])
-      .filter((owner) => owner.host === host && owner.hostname === defaultHostname(host))
-      .map((owner) => owner.login)
-  });
+  const emptyHostname =
+    selectedSource?.hostname ??
+    defaultHostInstance?.hostname ??
+    inventory.find((instance) => instance.host === host)?.hostname;
+  const profileForgeEmpty =
+    catalog !== null &&
+    catalogError === null &&
+    exact === null &&
+    inventory.length === 0 &&
+    profile.forgeHosts !== undefined
+      ? profile.forgeHosts.length === 0
+        ? "No forges are enabled for this profile. Edit the profile to choose forges, or paste a repository URL."
+        : "Selected forges for this profile are unavailable. Edit the profile or check Settings → Forges."
+      : null;
+  const sourceEmpty =
+    profileForgeEmpty ??
+    sourceEmptyMessage({
+      catalogLoaded: catalog !== null,
+      catalogError,
+      status: forgeStatus,
+      hostname: emptyHostname,
+      cliLabel: cliLabel.label,
+      query: sourceQuery,
+      searching: search.searching,
+      searchError: search.error,
+      owners: (catalog?.owners ?? [])
+        .filter((owner) => owner.host === host && owner.hostname === (defaultHostInstance?.hostname ?? defaultHostname(host)))
+        .map((owner) => owner.login)
+    });
   /** Sections that only exist to make a second copy. */
   const cloning = action.kind !== "reveal_existing" && !inPlaceMode;
 

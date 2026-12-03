@@ -359,9 +359,14 @@ export function CloneRepoDialog({
   const exactRepo = useMemo(() => {
     if (selectedRepository !== null && selectedRepository.localPath === undefined) return selectedRepository;
     if (explicitRepo !== null) return explicitRepo;
-    if (catalog === null || scopeUnavailable || (scope === undefined && instances.length > 1)) return null;
-    return exactRepository(sourceQuery, host, forgeHosts, scope?.hostname);
-  }, [sourceQuery, host, forgeHosts, selectedRepository, explicitRepo, catalog, instances, scope, scopeUnavailable]);
+    if (
+      catalog === null ||
+      scopeUnavailable ||
+      (scope === undefined && (instances.length > 1 || inventory.length > 1)) ||
+      (profile.forgeHosts !== undefined && inventory.length === 0)
+    ) return null;
+    return exactRepository(sourceQuery, host, forgeHosts, scope?.hostname ?? inventory[0]?.hostname);
+  }, [sourceQuery, host, forgeHosts, selectedRepository, explicitRepo, catalog, instances, inventory, profile.forgeHosts, scope, scopeUnavailable]);
   // Key the debounced check on the instance and slug it will actually read.
   const exactNameWithOwner = exactRepo?.nameWithOwner ?? null;
   const exactHostname = exactRepo?.hostname ?? null;

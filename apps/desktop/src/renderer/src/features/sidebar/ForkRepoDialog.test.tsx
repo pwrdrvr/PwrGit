@@ -2,12 +2,18 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { forgeCapabilities, ok, type CloneCatalog } from "@pwrgit/shared";
+import { err, forgeCapabilities, ok, type CloneCatalog } from "@pwrgit/shared";
 
 const dispatchMock = vi.hoisted(() => vi.fn());
+const listeners = vi.hoisted(() => new Map<string, Set<() => void>>());
 vi.mock("../../lib/pwrgit", () => ({
   dispatch: dispatchMock,
-  subscribe: () => () => undefined
+  subscribe: (channel: string, listener: () => void) => {
+    const set = listeners.get(channel) ?? new Set();
+    set.add(listener);
+    listeners.set(channel, set);
+    return () => set.delete(listener);
+  }
 }));
 import { ForkRepoDialog } from "./ForkRepoDialog";
 
@@ -289,5 +295,142 @@ it("Enter while the next query is asked does not pick the last query's rows", as
     container.remove();
     vi.useRealTimers();
     vi.resetAllMocks();
+  }
+});
+
+it("updates the synthetic bare-slug row hostname and empty prompt once a self-hosted catalog loads", async () => {
+  vi.useFakeTimers();
+  let resolveCatalog!: (value: ReturnType<typeof ok<CloneCatalog>>) => void;
+  const catalog = new Promise<ReturnType<typeof ok<CloneCatalog>>>((resolve) => {
+    resolveCatalog = resolve;
+  });
+  dispatchMock.mockImplementation((channel: string) => {
+    if (channel === "repo:cloneCatalog") return catalog;
+    if (channel === "forge:hosts") {
+      return Promise.resolve(ok({ overrides: { "github.northwind-labs.net": "github" } }));
+    }
+    if (channel === "repo:searchCloneSources") return Promise.resolve(ok({ repositories: [], skipped: [] }));
+    if (channel === "repo:forkTargets") {
+      return Promise.resolve(ok([{ login: "o-dev", kind: "user", host: "github" }]));
+    }
+    if (channel === "repo:forkPreflight") return new Promise(() => undefined);
+    return Promise.resolve(ok([]));
+  });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(
+      <ForkRepoDialog
+        profile={{
+          id: "northwind", name: "Northwind", email: "dev@northwind-labs.net", mono: "N",
+          roots: ["/src"], forgeHosts: ["github.northwind-labs.net"],
+          onboardingCompleted: true, showInMenu: true
+        }}
+        onForked={() => undefined} onReveal={() => undefined} onClose={() => undefined}
+      />
+    ));
+    const input = container.querySelector<HTMLInputElement>("#fork-source")!;
+    // Type bare owner/name BEFORE catalog finishes loading.
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "tools/iris");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    // Catalog lands with SaaS github.com off and private GHE signed in.
+    await act(async () => resolveCatalog(ok({
+      owners: [],
+      forges: [{
+        kind: "github", cli: "gh", installed: true, loggedIn: true,
+        capabilities: forgeCapabilities("github"),
+        hosts: [
+          { host: "github.com", enabled: false, loggedIn: false },
+          { host: "github.northwind-labs.net", enabled: true, loggedIn: true }
+        ]
+      }]
+    })));
+    // Picking the synthetic row must target the self-hosted GHE, not github.com.
+    const row = container.querySelector<HTMLButtonElement>(".clone-source-row")!;
+    await act(async () => row.click());
+    expect(dispatchMock).toHaveBeenCalledWith("repo:forkPreflight", expect.objectContaining({
+      source: "tools/iris",
+      host: "github",
+      hostname: "github.northwind-labs.net"
+    }));
+
+    // Clearing the query shows the search prompt — never "Turn this host on in Settings → Forges".
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(container.querySelector(".clone-empty")?.textContent).toContain("Type a name to search");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.useRealTimers();
+    vi.resetAllMocks();
+    listeners.clear();
+  }
+});
+
+it("drops stale out-of-order catalog replies and clears catalogError on a fresh reload", async () => {
+  const catalogReplies: Array<(value: ReturnType<typeof ok<CloneCatalog>> | ReturnType<typeof err>) => void> = [];
+  dispatchMock.mockImplementation((channel: string) => {
+    if (channel === "repo:cloneCatalog") {
+      return new Promise((resolve) => {
+        catalogReplies.push(resolve);
+      });
+    }
+    if (channel === "forge:hosts") return Promise.resolve(ok({ overrides: {} }));
+    return Promise.resolve(ok([]));
+  });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(
+      <ForkRepoDialog
+        profile={{
+          id: "northwind", name: "Northwind", email: "dev@northwind-labs.net", mono: "N",
+          roots: ["/src"], onboardingCompleted: true, showInMenu: true
+        }}
+        onForked={() => undefined} onReveal={() => undefined} onClose={() => undefined}
+      />
+    ));
+    expect(catalogReplies).toHaveLength(1);
+    // First load fails.
+    await act(async () => {
+      catalogReplies[0]!(err({ kind: "remote", code: "failed", message: "Temporary catalog failure" }));
+    });
+    expect(container.querySelector(".clone-empty")?.textContent).toContain("Temporary catalog failure");
+
+    // Two reloads race: second succeeds before first (older) fails.
+    await act(async () => {
+      for (const listener of listeners.get("profile:changed") ?? []) listener();
+      for (const listener of listeners.get("forge:statusChanged") ?? []) listener();
+    });
+    expect(catalogReplies).toHaveLength(3);
+    await act(async () => {
+      catalogReplies[2]!(ok({
+        owners: [],
+        forges: [{
+          kind: "github", cli: "gh", installed: true, loggedIn: true,
+          capabilities: forgeCapabilities("github"),
+          hosts: [{ host: "github.northwind-labs.net", enabled: true, loggedIn: true }]
+        }]
+      }));
+    });
+    expect(container.querySelector(".clone-empty")?.textContent).toContain("Type a name to search");
+
+    // Late arrival of the older reload must not overwrite the newer success.
+    await act(async () => {
+      catalogReplies[1]!(err({ kind: "remote", code: "failed", message: "Stale error" }));
+    });
+    expect(container.querySelector(".clone-empty")?.textContent).not.toContain("Stale error");
+    expect(container.querySelector(".clone-empty")?.textContent).toContain("Type a name to search");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.resetAllMocks();
+    listeners.clear();
   }
 });
