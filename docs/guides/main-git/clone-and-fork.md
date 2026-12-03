@@ -11,8 +11,13 @@ Code paths in backticks are relative to [apps/desktop/src/main/git](../../../app
 `CloneService` and `ForkService` call `ForgeRepoRegistry.get(kind, hostname)`.
 With only the kind it returns the **SaaS** provider, so github.com answers for
 `ghe.acme.example`. A slug on both then confirms, clones or forks the wrong
-repository, silently. Clone search passes the selected hostname or searches
-each enabled, signed-in instance when the user chooses All forges.
+repository, silently. Clone search passes the selected hostname or searches each enabled, signed-in
+instance allowed by the profile (`Profile.forgeHosts`, narrowed through
+`filterForgeStatusesForProfile`) when the user chooses All forges. Bare-term
+searches on private/self-hosted instances (`!isSaasForgeHost`) search the full
+instance so orgs the profile has not cloned yet stay discoverable; public SaaS
+instances check the profile's known owners first and fall back to an unscoped
+search when those owners yield no matches or a non-auth error.
 
 - Resolving an instance is not permission to use it. Anything that spawns a
   CLI also calls `forgeBlockAt(status, provider.hostname)`, including

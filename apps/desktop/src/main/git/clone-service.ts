@@ -13,7 +13,10 @@ import {
 } from "node:path";
 import {
   err,
+  filterForgeStatusesForProfile,
   forgeCloneUrls,
+  isSaasForgeHost,
+  profileAllowsForgeHost,
   searchableForgeInstances,
   canonicalForgeHostname,
   forgeBlockAt,
@@ -538,12 +541,20 @@ export class CloneService {
         message: `No profile "${profileId}"`
       });
     }
-    const forges = await this.statuses();
+    const forges = filterForgeStatusesForProfile(
+      await this.statuses(),
+      profile.forgeHosts
+    );
     const local = localForgeState(this.indexer.listRepos(profileId, { includeHidden: true }));
+    // Only public SaaS instances prefer locally-indexed owners on a bare term;
+    // private/self-hosted instances always search the whole instance so
+    // repositories in orgs the user has not cloned yet stay discoverable.
     const owners = searchableForgeInstances(forges).flatMap(({ host, hostname }) =>
-      ownerLogins(profile, local, hostname).map((login) => ({
-        host, hostname, login, kind: "organization" as const
-      }))
+      isSaasForgeHost(host, hostname)
+        ? ownerLogins(profile, local, hostname).map((login) => ({
+            host, hostname, login, kind: "organization" as const
+          }))
+        : []
     );
     return ok({ owners, forges });
   }
@@ -572,8 +583,19 @@ export class CloneService {
     }
     const parsed = parseSearchInput(input);
     if (parsed === null) return ok({ repositories: [], skipped: [] });
-    const forges = await this.statuses();
+    const forges = filterForgeStatusesForProfile(
+      await this.statuses(),
+      profile.forgeHosts
+    );
     if (host !== "all" && host !== "other") {
+      const targetHostname = hostname ?? defaultHostname(host);
+      if (!profileAllowsForgeHost(profile.forgeHosts, targetHostname)) {
+        return err({
+          kind: "remote",
+          code: "forge_host_off",
+          message: `${targetHostname} is not enabled for this profile.`
+        });
+      }
       const unavailable = forgeUnavailable(forges, host, hostname);
       if (unavailable !== null) return unavailable;
     }
@@ -588,11 +610,13 @@ export class CloneService {
         return err({ kind: "remote", code: "unsupported_host", message: unsupportedHostMessage("search") });
       }
       try {
-        const found = await searchInstance(provider, {
-          query: parsed.term,
-          owners: parsed.owner === null ? ownerLogins(profile, local, provider.hostname) : [parsed.owner],
-          limit: SEARCH_LIMIT
-        }, exact);
+        const found = await searchForProfile(
+          provider,
+          parsed,
+          profile,
+          local,
+          exact
+        );
         return ok(found.map((repository) => ({
           ...repository,
           localPaths: local.pathsByRepo.get(repoKey(repository.hostname, repository.nameWithOwner)) ?? []
@@ -1177,6 +1201,66 @@ export class CloneService {
   async statuses(): Promise<ForgeStatus[]> {
     return this.forgeStatus.list();
   }
+}
+
+/**
+ * Search one forge instance for a parsed clone query.
+ *
+ * - An explicit `owner/term` query stays strictly scoped to `owner`.
+ * - A bare term on a private/self-hosted instance searches the whole instance
+ *   so repositories in orgs the user has not cloned yet are never hidden behind
+ *   previously-cloned orgs or `profile.org`.
+ * - A bare term on a public SaaS host (`github.com`, `gitlab.com`, `git.cafe`)
+ *   prefers the profile's known owners first so personal/org repositories are
+ *   not drowned out by public results, then falls back to an instance-wide
+ *   search when those owners yield no matches or a non-auth error (for example
+ *   a `profile.org` from another forge returning 404 on GitLab, or too many
+ *   `--owner=` qualifiers on GitHub). Auth errors always surface immediately.
+ */
+async function searchForProfile(
+  provider: ForgeRepoProvider,
+  parsed: { owner: string | null; term: string },
+  profile: Profile,
+  local: LocalForgeState,
+  exact: string | null
+): Promise<CloneRepository[]> {
+  if (parsed.owner !== null) {
+    return searchInstance(
+      provider,
+      { query: parsed.term, owners: [parsed.owner], limit: SEARCH_LIMIT },
+      exact
+    );
+  }
+  if (!isSaasForgeHost(provider.host, provider.hostname)) {
+    return searchInstance(
+      provider,
+      { query: parsed.term, owners: [], limit: SEARCH_LIMIT },
+      exact
+    );
+  }
+  const scopedOwners = ownerLogins(profile, local, provider.hostname);
+  if (scopedOwners.length === 0) {
+    return searchInstance(
+      provider,
+      { query: parsed.term, owners: [], limit: SEARCH_LIMIT },
+      exact
+    );
+  }
+  try {
+    const scoped = await searchInstance(
+      provider,
+      { query: parsed.term, owners: scopedOwners, limit: SEARCH_LIMIT },
+      exact
+    );
+    if (scoped.length > 0) return scoped;
+  } catch (cause) {
+    if (provider.isAuthError(cause)) throw cause;
+  }
+  return searchInstance(
+    provider,
+    { query: parsed.term, owners: [], limit: SEARCH_LIMIT },
+    exact
+  );
 }
 
 /** Some providers omit forks or return only a bounded page. In All forges

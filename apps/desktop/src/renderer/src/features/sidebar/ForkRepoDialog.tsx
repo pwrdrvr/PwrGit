@@ -6,6 +6,7 @@ import {
   forgeLabel,
   forgeProductOrAssumed,
   isForgeKind,
+  searchableForgeInstances,
   type CloneDestination,
   type CloneCatalog,
   type CloneProtocol,
@@ -179,15 +180,22 @@ export function ForkRepoDialog({
 
   useEffect(() => {
     let active = true;
-    void dispatch("repo:cloneCatalog", { profileId: profile.id }).then(
-      (result) => {
-        if (!active) return;
-        if (result.ok) setCatalog(result.value);
-        else setCatalogError(result.error.message);
-      }
-    );
+    const read = () => {
+      void dispatch("repo:cloneCatalog", { profileId: profile.id }).then(
+        (result) => {
+          if (!active) return;
+          if (result.ok) setCatalog(result.value);
+          else setCatalogError(result.error.message);
+        }
+      );
+    };
+    const stopStatus = subscribe("forge:statusChanged", read);
+    const stopProfile = subscribe("profile:changed", read);
+    read();
     return () => {
       active = false;
+      stopStatus();
+      stopProfile();
     };
   }, [profile.id]);
 
@@ -229,11 +237,13 @@ export function ForkRepoDialog({
   }, [profile.id]);
 
   const forges = catalog?.forges ?? [];
+  const searchable = useMemo(() => searchableForgeInstances(forges), [forges]);
   // Only forges whose CLI is actually usable are offered — a host toggle that
   // leads straight to "install the CLI" is a dead end presented as a choice.
   const usableHosts = forges
     .filter((status) => forgeCanAnswerAnywhere(status))
     .map((status) => status.kind);
+  const defaultHostInstance = searchable.find((instance) => instance.host === host);
 
   useEffect(() => {
     if (usableHosts.length === 0 || usableHosts.includes(host)) return;
@@ -269,6 +279,7 @@ export function ForkRepoDialog({
   // spurious "Sign in with the gh CLI to choose a fork target."
   const ownersHostname =
     selectedSource?.hostname ??
+    searchable.find((instance) => instance.host === ownersHost)?.hostname ??
     (ownersHost === "other" ? null : defaultHostname(ownersHost));
   useEffect(() => {
     if (ownersHost === "other") {
@@ -296,8 +307,8 @@ export function ForkRepoDialog({
   // as `other`, which has no provider to fork with.
   const forgeHosts = useForgeHostMap();
   const exact = useMemo(
-    () => exactRepository(sourceQuery, host, forgeHosts),
-    [sourceQuery, host, forgeHosts]
+    () => exactRepository(sourceQuery, host, forgeHosts, defaultHostInstance?.hostname),
+    [sourceQuery, host, forgeHosts, defaultHostInstance?.hostname]
   );
 
   // Debounced, and only on what was typed. The catalog this replaced listed
@@ -307,6 +318,7 @@ export function ForkRepoDialog({
     profileId: profile.id,
     query: sourceQuery,
     host,
+    hostname: defaultHostInstance?.hostname,
     // Nothing to search for while the box already names the chosen source.
     // That is every keystroke-free moment after a pick — and, now that the
     // dialog can open seeded, the whole of a seeded open: searching there

@@ -1,10 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
+  canonicalForgeHostList,
   comparableRoot,
   findRootOverlaps,
   foldsPathCase,
+  forgeLabel,
   rootOverlapMessage,
   type CreateProfileRequest,
+  type ForgeHostRow,
   type Profile,
   type ProfileThemeOverride,
   type UpdateProfileRequest
@@ -21,11 +24,17 @@ import {
 import { CloseGlyph } from "../../lib/CloseGlyph";
 
 type ProfileThemeChoice = "inherit" | ProfileThemeOverride;
+type ProfileForgeScope = "all" | "selected";
 
 const PROFILE_THEMES: Array<{ value: ProfileThemeChoice; label: string }> = [
   { value: "inherit", label: "App setting" },
   { value: "dark", label: "Dark" },
   { value: "light", label: "Light" }
+];
+
+const PROFILE_FORGE_SCOPES: Array<{ value: ProfileForgeScope; label: string }> = [
+  { value: "all", label: "All enabled" },
+  { value: "selected", label: "Selected only" }
 ];
 
 /**
@@ -63,6 +72,14 @@ export function ProfileModal({
   const [theme, setTheme] = useState<ProfileThemeChoice>(
     profile?.theme ?? "inherit"
   );
+  const [forgeScope, setForgeScope] = useState<ProfileForgeScope>(
+    profile?.forgeHosts === undefined ? "all" : "selected"
+  );
+  const [selectedForgeHosts, setSelectedForgeHosts] = useState<string[]>(() =>
+    profile?.forgeHosts === undefined ? [] : canonicalForgeHostList(profile.forgeHosts)
+  );
+  const forgeSelectionTouched = useRef(profile?.forgeHosts !== undefined);
+  const [discoveredHosts, setDiscoveredHosts] = useState<ForgeHostRow[]>([]);
   const [roots, setRoots] = useState<string[]>(profile?.roots ?? []);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -100,13 +117,53 @@ export function ProfileModal({
     let live = true;
     void dispatch("settings:read", undefined)
       .then((result) => {
-        if (live && result.ok) setFolderSync(result.value.general.gitIdentityByFolder);
+        if (live && result.ok && result.value !== null) {
+          setFolderSync(result.value.general.gitIdentityByFolder);
+        }
+      })
+      .catch(() => undefined);
+    void dispatch("forge:hosts", {})
+      .then((result) => {
+        if (live && result.ok && result.value !== null && Array.isArray(result.value.hosts)) {
+          setDiscoveredHosts(result.value.hosts);
+        }
       })
       .catch(() => undefined);
     return () => {
       live = false;
     };
   }, []);
+
+  // Pre-check globally enabled hosts the first time the user narrows a profile
+  // from "All enabled" to "Selected only", even if they switch before
+  // `forge:hosts` finishes resolving.
+  useEffect(() => {
+    if (forgeScope !== "selected" || forgeSelectionTouched.current || discoveredHosts.length === 0) {
+      return;
+    }
+    forgeSelectionTouched.current = true;
+    setSelectedForgeHosts(
+      canonicalForgeHostList(
+        discoveredHosts.filter((row) => row.enabled).map((row) => row.host)
+      )
+    );
+  }, [forgeScope, discoveredHosts]);
+
+  const chooseForgeScope = (next: ProfileForgeScope): void => {
+    setForgeScope(next);
+  };
+
+  const toggleForgeHost = (host: string, checked: boolean): void => {
+    forgeSelectionTouched.current = true;
+    setSelectedForgeHosts((prev) =>
+      checked
+        ? canonicalForgeHostList([...prev, host])
+        : prev.filter((entry) => entry !== host)
+    );
+  };
+
+  const discoveredSet = new Set(discoveredHosts.map((row) => row.host));
+  const orphanedForgeHosts = selectedForgeHosts.filter((host) => !discoveredSet.has(host));
 
   const canSave = name.trim() !== "" && email.trim() !== "" && overlaps.length === 0;
 
@@ -128,6 +185,7 @@ export function ProfileModal({
       if (authorName.trim() !== "") req.authorName = authorName.trim();
       if (org.trim() !== "") req.org = org.trim();
       if (theme !== "inherit") req.theme = theme;
+      if (forgeScope === "selected") req.forgeHosts = selectedForgeHosts;
       const msg = await onCreate(req);
       setBusy(false);
       if (msg === null) onClose();
@@ -146,7 +204,8 @@ export function ProfileModal({
       email: email.trim(),
       authorName: authorName.trim(),
       org: org.trim(),
-      theme: theme === "inherit" ? null : theme
+      theme: theme === "inherit" ? null : theme,
+      forgeHosts: forgeScope === "all" ? null : selectedForgeHosts
     });
     if (msg !== null) {
       setBusy(false);
@@ -254,6 +313,77 @@ export function ProfileModal({
               placeholder="e.g. acme-inc"
             />
           </label>
+        </div>
+
+        <div className="field">
+          <span className="field__label">
+            Forges{" "}
+            <span className="field__hint">
+              · which discovered forge hosts appear in Clone and Fork
+            </span>
+          </span>
+          <SettingsSegmented
+            aria-label="Profile forge hosts"
+            disabled={busy}
+            options={PROFILE_FORGE_SCOPES}
+            value={forgeScope}
+            onChange={chooseForgeScope}
+          />
+          {forgeScope === "all" ? (
+            <p className="profile-forgelist__note">
+              Uses every enabled forge from Settings → Forges.
+            </p>
+          ) : discoveredHosts.length === 0 && orphanedForgeHosts.length === 0 ? (
+            <div className="rootlist__empty">
+              No forge hosts discovered yet. Sign in with a forge CLI or add one
+              in Settings → Forges.
+            </div>
+          ) : (
+            <>
+              <div className="profile-forgelist">
+                {discoveredHosts.map((row) => {
+                  const checked = selectedForgeHosts.includes(row.host);
+                  return (
+                    <label className="profile-forgelist__item" key={row.host}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={busy}
+                        onChange={(event) =>
+                          toggleForgeHost(row.host, event.target.checked)
+                        }
+                      />
+                      <span className="profile-forgelist__host">{row.host}</span>
+                      <span className="profile-forgelist__meta">
+                        {forgeLabel(row.kind)}
+                        {row.enabled ? "" : " · off"}
+                      </span>
+                    </label>
+                  );
+                })}
+                {orphanedForgeHosts.map((host) => (
+                  <label className="profile-forgelist__item" key={host}>
+                    <input
+                      type="checkbox"
+                      checked
+                      disabled={busy}
+                      onChange={(event) =>
+                        toggleForgeHost(host, event.target.checked)
+                      }
+                    />
+                    <span className="profile-forgelist__host">{host}</span>
+                    <span className="profile-forgelist__meta">not found</span>
+                  </label>
+                ))}
+              </div>
+              {selectedForgeHosts.length === 0 && (
+                <p className="profile-forgelist__note">
+                  No forges selected — Clone will only accept pasted URLs and
+                  local paths.
+                </p>
+              )}
+            </>
+          )}
         </div>
 
         <div className="field">

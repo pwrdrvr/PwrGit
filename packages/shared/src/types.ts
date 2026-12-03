@@ -47,6 +47,12 @@ export type Profile = {
   theme?: ProfileThemeOverride;
   /** Root folders scanned to discover this profile's repos. */
   roots: string[];
+  /**
+   * Canonical forge hostnames shown and searched in this profile.
+   * Absent means "all globally enabled forge hosts"; an array (including `[]`)
+   * restricts clone/fork discovery and search to only those hosts.
+   */
+  forgeHosts?: string[];
   /** ISO-8601 timestamp of the last time this profile was active. */
   lastUsedAt?: string;
   /**

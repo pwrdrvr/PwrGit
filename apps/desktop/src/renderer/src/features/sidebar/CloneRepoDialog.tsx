@@ -229,7 +229,7 @@ export function CloneRepoDialog({
     ? instances[0]
     : instances.find((instance) => instance.hostname === scopeHostname);
   const scopeUnavailable = scopeHostname !== null && scope === undefined;
-  const host = scope?.host ?? instances[0]?.host ?? "github";
+  const host = scope?.host ?? instances[0]?.host ?? inventory[0]?.host ?? "github";
   const [destinationQuery, setDestinationQuery] = useState("");
   const [selectedDestination, setSelectedDestination] =
     useState<CloneDestination | null>(null);
@@ -805,14 +805,26 @@ export function CloneRepoDialog({
       ? "No forge instance could be searched."
       : null
   );
+  const profileForgeEmpty =
+    catalog !== null &&
+    catalogError === null &&
+    exactRepo === null &&
+    localSourcePath === null &&
+    inventory.length === 0 &&
+    profile.forgeHosts !== undefined
+      ? profile.forgeHosts.length === 0
+        ? "No forges are enabled for this profile. Edit the profile to choose forges, or paste a clone URL."
+        : "Selected forges for this profile are unavailable. Edit the profile or check Settings → Forges."
+      : null;
   const emptyMessage =
     checkError ??
     (scopeUnavailable ? `${scopeHostname} is unavailable. Choose another forge to search.` : null) ??
+    profileForgeEmpty ??
     sourceEmptyMessage({
       catalogLoaded: catalog !== null,
       catalogError,
       status: forgeStatus,
-      hostname: exactHostname ?? scope?.hostname ?? instances[0]?.hostname,
+      hostname: exactHostname ?? scope?.hostname ?? instances[0]?.hostname ?? inventory[0]?.hostname,
       cliLabel: cliProtocolLabel(activeHost).label,
       query: sourceQuery,
       searching: search.searching,

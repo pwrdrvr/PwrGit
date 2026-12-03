@@ -2,6 +2,8 @@ import fc from "fast-check";
 import { expect, it } from "vitest";
 import {
   FORGE_KINDS,
+  canonicalForgeHostname,
+  filterForgeStatusesForProfile,
   forgeCapabilities,
   forgeProduct,
   searchableForgeInstances,
@@ -63,6 +65,38 @@ it("lists as searched exactly the instances the search asks, and every other kno
         const shown = listed.find((i) => i.host === s.kind && i.hostname === row.host);
         if (s.installed && !row.enabled && shown !== undefined) expect(shown.state).toBe("off");
       }
+    }
+  }), { numRuns: 400 });
+});
+
+it("per-profile forgeHosts filtering never leaks excluded hosts or re-invents SaaS fallbacks", () => {
+  const allowlist = fc.option(
+    fc.subarray([...HOSTS, "WWW.GITHUB.COM", "GitLab.Com"], { minLength: 0, maxLength: 5 }),
+    { nil: undefined }
+  );
+  fc.assert(fc.property(inventory, allowlist, (statuses, profileHosts) => {
+    const filtered = filterForgeStatusesForProfile(statuses, profileHosts);
+    const listed = cloneSearchInstances(filtered);
+    const asked = searchableForgeInstances(filtered).map((i) => `${i.host}|${i.hostname}`);
+    const searched = listed.filter((i) => i.state === "searched").map((i) => `${i.host}|${i.hostname}`);
+    expect(searched).toEqual([...new Set(asked)]);
+
+    if (profileHosts === undefined) {
+      expect(asked).toEqual(searchableForgeInstances(statuses).map((i) => `${i.host}|${i.hostname}`));
+      return;
+    }
+    const allowed = new Set(
+      profileHosts.map((h) => canonicalForgeHostname(h)).filter((h): h is string => h !== null)
+    );
+    for (const instance of listed) {
+      expect(allowed.has(instance.hostname)).toBe(true);
+    }
+    for (const instance of searchableForgeInstances(filtered)) {
+      expect(allowed.has(instance.hostname)).toBe(true);
+    }
+    if (allowed.size === 0) {
+      expect(listed).toEqual([]);
+      expect(asked).toEqual([]);
     }
   }), { numRuns: 400 });
 });

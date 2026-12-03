@@ -104,4 +104,74 @@ describe("ProfileModal — folders and Git identity", () => {
       "Git outside PwrGit follows this profile."
     );
   });
+
+  it("lets a profile select specific discovered GitHub and GitLab forge hosts and clear back to all", async () => {
+    const onUpdate = vi.fn(async () => null);
+    mocks.dispatch.mockImplementation(async (name: string) => {
+      if (name === "settings:read") {
+        return ok({ general: { gitIdentityByFolder: false } });
+      }
+      if (name === "forge:hosts") {
+        return ok({
+          hosts: [
+            { host: "github.com", kind: "github", kindSource: "auto", enabled: true, enabledSource: "auto", origin: "cli", cli: "gh" },
+            { host: "github.northwind-labs.net", kind: "github", kindSource: "auto", enabled: true, enabledSource: "auto", origin: "cli", cli: "gh" },
+            { host: "gitlab.northwind-labs.net", kind: "gitlab", kindSource: "auto", enabled: true, enabledSource: "auto", origin: "cli", cli: "glab" }
+          ],
+          overrides: {
+            "github.northwind-labs.net": "github",
+            "gitlab.northwind-labs.net": "gitlab"
+          }
+        });
+      }
+      return ok(null);
+    });
+    await act(async () => {
+      root.render(
+        <ProfileModal
+          mode="edit"
+          profile={ACME}
+          profiles={[ACME, WORK]}
+          onCreate={async () => null}
+          onUpdate={onUpdate}
+          onSetRoots={async () => null}
+          pickDirectories={async () => []}
+          onClose={() => {}}
+        />
+      );
+    });
+
+    const selectedBtn = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Selected only")
+    )!;
+    await act(async () => selectedBtn.click());
+
+    // Switching from "All enabled" pre-checks all globally enabled discovered hosts.
+    const boxes = [...container.querySelectorAll<HTMLInputElement>(".profile-forgelist input[type='checkbox']")];
+    expect(boxes.map((b) => b.checked)).toEqual([true, true, true]);
+
+    // Uncheck github.com so only the private GitHub & GitLab instances stay.
+    await act(async () => boxes[0]!.click());
+    await act(async () => save().click());
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        profileId: "acme",
+        forgeHosts: ["github.northwind-labs.net", "gitlab.northwind-labs.net"]
+      })
+    );
+
+    // Switching back to "All enabled" clears the allowlist with null.
+    onUpdate.mockClear();
+    const allBtn = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("All enabled")
+    )!;
+    await act(async () => allBtn.click());
+    await act(async () => save().click());
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        profileId: "acme",
+        forgeHosts: null
+      })
+    );
+  });
 });

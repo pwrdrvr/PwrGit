@@ -59,7 +59,7 @@ it("preserves a search typed before the catalog chooses the usable forge", async
     expect(input.value).toBe("upstream/team/repo");
     await act(async () => { vi.advanceTimersByTime(300); });
     expect(dispatchMock).toHaveBeenCalledWith("repo:searchCloneSources", {
-      profileId: "p", query: "upstream/team/repo", host: "gitlab"
+      profileId: "p", query: "upstream/team/repo", host: "gitlab", hostname: "gitlab.com"
     });
   } finally {
     await act(async () => root.unmount());

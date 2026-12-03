@@ -859,3 +859,92 @@ it("tabbing through the source field after a pick keeps the Clone from choice", 
   expect(card("Your fork").getAttribute("aria-pressed")).toBe("true");
   expect(document.activeElement?.id).toBe("clone-destination");
 });
+
+it("explains when a profile has no forges selected instead of asking to sign in to GitHub", async () => {
+  dispatchMock.mockImplementation((channel: string) => {
+    if (channel === "repo:cloneCatalog") {
+      return Promise.resolve(ok({
+        owners: [],
+        forges: [
+          { kind: "github", cli: "gh", installed: true, loggedIn: false, hosts: [] },
+          { kind: "gitlab", cli: "glab", installed: true, loggedIn: false, hosts: [] }
+        ]
+      }));
+    }
+    if (channel === "repo:cloneDestinations") {
+      return Promise.resolve(ok([{ path: "/src/northwind", root: "/src", relativePath: "northwind", repoCount: 0 }]));
+    }
+    if (channel === "forge:hosts") return Promise.resolve(ok({ hosts: [], overrides: {} }));
+    return Promise.resolve(ok(null));
+  });
+  await act(async () => {
+    root.render(
+      <CloneRepoDialog
+        profile={{
+          id: "northwind",
+          name: "Northwind",
+          email: "dev@northwind-labs.net",
+          mono: "N",
+          roots: ["/src/northwind"],
+          forgeHosts: [],
+          onboardingCompleted: true,
+          showInMenu: true
+        }}
+        onCloned={() => undefined}
+        onReveal={() => undefined}
+        onClose={() => undefined}
+      />
+    );
+  });
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  expect(container.querySelector(".clone-empty")?.textContent).toContain(
+    "No forges are enabled for this profile"
+  );
+});
+
+it("names the GitLab CLI when a GitLab-only profile's self-managed instance is signed out", async () => {
+  dispatchMock.mockImplementation((channel: string) => {
+    if (channel === "repo:cloneCatalog") {
+      return Promise.resolve(ok({
+        owners: [],
+        forges: [
+          { kind: "github", cli: "gh", installed: true, loggedIn: false, hosts: [] },
+          {
+            kind: "gitlab",
+            cli: "glab",
+            installed: true,
+            loggedIn: false,
+            hosts: [{ host: "gitlab.northwind-labs.net", enabled: true, loggedIn: false }]
+          }
+        ]
+      }));
+    }
+    if (channel === "repo:cloneDestinations") {
+      return Promise.resolve(ok([{ path: "/src/northwind", root: "/src", relativePath: "northwind", repoCount: 0 }]));
+    }
+    if (channel === "forge:hosts") return Promise.resolve(ok({ hosts: [], overrides: {} }));
+    return Promise.resolve(ok(null));
+  });
+  await act(async () => {
+    root.render(
+      <CloneRepoDialog
+        profile={{
+          id: "northwind",
+          name: "Northwind",
+          email: "dev@northwind-labs.net",
+          mono: "N",
+          roots: ["/src/northwind"],
+          forgeHosts: ["gitlab.northwind-labs.net"],
+          onboardingCompleted: true,
+          showInMenu: true
+        }}
+        onCloned={() => undefined}
+        onReveal={() => undefined}
+        onClose={() => undefined}
+      />
+    );
+  });
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  expect(container.querySelector(".clone-scope-preview__hint")?.textContent).toContain("GitLab CLI");
+  expect(container.querySelector(".clone-scope-preview__hint")?.textContent).not.toContain("GitHub CLI");
+});

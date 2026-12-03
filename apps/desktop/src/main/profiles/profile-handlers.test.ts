@@ -141,4 +141,43 @@ describe("profile handlers", () => {
     expect(result.error.message).toContain("/home/rowan/Work/oss is inside /home/rowan/Work, a folder of “First”.");
     expect(profiles.list().map((profile) => profile.name)).not.toContain("OSS");
   });
+
+  it("persists canonical per-profile forgeHosts, clears with null, and rejects invalid hostnames", async () => {
+    const { bus, first } = fixture();
+
+    const created = await bus.dispatch("profile:create", {
+      name: "Northwind",
+      email: "dev@northwind-labs.net",
+      forgeHosts: ["WWW.GitHub.Northwind-Labs.Net", "gitlab.northwind-labs.net", "github.northwind-labs.net"]
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect(created.value.forgeHosts).toEqual([
+      "github.northwind-labs.net",
+      "gitlab.northwind-labs.net"
+    ]);
+
+    const cleared = await bus.dispatch("profile:update", {
+      profileId: created.value.id,
+      forgeHosts: null
+    });
+    expect(cleared.ok).toBe(true);
+    if (!cleared.ok) return;
+    expect(cleared.value.forgeHosts).toBeUndefined();
+
+    const invalidCreate = await bus.dispatch("profile:create", {
+      name: "Bad",
+      email: "bad@example.com",
+      forgeHosts: ["https://github.com/org/repo"]
+    });
+    expect(invalidCreate.ok).toBe(false);
+    if (!invalidCreate.ok) expect(invalidCreate.error.code).toBe("forge_hosts_invalid");
+
+    const invalidUpdate = await bus.dispatch("profile:update", {
+      profileId: first.id,
+      forgeHosts: "github.com" as unknown as string[]
+    });
+    expect(invalidUpdate.ok).toBe(false);
+    if (!invalidUpdate.ok) expect(invalidUpdate.error.code).toBe("forge_hosts_invalid");
+  });
 });
