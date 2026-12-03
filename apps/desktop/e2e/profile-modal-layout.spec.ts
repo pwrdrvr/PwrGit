@@ -74,6 +74,11 @@ test("side-by-side profile fields line up at every width", async () => {
       mkdirSync(shots, { recursive: true });
       await check(1000);
       await page.locator(".modal--profile").screenshot({ path: join(shots, "profile-modal.png") });
+      await page.getByRole("radio", { name: "Selected only" }).click();
+      await expect(page.locator(".profile-forgelist__item")).toHaveCount(3);
+      await page.getByLabel(/github\.com/).uncheck();
+      await page.mouse.move(0, 0);
+      await page.locator(".modal--profile").screenshot({ path: join(shots, "profile-modal-selected-forges.png") });
     }
   } finally {
     await app.close();

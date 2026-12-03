@@ -1,4 +1,5 @@
 import {
+  canonicalForgeHostname,
   err,
   isProfileThemeOverride,
   ok,
@@ -34,6 +35,18 @@ export type ProfileHandlerDeps = {
   /** The profile order changed; the Profiles menu and its shortcuts follow. */
   onReordered?: () => void;
 };
+
+function invalidForgeHosts(value: unknown): string | null {
+  if (!Array.isArray(value)) {
+    return "Forge hosts must be a list of hostnames";
+  }
+  for (const entry of value) {
+    if (typeof entry !== "string" || canonicalForgeHostname(entry) === null) {
+      return "Each forge host must be a valid hostname";
+    }
+  }
+  return null;
+}
 
 export function registerProfileHandlers(
   bus: CommandBus,
@@ -102,6 +115,16 @@ export function registerProfileHandlers(
         code: "theme_invalid",
         message: "Profile theme must inherit the app setting, Dark, or Light"
       });
+    }
+    if (req.forgeHosts !== undefined && req.forgeHosts !== null) {
+      const problem = invalidForgeHosts(req.forgeHosts);
+      if (problem !== null) {
+        return err({
+          kind: "validation",
+          code: "forge_hosts_invalid",
+          message: problem
+        });
+      }
     }
     const profile = profiles.update(req);
     if (profile === null) {
@@ -174,6 +197,16 @@ export function registerProfileHandlers(
         code: "theme_invalid",
         message: "Profile theme must inherit the app setting, Dark, or Light"
       });
+    }
+    if (req.forgeHosts !== undefined) {
+      const problem = invalidForgeHosts(req.forgeHosts);
+      if (problem !== null) {
+        return err({
+          kind: "validation",
+          code: "forge_hosts_invalid",
+          message: problem
+        });
+      }
     }
     const overlap = profiles.addedRootOverlaps(null, req.roots ?? [])[0];
     if (overlap !== undefined) {

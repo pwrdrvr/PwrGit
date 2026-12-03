@@ -157,8 +157,10 @@ never reach a real forge.
   - **No "list everything" verb on `ForgeRepoProvider`.** `searchRepos` takes a
     term and owners together, so nobody calls a whole-inventory list N times.
   - **One owner-scoped call, never one per owner.** `gh search repos` repeats
-    `--owner=`. GitLab cannot, so several owners become one instance-wide
+    `--owner=`. GitLab cannot, so several owners become one `membership=true`
     search, narrowed afterwards. An empty term with several owners is declined.
+    Private/self-hosted instances search the full instance on bare terms rather
+    than filtering by previously-cloned orgs.
   - **`owner/term` scopes the search.** `pwrdrvr/micro` would only 404 the
     exact check, so it also runs as an owner-scoped search.
 - **Answer "which local checkouts are this repository?" from SQLite.** Spawning

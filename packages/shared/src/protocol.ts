@@ -234,6 +234,8 @@ export type CreateProfileRequest = {
   /** Fixed window palette; omit to inherit the app setting. */
   theme?: ProfileThemeOverride;
   roots?: string[];
+  /** Canonical forge hostnames shown in this profile; omit for all enabled forges. */
+  forgeHosts?: string[];
 };
 
 export type UpdateProfileRequest = {
@@ -246,6 +248,8 @@ export type UpdateProfileRequest = {
   theme?: ProfileThemeOverride | null;
   /** List the profile in the Profiles menu (see `Profile.showInMenu`). */
   showInMenu?: boolean;
+  /** Canonical forge hostnames shown in this profile; null returns to all enabled forges. */
+  forgeHosts?: string[] | null;
 };
 
 /** Destructive profile operations require the current name as a race-safe,

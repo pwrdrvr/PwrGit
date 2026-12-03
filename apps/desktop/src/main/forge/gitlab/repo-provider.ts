@@ -303,12 +303,19 @@ export class GitLabRepoProvider implements ForgeRepoProvider {
     }
 
     // GitLab has no multi-owner filter, so several owners become one
-    // instance-wide search narrowed back down here. Without a term that would
-    // be a listing of every project the token can see — the enumeration this
-    // whole seam exists to avoid — so it is declined rather than attempted.
+    // membership-scoped search narrowed back down here — without
+    // `membership=true`, gitlab.com returns the 40 most recently active public
+    // projects on the whole site and client-side filtering drops all of them.
+    // An unscoped search (`owners.length === 0`, e.g. self-managed instances
+    // and SaaS fallback) omits `membership=true` so internal and public
+    // repositories outside direct memberships are still discoverable.
+    // Without a term this would be a listing of every project the token can
+    // see — the enumeration this whole seam exists to avoid — so it is
+    // declined rather than attempted.
     if (term === "") return [];
+    const membership = owners.length > 0 ? "membership=true&" : "";
     const found = parseGitLabProjects(
-      await this.runCli(["api", `projects?${paging}${search}`]),
+      await this.runCli(["api", `projects?${membership}${paging}${search}`]),
       this.hostname
     );
     if (owners.length === 0) return found;

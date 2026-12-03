@@ -16,11 +16,13 @@ export function useCloneCatalog(profileId: ProfileId) {
       if (result.ok) setCatalog(result.value);
       setCatalogError(result.ok ? null : result.error.message);
     };
-    const stop = subscribe("forge:statusChanged", () => { void read(); });
+    const stopStatus = subscribe("forge:statusChanged", () => { void read(); });
+    const stopProfile = subscribe("profile:changed", () => { void read(); });
     void read();
     return () => {
       ++revision;
-      stop();
+      stopStatus();
+      stopProfile();
     };
   }, [profileId]);
   return { catalog, catalogError };

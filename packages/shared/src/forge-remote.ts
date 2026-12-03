@@ -134,6 +134,90 @@ export function searchableForgeInstances(statuses: readonly ForgeStatus[]) {
   });
 }
 
+/** Whether `hostname` is this product's public SaaS host (`github.com`,
+ *  `gitlab.com`, `git.cafe`). Anything else is a private or self-hosted
+ *  instance (GitHub Enterprise Server, `*.ghe.com`, self-managed GitLab, etc.). */
+export function isSaasForgeHost(kind: ForgeKind, hostname: string): boolean {
+  const canonical = canonicalForgeHostname(hostname) ?? hostname.trim().toLowerCase();
+  return canonical === forgeProduct(kind).saasHost;
+}
+
+/** Canonicalize and deduplicate a list of forge hostnames, preserving order. */
+export function canonicalForgeHostList(hosts: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const host of hosts) {
+    const canonical = canonicalForgeHostname(host);
+    if (canonical === null || seen.has(canonical)) continue;
+    seen.add(canonical);
+    cleaned.push(canonical);
+  }
+  return cleaned;
+}
+
+/** Whether a profile's forge host selection includes `hostname`.
+ *  `undefined` means the profile inherits every globally enabled forge host. */
+export function profileAllowsForgeHost(
+  profileHosts: readonly string[] | undefined,
+  hostname: string
+): boolean {
+  if (profileHosts === undefined) return true;
+  const key = canonicalForgeHostname(hostname) ?? hostname.trim().toLowerCase();
+  return profileHosts.some(
+    (entry) => (canonicalForgeHostname(entry) ?? entry.trim().toLowerCase()) === key
+  );
+}
+
+/**
+ * Narrow app-wide forge statuses to the forge hosts selected for one profile.
+ *
+ * `profileHosts === undefined` means "all enabled forges" (unchanged). An
+ * array (including `[]`) keeps only the listed canonical hostnames and
+ * recomputes each product's `loggedIn` summary from the surviving hosts —
+ * preventing an empty `hosts` list with a stale `loggedIn: true` from
+ * re-inventing the SaaS host via the credential-only fallback.
+ */
+export function filterForgeStatusesForProfile(
+  statuses: readonly ForgeStatus[],
+  profileHosts: readonly string[] | undefined
+): ForgeStatus[] {
+  if (profileHosts === undefined) return [...statuses];
+  const allowed = new Set(canonicalForgeHostList(profileHosts));
+  const match = (host: string): boolean =>
+    allowed.has(canonicalForgeHostname(host) ?? host.trim().toLowerCase());
+
+  return statuses.map((status): ForgeStatus => {
+    if (status.hosts.length === 0 && status.assumedHost === undefined) {
+      if (match(forgeProduct(status.kind).saasHost)) return status;
+      return {
+        kind: status.kind,
+        cli: status.cli,
+        capabilities: status.capabilities,
+        installed: status.installed,
+        loggedIn: false,
+        hosts: []
+      };
+    }
+    const hosts = status.hosts.filter((row) => match(row.host));
+    const assumedHost =
+      status.assumedHost !== undefined && match(status.assumedHost.host)
+        ? status.assumedHost
+        : undefined;
+    const visible = assumedHost === undefined ? hosts : [...hosts, assumedHost];
+    const loggedIn =
+      status.installed && visible.some((row) => row.enabled && row.loggedIn);
+    return {
+      kind: status.kind,
+      cli: status.cli,
+      capabilities: status.capabilities,
+      installed: status.installed,
+      loggedIn,
+      hosts,
+      ...(assumedHost === undefined ? {} : { assumedHost })
+    };
+  });
+}
+
 /** Why a forge is unusable. `host_off` is the user's own switch, so it must
  *  never be worded as a sign-in problem. */
 export type ForgeBlock = "cli_missing" | "host_off" | "signed_out";

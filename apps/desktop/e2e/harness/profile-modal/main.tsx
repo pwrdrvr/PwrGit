@@ -1,10 +1,43 @@
 import { createRoot, type Root } from "react-dom/client";
-import { GENERAL_DEFAULTS, ok, type AppSettingsSnapshot, type Profile } from "@pwrgit/shared";
+import { GENERAL_DEFAULTS, ok, type AppSettingsSnapshot, type ForgeHostRow, type Profile } from "@pwrgit/shared";
 import "../../../src/renderer/src/styles/app.css";
 import { ProfileModal } from "../../../src/renderer/src/features/sidebar/ProfileModal";
 
 // The profile dialog against a fake bridge. Every name, address and folder is
 // contrived.
+
+const discoveredHosts: ForgeHostRow[] = [
+  {
+    host: "github.com",
+    kind: "github",
+    kindSource: "auto",
+    enabled: true,
+    enabledSource: "auto",
+    origin: "cli",
+    cli: "gh",
+    account: "o-dev"
+  },
+  {
+    host: "github.northwind-labs.net",
+    kind: "github",
+    kindSource: "auto",
+    enabled: true,
+    enabledSource: "auto",
+    origin: "cli",
+    cli: "gh",
+    account: "o-dev"
+  },
+  {
+    host: "gitlab.northwind-labs.net",
+    kind: "gitlab",
+    kindSource: "auto",
+    enabled: true,
+    enabledSource: "auto",
+    origin: "cli",
+    cli: "glab",
+    account: "o-dev"
+  }
+];
 
 const profile = {
   id: "northwind",
@@ -26,8 +59,11 @@ const bridge = {
   runWindowControl: async () => undefined,
   readWindowFrameState: async () => null,
   onWindowFrameState: () => () => undefined,
-  dispatch: async (name: string) =>
-    name === "settings:read" ? ok({ general: GENERAL_DEFAULTS } as AppSettingsSnapshot) : ok(null),
+  dispatch: async (name: string) => {
+    if (name === "settings:read") return ok({ general: GENERAL_DEFAULTS } as AppSettingsSnapshot);
+    if (name === "forge:hosts") return ok({ hosts: discoveredHosts, overrides: {} });
+    return ok(null);
+  },
   on: () => () => undefined
 };
 (window as unknown as { pwrgit: typeof bridge }).pwrgit = bridge;

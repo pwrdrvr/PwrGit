@@ -276,6 +276,14 @@ function ProfileRow(props: {
       : profile.roots.length === 1
         ? profile.roots[0]
         : `${profile.roots[0]} +${profile.roots.length - 1} more`;
+  const forgeHostsSummary =
+    profile.forgeHosts === undefined
+      ? null
+      : profile.forgeHosts.length === 0
+        ? "Forges: none"
+        : profile.forgeHosts.length <= 2
+          ? `Forges: ${profile.forgeHosts.join(", ")}`
+          : `Forges: ${profile.forgeHosts.slice(0, 2).join(", ")} +${profile.forgeHosts.length - 2} more`;
 
   const arrangeable = props.canMoveUp || props.canMoveDown;
   const onGripKey = (event: KeyboardEvent<HTMLButtonElement>): void => {
@@ -353,6 +361,14 @@ function ProfileRow(props: {
         >
           {rootsSummary}
         </span>
+        {forgeHostsSummary !== null ? (
+          <span
+            className="settings-profile-row__meta"
+            {...hoverTooltip(tip, profile.forgeHosts!.join("\n"))}
+          >
+            {forgeHostsSummary}
+          </span>
+        ) : null}
       </div>
       <div className="settings-profile-row__actions">
         <span className="settings-profile-row__menu-toggle">

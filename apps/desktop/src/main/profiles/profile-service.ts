@@ -9,7 +9,14 @@ import type {
   RootOverlap,
   UpdateProfileRequest
 } from "@pwrgit/shared";
-import { comparableRoot, err, findRootOverlaps, foldsPathCase, ok } from "@pwrgit/shared";
+import {
+  canonicalForgeHostList,
+  comparableRoot,
+  err,
+  findRootOverlaps,
+  foldsPathCase,
+  ok
+} from "@pwrgit/shared";
 import type { DB } from "../persistence/db";
 import { profileMonogram } from "./profile-monogram";
 
@@ -22,6 +29,7 @@ type ProfileRow = {
   org: string | null;
   theme: "dark" | "light" | null;
   roots: string;
+  forge_hosts?: string | null;
   last_used_at: string | null;
   sort_order: number;
   onboarding_completed: number;
@@ -50,6 +58,18 @@ function rowToProfile(r: ProfileRow): Profile {
   if (r.kind !== null) p.kind = r.kind;
   if (r.org !== null) p.org = r.org;
   if (r.theme !== null) p.theme = r.theme;
+  if (r.forge_hosts !== undefined && r.forge_hosts !== null) {
+    try {
+      const parsed: unknown = JSON.parse(r.forge_hosts);
+      if (Array.isArray(parsed)) {
+        p.forgeHosts = canonicalForgeHostList(
+          parsed.filter((entry): entry is string => typeof entry === "string")
+        );
+      }
+    } catch {
+      // Malformed JSON falls back to inheriting all enabled forges.
+    }
+  }
   if (r.last_used_at !== null) p.lastUsedAt = r.last_used_at;
   return p;
 }
@@ -112,10 +132,16 @@ export class ProfileService {
         .get() as { n: number }
     ).n;
 
+    // Omit `forge_hosts` when unset so the column defaults to NULL on current
+    // schemas and migration-upgrade tests can seed profiles on older schemas.
+    const withForgeHosts = input.forgeHosts !== undefined;
     this.db
       .prepare(
-        `INSERT INTO profiles (id, name, email, author_name, kind, org, theme, roots, sort_order, onboarding_completed)
-         VALUES (@id, @name, @email, @author_name, @kind, @org, @theme, @roots, @sort_order, @onboarding_completed)`
+        withForgeHosts
+          ? `INSERT INTO profiles (id, name, email, author_name, kind, org, theme, roots, forge_hosts, sort_order, onboarding_completed)
+             VALUES (@id, @name, @email, @author_name, @kind, @org, @theme, @roots, @forge_hosts, @sort_order, @onboarding_completed)`
+          : `INSERT INTO profiles (id, name, email, author_name, kind, org, theme, roots, sort_order, onboarding_completed)
+             VALUES (@id, @name, @email, @author_name, @kind, @org, @theme, @roots, @sort_order, @onboarding_completed)`
       )
       .run({
         id,
@@ -126,6 +152,9 @@ export class ProfileService {
         org: input.org?.trim() ? input.org.trim() : null,
         theme: input.theme ?? null,
         roots: JSON.stringify(input.roots ?? []),
+        ...(withForgeHosts
+          ? { forge_hosts: JSON.stringify(canonicalForgeHostList(input.forgeHosts!)) }
+          : {}),
         sort_order: nextOrder,
         onboarding_completed: (opts.onboardingCompleted ?? true) ? 1 : 0
       });
@@ -176,6 +205,13 @@ export class ProfileService {
     if (patch.showInMenu !== undefined) {
       sets.push("show_in_menu = @show_in_menu");
       args.show_in_menu = patch.showInMenu ? 1 : 0;
+    }
+    if (patch.forgeHosts !== undefined) {
+      sets.push("forge_hosts = @forge_hosts");
+      args.forge_hosts =
+        patch.forgeHosts === null
+          ? null
+          : JSON.stringify(canonicalForgeHostList(patch.forgeHosts));
     }
     if (sets.length > 0) {
       this.db
