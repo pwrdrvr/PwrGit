@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Upstream Tags After Moving On</title>
+    <script src="./support.js"></script>
+  </head>
+  <body>
+    <x-dc>
+      <helmet data-dc-atomics>
+        <meta name="design_doc_mode" content="canvas" />
+        <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&amp;family=Geist+Mono:wght@400..700&amp;display=swap" rel="stylesheet" />
+        <style>
+          :root {
+            --bg-app: #000000; --bg-panel: #0a0a0a; --bg-input: #080808;
+            --bg-elev: #101010; --bg-hover: #14110d; --bg-row-active: #120800;
+            --line: rgba(247, 243, 235, 0.1); --line2: rgba(247, 243, 235, 0.14); --line3: rgba(247, 243, 235, 0.2);
+            --t1: #f7f3eb; --t2: #b8b0a5; --t3: #8c857a;
+            --tsub: rgba(247, 243, 235, 0.6);
+            --acc: #ff8a1f; --accb: #ffb35c; --accon: #160a00;
+            --asoft: rgba(255, 138, 31, 0.12); --abord: rgba(255, 138, 31, 0.42);
+            --ok: #5fa969; --okt: #9ce5b3; --info: #9fc8ff;
+            --warn: #d99a3d; --warnsoft: rgba(217, 154, 61, 0.14); --warnbord: rgba(217, 154, 61, 0.4);
+            --bad: #b94232; --badsoft: rgba(185, 66, 50, 0.24); --badt: #ffb0a1;
+            --up: #7fd0a6; --upsoft: rgba(127, 208, 166, 0.1); --upbord: rgba(127, 208, 166, 0.45);
+            --sans: "Geist", "SF Pro Text", "Inter", system-ui, sans-serif;
+            --mono: "Geist Mono", "SF Mono", "JetBrains Mono", Consolas, monospace;
+          }
+          *, *::before, *::after { box-sizing: border-box; }
+          html { background: #050505; }
+          body { margin: 0; background: #050505; font-family: var(--sans); }
+          a { color: var(--accb); text-decoration: none; } a:hover { color: var(--acc); }
+
+          /* ---- review chrome (house convention) ---- */
+          .dv-turn { padding: 40px 44px 32px; background: #050505; border-bottom: 1px solid var(--line); }
+          .dv-thd { display: flex; align-items: baseline; gap: 10px; margin: 0 0 6px; }
+          .dv-tid { font: 600 10px var(--mono); padding: 3px 7px; background: var(--t1); color: #050505; border-radius: 4px; }
+          .dv-tname { font: 600 13px/1.2 var(--sans); color: var(--t1); }
+          .dv-sub { margin: 0 0 22px; font: 400 11.5px/1.55 var(--sans); color: var(--t3); max-width: 900px; text-wrap: pretty; }
+          .dv-sub b, .note b, .brief b { color: var(--t2); font-weight: 600; }
+          .dv-opts { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+          .dv-opt { flex: none; display: flex; flex-direction: column; gap: 9px; scroll-margin-top: 16px; }
+          .dv-oid { font: 600 10.5px var(--mono); padding: 3px 7px; background: rgba(247, 243, 235, 0.08); color: var(--t1); border-radius: 5px; }
+          .dv-opt:target .dv-oid { background: var(--acc); color: var(--accon); }
+          .dv-olabel { display: flex; align-items: baseline; gap: 8px; font: 400 11px/1.3 var(--sans); color: var(--tsub); max-width: 900px; }
+          .dv-next { margin: 22px 0 0; font: 12px/1.5 var(--sans); color: var(--t3); }
+          .note { margin: 0; font: 400 10.5px/1.55 var(--sans); color: var(--t3); text-wrap: pretty; max-width: 900px; }
+          .note code, .dv-sub code, .brief code { font: 500 10px/1.4 var(--mono); color: var(--t2); }
+          .pin { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 15px; height: 15px; border-radius: 999px; background: var(--bad); color: #fff; font: 700 9px/1 var(--mono); }
+          .pin.ok { background: var(--ok); color: #050505; }
+          .pin.q { background: var(--t3); color: #050505; }
+
+          /* ---- turn 0 brief ---- */
+          .brief { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 28px; width: 1080px; }
+          .bcard { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-panel); }
+          .bcard h4 { margin: 0; font: 700 9px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--tsub); }
+          .bcard p, .bcard li { margin: 0; font: 400 11.5px/1.55 var(--sans); color: var(--t2); text-wrap: pretty; }
+          .bcard ul, .bcard ol { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+          .bcard blockquote { margin: 0; padding: 8px 12px; border-left: 2px solid var(--abord); background: rgba(255,138,31,.05); border-radius: 0 6px 6px 0; font: 400 12px/1.5 var(--sans); color: var(--t1); font-style: italic; }
+          .bcard.wide { grid-column: 1 / -1; }
+          .bcard .rec { color: var(--t1); }
+
+          /* ---- shared controls ---- */
+          .btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid var(--abord); border-radius: 7px; background: var(--asoft); color: var(--accb); font: 600 10.5px/1 var(--sans); white-space: nowrap; cursor: pointer; }
+          .btn.quiet { border-color: var(--line2); background: transparent; color: var(--t2); }
+          .btn.sm { height: 24px; padding: 0 9px; font-size: 10px; border-radius: 6px; }
+          .btn.solid { background: var(--acc); color: var(--accon); border-color: var(--acc); }
+          .linkbtn { border: 0; padding: 0; background: none; color: var(--accb); font: 600 10.5px/1.3 var(--sans); cursor: pointer; }
+
+          /* ---- sidebar specimen ---- */
+          .side { width: 330px; padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: #050505; }
+          .shead { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 6px; }
+          .slabel { font: 600 9px/1 var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--tsub); }
+          .scount { font: 600 9px/1 var(--mono); color: var(--tsub); }
+          .chev { flex: none; width: 0; height: 0; border-left: 3px solid transparent; border-right: 3px solid transparent; border-top: 4px solid var(--t3); }
+          .trow { display: flex; align-items: center; gap: 7px; height: 27px; padding: 0 6px 0 18px; color: var(--t1); font: 500 11px/1 var(--mono); border-radius: 6px; }
+          .trow svg { color: var(--acc); flex: none; }
+          .trow .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+          .trow small { color: var(--t3); font: 600 9px/1 var(--mono); }
+          .trow.bad { background: var(--badsoft); }
+          .trow.bad .n::after { content: "  tobi/disktree"; color: var(--badt); font: 600 9px/1 var(--sans); }
+          .sfoot { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 18px; color: var(--t3); font: 500 10.5px/1.3 var(--sans); }
+          .sfoot .sep { color: var(--line3); }
+
+          /* ---- lineage row specimen ---- */
+          .lin { width: 640px; border: 1px solid var(--line); border-radius: 8px; background: #070707; overflow: hidden; }
+          .lrow { display: grid; grid-template-columns: 54px minmax(0, 1fr) 40px; gap: 10px; align-items: center; min-height: 74px; padding: 10px 14px 10px 0; border-top: 1px solid var(--line); }
+          .lrow:first-child { border-top: 0; }
+          .lrow.sel { background: rgba(247,243,235,.035); box-shadow: inset 2px 0 0 var(--t3); }
+          .lane { position: relative; height: 100%; min-height: 54px; }
+          .lane::before { content: ""; position: absolute; left: 26px; top: -10px; bottom: -10px; border-left: 2px dashed rgba(127,208,166,.55); }
+          .lane .node { position: absolute; left: 20px; top: 50%; margin-top: -7px; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--up); background: #070707; }
+          .lmain { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+          .lt { display: flex; align-items: center; gap: 9px; min-width: 0; }
+          .sha { flex: none; padding: 3px 7px; border: 1px solid var(--line2); border-radius: 999px; color: var(--t3); font: 500 10px/1 var(--mono); }
+          .subj { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t2); font: 500 12.5px/1.2 var(--sans); }
+          .chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+          .chip { display: inline-flex; align-items: center; gap: 5px; height: 21px; padding: 0 8px; border-radius: 999px; font: 600 10px/1 var(--mono); }
+          .chip.tag { color: var(--t1); box-shadow: inset 0 0 0 1px var(--abord); }
+          .chip.tag svg { color: var(--acc); }
+          .chip.up { color: var(--up); box-shadow: inset 0 0 0 1px var(--upbord); border: 0; outline: 1px dashed rgba(127,208,166,.35); outline-offset: -1px; }
+          .chip.more { color: var(--t2); box-shadow: inset 0 0 0 1px var(--line2); font-family: var(--sans); }
+          .chip.flag { box-shadow: inset 0 0 0 2px var(--bad); }
+          .who { display: inline-flex; align-items: center; gap: 6px; color: var(--t2); font: 500 10.5px/1 var(--sans); }
+          .av { width: 15px; height: 15px; border-radius: 50%; background: linear-gradient(135deg, #6b5d4e, #2d2620); }
+          .age { color: var(--t3); font: 500 10.5px/1 var(--sans); text-align: right; }
+
+          /* ---- provenance table ---- */
+          .ptbl { width: 820px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg-panel); overflow: hidden; }
+          .pr { display: grid; grid-template-columns: 110px 92px 92px 92px minmax(0, 1fr); gap: 12px; align-items: center; padding: 9px 12px; border-top: 1px solid var(--line); font: 500 10.5px/1.4 var(--mono); color: var(--t2); }
+          .pr:first-child { border-top: 0; }
+          .pr.hd { font: 700 8.5px/1 var(--sans); letter-spacing: .07em; text-transform: uppercase; color: var(--tsub); background: rgba(247,243,235,.03); }
+          .pr .nm { color: var(--t1); font-weight: 600; }
+          .pr .no { color: var(--t3); }
+          .pr .v { font: 500 10.5px/1.4 var(--sans); color: var(--t2); }
+          .pr .v b { color: var(--t1); font-weight: 600; }
+          .pr.hidden-row { background: var(--upsoft); }
+
+          /* ---- remote card (Remotes tab) ---- */
+          .rcard { width: 560px; border: 1px solid var(--line2); border-radius: 10px; background: var(--bg-elev); overflow: hidden; }
+          .rc-head { display: flex; align-items: center; gap: 9px; padding: 12px 14px 10px; }
+          .rc-head strong { color: var(--t1); font: 650 13px/1 var(--mono); }
+          .role { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 999px; background: rgba(247,243,235,.06); color: var(--t2); font: 600 9.5px/1 var(--sans); }
+          .role.moved { background: var(--upsoft); color: var(--up); box-shadow: inset 0 0 0 1px var(--upbord); }
+          .slug { color: var(--t3); font: 500 10.5px/1 var(--mono); }
+          .rc-head .grow { flex: 1; }
+          .rc-head .cnt { color: var(--t3); font: 500 10px/1 var(--sans); }
+          .rc-urls { display: grid; grid-template-columns: 62px minmax(0,1fr); gap: 5px 10px; padding: 0 14px 12px; font: 500 10px/1.3 var(--mono); color: var(--t2); }
+          .rc-urls span { color: var(--t3); font: 600 9px/1.3 var(--sans); letter-spacing: .04em; text-transform: uppercase; }
+          .rc-set { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 10px; align-items: start; padding: 12px 14px; border-top: 1px solid var(--line); }
+          .rc-set > .k { padding-top: 7px; color: var(--t3); font: 600 9px/1.3 var(--sans); letter-spacing: .04em; text-transform: uppercase; }
+          .seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line2); border-radius: 8px; background: var(--bg-input); }
+          .seg label { display: inline-flex; align-items: center; height: 26px; padding: 0 11px; border-radius: 6px; color: var(--t2); font: 600 10.5px/1 var(--sans); cursor: pointer; }
+          .seg input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+          .seg label.on { background: var(--asoft); color: var(--accb); box-shadow: inset 0 0 0 1px var(--abord); }
+          .rc-set p { margin: 8px 0 0; font: 400 10.5px/1.55 var(--sans); color: var(--t3); text-wrap: pretty; }
+          .rc-set p code { font: 500 10px/1.4 var(--mono); color: var(--t2); }
+          .rc-set p b { color: var(--t2); font-weight: 600; }
+          .rc-moved { display: flex; gap: 9px; align-items: flex-start; padding: 10px 14px; border-top: 1px solid var(--line); background: rgba(127,208,166,.04); font: 400 10.5px/1.5 var(--sans); color: var(--t2); }
+          .rc-moved b { color: var(--t1); font-weight: 600; }
+
+          /* ---- pull card decision ---- */
+          .pcard { width: 470px; border: 1px solid var(--line2); border-radius: 12px; background: var(--bg-elev); box-shadow: 0 24px 60px rgba(0,0,0,.55); overflow: hidden; }
+          .pc-h { display: flex; align-items: center; gap: 8px; padding: 11px 14px; border-bottom: 1px solid var(--line); color: var(--t1); font: 650 12px/1 var(--sans); }
+          .pc-note { padding: 10px 14px; font: 400 11px/1.5 var(--sans); color: var(--t2); border-bottom: 1px solid var(--line); }
+          .pc-note code { font: 500 10px/1.4 var(--mono); color: var(--t1); }
+          .choice { display: grid; grid-template-columns: 18px minmax(0,1fr); gap: 9px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+          .choice .ck { width: 14px; height: 14px; margin-top: 1px; border-radius: 50%; border: 1.5px solid var(--line3); }
+          .choice.on { background: var(--bg-row-active); }
+          .choice.on .ck { border-color: var(--acc); background: radial-gradient(circle, var(--acc) 0 3.5px, transparent 4px); }
+          .choice strong { display: block; color: var(--t1); font: 600 11.5px/1.3 var(--sans); }
+          .choice small { display: block; margin-top: 3px; color: var(--t3); font: 400 10.5px/1.45 var(--sans); }
+          .choice code { font: 500 10px/1.4 var(--mono); color: var(--t2); }
+          .also { display: grid; grid-template-columns: 18px minmax(0,1fr); gap: 9px; margin: 0 14px 0 41px; padding: 9px 10px; border: 1px solid var(--upbord); border-radius: 8px; background: var(--upsoft); }
+          .also input { margin: 2px 0 0; accent-color: var(--acc); }
+          .also strong { display: block; color: var(--t1); font: 600 11px/1.3 var(--sans); }
+          .also small { display: block; margin-top: 3px; color: var(--t2); font: 400 10.5px/1.45 var(--sans); }
+          .also code { font: 500 10px/1.4 var(--mono); color: var(--t1); }
+          .pc-foot { padding: 10px 14px 12px; }
+
+          /* ---- refs browser, Tags tab ---- */
+          .rb { display: flex; flex-direction: column; width: 860px; background: var(--bg-elev); border: 1px solid var(--line2); border-radius: 12px; overflow: hidden; box-shadow: 0 24px 60px rgba(0,0,0,.55); }
+          .rb-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px 12px; border-bottom: 1px solid var(--line); }
+          .rb-eyebrow { font: 700 9px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--t3); }
+          .rb-title { margin-top: 5px; font: 650 15px/1 var(--sans); color: var(--t1); }
+          .rb-path { flex: 1; text-align: right; font: 500 10px/1 var(--mono); color: var(--t3); }
+          .rb-tool { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 9px 16px; border-bottom: 1px solid var(--line); background: var(--bg-panel); }
+          .tabs { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-input); }
+          .tab { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border-radius: 6px; color: var(--t2); font: 600 11px/1 var(--sans); }
+          .tab span { font: 600 9.5px/1 var(--mono); color: var(--t3); }
+          .tab.on { background: var(--asoft); color: var(--accb); box-shadow: inset 0 0 0 1px var(--abord); }
+          .tab.on span { color: var(--accb); }
+          .search { flex: 1; display: flex; align-items: center; height: 32px; padding: 0 10px; border: 1px solid var(--line2); border-radius: 7px; background: var(--bg-input); color: var(--t3); font: 500 11px/1 var(--sans); }
+          .src { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 7px 16px; border-bottom: 1px solid var(--line); background: var(--bg-input); color: var(--t2); font: 500 11px/1.3 var(--sans); }
+          .src .lbl { color: var(--t3); }
+          .src .sel { display: inline-flex; align-items: center; height: 26px; padding: 0 9px; border: 1px solid var(--line2); border-radius: 6px; background: var(--bg-elev); color: var(--t1); font: 600 10.5px/1 var(--mono); }
+          .src .meta { color: var(--t3); font: 500 10.5px/1.3 var(--sans); }
+          .src .meta b { color: var(--t2); font-weight: 600; }
+          .src .grow { flex: 1; }
+          .filters { display: flex; align-items: center; gap: 4px; padding: 8px 16px 0; }
+          .fchip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--t2); font: 600 10px/1 var(--sans); cursor: pointer; }
+          .fchip span { font: 600 9.5px/1 var(--mono); color: var(--t3); }
+          .fchip.on { border-color: var(--abord); background: var(--asoft); color: var(--accb); }
+          .fchip.on span { color: var(--accb); }
+          .fchip.upf { border-style: dashed; }
+          .fchip .sp { width: 1px; height: 14px; background: var(--line2); }
+          .tbl { padding: 6px 8px 10px; }
+          .row { display: grid; grid-template-columns: minmax(170px, 1.2fr) minmax(130px, .8fr) minmax(190px, 1.3fr) 150px; gap: 12px; align-items: center; min-height: 50px; padding: 7px 9px; }
+          .row + .row { border-top: 1px solid var(--line); }
+          .row.hd { min-height: 30px; padding: 0 9px; color: var(--tsub); font: 700 9px/1 var(--sans); letter-spacing: .07em; text-transform: uppercase; }
+          .ident { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+          .ident svg { flex: none; margin-top: 2px; color: var(--acc); }
+          .ident .nm { display: block; color: var(--t1); font: 600 11.5px/1.25 var(--mono); }
+          .ident small { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+          .row.dim .ident .nm, .row.dim .obj { color: var(--t3); }
+          .row.dim .ident svg { color: var(--t3); }
+          .st { display: inline-flex; align-items: center; height: 16px; padding: 0 6px; border-radius: 999px; font: 650 9px/1 var(--sans); letter-spacing: .02em; }
+          .st.upst { background: var(--upsoft); color: var(--up); box-shadow: inset 0 0 0 1px var(--upbord); }
+          .st.same { background: rgba(247, 243, 235, 0.06); color: var(--t2); }
+          .obj { font: 500 10.5px/1.3 var(--mono); color: var(--t2); }
+          .ann { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+          .ann strong { color: var(--t2); font: 600 10.5px/1.3 var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+          .ann small { color: var(--t3); font: 500 9.5px/1.3 var(--sans); }
+          .acts { display: flex; justify-content: flex-end; gap: 5px; }
+          .banner { display: flex; align-items: center; gap: 10px; margin: 8px 16px 0; padding: 8px 10px; border: 1px solid var(--upbord); border-radius: 8px; background: var(--upsoft); color: var(--t2); font: 400 10.5px/1.45 var(--sans); }
+          .banner b { color: var(--t1); font-weight: 600; }
+          .banner code { font: 500 10px/1.4 var(--mono); color: var(--t1); }
+          .banner .grow { flex: 1; }
+
+          /* ---- commit details ---- */
+          .cd { width: 360px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg-panel); display: flex; flex-direction: column; gap: 8px; }
+          .cd .top { display: flex; align-items: center; gap: 8px; }
+          .cd .sha2 { color: var(--t2); font: 500 11px/1 var(--mono); }
+          .cd h5 { margin: 0; color: var(--t1); font: 650 13px/1.3 var(--sans); }
+          .cd .refs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+          .cd .hid { display: inline-flex; align-items: center; gap: 5px; height: 21px; padding: 0 8px; border-radius: 999px; color: var(--t3); font: 600 10px/1 var(--mono); box-shadow: inset 0 0 0 1px var(--line2); }
+          .cd .hid em { font: 500 9.5px/1 var(--sans); font-style: normal; color: var(--t3); }
+
+          /* ---- contract table ---- */
+          .ctbl { width: 1000px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg-panel); overflow: hidden; }
+          .ctr { display: grid; grid-template-columns: 170px 230px minmax(0, 1fr) 170px; gap: 14px; align-items: start; padding: 9px 12px; border-top: 1px solid var(--line); font: 400 10.5px/1.5 var(--sans); color: var(--t2); }
+          .ctr:first-child { border-top: 0; }
+          .ctr.hd { font: 600 9.5px/1.3 var(--sans); letter-spacing: .04em; text-transform: uppercase; color: var(--t3); background: rgba(247,243,235,.03); }
+          .ctr b { color: var(--t1); font-weight: 600; }
+          .ctr code { font: 500 10px/1.4 var(--mono); color: var(--t2); }
+          .never { color: var(--badt); font-weight: 600; }
+        </style>
+      </helmet>
+
+      <!-- ============================== TURN 4 ============================== -->
+      <section class="dv-turn" id="t4" data-screen-label="Turn 4 Contract">
+        <div class="dv-thd"><a class="dv-tid" href="#t4">4</a><span class="dv-tname">The contract &#8212; what each setting writes, shows and undoes</span></div>
+        <p class="dv-sub">Hiding is display-only and stored by PwrGit. Only <b>Don&#8217;t fetch</b> writes Git config, and it writes the setting Git already has for this (<code>remote.&lt;name&gt;.tagOpt</code>), so <code>git fetch upstream</code> in a terminal behaves the same way. Nothing here deletes a tag.</p>
+        <div class="dv-opts">
+          <div class="dv-opt" id="4a" data-screen-label="4a Contract table">
+            <div class="dv-olabel"><a class="dv-oid" href="#4a">4a</a>Per-remote <b>Tags</b> setting, plus the moved-on answer that sets it</div>
+            <div class="ctbl">
+              <div class="ctr hd"><span>Setting / event</span><span>Writes</span><span>What PwrGit shows</span><span>Undo</span></div>
+              <div class="ctr"><span><b>Show</b> (every remote&#8217;s default)</span><span>Nothing</span><span>Every tag, as today.</span><span>&#8212;</span></div>
+              <div class="ctr"><span><b>Hide</b></span><span>PwrGit&#8217;s setting for this remote. No Git change.</span><span>Tags that are <b>this remote&#8217;s</b> (rule in <a class="dv-oid" href="#1c">1c</a>) leave the sidebar list and count, lineage chips and their <i>N refs</i> menu, tag locate, and the Tags tab&#8217;s <i>All</i>. They are listed under the <i>From upstream</i> filter, and named in commit details.</span><span>Pick <b>Show</b>.</span></div>
+              <div class="ctr"><span><b>Don&#8217;t fetch</b></span><span><code>git config remote.upstream.tagOpt --no-tags</code>, then Hide.</span><span>As Hide. A fetch of upstream brings no tags from now on, in PwrGit or a terminal.</span><span>Pick <b>Hide</b> or <b>Show</b>: PwrGit unsets <code>tagOpt</code> it set. One that was already set is left alone.</span></div>
+              <div class="ctr"><span><b>Answer &#8220;moved on&#8221;</b> (<code>tracked</code>)</span><span>Sets the source remote to <b>Don&#8217;t fetch</b>, with a checkbox in the decision that says so (<a class="dv-oid" href="#2b">2b</a>), checked by default.</span><span>The source&#8217;s tags are hidden at once.</span><span>Uncheck in the decision, or change the remote&#8217;s setting.</span></div>
+              <div class="ctr"><span><b>Already answered</b> (PwrDisk today)</span><span>Nothing until asked.</span><span>Hidden at once (display only). The Tags tab offers <b>Don&#8217;t fetch</b> once (<a class="dv-oid" href="#3c">3c</a>).</span><span>Pick <b>Show</b> on the remote.</span></div>
+              <div class="ctr"><span><b>Answer changed to &#8220;sync&#8221;</b></span><span>Nothing until asked.</span><span>The decision offers to put the source back to <b>Show</b> and clear <code>tagOpt</code>.</span><span>&#8212;</span></div>
+              <div class="ctr"><span class="never">Never</span><span>Never deletes <code>refs/tags/*</code>.</span><span>Never hides a tag the published remote has, a tag on no remote (yours, unpushed), or one whose name the two remotes disagree on (that is a <i>Differs</i> row from Published Tags).</span><span>&#8212;</span></div>
+            </div>
+          </div>
+        </div>
+        <p class="dv-next">Try next: &#8220;add <i>Remove from this repository&#8230;</i> for <code>git describe</code>&#8221; &#183; &#8220;the same setting on a mirror remote&#8221;</p>
+      </section>
+
+      <!-- ============================== TURN 3 ============================== -->
+      <section class="dv-turn" id="t3" data-screen-label="Turn 3 Where hidden tags go">
+        <div class="dv-thd"><a class="dv-tid" href="#t3">3</a><span class="dv-tname">Where hidden tags go &#8212; out of every list, still findable</span></div>
+        <p class="dv-sub">Hidden means gone from every surface that draws tags in a list: the sidebar section, lineage chips and their <i>N refs</i> menu, and the Tags tab&#8217;s <i>All</i>. They stay reachable in two places: the Tags tab&#8217;s <i>From upstream</i> filter, and commit details when you are looking at that exact commit, where hiding it would be a lie about the commit.</p>
+        <div class="dv-opts">
+
+          <div class="dv-opt" id="3a" data-screen-label="3a Sidebar after">
+            <div class="dv-olabel"><a class="dv-oid" href="#3a">3a</a>Sidebar after &#8212; your newest tag is on top, and the hidden count says why 2 are missing</div>
+            <div class="side">
+              <div class="shead"><span class="chev"></span><span class="slabel">Tags</span><span class="scount">24</span></div>
+              <div class="trow"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"></path></svg><span class="n">v0.27.1</span><small>be9d92b</small></div>
+              <div class="trow"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"></path></svg><span class="n">v0.27.0</span><small>73a95bf</small></div>
+              <div class="trow"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"></path></svg><span class="n">v0.26.0</span><small>ba4fea1</small></div>
+              <div class="trow"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"></path></svg><span class="n">v0.25.0</span><small>e6e2117</small></div>
+              <div class="sfoot"><a href="#3c">View all 24 tags&#8230;</a><span class="sep">&#183;</span><a href="#3c">2 from upstream hidden</a></div>
+            </div>
+            <p class="note" style="width:330px">The count is 24, not 26: a number that includes rows you can&#8217;t see invites the question &#8220;where are the other two?&#8221;. The second link answers it and opens the Tags tab on <i>From upstream</i>.</p>
+          </div>
+
+          <div class="dv-opt" id="3b" data-screen-label="3b Lineage after">
+            <div class="dv-olabel"><a class="dv-oid" href="#3b">3b</a>Lineage after &#8212; the commit keeps <code>upstream/main</code>, loses the tag chip</div>
+            <div class="lin">
+              <div class="lrow sel">
+                <div class="lane"><span class="node"></span></div>
+                <div class="lmain">
+                  <div class="lt"><span class="sha">73bdbb3</span><span class="subj">release 1.5.0</span></div>
+                  <div class="chips"><span class="chip up">upstream/main</span><span class="who"><span class="av"></span>Tobi Lutke</span></div>
+                </div>
+                <span class="age">6d</span>
+              </div>
+              <div class="lrow">
+                <div class="lane"><span class="node"></span></div>
+                <div class="lmain">
+                  <div class="lt"><span class="sha">c02259a</span><span class="subj">fix(ci): make non-Linux resolved_face stub a const&#8230;</span></div>
+                  <div class="chips"><span class="who"><span class="av"></span>Tobi Lutke</span></div>
+                </div>
+                <span class="age">6d</span>
+              </div>
+            </div>
+            <p class="note" style="width:640px">Upstream&#8217;s commits still draw, because you watch upstream for work to port, and <code>&#8595;60 upstream</code> still counts them. Only the tag name goes. The <i>N refs</i> menu drops hidden tags too, so <code>2 refs</code> became the single <code>upstream/main</code> chip.</p>
+          </div>
+
+          <div class="dv-opt" id="3c" data-screen-label="3c Tags tab From upstream">
+            <div class="dv-olabel"><a class="dv-oid" href="#3c">3c</a>Tags tab &#8212; a <i>From upstream</i> filter beside the published-tag filters, and the one-time offer to stop fetching</div>
+            <div class="rb">
+              <div class="rb-head"><div><div class="rb-eyebrow">Repository refs</div><div class="rb-title">PwrDisk</div></div><span class="rb-path">~/pwrdrvr/PwrDisk</span></div>
+              <div class="rb-tool">
+                <div class="tabs"><span class="tab">Worktrees <span>0</span></span><span class="tab">Branches <span>10</span></span><span class="tab on">Tags <span>24</span></span><span class="tab">Remotes <span>2</span></span></div>
+                <span class="search">Filter tags&#8230;</span>
+                <button type="button" class="btn">Create tag&#8230;</button>
+              </div>
+              <div class="src">
+                <span class="lbl">Published tags from</span><span class="sel">origin</span>
+                <span class="meta">checked <b>3 min ago</b> &#183; 24 on origin</span>
+                <span class="grow"></span>
+                <button type="button" class="btn quiet sm">Refresh</button>
+              </div>
+              <div class="banner">
+                <span>You moved on from <b>tobi/disktree</b>, so its tags are hidden. Fetching <code>upstream</code> still brings new ones in.</span>
+                <span class="grow"></span>
+                <button type="button" class="btn sm">Stop fetching its tags</button>
+                <button type="button" class="btn quiet sm">Not now</button>
+              </div>
+              <div class="filters">
+                <button type="button" class="fchip">All <span>24</span></button>
+                <button type="button" class="fchip">Differ <span>0</span></button>
+                <button type="button" class="fchip">Only on origin <span>0</span></button>
+                <button type="button" class="fchip">Only local <span>0</span></button>
+                <button type="button" class="fchip upf on">From upstream &#183; hidden <span>2</span></button>
+              </div>
+              <div class="tbl">
+                <div class="row hd"><span>Tag</span><span>Points at</span><span>Annotation</span><span></span></div>
+                <div class="row dim">
+                  <div class="ident"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"></path></svg><div><span class="nm">v1.5.0</span><small><span class="st upst">upstream&#8217;s</span></small></div></div>
+                  <span class="obj">73bdbb3</span>
+                  <div class="ann"><strong>release 1.5.0</strong><small>Tobi Lutke &#183; 6 days ago &#183; only on upstream</small></div>
+                  <div class="acts"><button type="button" class="btn quiet sm">Locate</button></div>
+                </div>
+                <div class="row dim">
+                  <div class="ident"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"></path></svg><div><span class="nm">v1.0.0</span><small><span class="st upst">upstream&#8217;s</span></small></div></div>
+                  <span class="obj">cc22df9</span>
+                  <div class="ann"><strong>release 1.0.0</strong><small>Tobi Lutke &#183; only on upstream</small></div>
+                  <div class="acts"><button type="button" class="btn quiet sm">Locate</button></div>
+                </div>
+              </div>
+            </div>
+            <p class="note" style="width:860px">The filter shows only when a remote&#8217;s tags are hidden, and is labelled with that remote&#8217;s name. Its count is not part of <i>All</i>. The banner appears once per repository. <b>Stop fetching its tags</b> sets upstream to <b>Don&#8217;t fetch</b>. <b>Not now</b> leaves it on <b>Hide</b> and doesn&#8217;t ask again; the remote card still has the setting.</p>
+          </div>
+
+          <div class="dv-opt" id="3d" data-screen-label="3d Commit details">
+            <div class="dv-olabel"><a class="dv-oid" href="#3d">3d</a>Commit details &#8212; looking at that exact commit, the tag is named, muted</div>
+            <div class="cd">
+              <div class="top"><span class="sha2">73bdbb3</span></div>
+              <h5>release 1.5.0</h5>
+              <div class="refs"><span class="chip up">upstream/main</span><span class="hid">v1.5.0 <em>upstream&#8217;s &#183; hidden</em></span></div>
+              <p class="note">Clicking the muted chip opens the Tags tab on <i>From upstream</i>.</p>
+            </div>
+          </div>
+
+        </div>
+        <p class="dv-next">Try next: &#8220;the sidebar when every tag is upstream&#8217;s&#8221; &#183; &#8220;tag locate on a hidden tag from the palette&#8221;</p>
+      </section>
+
+      <!-- ============================== TURN 2 ============================== -->
+      <section class="dv-turn" id="t2" data-screen-label="Turn 2 Remote property">
+        <div class="dv-thd"><a class="dv-tid" href="#t2">2</a><span class="dv-tname">A property of the remote &#8212; and the moved-on answer sets it</span></div>
+        <p class="dv-sub">Recommended: yes, it belongs on the remote. Moving on is already a statement about one remote (<code>upstream</code> is no longer where <code>main</code> comes from), and the Remotes tab already carries per-remote settings (<i>Keep updated on fork sync</i>). Each remote card gets a <b>Tags</b> setting: <b>Show</b>, <b>Hide</b> or <b>Don&#8217;t fetch</b>. The moved-on decision sets the source remote to <b>Don&#8217;t fetch</b> and says so in the decision, so it is a default you can see and change, not a side effect.</p>
+        <div class="dv-opts">
+
+          <div class="dv-opt" id="2a" data-screen-label="2a Remotes tab card">
+            <div class="dv-olabel"><a class="dv-oid" href="#2a">2a</a>Remotes tab &#8212; the upstream card after moving on</div>
+            <div class="rcard">
+              <div class="rc-head"><strong>upstream</strong><span class="role moved">source &#183; moved on</span><span class="slug">tobi/disktree</span><span class="grow"></span><span class="cnt">10 branches</span><button type="button" class="btn quiet sm">Edit</button></div>
+              <div class="rc-urls"><span>Fetch</span><code>git@github.com:tobi/disktree.git</code><span>Default</span><code>main</code></div>
+              <div class="rc-moved"><span class="pin ok" aria-hidden="true">&#10003;</span><span>PwrDisk is <b>its own project now</b>. Pull reads <code>origin/main</code>; upstream is watched, not pulled. <button type="button" class="linkbtn">Change&#8230;</button></span></div>
+              <div class="rc-set">
+                <span class="k">Tags</span>
+                <div>
+                  <fieldset class="seg" style="margin:0">
+                    <legend style="position:absolute;width:1px;height:1px;overflow:hidden">Tags from upstream</legend>
+                    <label><input type="radio" name="up-tags" />Show</label>
+                    <label><input type="radio" name="up-tags" />Hide</label>
+                    <label class="on"><input type="radio" name="up-tags" checked />Don&#8217;t fetch</label>
+                  </fieldset>
+                  <p><code>git fetch upstream</code> skips tags (<code>tagOpt --no-tags</code>). The <b>2</b> already here, <code>v1.5.0</code> and <code>v1.0.0</code>, are hidden. <button type="button" class="linkbtn">See them</button></p>
+                </div>
+              </div>
+            </div>
+            <p class="note" style="width:560px">The origin card says <i>Tags: published</i> (the Published Tags source) and keeps <b>Show</b>: hiding the publisher&#8217;s tags is not offered, because that is where your releases are.</p>
+          </div>
+
+          <div class="dv-opt" id="2b" data-screen-label="2b Moved-on decision">
+            <div class="dv-olabel"><a class="dv-oid" href="#2b">2b</a>The moved-on decision &#8212; the tag change is a visible, checked line</div>
+            <div class="pcard">
+              <div class="pc-h">Pull &#183; PwrDisk &#183; main</div>
+              <div class="pc-note">pwrdrvr/PwrDisk has moved on from tobi/disktree, so Pull reads <code>origin/main</code> for now. Pick one below to decide.</div>
+              <div class="choice on"><span class="ck"></span><span><strong>Pull from origin/main</strong><small>PwrDisk is its own project. Watch <code>upstream/main</code> for work to port.</small></span></div>
+              <label class="also"><input type="checkbox" checked /><span><strong>Also stop taking tobi/disktree&#8217;s tags</strong><small>Hides the 2 already here (<code>v1.5.0</code>, <code>v1.0.0</code>) and sets <code>upstream</code> to fetch without tags. Change it on the remote any time.</small></span></label>
+              <div class="choice" style="margin-top:8px; border-top:1px solid var(--line)"><span class="ck"></span><span><strong>Sync from upstream/main</strong><small>Keep following tobi/disktree. Tags stay as they are.</small></span></div>
+            </div>
+            <p class="note" style="width:470px">The line appears only when the source has tags that origin doesn&#8217;t publish, or would bring new ones (default <code>tagOpt</code>). Checked by default, as you suggested: if you have moved on from a project, its version numbers are not yours.</p>
+          </div>
+
+        </div>
+        <p class="dv-next">Try next: &#8220;<a class="dv-oid" href="#2a">2a</a> for a remote with <code>tagOpt</code> already set by hand&#8221; &#183; &#8220;the decision when upstream has no tags&#8221;</p>
+      </section>
+
+      <!-- ============================== TURN 1 ============================== -->
+      <section class="dv-turn" id="t1" data-screen-label="Turn 1 Findings">
+        <div class="dv-thd"><a class="dv-tid" href="#t1">1</a><span class="dv-tname">Findings &#8212; two of PwrDisk&#8217;s tags are tobi/disktree&#8217;s, and nothing says so</span></div>
+        <p class="dv-sub">PwrDisk&#8217;s <code>upstream</code> has Git&#8217;s default <code>tagOpt</code>, so every fetch of upstream also takes the tags that point at commits it downloads. Git keeps one <code>refs/tags/</code> for every remote, so there is no &#8220;upstream&#8217;s tags&#8221; folder to hide; PwrGit has to work out which ones are upstream&#8217;s. It already lists the published remote&#8217;s tags (Published Tags board); this adds one listing of the hidden remote.</p>
+        <div class="dv-opts">
+
+          <div class="dv-opt" id="1a" data-screen-label="1a Sidebar today">
+            <div class="dv-olabel"><a class="dv-oid" href="#1a">1a</a>Sidebar today &#8212; upstream&#8217;s releases read as PwrDisk&#8217;s newest</div>
+            <div class="side">
+              <div class="shead"><span class="chev"></span><span class="slabel">Tags</span><span class="scount">26</span></div>
+              <div class="trow bad"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"></path></svg><span class="n">v1.5.0</span><small>73bdbb3</small></div>
+              <div class="trow bad"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"></path></svg><span class="n">v1.0.0</span><small>cc22df9</small></div>
+              <div class="trow"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"></path></svg><span class="n">v0.27.1</span><small>be9d92b</small></div>
+              <div class="trow"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"></path></svg><span class="n">v0.27.0</span><small>73a95bf</small></div>
+              <div class="sfoot"><span>View all 26 tags&#8230;</span></div>
+            </div>
+            <p class="note" style="width:330px">Red rows are reviewer marks, not UI. The list is newest first by tag date, so tobi&#8217;s two releases sit above PwrDisk&#8217;s real latest, <code>v0.27.1</code>. <code>v0.27.1</code> itself is fine: it is yours and origin has it.</p>
+          </div>
+
+          <div class="dv-opt" id="1b" data-screen-label="1b Lineage today">
+            <div class="dv-olabel"><a class="dv-oid" href="#1b">1b</a>Lineage today &#8212; the tag chip on tobi&#8217;s release commit</div>
+            <div class="lin">
+              <div class="lrow sel">
+                <div class="lane"><span class="node"></span></div>
+                <div class="lmain">
+                  <div class="lt"><span class="sha">73bdbb3</span><span class="subj">release 1.5.0</span></div>
+                  <div class="chips"><span class="chip tag flag"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"></path></svg>v1.5.0</span><span class="chip up">upstream/main</span><span class="chip more">2 refs</span><span class="who"><span class="av"></span>Tobi Lutke</span></div>
+                </div>
+                <span class="age">6d</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="dv-opt" id="1c" data-screen-label="1c Which tags are upstream's">
+            <div class="dv-olabel"><a class="dv-oid" href="#1c">1c</a>Which tags are upstream&#8217;s &#8212; PwrDisk&#8217;s real refs, checked Dec 4</div>
+            <div class="ptbl">
+              <div class="pr hd"><span>Tag</span><span>Local</span><span>origin</span><span>upstream</span><span>Verdict</span></div>
+              <div class="pr hidden-row"><span class="nm">v1.5.0</span><span>73bdbb3</span><span class="no">&#8212;</span><span>73bdbb3</span><span class="v"><b>Upstream&#8217;s.</b> Hidden.</span></div>
+              <div class="pr hidden-row"><span class="nm">v1.0.0</span><span>cc22df9</span><span class="no">&#8212;</span><span>cc22df9</span><span class="v"><b>Upstream&#8217;s.</b> Hidden.</span></div>
+              <div class="pr"><span class="nm">v0.27.1</span><span>be9d92b</span><span>be9d92b</span><span class="no">&#8212;</span><span class="v">Yours, published. Shown.</span></div>
+              <div class="pr"><span class="nm">v0.28.0-rc1</span><span>4f1e0aa</span><span class="no">&#8212;</span><span class="no">&#8212;</span><span class="v">Yours, not pushed yet. Shown. <i>(example)</i></span></div>
+              <div class="pr"><span class="nm">v0.1.0</span><span>11aa2b3</span><span>11aa2b3</span><span>11aa2b3</span><span class="v">On both. Origin has it, so it is yours too. Shown. <i>(example)</i></span></div>
+              <div class="pr"><span class="nm">v2.0.0</span><span>9c0d1e2</span><span class="no">&#8212;</span><span>77ab0f3</span><span class="v">Upstream lists a different object, so this one is not theirs. Shown. <i>(example)</i></span></div>
+            </div>
+            <p class="note" style="width:820px"><b>Rule:</b> a local tag is a remote&#8217;s when the published remote does not have that name <i>and</i> that remote lists it at the same object. Everything else stays visible. Of PwrDisk&#8217;s 26 tags, origin publishes 24; the other two are tobi&#8217;s. PwrGit&#8217;s pushes already use <code>--no-follow-tags</code>, so it won&#8217;t publish them to pwrdrvr/PwrDisk. A terminal <code>git push --tags</code> would.</p>
+          </div>
+
+        </div>
+        <p class="dv-next">Try next: &#8220;what if origin later publishes a <code>v1.5.0</code> of its own?&#8221;</p>
+      </section>
+
+      <!-- ============================== TURN 0 ============================== -->
+      <section class="dv-turn" id="t0" data-screen-label="Turn 0 Round brief">
+        <div class="dv-thd"><a class="dv-tid" href="#t0">0</a><span class="dv-tname">Round brief &#8212; upstream&#8217;s tags after moving on</span></div>
+        <p class="dv-sub">The asks, what was checked against PwrDisk&#8217;s real refs and settings on Dec 4, the recommendation, and the questions still open. The turns above read bottom-up.</p>
+        <div class="dv-opts">
+          <div class="dv-opt" id="0a" data-screen-label="0a Brief">
+            <div class="brief">
+              <div class="bcard wide">
+                <h4>Asked</h4>
+                <blockquote>The upstream (which I&#8217;ve marked as having moved on from it) has started issuing their own tags and&#8230; I don&#8217;t really want to see them? How can we offer filtering on this and it should probably be the default when you mark that you&#8217;ve moved on (and check me on that&#8230; maybe I haven&#8217;t marked that). Maybe these should be properties of remotes?</blockquote>
+              </div>
+              <div class="bcard">
+                <h4>Checked</h4>
+                <ul>
+                  <li><b>You did mark it.</b> PwrDisk&#8217;s moved-on answer is <code>tracked</code> (&#8220;its own project now&#8221;).</li>
+                  <li>That answer lives in the window&#8217;s local storage (<code>pwrgit.forkMovedOn.&lt;repo&gt;</code>). The main process, which lists tags and builds lineage chips, can&#8217;t read it. It is also kept per Mac, not per repository.</li>
+                  <li>2 of 26 tags are upstream&#8217;s: <code>v1.5.0</code> and <code>v1.0.0</code>, Tobi Lutke&#8217;s release commits, on <code>upstream/main</code>, not on <code>origin/main</code>, not published by origin. <code>v0.27.1</code> is yours.</li>
+                  <li>They arrive because <code>upstream</code> has Git&#8217;s default <code>tagOpt</code>.</li>
+                </ul>
+              </div>
+              <div class="bcard">
+                <h4>Recommendation</h4>
+                <ol>
+                  <li class="rec">A <b>Tags</b> setting on each remote: Show &#183; Hide &#183; Don&#8217;t fetch (<a class="dv-oid" href="#2a">2a</a>).</li>
+                  <li class="rec">Answering &#8220;moved on&#8221; sets the source to <b>Don&#8217;t fetch</b>, as a checked line in the decision (<a class="dv-oid" href="#2b">2b</a>).</li>
+                  <li class="rec">Already-answered repositories, PwrDisk included, hide at once and are offered Don&#8217;t fetch once (<a class="dv-oid" href="#3c">3c</a>).</li>
+                  <li class="rec">Move the moved-on answer into PwrGit&#8217;s database as a property of the remote, so main can apply it.</li>
+                </ol>
+              </div>
+              <div class="bcard wide">
+                <h4>Open questions</h4>
+                <ol>
+                  <li><b>Remove, not just hide?</b> Hidden tags are still in <code>refs/tags</code>, so <code>git describe</code> and release scripts can still pick <code>v1.5.0</code>. Recommend not by default; offer <i>Remove from this repository&#8230;</i> in <a class="dv-oid" href="#3c">3c</a>, keeping each one under <code>refs/pwrgit/</code> the way replaced tags are, so it can be restored.</li>
+                  <li><b>Where does the moved-on answer live?</b> Recommend PwrGit&#8217;s database, keyed by repository and remote. Alternative: <code>git config remote.upstream.pwrgit-role</code>, which travels with the clone but is visible to and editable by every tool.</li>
+                  <li><b>Other remotes:</b> should a mirror or a teammate&#8217;s fork get the same setting with <b>Show</b> as default (assumed yes), or should the setting appear only on a source you moved on from?</li>
+                </ol>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </x-dc>
+    <script type="text/x-dc" data-dc-script data-props='{}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+    </script>
+  </body>
+</html>
