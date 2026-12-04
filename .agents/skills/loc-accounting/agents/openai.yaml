@@ -1,3 +1,3 @@
 interface:
   display_name: "PwrGit LOC Accounting"
-  short_description: "Count and compare PwrGit lines of code"
+  short_description: "Count and compare PwrGit lines of code with loccount"
