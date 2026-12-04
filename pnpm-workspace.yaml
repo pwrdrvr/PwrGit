@@ -9,9 +9,9 @@ overrides:
   hono: "4.13.18"
   "@hono/node-server": "2.1.7"
   qs: "6.17.0"
-  "glob@13.0.6": "14.0.2"
-  "minimatch@9.0.9": "11.0.1"
-  "minimatch@10.2.6": "11.0.1"
+  "glob@13.0.6": "14.0.6"
+  "minimatch@9.0.9": "11.0.9"
+  "minimatch@10.2.6": "11.0.9"
 
 # Ignore machine-local hooks so every install hashes only .pnpmfile.cjs.
 globalPnpmfile: null
@@ -53,10 +53,6 @@ minimumReleaseAge: 10080
 # Versions allowed past the gate. `name` exempts a package outright; the
 # `name@version` form exempts one reviewed release and nothing else — prefer it.
 minimumReleaseAgeExclude:
-  # Security fixes for GHSA-3g3m-2fjr-6pw4 and GHSA-g3hv-75wg-m249.
-  # These exact releases are taken before the seven-day cooldown completes.
-  - "glob@14.0.2"
-  - "minimatch@11.0.1"
   # Required by the patched glob release.
   - "path-scurry@3.0.0"
 
