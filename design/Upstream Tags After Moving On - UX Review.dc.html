@@ -238,12 +238,13 @@
             <div class="ctbl">
               <div class="ctr hd"><span>Setting / event</span><span>Writes</span><span>What PwrGit shows</span><span>Undo</span></div>
               <div class="ctr"><span><b>Show</b> (every remote&#8217;s default)</span><span>Nothing</span><span>Every tag, as today.</span><span>&#8212;</span></div>
-              <div class="ctr"><span><b>Hide</b></span><span>PwrGit&#8217;s setting for this remote. No Git change.</span><span>Tags that are <b>this remote&#8217;s</b> (rule in <a class="dv-oid" href="#1c">1c</a>) leave the sidebar list and count, lineage chips and their <i>N refs</i> menu, tag locate, and the Tags tab&#8217;s <i>All</i>. They are listed under the <i>From upstream</i> filter, and named in commit details.</span><span>Pick <b>Show</b>.</span></div>
+              <div class="ctr"><span><b>Hide</b></span><span>PwrGit&#8217;s setting for this remote. No Git change.</span><span>Tags that are <b>this remote&#8217;s</b> (rule in <a class="dv-oid" href="#1c">1c</a>) leave the sidebar list and count, lineage chips and their <i>N refs</i> count and menu, and the Tags tab&#8217;s <i>All</i>. They are listed under the <i>From upstream</i> filter and named in commit details, and <b>Locate</b> on one still reveals it on its commit.</span><span>Pick <b>Show</b>.</span></div>
               <div class="ctr"><span><b>Don&#8217;t fetch</b></span><span><code>git config remote.upstream.tagOpt --no-tags</code>, then Hide.</span><span>As Hide. A fetch of upstream brings no tags from now on, in PwrGit or a terminal.</span><span>Pick <b>Hide</b> or <b>Show</b>: PwrGit unsets <code>tagOpt</code> it set. One that was already set is left alone.</span></div>
               <div class="ctr"><span><b>Answer &#8220;moved on&#8221;</b> (<code>tracked</code>)</span><span>Sets the source remote to <b>Don&#8217;t fetch</b>, with a checkbox in the decision that says so (<a class="dv-oid" href="#2b">2b</a>), checked by default.</span><span>The source&#8217;s tags are hidden at once.</span><span>Uncheck in the decision, or change the remote&#8217;s setting.</span></div>
-              <div class="ctr"><span><b>Already answered</b> (PwrDisk today)</span><span>Nothing until asked.</span><span>Hidden at once (display only). The Tags tab offers <b>Don&#8217;t fetch</b> once (<a class="dv-oid" href="#3c">3c</a>).</span><span>Pick <b>Show</b> on the remote.</span></div>
-              <div class="ctr"><span><b>Answer changed to &#8220;sync&#8221;</b></span><span>Nothing until asked.</span><span>The decision offers to put the source back to <b>Show</b> and clear <code>tagOpt</code>.</span><span>&#8212;</span></div>
-              <div class="ctr"><span class="never">Never</span><span>Never deletes <code>refs/tags/*</code>.</span><span>Never hides a tag the published remote has, a tag on no remote (yours, unpushed), or one whose name the two remotes disagree on (that is a <i>Differs</i> row from Published Tags).</span><span>&#8212;</span></div>
+              <div class="ctr"><span><b>Already answered</b> (PwrDisk today)</span><span>Nothing until asked.</span><span>Hidden at once (display only), for as long as the answer stays <code>tracked</code>. The Tags tab offers <b>Don&#8217;t fetch</b> once (<a class="dv-oid" href="#3c">3c</a>).</span><span>Pick <b>Show</b> on the remote.</span></div>
+              <div class="ctr"><span><b>Answer changed to &#8220;sync&#8221;</b></span><span>Nothing until asked.</span><span>A hide that came only from the answer ends with it: the tags show again at once. A setting you picked (<b>Hide</b> or <b>Don&#8217;t fetch</b>) stays, and the decision offers to put the source back to <b>Show</b> and clear <code>tagOpt</code>.</span><span>&#8212;</span></div>
+              <div class="ctr"><span><b>Published remote not listed</b></span><span>Nothing.</span><span>Until the published remote has a successful listing (never checked, or the last check failed), nothing is hidden: a name only counts as missing from origin when origin&#8217;s listing says so.</span><span>&#8212;</span></div>
+              <div class="ctr"><span class="never">Never</span><span>Never deletes <code>refs/tags/*</code>.</span><span>Never hides a tag the published remote has, a tag on no remote (yours, unpushed), or one the hidden remote lists at a different object (that tag is not the remote&#8217;s).</span><span>&#8212;</span></div>
             </div>
           </div>
         </div>
@@ -276,7 +277,7 @@
                 <div class="lane"><span class="node"></span></div>
                 <div class="lmain">
                   <div class="lt"><span class="sha">73bdbb3</span><span class="subj">release 1.5.0</span></div>
-                  <div class="chips"><span class="chip up">upstream/main</span><span class="who"><span class="av"></span>Tobi Lutke</span></div>
+                  <div class="chips"><span class="chip up">upstream/main</span><span class="chip more">1 ref</span><span class="who"><span class="av"></span>Tobi Lutke</span></div>
                 </div>
                 <span class="age">6d</span>
               </div>
@@ -289,7 +290,7 @@
                 <span class="age">6d</span>
               </div>
             </div>
-            <p class="note" style="width:640px">Upstream&#8217;s commits still draw, because you watch upstream for work to port, and <code>&#8595;60 upstream</code> still counts them. Only the tag name goes. The <i>N refs</i> menu drops hidden tags too, so <code>2 refs</code> became the single <code>upstream/main</code> chip.</p>
+            <p class="note" style="width:640px">Upstream&#8217;s commits still draw, because you watch upstream for work to port, and <code>&#8595;60 upstream</code> still counts them. Only the tag name goes. The <i>N refs</i> count and menu drop hidden tags too, so <code>2 refs</code> (the tag plus <code>upstream/main</code>) becomes <code>1 ref</code>.</p>
           </div>
 
           <div class="dv-opt" id="3c" data-screen-label="3c Tags tab From upstream">
@@ -441,7 +442,7 @@
               <div class="pr"><span class="nm">v0.1.0</span><span>11aa2b3</span><span>11aa2b3</span><span>11aa2b3</span><span class="v">On both. Origin has it, so it is yours too. Shown. <i>(example)</i></span></div>
               <div class="pr"><span class="nm">v2.0.0</span><span>9c0d1e2</span><span class="no">&#8212;</span><span>77ab0f3</span><span class="v">Upstream lists a different object, so this one is not theirs. Shown. <i>(example)</i></span></div>
             </div>
-            <p class="note" style="width:820px"><b>Rule:</b> a local tag is a remote&#8217;s when the published remote does not have that name <i>and</i> that remote lists it at the same object. Everything else stays visible. Of PwrDisk&#8217;s 26 tags, origin publishes 24; the other two are tobi&#8217;s. PwrGit&#8217;s pushes already use <code>--no-follow-tags</code>, so it won&#8217;t publish them to pwrdrvr/PwrDisk. A terminal <code>git push --tags</code> would.</p>
+            <p class="note" style="width:820px"><b>Rule:</b> a local tag is a remote&#8217;s when the published remote&#8217;s last successful listing does not have that name <i>and</i> that remote lists it at the same object. Everything else stays visible, and with no successful listing of the published remote nothing is hidden. Of PwrDisk&#8217;s 26 tags, origin publishes 24; the other two are tobi&#8217;s. PwrGit&#8217;s pushes already use <code>--no-follow-tags</code>, so it won&#8217;t publish them to pwrdrvr/PwrDisk. A terminal <code>git push --tags</code> would.</p>
           </div>
 
         </div>
@@ -463,7 +464,7 @@
                 <h4>Checked</h4>
                 <ul>
                   <li><b>You did mark it.</b> PwrDisk&#8217;s moved-on answer is <code>tracked</code> (&#8220;its own project now&#8221;).</li>
-                  <li>That answer lives in the window&#8217;s local storage (<code>pwrgit.forkMovedOn.&lt;repo&gt;</code>). The main process, which lists tags and builds lineage chips, can&#8217;t read it. It is also kept per Mac, not per repository.</li>
+                  <li>That answer lives in the window&#8217;s local storage (<code>pwrgit.forkMovedOn.&lt;repo&gt;</code>). The main process, which lists tags and builds lineage chips, can&#8217;t read it. It is kept per repository, but only on this Mac, not with the repository.</li>
                   <li>2 of 26 tags are upstream&#8217;s: <code>v1.5.0</code> and <code>v1.0.0</code>, Tobi Lutke&#8217;s release commits, on <code>upstream/main</code>, not on <code>origin/main</code>, not published by origin. <code>v0.27.1</code> is yours.</li>
                   <li>They arrive because <code>upstream</code> has Git&#8217;s default <code>tagOpt</code>.</li>
                 </ul>
