@@ -15,8 +15,9 @@ test coverage, quality, or engineering effort.
 
 ## Pin and select the input
 
-- Record the full commit and short `HEAD`, repository path, tool versions, and
-  whether a requested remote tip was actually verified. A local `origin/main`
+- Record the full and short IDs of the counted commit (and the checkout's
+  `HEAD` if it differs), repository path, tool versions, and whether a
+  requested remote tip was actually verified. A local `origin/main`
   is only the last fetched tip. Do not fetch, switch branches, or modify a
   checkout without authorization.
 - Enumerate paths and modes with `git ls-tree -r -z <commit>`. Count regular
@@ -57,8 +58,8 @@ per-file run, so the duplicate handling cannot change the subtotals.
 
 Capture stderr and summarize it, even when the exit status is 0. At
 `9445f127` loccount reported unterminated-string errors on about a dozen
-renderer TSX files and still counted them. Account for every selected path as counted or
-skipped. Loccount skips hidden paths (`.github/`, `.agents/`), README files,
+renderer files and two `scripts/` files and still counted them. Account for
+every selected path as counted or skipped. Loccount skips hidden paths (`.github/`, `.agents/`), README files,
 symlinks, duplicates, unrecognized formats, and files it judges generated. Its
 generated check reads comments: it correctly skips `design/support.js`, but it
 also skips the hand-written `apps/desktop/e2e/app-mcp.spec.ts`. Report material
@@ -82,17 +83,22 @@ revision for layout changes and inspect large or ambiguous files.
 6. **Unit tests and support:** `*.test.*`, `*.spec.*`, `*.test-support.*`,
    `test_*.py`, `__tests__/`, `test-support/`, `fixtures/` directories, and
    test fixtures named `*fixture.*` or `*fixtures.*` beside product code (for
-   example `forge/e2e-forge-fixture.ts`, which main imports only for E2E runs).
-   Inline Rust test modules (`#[cfg(test)]` or `#[cfg(all(test, ...))]`
-   followed by `mod`) also count here. Copy each such block into a scratch
-   file, count those files with loccount, and move that SLOC from the product
-   file's bucket to unit tests. Report the per-file amounts.
+   example `forge/e2e-forge-fixture.ts`, which ships in main but runs only
+   when the E2E forge fixture is configured). Rust test modules also count
+   here: any `mod` gated by a `cfg` that requires `test` (`#[cfg(test)]`,
+   `#[cfg(all(test, ...))]`, possibly with other attributes in between).
+   Count an out-of-line module (`mod tests;`) as a whole file. For an inline
+   block, copy it into a scratch file, count those files with loccount, and
+   move that SLOC from the product file's bucket to unit tests. Report the
+   per-file amounts.
 7. **Product source:** desktop main (`apps/desktop/src/main/`), preload
    (`apps/desktop/src/preload/`) and renderer including CSS
    (`apps/desktop/src/renderer/`). Report `packages/shared/src/`,
    `packages/mcp-server/` runtime code including `bin/`, and
    `crates/pwrgit-mcp/src/` separately. `packages/pwrgit/` is the npm
-   distribution wrapper.
+   distribution wrapper. Report substantial data files in product, such as
+   large JSON, separately when they materially affect the subtotal, and
+   inspect large data files and imported assets anywhere.
 8. **Other:** build, packaging and configuration files left over.
 
 The test-to-product ratio is (unit tests and support + E2E and integration) /
@@ -106,12 +112,15 @@ Use `cloc` only when the user asks for it, for example to compare with an
 earlier cloc baseline. Label each tool's counts separately and do not merge
 cloc's comment counts or per-file categories into loccount totals. Use the
 same pinned selection in one `cloc --config=<empty-file> --list-file=<list>
---by-file --csv --csv-delimiter=<delimiter> --report-file=<report>` run from
-the snapshot root. Prefix list entries with `./` so a leading `#` is not read
+--by-file --csv --csv-delimiter=<delimiter> --report-file=<report>
+--ignored=<ignored>` run from the snapshot root. Prefix list entries with `./` so a leading `#` is not read
 as a comment. Choose a delimiter absent from paths and language names that is
 not a regex metacharacter. Split rows on the literal delimiter and reconcile to
-`SUM`. `cloc` can exit successfully while omitting timed-out files, so capture
-its diagnostics. Keep its default duplicate handling.
+`SUM`. Account for every selected path as counted or listed in `--ignored`,
+matching paths against the input list. `cloc` can exit successfully while
+omitting timed-out files, so capture its diagnostics and, if that happens,
+rerun the whole list with a longer `--timeout` and record the setting. Keep
+its default duplicate handling.
 
 ## Comparisons and reporting
 
@@ -126,8 +135,11 @@ language counts, exclusions, skipped files and scanner errors.
 
 Reference point: the published figure (173k product lines, 0.98 test lines per
 product line) is commit `4e1109ac` from 2026-12-02. With this method it gives
-173,308 product SLOC, 143,197 unit, 26,458 E2E and 411,435 total. If a rerun
-there differs, the method has drifted from PwrAgent's.
+173,308 product SLOC, 143,197 unit, 26,458 E2E and 411,435 total. The
+published run filed the 265-line `crates/pwrgit-mcp/tests/checkout_directory.rs`
+under unit tests (143,462 unit, 26,193 E2E); the combined test lines and ratio
+are the same. If product, combined test lines or the total differ in a rerun
+there, the method has drifted from PwrAgent's.
 
 Explain methodology changes before comparing with a past result, and date
 historical results with their commits. Use verified commits and matching scope
