@@ -35,6 +35,9 @@
     "test:e2e": "node ../../scripts/resource-run.mjs playwright test -c playwright.config.ts",
     "pretest:docs-shots": "node ../../scripts/resource-run.mjs electron-vite build",
     "test:docs-shots": "PWRGIT_DOCS_SHOTS=1 node ../../scripts/resource-run.mjs playwright test -c playwright.config.ts docs-screenshots.spec.ts",
+    "pretest:portfolio-shots": "node ../../scripts/resource-run.mjs electron-vite build",
+    "test:portfolio-shots": "PWRGIT_PORTFOLIO_SHOTS=1 node ../../scripts/resource-run.mjs playwright test -c playwright.config.ts portfolio-shots.spec.ts",
+    "test:portfolio-renders": "PWRGIT_PORTFOLIO_SHOTS=1 node ../../scripts/resource-run.mjs playwright test -c playwright.config.ts portfolio-renders.spec.ts",
     "build:native": "node ../../scripts/resource-run.mjs node ./scripts/build-mcp.mjs",
     "build:mcp": "pnpm run build:native"
   },

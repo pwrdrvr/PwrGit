@@ -19,22 +19,38 @@ import { useHoverIntent } from "../../../src/renderer/src/lib/hoverIntent";
 
 const noop = () => undefined;
 const profileId = "demo";
-const repo: Repo = {
-  id: "orbit", profileId, name: "orbit-deploy", path: "/example/orbit-deploy", pinned: false, worktrees: [],
-  identity: { host: "github", hostname: "github.com", owner: "example", name: "orbit-deploy",
-    nameWithOwner: "example/orbit-deploy", visibility: "public" },
+// `?portfolio` draws the same scene with invented acme-web names and object ids
+// that read like Git's, for a print render (portfolio-renders.spec.ts). The
+// default keeps the names stacks-harness.spec.ts asserts on.
+const portfolio = new URLSearchParams(location.search).has("portfolio");
+const names = portfolio
+  ? { repo: "acme-web", path: "/Users/dana/src/acme-web", branches: ["checkout/totals", "checkout/summary", "checkout/pay-button"],
+      subjects: ["Compute totals in minor units", "Rebuild the order summary", "Disable Pay while totals load"], firstPr: 486,
+      reviewPath: "/Users/dana/src/acme-web-worktrees/release-enforce", author: "Dana Reyes", email: "dana@pwrgit.com" }
+  : { repo: "orbit-deploy", path: "/example/orbit-deploy", branches: ["windows/scheduler", "windows/api", "windows/ui"],
+      subjects: ["Register Windows workers", "Add deployment API", "Surface deployment status"], firstPr: 401,
+      reviewPath: "/example/orbit.release", author: "Avery Chen", email: "avery@example.invalid" };
+const PORTFOLIO_OIDS: Record<string, string> = {
+  a: "8c41f0a9", 1: "3fa92c1e", 2: "b7d04e62", 3: "5e19ac37", 5: "91be3a7d", 6: "c05f7e18", 7: "6a3d91f2", d: "17f6d3ab",
 };
-const branches = ["windows/scheduler", "windows/api", "windows/ui"];
-const subjects = ["Register Windows workers", "Add deployment API", "Surface deployment status"];
-const forgeRepo = "github.com/example/orbit-deploy";
-const trunk = { branch: "main", head: "d".repeat(40) };
+/** A 40-character object id named by one character, as the default scene spells them. */
+const oid = (name: string | number): string => portfolio ? PORTFOLIO_OIDS[name]!.repeat(5) : String(name).repeat(40);
+const repo: Repo = {
+  id: "orbit", profileId, name: names.repo, path: names.path, pinned: false, worktrees: [],
+  identity: { host: "github", hostname: "github.com", owner: "example", name: names.repo,
+    nameWithOwner: `example/${names.repo}`, visibility: "public" },
+};
+const branches = names.branches;
+const subjects = names.subjects;
+const forgeRepo = `github.com/example/${names.repo}`;
+const trunk = { branch: "main", head: oid("d") };
 const stack: RepositoryStack = {
-  id: "windows", source: "tracked", catalogRepository: "github.com:example/orbit-deploy", trunk,
+  id: "windows", source: "tracked", catalogRepository: `github.com:example/${names.repo}`, trunk,
   layers: branches.map((branch, index) => {
     const parent = branches[index - 1] ?? trunk.branch;
     return {
-      branch, parent, head: String(index + 1).repeat(40), base: "a".repeat(40), forgeRepo,
-      pr: { number: 401 + index, url: `https://example.invalid/pull/${401 + index}`, title: subjects[index],
+      branch, parent, head: oid(index + 1), base: oid("a"), forgeRepo,
+      pr: { number: names.firstPr + index, url: `https://example.invalid/pull/${names.firstPr + index}`, title: subjects[index],
         state: "open", isDraft: false, checkState: index === 1 ? "pending" : "passing", headRefName: branch, baseRefName: parent },
       health: { inSync: index === 0, needsRestack: index > 0, needsPush: index === 0, parentMerged: false, drift: false, remoteAhead: false },
     };
@@ -42,7 +58,7 @@ const stack: RepositoryStack = {
 };
 const pulls: ChangeRequestList = {
   forge: "github", fetchedAt: 1000, truncated: false,
-  remotes: [{ forge: "github", name: "origin", forgeRepo, path: "example/orbit-deploy", truncated: false, fetchedAt: 1000 }],
+  remotes: [{ forge: "github", name: "origin", forgeRepo, path: `example/${names.repo}`, truncated: false, fetchedAt: 1000 }],
   entries: stack.layers.map(layer => ({ pr: layer.pr!, remote: "origin", forgeRepo, location: { kind: "local", branch: layer.branch } })),
 };
 const review = new URLSearchParams(location.search).has("review");
@@ -95,14 +111,14 @@ const mergedStack: RepositoryStack = {
       branch, parent: index ? ["audit/events", "audit/engine"][index - 1]! : "main", local: false,
       health: { inSync: true, needsRestack: false, parentMerged: false, needsPush: false, remoteAhead: false, drift: false },
       pr: { number: 809 + index, title, url: `https://example.invalid/pull/${809 + index}`, state: "merged", isDraft: false,
-        headRefName: branch, baseRefName: index ? ["audit/events", "audit/engine"][index - 1]! : "main", repoPath: "example/orbit-deploy",
+        headRefName: branch, baseRefName: index ? ["audit/events", "audit/engine"][index - 1]! : "main", repoPath: `example/${names.repo}`,
         mergedAt: Date.parse("2026-11-21T10:00:00Z"), createdAt: Date.parse("2026-11-20T18:00:00Z"),
         additions: [212, 1150, 96][index], deletions: [4, 53, 11][index], changedFiles: [6, 37, 4][index], commits: 1 },
     };
   }),
 };
 const mergedLoner: PrSummary = { number: 807, title: "fix(core): handle broken stdio pipes", url: "https://example.invalid/pull/807",
-  state: "merged", isDraft: false, headRefName: "fix/stdio", baseRefName: "main", repoPath: "example/orbit-deploy",
+  state: "merged", isDraft: false, headRefName: "fix/stdio", baseRefName: "main", repoPath: `example/${names.repo}`,
   mergedAt: Date.parse("2026-11-21T11:00:00Z") };
 const entry = (pr: PrSummary): ChangeRequestEntry => ({
   pr, forgeRepo, remote: "origin", location: { kind: "local", branch: pr.headRefName! },
@@ -130,7 +146,7 @@ const graphLane = new URLSearchParams(location.search).has("alt-lane") ? 2 : 0;
 const lanes = { repoId: repo.id, worktreeId: "fixture", byBranch: new Map(graphStack.layers.map(layer =>
   [layer.branch, laneColor(graphLane)])) };
 const railWorktrees: Worktree[] = [{
-  id: "review-wt", repoId: repo.id, branch: "release/enforce", path: "/example/orbit.release", dirty: 0,
+  id: "review-wt", repoId: repo.id, branch: "release/enforce", path: names.reviewPath, dirty: 0,
   ahead: 0, behind: 0, behindDefault: 0, defaultBranch: "main", mergedIntoDefault: false,
   divergedFromDefault: false, isDefaultBranch: false, pinned: false, isPrimary: false,
 }];
@@ -140,10 +156,10 @@ let mockedPlan: StackPlanPreview;
 const makePlan = (action: StackAction): StackPlanPreview => ({
   id: "fixture-operation", action, cleanPrefix: false, blocked: [],
   steps: stack.layers.slice(1).map((layer, index) => ({
-    branch: layer.branch, parent: layer.parent, oldBase: layer.base!, newBase: String(5 + index).repeat(40),
-    oldTip: layer.head!, newTip: String(6 + index).repeat(40), proof: { preserved: index + 1, dropped: [] },
+    branch: layer.branch, parent: layer.parent, oldBase: layer.base!, newBase: oid(5 + index),
+    oldTip: layer.head!, newTip: oid(6 + index), proof: { preserved: index + 1, dropped: [] },
   })),
-  moves: stack.layers.slice(1).map((layer, index) => ({ branch: layer.branch, old: layer.head!, next: String(6 + index).repeat(40) })),
+  moves: stack.layers.slice(1).map((layer, index) => ({ branch: layer.branch, old: layer.head!, next: oid(6 + index) })),
 });
 const listeners = new Map<string, Set<(data: unknown) => void>>();
 const announceChanged = () => {
@@ -226,7 +242,7 @@ function Harness() {
               {[...graphStack.layers].reverse().map((layer, index) => <GraphRow key={layer.branch}
                 vm={{
                   commit: { hash: layer.head!, shortHash: layer.head!.slice(0, 7), parents: [], subject: layer.pr!.title,
-                    authorName: "Avery Chen", authorEmail: "avery@example.invalid",
+                    authorName: names.author, authorEmail: names.email,
                     committedAt: "2026-11-20T14:00:00Z", isMerge: false },
                   row: { lane: graphLane, top: [{ from: graphLane, to: graphLane }], bottom: [{ from: graphLane, to: graphLane }] },
                   refs: [layer.branch], remoteRefs: ["origin"], isHead: index === 0, isHeadOnly: true, isMine: true, defaultBranch: "main",
@@ -238,7 +254,7 @@ function Harness() {
               {withClosed && [mergedLoner, ...[...mergedStack.layers].reverse().map(layer => layer.pr!)].map((pr, index) => <GraphRow key={pr.number}
                 vm={{
                   commit: { hash: `${pr.number}`.padEnd(40, "a"), shortHash: `${pr.number}a1f2`, parents: [], subject: pr.title,
-                    authorName: "Avery Chen", authorEmail: "avery@example.invalid", committedAt: `2026-11-21T1${index}:00:00Z`, isMerge: false },
+                    authorName: names.author, authorEmail: names.email, committedAt: `2026-11-21T1${index}:00:00Z`, isMerge: false },
                   row: { lane: graphLane, top: [{ from: graphLane, to: graphLane }], bottom: [{ from: graphLane, to: graphLane }] },
                   refs: [], remoteRefs: [], isHead: false, isHeadOnly: false, isMine: true, defaultBranch: "main", pullRequest: pr,
                 }} laneCount={graphLane + 1} now={Date.parse("2026-11-22T00:00:00Z")}

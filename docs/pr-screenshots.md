@@ -34,6 +34,27 @@ Rules for the images:
 - If no route can show the change, say why in the PR body and ask the operator
   before merging. Don't treat it as optional.
 
+## Print-resolution captures
+
+For a printed page or a slide, where a window-size PNG is too small, two
+opt-in specs render light-theme PNGs at exactly 3200×2000 (1600×1000 CSS px
+at 2x). They share one contrived world, `e2e/fixtures/portfolio-world.ts`.
+
+- `test:portfolio-shots` captures the built app: the main window, a worktree
+  stopped mid-rebase, and ⌘K. It launches the app, so run
+  `pnpm --filter @pwrgit/desktop test:portfolio-shots` in the lab job and
+  collect `apps/desktop/test-results`.
+- `test:portfolio-renders` renders harness pages for views the built app
+  cannot reach without a forge: the pull-request view, a maintenance receipt,
+  a stack's restack plan and the fork Pull menu. It needs no app build and
+  runs locally.
+
+Both write to `apps/desktop/test-results/portfolio-shots/`
+(`PWRGIT_PORTFOLIO_SHOTS_DIR` overrides it). They capture through CDP at a
+measured scale, not from the screen, and refuse a PNG of the wrong size. When
+you publish one, say which spec made it: the renders have no title bar or
+full sidebar.
+
 ## Attaching them with `gh --attach`
 
 GitHub CLI 2.99+ (`gh` v2.99.0) can attach images and videos with the
