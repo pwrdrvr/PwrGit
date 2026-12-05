@@ -238,11 +238,11 @@
             <div class="ctbl">
               <div class="ctr hd"><span>Setting / event</span><span>Writes</span><span>What PwrGit shows</span><span>Undo</span></div>
               <div class="ctr"><span><b>Show</b> (every remote&#8217;s default)</span><span>Nothing</span><span>Every tag, as today.</span><span>&#8212;</span></div>
-              <div class="ctr"><span><b>Hide</b></span><span>PwrGit&#8217;s setting for this remote. No Git change.</span><span>Tags that are <b>this remote&#8217;s</b> (rule in <a class="dv-oid" href="#1c">1c</a>) leave the sidebar list and count, lineage chips and their <i>N refs</i> count and menu, and the Tags tab&#8217;s <i>All</i>. They are listed under the <i>From upstream</i> filter and named in commit details, and <b>Locate</b> on one still reveals it on its commit.</span><span>Pick <b>Show</b>.</span></div>
+              <div class="ctr"><span><b>Hide</b></span><span>PwrGit&#8217;s setting for this remote. No Git change.</span><span>Tags that are <b>this remote&#8217;s</b> (rule in <a class="dv-oid" href="#1c">1c</a>) leave the sidebar list and count, lineage chips and their <i>N refs</i> count and menu, and the Tags tab&#8217;s <i>All</i>. They are listed under the <i>From upstream</i> filter, and <b>Locate</b> on one still reveals it on its commit.</span><span>Pick <b>Show</b>.</span></div>
               <div class="ctr"><span><b>Don&#8217;t fetch</b></span><span><code>git config remote.upstream.tagOpt --no-tags</code>, then Hide.</span><span>As Hide. A fetch of upstream brings no tags from now on, in PwrGit or a terminal.</span><span>Pick <b>Hide</b> or <b>Show</b>: PwrGit unsets <code>tagOpt</code> it set. One that was already set is left alone.</span></div>
               <div class="ctr"><span><b>Answer &#8220;moved on&#8221;</b> (<code>tracked</code>)</span><span>Sets the source remote to <b>Don&#8217;t fetch</b>, with a checkbox in the decision that says so (<a class="dv-oid" href="#2b">2b</a>), checked by default.</span><span>The source&#8217;s tags are hidden at once.</span><span>Uncheck in the decision, or change the remote&#8217;s setting.</span></div>
               <div class="ctr"><span><b>Already answered</b> (PwrDisk today)</span><span>Nothing until asked.</span><span>Hidden at once (display only), for as long as the answer stays <code>tracked</code>. The Tags tab offers <b>Don&#8217;t fetch</b> once (<a class="dv-oid" href="#3c">3c</a>).</span><span>Pick <b>Show</b> on the remote.</span></div>
-              <div class="ctr"><span><b>Answer changed to &#8220;sync&#8221;</b></span><span>Nothing until asked.</span><span>A hide that came only from the answer ends with it: the tags show again at once. A setting you picked (<b>Hide</b> or <b>Don&#8217;t fetch</b>) stays, and the decision offers to put the source back to <b>Show</b> and clear <code>tagOpt</code>.</span><span>&#8212;</span></div>
+              <div class="ctr"><span><b>Answer changed to &#8220;sync&#8221;</b></span><span>Nothing until asked.</span><span>A hide that came only from the answer ends with it: the tags show again at once. A setting you picked (<b>Hide</b> or <b>Don&#8217;t fetch</b>) stays; change it on the remote&#8217;s card, which also clears a <code>tagOpt</code> PwrGit wrote.</span><span>&#8212;</span></div>
               <div class="ctr"><span><b>Published remote not listed</b></span><span>Nothing.</span><span>Until the published remote has a successful listing (never checked, or the last check failed), nothing is hidden: a name only counts as missing from origin when origin&#8217;s listing says so.</span><span>&#8212;</span></div>
               <div class="ctr"><span class="never">Never</span><span>Never deletes <code>refs/tags/*</code>.</span><span>Never hides a tag the published remote has, a tag on no remote (yours, unpushed), or one the hidden remote lists at a different object (that tag is not the remote&#8217;s).</span><span>&#8212;</span></div>
             </div>
@@ -254,7 +254,7 @@
       <!-- ============================== TURN 3 ============================== -->
       <section class="dv-turn" id="t3" data-screen-label="Turn 3 Where hidden tags go">
         <div class="dv-thd"><a class="dv-tid" href="#t3">3</a><span class="dv-tname">Where hidden tags go &#8212; out of every list, still findable</span></div>
-        <p class="dv-sub">Hidden means gone from every surface that draws tags in a list: the sidebar section, lineage chips and their <i>N refs</i> menu, and the Tags tab&#8217;s <i>All</i>. They stay reachable in two places: the Tags tab&#8217;s <i>From upstream</i> filter, and commit details when you are looking at that exact commit, where hiding it would be a lie about the commit.</p>
+        <p class="dv-sub">Hidden means gone from every surface that draws tags in a list: the sidebar section, lineage chips and their <i>N refs</i> menu, and the Tags tab&#8217;s <i>All</i>. They stay reachable under the Tags tab&#8217;s <i>From upstream</i> filter, and Locate there still reveals one on its commit.</p>
         <div class="dv-opts">
 
           <div class="dv-opt" id="3a" data-screen-label="3a Sidebar after">
@@ -341,7 +341,7 @@
           </div>
 
           <div class="dv-opt" id="3d" data-screen-label="3d Commit details">
-            <div class="dv-olabel"><a class="dv-oid" href="#3d">3d</a>Commit details &#8212; looking at that exact commit, the tag is named, muted</div>
+            <div class="dv-olabel"><a class="dv-oid" href="#3d">3d</a>Commit details &#8212; not built: commit details draws no tags today, so there is nothing to hide there. Kept as a later idea.</div>
             <div class="cd">
               <div class="top"><span class="sha2">73bdbb3</span></div>
               <h5>release 1.5.0</h5>
@@ -391,7 +391,7 @@
               <label class="also"><input type="checkbox" checked /><span><strong>Also stop taking tobi/disktree&#8217;s tags</strong><small>Hides the 2 already here (<code>v1.5.0</code>, <code>v1.0.0</code>) and sets <code>upstream</code> to fetch without tags. Change it on the remote any time.</small></span></label>
               <div class="choice" style="margin-top:8px; border-top:1px solid var(--line)"><span class="ck"></span><span><strong>Sync from upstream/main</strong><small>Keep following tobi/disktree. Tags stay as they are.</small></span></div>
             </div>
-            <p class="note" style="width:470px">The line appears only when the source has tags that origin doesn&#8217;t publish, or would bring new ones (default <code>tagOpt</code>). Checked by default, as you suggested: if you have moved on from a project, its version numbers are not yours.</p>
+            <p class="note" style="width:470px">Always shown: PwrGit cannot tell whether the source has tags of its own without listing them first. Checked by default, as you suggested: if you have moved on from a project, its version numbers are not yours. Unchecked sets the source to <b>Show</b>, a picked setting, so the answer alone never hides its tags later.</p>
           </div>
 
         </div>
@@ -475,7 +475,7 @@
                   <li class="rec">A <b>Tags</b> setting on each remote: Show &#183; Hide &#183; Don&#8217;t fetch (<a class="dv-oid" href="#2a">2a</a>).</li>
                   <li class="rec">Answering &#8220;moved on&#8221; sets the source to <b>Don&#8217;t fetch</b>, as a checked line in the decision (<a class="dv-oid" href="#2b">2b</a>).</li>
                   <li class="rec">Already-answered repositories, PwrDisk included, hide at once and are offered Don&#8217;t fetch once (<a class="dv-oid" href="#3c">3c</a>).</li>
-                  <li class="rec">Move the moved-on answer into PwrGit&#8217;s database as a property of the remote, so main can apply it.</li>
+                  <li class="rec">Keep the Tags setting in PwrGit&#8217;s database, per remote, so main applies it everywhere. The moved-on answer itself stays where it is, and tells main through <code>remote:noteMovedOn</code>.</li>
                 </ol>
               </div>
               <div class="bcard wide">

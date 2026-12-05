@@ -151,7 +151,7 @@ function world(s: fc.Scheduler, outcomes: ("ok" | "fail")[]) {
   const sources = {
     source: async (_git: GitExec, repo: string) => {
       sourceCalls.push({ repo, enabled });
-      return ok({ state: state(repo), remote: { name: "origin", url: "/o.git", tagOpt: null } });
+      return ok({ state: state(repo), remote: { name: "origin", url: "/o.git", tagOpt: null }, remotes: [] });
     },
     refresh: async (exec: GitExec, repo: string) => {
       inFlight += 1;
@@ -169,7 +169,7 @@ function world(s: fc.Scheduler, outcomes: ("ok" | "fail")[]) {
       recounts.push(repo);
       return ok(false);
     },
-    store: { recordFailure: () => undefined }
+    store: { recordFailure: () => undefined, hidingRemotes: () => [] }
   } as unknown as NonNullable<TagAutoCheckOptions["sources"]>;
   return {
     sources,
@@ -259,7 +259,8 @@ describe("automatic tag checks", () => {
         source: async () =>
           ok({
             state: { remotes: ["origin"], primary: "origin", chosen: false, tagOpt: null, checkedAt: null, publishedCount: 0, error: null, stale: true },
-            remote: null
+            remote: null,
+            remotes: []
           }),
         refresh: async () => {
           listings += 1;
@@ -267,7 +268,7 @@ describe("automatic tag checks", () => {
           return ok(undefined);
         },
         recountPublisher: async () => ok(false),
-        store: { recordFailure: () => undefined }
+        store: { recordFailure: () => undefined, hidingRemotes: () => [] }
       } as unknown as NonNullable<TagAutoCheckOptions["sources"]>
     });
     for (const repo of ["r0", "r1", "r2", "r3"]) checks.afterSync(repo);
@@ -292,7 +293,8 @@ describe("automatic tag checks", () => {
           await new Promise<void>((resolve) => (releaseSource = resolve));
           return ok({
             state: { remotes: ["origin"], primary: "origin", chosen: false, tagOpt: null, checkedAt: null, publishedCount: 0, error: null, stale: true },
-            remote: null
+            remote: null,
+            remotes: []
           });
         },
         refresh: async () => {
@@ -300,7 +302,7 @@ describe("automatic tag checks", () => {
           return ok(undefined);
         },
         recountPublisher: async () => ok(false),
-        store: { recordFailure: () => undefined }
+        store: { recordFailure: () => undefined, hidingRemotes: () => [] }
       } as unknown as NonNullable<TagAutoCheckOptions["sources"]>
     });
     const check = checks.view("r0");
@@ -320,7 +322,8 @@ describe("automatic tag checks", () => {
         source: async () =>
           ok({
             state: { remotes: ["origin"], primary: "origin", chosen: false, tagOpt: null, checkedAt: null, publishedCount: 0, error: null, stale: true },
-            remote: null
+            remote: null,
+            remotes: []
           }),
         refresh: async (git: GitExec) => {
           started += 1;
@@ -328,7 +331,7 @@ describe("automatic tag checks", () => {
           return answer.ok ? ok(undefined) : err(answer.error);
         },
         recountPublisher: async () => ok(false),
-        store: { recordFailure: () => undefined }
+        store: { recordFailure: () => undefined, hidingRemotes: () => [] }
       } as unknown as NonNullable<TagAutoCheckOptions["sources"]>,
       git: (_args, _cwd, options) =>
         new Promise((resolve) =>

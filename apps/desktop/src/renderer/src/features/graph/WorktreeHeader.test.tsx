@@ -2807,6 +2807,62 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
     expect(document.querySelector(".pull-menu__note")?.textContent).toContain("Watching upstream/main");
   });
 
+  // 2026-12-04: PwrDisk moved on from tobi/disktree, whose release tags
+  // (v1.5.0) kept arriving and sorted above PwrDisk's own. Design: Upstream
+  // Tags After Moving On, 2b.
+  it("stops taking the original's tags when the fork moves on, only if kept checked", async () => {
+    for (const keep of [true, false]) {
+      window.localStorage.clear();
+      answer(movedOnFork(), {
+        "remote:pull": ok({ stashed: false, reappliedWithConflicts: false }),
+        "remote:setTagVisibility": ok({ mode: keep ? "skip" : "show", auto: false, tagOptSetByPwrGit: keep })
+      });
+      await remount();
+      await act(async () => {
+        pull()?.click();
+        await settle();
+      });
+      const box = document.querySelector<HTMLInputElement>(".pull-moved-on__tags input");
+      expect(box?.checked).toBe(true);
+      expect(document.querySelector(".pull-moved-on__tags")?.textContent).toContain("Also stop taking octo-labs/sparkline’s tags");
+      if (!keep) await act(async () => box?.click());
+      const only = [...document.querySelectorAll<HTMLButtonElement>(".pull-moved-on button")].find(
+        (b) => b.textContent === "Pull from origin only"
+      );
+      await act(async () => { only?.click(); await settle(); });
+      // Picked either way, so the answer alone never hides them later.
+      expect(bridge.dispatch).toHaveBeenCalledWith("remote:setTagVisibility", {
+        repoId: "repo-1",
+        remote: "upstream",
+        mode: keep ? "skip" : "show"
+      });
+      bridge.dispatch.mockClear();
+    }
+  });
+
+  it("hides the original's tags for a fork answered earlier, and ends that when the answer changes", async () => {
+    window.localStorage.setItem("pwrgit.forkMovedOn.repo-1", "tracked");
+    window.localStorage.setItem("pwrgit.pullChoice.repo-1", "tracked");
+    answer(movedOnFork(), {
+      "remote:noteMovedOn": ok({ changed: true }),
+      "remote:syncFork": ok({
+        ...synced,
+        arrived: 0,
+        push: { outcome: "diverged", remote: "origin", branch: "main", overwrites: 7 }
+      })
+    });
+    await remount();
+    await act(async () => settle());
+    expect(bridge.dispatch).toHaveBeenCalledWith("remote:noteMovedOn", { repoId: "repo-1", remote: "upstream", movedOn: true });
+    expect(bridge.dispatch).not.toHaveBeenCalledWith("remote:setTagVisibility", expect.anything());
+    await openMenu();
+    await act(async () => {
+      row("Sync with upstream/main")?.click();
+      await settle();
+    });
+    expect(bridge.dispatch).toHaveBeenCalledWith("remote:noteMovedOn", { repoId: "repo-1", remote: "upstream", movedOn: false });
+  });
+
   /** gh's view of the same checkout: `upstream` is the original. */
   const ghSetup = (status: "ambiguous" | "set", repository: string) => ok({
     hooks: { directory: "/r/.git/hooks", displayDirectory: ".git/hooks", configuredPath: null, origin: null, manager: null, active: [], shadowed: [], sampleCount: 0, lfsShadowed: false, worktreeCount: 1 },

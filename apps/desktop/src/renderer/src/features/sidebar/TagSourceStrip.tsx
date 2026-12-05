@@ -138,11 +138,14 @@ export function TagStatusFilters({
   counts,
   primary,
   filter,
+  hiddenRemotes = [],
   onFilter
 }: {
   counts: TagStatusCounts;
   primary: string;
   filter: TagStatusFilter;
+  /** Remotes whose tags are hidden; their tags are counted in no other chip. */
+  hiddenRemotes?: readonly string[];
   onFilter: (filter: TagStatusFilter) => void;
 }) {
   const chips: { value: TagStatusFilter; label: string; count: number }[] = [
@@ -151,6 +154,14 @@ export function TagStatusFilters({
     { value: "remoteOnly", label: `Only on ${primary}`, count: counts.remoteOnly },
     { value: "localOnly", label: "Only local", count: counts.localOnly }
   ];
+  // Only while a remote's tags are hidden: it is where they went.
+  if (hiddenRemotes.length > 0 || filter === "hidden") {
+    chips.push({
+      value: "hidden",
+      label: `From ${hiddenRemotes.length > 0 ? hiddenRemotes.join(", ") : "hidden remotes"} · hidden`,
+      count: counts.hidden ?? 0
+    });
+  }
   return (
     <div className="refs-tag-filters" role="group" aria-label="Tag status">
       {chips.map((chip) => (
@@ -159,6 +170,7 @@ export function TagStatusFilters({
           className={[
             "refs-tag-filter",
             filter === chip.value ? "is-active" : "",
+            chip.value === "hidden" ? "refs-tag-filter--hidden" : "",
             chip.value === "differs" && chip.count > 0 ? "needs-attention" : ""
           ]
             .filter(Boolean)
@@ -169,6 +181,57 @@ export function TagStatusFilters({
           {chip.label} <span>{chip.count.toLocaleString()}</span>
         </button>
       ))}
+    </div>
+  );
+}
+
+/**
+ * Hide leaves a remote's tags arriving with every fetch of it; Don't fetch
+ * stops them. Offered once per remote, beside the list that shows them
+ * hidden. Design: Upstream Tags After Moving On, 3c.
+ */
+export function TagHiddenOffer({
+  remote,
+  movedOn,
+  busy,
+  onStop,
+  onDismiss
+}: {
+  remote: string;
+  /** Hidden by the fork's moved-on answer, not picked on the remote. */
+  movedOn: boolean;
+  busy: boolean;
+  onStop: () => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <div className="refs-tag-hidden-offer" role="group" aria-label={`Tags from ${remote}`}>
+      <span className="refs-tag-hidden-offer__text">
+        {movedOn ? (
+          <>
+            You moved on from <b>{remote}</b>, so its tags are hidden.
+          </>
+        ) : (
+          <>
+            <b>{remote}</b>&rsquo;s tags are hidden.
+          </>
+        )}{" "}
+        Fetching <code>{remote}</code> still brings new ones in.
+      </span>
+      <span className="refs-tag-source__grow" />
+      <button
+        className="refs-row-action"
+        aria-busy={busy}
+        aria-disabled={busy}
+        onClick={() => {
+          if (!busy) onStop();
+        }}
+      >
+        Stop fetching its tags
+      </button>
+      <button className="refs-row-action refs-row-action--quiet" onClick={onDismiss}>
+        Not now
+      </button>
     </div>
   );
 }

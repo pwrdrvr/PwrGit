@@ -473,6 +473,38 @@ describe("published tags in the sidebar", () => {
     expect(container.querySelector(".ref-tag-attention")).toBeNull();
   });
 
+  // Upstream Tags After Moving On 3a: the count leaves a hidden remote's tags
+  // out, so the section says where they went and opens their filter.
+  it("says how many tags a hidden remote's setting left out, and opens their filter", async () => {
+    const original = dispatchMock.getMockImplementation()!;
+    dispatchMock.mockImplementation((channel: string, request?: { filter?: string }) => {
+      if (channel === "repo:refs") {
+        return Promise.resolve(ok({ ...refs, tagCount: 24, hiddenTags: { count: 2, remotes: ["upstream"] } }));
+      }
+      if (channel === "forge:hosts") return Promise.resolve(ok({ hosts: [], overrides: {} }));
+      if (channel === "repo:tagStatus") {
+        return Promise.resolve(ok({ rows: [], total: 0, counts: null, source: null, filter: request?.filter }));
+      }
+      if (channel === "pr:openList") {
+        return Promise.resolve(ok({ forge: null, fetchedAt: null, truncated: false, entries: [], remotes: [] }));
+      }
+      return original(channel);
+    });
+    await render(primary);
+    await act(async () => tagsHead()?.click());
+    expect(tagsHead()?.textContent).toContain("24");
+    const line = container.querySelector<HTMLButtonElement>(".ref-view-all--hidden-tags");
+    expect(line?.textContent).toBe("2 from upstream hidden");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await act(async () => line?.click());
+    await act(async () => {
+      vi.advanceTimersByTime(250);
+    });
+    vi.useRealTimers();
+    const asked = dispatchMock.mock.calls.filter(([channel]) => channel === "repo:tagStatus");
+    expect(asked.at(-1)?.[1]).toMatchObject({ filter: "hidden" });
+  });
+
   // Moved Tags 2a. Before this, a re-cut tag's row read exactly as a current
   // one: the only signal was the count line under the list.
   it("marks a preview row whose tag moved on the publisher, and its chip takes the published value", async () => {

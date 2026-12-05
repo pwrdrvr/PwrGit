@@ -1012,7 +1012,9 @@ export function RepoRefsSections({
             )}
             {error !== null && <div className="ref-section__error">{error}</div>}
             {refs !== null && refs.tagCount === 0 && (
-              <div className="ref-section__empty">No local tags.</div>
+              <div className="ref-section__empty">
+                {refs.hiddenTags === undefined ? "No local tags." : "Every local tag is hidden."}
+              </div>
             )}
             {refs !== null && refs.tagCount > 0 && (
               <button
@@ -1023,6 +1025,19 @@ export function RepoRefsSections({
                 }}
               >
                 View all {refs.tagCount} tags…
+              </button>
+            )}
+            {/* The count above leaves these out, so say where they went: a
+                remote's tags hidden by its Tags setting (Remotes tab). */}
+            {refs?.hiddenTags !== undefined && (
+              <button
+                className="ref-view-all ref-view-all--hidden-tags"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setBrowser("tags", "all", "all", "hidden");
+                }}
+              >
+                {refs.hiddenTags.count} from {refs.hiddenTags.remotes.join(", ")} hidden
               </button>
             )}
             {/* With no tags at all there is nothing to browse, but there is

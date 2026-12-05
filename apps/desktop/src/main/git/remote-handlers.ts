@@ -15,6 +15,7 @@ import {
   type ForkSyncTarget,
   type ForkTrackingOffer,
   type ForgeHostMap,
+  type RemoteTagVisibility,
   type RepoIdentity,
   type Result,
   type SiblingForkCandidate
@@ -23,7 +24,7 @@ import type { CommandBus } from "../command-bus";
 import { emitEvent } from "../ipc";
 import { logMain } from "../logs";
 import type { DB } from "../persistence/db";
-import { execGit, sanitizeGitLogDetail, type GitExec } from "./dugite";
+import { execGit, requireExit0, sanitizeGitLogDetail, type GitExec } from "./dugite";
 import { addForkParentRemote } from "./fork-remotes";
 import { deepenHistory, readShallowBoundaries } from "./shallow-history";
 import { checkRemoteTips, ensureForkParentRemote } from "./auto-remote-check";
@@ -96,7 +97,8 @@ import { WorktreeOperationQueue } from "./worktree-operation-queue";
 import { mapLimit } from "../util/map-limit";
 import { inspectForkTracking, repairForkTracking } from "./fork-tracking";
 import { inspectRetrack, listTrackingOptions, retrackBranch } from "./branch-tracking";
-import { tagSourcesFor, wasStopped } from "./tag-sources";
+import { readRemoteConfig, tagSourcesFor, wasStopped, type RemoteConfig } from "./tag-sources";
+import { noteMovedOn, readTagVisibility, writeTagVisibility } from "./tag-visibility";
 import { tagAutoChecksFor } from "./tag-auto-check";
 
 /** Forge reads at once while confirming extra forks for tracking repair. */
@@ -1663,6 +1665,76 @@ export function registerRemoteHandlers(
     });
     emitEvent("graph:changed", { repoId: req.repoId });
     return ok({ remote, enabled: req.enabled });
+  });
+
+  // ---- A remote's Tags setting (tag-visibility.ts) ------------------------
+  // Show / Hide / Don't fetch. Only Don't fetch writes Git config, and only
+  // `remote.<name>.tagOpt`; leaving it unsets a value PwrGit wrote and nothing
+  // else. Design: design/Upstream Tags After Moving On - UX Review.dc.html.
+  const announceTagVisibility = (repoId: string, profileId: string, path: string, remotes: readonly RemoteConfig[]): void => {
+    emitEvent("repo:changed", { profileId, repoIds: [repoId] });
+    emitEvent("tag:changed", { profileId, repoId, refreshPreview: true });
+    emitEvent("graph:changed", { repoId });
+    // The hidden remote may never have been listed: list it in the background
+    // so its tags leave the lists without waiting for the next Fetch.
+    tagChecks.hiddenChanged(repoId, { path, remotes });
+  };
+
+  bus.register("remote:setTagVisibility", async (req) => {
+    const repo = repoOf(req.repoId);
+    if (repo === null) return err({ ...notFound, message: "repo not found" });
+    if (req.mode !== "show" && req.mode !== "hide" && req.mode !== "skip") {
+      return err({ kind: "validation", code: "invalid_mode", message: `Unknown tag setting: ${String(req.mode)}` });
+    }
+    const saved = await operations.runRepository(req.repoId, async () => {
+      const config = await readRemoteConfig(execGit, repo.path);
+      if (!config.ok) return config;
+      const remote = config.value.find((entry) => entry.name === req.remote);
+      // A setting for a remote that is gone would outlive it and apply to the
+      // next remote added under that name.
+      if (remote === undefined) {
+        return err({ ...notFound, message: `There is no remote named ${req.remote}.` });
+      }
+      const current = readTagVisibility(db, req.repoId).get(remote.name);
+      let tagOptSet = current?.tagOptSetByPwrGit ?? false;
+      const key = `remote.${remote.name}.tagOpt`;
+      if (req.mode === "skip" && remote.tagOpt !== "--no-tags") {
+        const wrote = await execGit(["config", key, "--no-tags"], repo.path);
+        if (!wrote.ok) return wrote;
+        const checked = requireExit0(wrote.value, ["config", key]);
+        if (!checked.ok) return checked;
+        tagOptSet = true;
+      } else if (req.mode !== "skip" && tagOptSet) {
+        // Only a value PwrGit wrote, and only while it is still that value.
+        if (remote.tagOpt === "--no-tags") {
+          const unset = await execGit(["config", "--unset", key], repo.path);
+          if (!unset.ok) return unset;
+          const checked = requireExit0(unset.value, ["config", "--unset", key]);
+          if (!checked.ok) return checked;
+        }
+        tagOptSet = false;
+      }
+      const value: RemoteTagVisibility = { mode: req.mode, auto: false, tagOptSetByPwrGit: tagOptSet };
+      writeTagVisibility(db, req.repoId, remote.name, value);
+      return ok({ value, remotes: config.value });
+    });
+    if (!saved.ok) return saved;
+    logMain("info", "tag", `tags from ${req.remote} set to ${req.mode} for ${repo.path}`);
+    announceTagVisibility(req.repoId, repo.profileId, repo.path, saved.value.remotes);
+    return ok(saved.value.value);
+  });
+
+  bus.register("remote:noteMovedOn", async (req) => {
+    const repo = repoOf(req.repoId);
+    if (repo === null) return err({ ...notFound, message: "repo not found" });
+    const config = await readRemoteConfig(execGit, repo.path);
+    if (!config.ok) return config;
+    if (!config.value.some((entry) => entry.name === req.remote)) {
+      return err({ ...notFound, message: `There is no remote named ${req.remote}.` });
+    }
+    const changed = noteMovedOn(db, req.repoId, req.remote, req.movedOn);
+    if (changed) announceTagVisibility(req.repoId, repo.profileId, repo.path, config.value);
+    return ok({ changed });
   });
 
   bus.register("remote:forkStatus", async (req) => {

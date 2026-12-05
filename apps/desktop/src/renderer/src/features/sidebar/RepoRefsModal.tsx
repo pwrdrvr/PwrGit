@@ -14,6 +14,7 @@ import {
   type PrSummary,
   type RemoteBranchSummary,
   type RemoteSummary,
+  type RemoteTagMode,
   type Repo,
   type RepoRefs,
   type RoutedRemote,
@@ -50,7 +51,9 @@ import { forkParentOffer } from "./fork-parent-offer";
 import { useForgeHostMap } from "../../lib/useForgeHostMap";
 import { TagRemoteDialog } from "./TagRemoteDialog";
 import { TagDetailsDialog } from "./TagDetailsDialog";
-import { TagSourceStrip, TagStatusFilters } from "./TagSourceStrip";
+import { TagHiddenOffer, TagSourceStrip, TagStatusFilters } from "./TagSourceStrip";
+import { RemoteTagsSetting } from "./RemoteTagsSetting";
+import { readHiddenTagOffers, writeHiddenTagOffer } from "./hidden-tag-offer";
 import { TagStatusTableRow } from "./TagStatusTableRow";
 import { takePublishedTag } from "./take-published-tag";
 import { PrChip } from "./PrChip";
@@ -700,6 +703,27 @@ export function RepoRefsModal({
       setTogglingSyncRemote(null);
     }
   };
+  /** The remote whose Tags setting is being written. */
+  const [pickingTags, setPickingTags] = useState<string | null>(null);
+  const pickRemoteTags = async (remoteName: string, mode: RemoteTagMode): Promise<void> => {
+    if (pickingTags !== null) return;
+    setPickingTags(remoteName);
+    try {
+      const result = await dispatch("remote:setTagVisibility", { repoId: repo.id, remote: remoteName, mode });
+      if (!result.ok) {
+        showErrorToast({
+          title: `Couldn't change the tags setting for ${remoteName}`,
+          message: result.error.message.split("\n")[0],
+          detail: result.error.message,
+          subject: { repoId: repo.id }
+        });
+        return;
+      }
+      await onRefresh();
+    } finally {
+      setPickingTags(null);
+    }
+  };
   const remoteNames = useMemo(
     () => refs.remotes.map((remote) => remote.name),
     [refs.remotes]
@@ -976,6 +1000,30 @@ export function RepoRefsModal({
         subject: { repoId: repo.id, remote: { name: primary } }
       });
     }
+  };
+
+  /** Remotes whose "stop fetching its tags" offer was answered here. */
+  const [hiddenOfferDone, setHiddenOfferDone] = useState<ReadonlySet<string>>(() => readHiddenTagOffers(repo.id));
+  const [stoppingTags, setStoppingTags] = useState<string | null>(null);
+  /** The offer's yes: the remote's Tags setting becomes Don't fetch. */
+  const stopFetchingTags = async (remote: string): Promise<void> => {
+    if (stoppingTags !== null) return;
+    setStoppingTags(remote);
+    const result = await dispatch("remote:setTagVisibility", { repoId: repo.id, remote, mode: "skip" });
+    setStoppingTags(null);
+    if (!result.ok) {
+      showErrorToast({
+        title: `Couldn't stop fetching ${remote}'s tags`,
+        message: result.error.message.split("\n")[0],
+        detail: result.error.message,
+        subject: { repoId: repo.id }
+      });
+      return;
+    }
+    setTagEpoch((value) => value + 1);
+  };
+  const dismissHiddenOffer = (remote: string): void => {
+    setHiddenOfferDone(writeHiddenTagOffer(repo.id, remote));
   };
 
   const choosePublisher = async (remote: string): Promise<void> => {
@@ -1762,9 +1810,23 @@ export function RepoRefsModal({
                     counts={tagSearch.counts}
                     primary={tagSearch.source.primary}
                     filter={tagFilter}
+                    hiddenRemotes={(tagSearch.source.hidden ?? []).map((entry) => entry.remote)}
                     onFilter={setTagFilter}
                   />
                 )}
+              {(tagSearch.source?.hidden ?? [])
+                .filter((entry) => entry.mode === "hide" && !hiddenOfferDone.has(entry.remote))
+                .slice(0, 1)
+                .map((entry) => (
+                  <TagHiddenOffer
+                    key={entry.remote}
+                    remote={entry.remote}
+                    movedOn={entry.auto}
+                    busy={stoppingTags === entry.remote}
+                    onStop={() => void stopFetchingTags(entry.remote)}
+                    onDismiss={() => dismissHiddenOffer(entry.remote)}
+                  />
+                ))}
               {/* Object and Target were separate columns, and for a
                   lightweight tag they are the same object with the same type —
                   the overwhelming majority of rows repeated one id twice and
@@ -1806,7 +1868,9 @@ export function RepoRefsModal({
                   wants the answer plus the way forward, not a filter report. */}
               {tagSearch.rows.length === 0 && !tagSearch.loading && (
                 <div className="refs-browser__empty">
-                  {tagFilter === "differs" && q === ""
+                  {tagFilter === "hidden" && q === ""
+                    ? "No tags are hidden. A remote's Tags setting is on the Remotes tab."
+                    : tagFilter === "differs" && q === ""
                     ? `Every local tag matches ${tagSearch.source?.primary ?? "the published remote"}, or was kept on purpose.`
                     : tagFilter === "remoteOnly" && q === ""
                       ? `${tagSearch.source?.primary ?? "The published remote"} has no tags missing here.`
@@ -1882,6 +1946,12 @@ export function RepoRefsModal({
                     <span>Default</span>
                     <code>{remote.defaultBranch ?? "Unknown"}</code>
                   </div>
+                  <RemoteTagsSetting
+                    remote={remote}
+                    publisher={refs.tagPublisher}
+                    busy={pickingTags === remote.name}
+                    onPick={(mode) => void pickRemoteTags(remote.name, mode)}
+                  />
                   {remote.forkSyncEligible === true && (
                     <label className="refs-remote-card__sync">
                       <input
