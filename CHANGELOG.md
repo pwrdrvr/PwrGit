@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.71.1 - 2026-12-05
+
+- Clone - Search across private GitHub Enterprise and self-managed GitLab hosts to find repositories in organizations you haven't cloned from yet.
+- Profiles - Choose which forge hosts appear in Clone and Fork for each profile. Forking targets the host of the selected repository.
+- Dependencies - Updated tar, glob, and minimatch.
+
 ## v0.71.0 - 2026-12-02
 
 - Git sync - Try Pull and scheduled bulk sync fetch only active branches on remotes with standard fetch mappings. Manual bulk Fetch still refreshes all configured refs.
