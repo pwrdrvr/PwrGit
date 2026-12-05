@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Hidden tags harness</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 20px;
+        background: var(--bg-app);
+      }
+      .shot-frame {
+        width: 760px;
+        min-height: 0;
+        background: var(--bg-panel);
+        border: 1px solid var(--border-subtle);
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      .shot-frame--sidebar {
+        width: 300px;
+        padding: 6px 0;
+      }
+      .shot-frame--pull {
+        min-height: 420px;
+        position: relative;
+      }
+      .shot-frame--remotes {
+        width: 820px;
+        min-height: 620px;
+        position: relative;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

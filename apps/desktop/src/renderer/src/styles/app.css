@@ -3059,6 +3059,16 @@ a.forge-chip:focus-visible {
 .ref-view-all:hover {
   background: var(--accent-soft);
 }
+/* "2 from upstream hidden": where the tags the count leaves out went. Quieter
+   than View all; it opens the Tags tab on its own filter. */
+.ref-view-all--hidden-tags {
+  margin-top: 0;
+  color: var(--text-subtle);
+  font-weight: 500;
+}
+.ref-view-all--hidden-tags:hover {
+  color: var(--accent);
+}
 .ref-section__empty,
 .ref-section__error {
   padding: 7px;
@@ -8505,6 +8515,35 @@ a.forge-chip:focus-visible {
 .refs-tag-filter.needs-attention span {
   color: var(--status-warning);
 }
+/* A hidden remote's tags: their own chip, dashed like their pill. */
+.refs-tag-filter--hidden {
+  border-style: dashed;
+}
+/* Hide still lets the remote's tags arrive; the offer to stop them. */
+.refs-tag-hidden-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 6px 0 2px;
+  padding: 7px 12px;
+  border: 1px dashed var(--border-default);
+  border-radius: 8px;
+  color: var(--text-secondary);
+  font: 500 11px/1.4 var(--font-sans);
+}
+.refs-tag-hidden-offer b {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.refs-tag-hidden-offer code {
+  color: var(--text-primary);
+  font: 500 10px/1.4 var(--font-mono);
+}
+.refs-tag-hidden-offer__text {
+  min-width: 0;
+  flex: 1 1 260px;
+}
 .refs-tag-table__row--attention {
   background: color-mix(in srgb, var(--status-warning) 5%, transparent);
 }
@@ -8546,6 +8585,11 @@ a.forge-chip:focus-visible {
   color: var(--text-secondary);
 }
 .refs-tag-pill--kept-local {
+  color: var(--text-muted);
+}
+/* A hidden remote's tag (Upstream Tags After Moving On, 3c): dashed, muted. */
+.refs-tag-pill--hidden {
+  border: 1px dashed var(--border-default);
   color: var(--text-muted);
 }
 .refs-tag-pill--missing {
@@ -9139,6 +9183,82 @@ a.forge-chip:focus-visible {
   white-space: nowrap;
   color: var(--text-muted);
   font: 500 10px/1.4 var(--font-mono);
+}
+/* A remote's Tags setting (Upstream Tags After Moving On, 2a): the key
+   lines up with the URL grid's labels above it. */
+.refs-remote-card__tags {
+  display: grid;
+  grid-template-columns: 55px minmax(0, 1fr);
+  gap: 6px 10px;
+  align-items: start;
+  padding: 10px 13px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.refs-remote-card__tags-key {
+  padding-top: 7px;
+  color: var(--text-subtle);
+  font: 700 9px/1.4 var(--font-sans);
+  text-transform: uppercase;
+}
+.refs-remote-card__tags-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+.refs-remote-card__tags-seg {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-input);
+}
+.refs-remote-card__tags-seg label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  font: 600 10.5px/1 var(--font-sans);
+  cursor: pointer;
+}
+.refs-remote-card__tags-seg label:hover {
+  background: var(--bg-panel-hover);
+}
+.refs-remote-card__tags-seg label.is-selected {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+  color: var(--accent-bright);
+}
+.refs-remote-card__tags-seg label:has(input:focus-visible) {
+  outline: 2px solid var(--accent-border);
+  outline-offset: 1px;
+}
+.refs-remote-card__tags-seg input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.refs-remote-card__tags-seg[aria-busy="true"] {
+  opacity: 0.6;
+}
+.refs-remote-card__tags-note {
+  margin: 0;
+  color: var(--text-muted);
+  font: 500 10.5px/1.45 var(--font-sans);
+}
+.refs-remote-card__tags-note code {
+  color: var(--text-secondary);
+  font: 500 10px/1.4 var(--font-mono);
+}
+.refs-remote-card__tags > .refs-remote-card__tags-note {
+  padding-top: 1px;
 }
 .refs-remote-card__sync {
   display: flex;

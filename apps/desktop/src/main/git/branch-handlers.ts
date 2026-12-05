@@ -19,6 +19,7 @@ import type { DB } from "../persistence/db";
 import type { SettingsService } from "../settings/settings-service";
 import { deleteLocalBranch, renameLocalBranch } from "./branch-lifecycle";
 import { readForkSyncPrefs, readRemoteIdentities } from "./fork-sync-remotes";
+import { applyTagVisibility } from "./hidden-tags";
 import { tagSourcesFor } from "./tag-sources";
 import { execGit } from "./dugite";
 import { worktreeMissingError } from "./worktree-liveness";
@@ -193,6 +194,7 @@ export function registerBranchHandlers(
     const remoteNames = listed.value.remotes.map((remote) => remote.name);
     const tagAttention = store.attention(req.repoId, remoteNames);
     const moves = store.moves(req.repoId, remoteNames, listed.value.previewTags);
+    const tagPublisher = store.publisherOf(req.repoId, remoteNames);
     const identity = readIdentity?.(req.repoId);
     const hosts = hostsForRemotes?.() ?? {};
     const remoteIdentities = readRemoteIdentities(db, req.repoId);
@@ -251,12 +253,16 @@ export function registerBranchHandlers(
         }
       }
     }
-    const refs = ok({
+    // Each remote's Tags setting, and a hidden remote's tags left out of the
+    // preview and count. No Git at all for a repository without a setting.
+    const refs = await applyTagVisibility(execGit, db, req.repoId, repo.path, {
       ...listed.value,
       remotes,
       ...(tagAttention === undefined ? {} : { tagAttention }),
+      ...(tagPublisher === null ? {} : { tagPublisher }),
       ...(moves.size === 0 ? {} : { tagMoves: Object.fromEntries(moves) })
     });
+    if (!refs.ok) return refs;
     const prs = localBranchPrs(req.repoId);
     const pinned = indexer.pinnedBranchNames(req.repoId);
     if (prs.size === 0 && pinned.size === 0) return refs;

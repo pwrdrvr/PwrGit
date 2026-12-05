@@ -119,6 +119,8 @@ import type {
   RemoteEndpoint,
   ResetTargets,
   ResolvedCommit,
+  RemoteTagMode,
+  RemoteTagVisibility,
   TagAdoptResult,
   TagDetails,
   TagSourceState,
@@ -2439,6 +2441,20 @@ export interface Commands {
   "remote:setForkSyncRemote": {
     req: { repoId: string; remote: string; enabled: boolean };
     res: { remote: string; enabled: boolean };
+  };
+  /** The remote's Tags setting, picked on its card or in the moved-on
+   *  decision. `skip` writes `tagOpt --no-tags`; leaving it unsets only a
+   *  value PwrGit wrote. */
+  "remote:setTagVisibility": {
+    req: { repoId: string; remote: string; mode: RemoteTagMode };
+    res: RemoteTagVisibility;
+  };
+  /** The fork's moved-on answer, for its source remote. `movedOn` hides the
+   *  source's tags unless the remote already has a setting; `false` ends a
+   *  hide the answer made. Never writes Git config. */
+  "remote:noteMovedOn": {
+    req: { repoId: string; remote: string; movedOn: boolean };
+    res: { changed: boolean };
   };
   /**
    * Push one exact object to one branch on one remote, leased on the tip the
