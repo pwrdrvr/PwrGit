@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.72.0 - 2026-12-06
+
+- Tags - Choose whether to show, hide, or skip fetching each remote’s tags. After choosing Pull from origin only, tags unique to the old upstream are hidden by default and remain accessible in the Tags tab.
+- Repository removal - Keep or discard items in bulk, see when they last changed, and review the details in a scrollable dialog. Directory sizes load in the background, and removal skips redundant scans.
+- Fork - Open the dialog with the source and account details ready, and confirm only after the selected source, account, and name have been checked.
+- Git performance - Batch Git reads and limit runaway bursts of subprocess launches during repository refresh and sync.
+
 ## v0.71.1 - 2026-12-05
 
 - Clone - Search across private GitHub Enterprise and self-managed GitLab hosts to find repositories in organizations you haven't cloned from yet.
