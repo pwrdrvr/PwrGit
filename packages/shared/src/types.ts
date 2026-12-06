@@ -1895,6 +1895,35 @@ export type ForkCheckoutPreflight = {
   upstreamFor: string;
 };
 
+/**
+ * Everything the Fork… dialog draws in its first frame, asked for before the
+ * dialog opens (`repo:forkDialogPrepare`).
+ *
+ * The dialog used to open empty and fill in over two seconds: accounts at
+ * ~1.5s, the fork name and the in-place plan at ~2.2s, each one moving every
+ * row beneath it. Answered together and in parallel, then drawn once.
+ */
+export type ForkDialogPrepared = {
+  /** As `repo:cloneCatalog`. */
+  catalog: CloneCatalog;
+  /** As `repo:forkTargets`, on the source's instance — or, with no source, on
+   *  the default instance of the first forge whose CLI can answer. */
+  owners: ForgeOwner[];
+  /** The account `preflight` was answered for: the dialog's own default
+   *  (`defaultForkTarget(forkTargets(owners, source))` — the personal account
+   *  first, never the source's owner). Null when there is none to fork into. */
+  targetOwner: string | null;
+  /** `repo:forkPreflight` for the source and `targetOwner`; null with no
+   *  source, or when it failed (`preflightError`). In place this is
+   *  `checkoutPreflight.fork`. */
+  preflight: ForkPreflight | null;
+  /** `repo:forkCheckoutPreflight` for `repoId` and `targetOwner`; null when
+   *  the request named no checkout, or when it failed. */
+  checkoutPreflight: ForkCheckoutPreflight | null;
+  /** Why preflight failed, phrased for a human; the dialog shows it. */
+  preflightError: string | null;
+};
+
 /** Result of reconciling one indexed repo with `git worktree list`. Both
  *  outcomes are successes: a repo row whose path turns out to be a linked
  *  worktree of another repo is dropped on purpose, and that is a completed

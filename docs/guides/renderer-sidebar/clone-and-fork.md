@@ -91,6 +91,37 @@ on the controls below. Known remaining shift: a fork of a fork's radio list
 appears when the lineage arrives. Design:
 `design/Clone Dialog Layout Shift - UX Review.dc.html`.
 
+**Fork… opens once, already drawn.** The App asks `repo:forkDialogPrepare`
+(catalog, accounts and preflight, in place the checkout's, all in parallel)
+and opens the dialog with the answer (`prepared`); the Add menu asks as it
+opens, and main shares one answer, so a click usually finds it ready. Past
+250ms a status pill says what it is waiting for; past
+`FORK_PREPARE_TIMEOUT_MS` the dialog opens without it and asks for each part
+itself. With `prepared`, the dialog's first owners and preflight effects are
+keyed to what it answered and ask nothing until an input changes. Main
+answers for the dialog's own `defaultForkTarget` and `defaultUpstream`;
+answering for another account or upstream would re-ask and redraw. Main keeps
+the forge reads behind it (`fork-dialog-reads.ts`): owners 5 min,
+repositories 45 s, not-found and prepare 3 s, all coalesced, and retired when
+a fork finishes or forge sign-in changes. `ForkRepoDialog.prepared.test.tsx`
+holds the first frame equal to the settled one; `e2e/fork-dialog-open.spec.ts`
+measures it in a harness (the Fork button must not move).
+
+**Opened on a repository, the source box is focused with its text
+selected**, so one paste replaces it. **A settled search picks the row Enter
+would take**: the top one, or the one arrowed to, never one the pointer
+merely rests over (`autoPickSource`, held by its property test). The box
+keeps what was typed; a lone result used to leave the button disabled until
+clicked. A pasted `owner/name` the search did not return is picked as typed,
+never swapped for another repository.
+
+**A submitted fork is about inputs a preflight answered.** The button, and
+Enter in Check out to, wait while an answer is in flight and while a typed
+name is still inside its 300ms debounce (`answering`): until then the label,
+the "name is free" chip and any existing-fork or collision answer describe
+another name or account. `ForkRepoDialog.submit.property.test.tsx` models
+names, accounts, pastes, time and out-of-order answers, in place and not.
+
 Fork… from a checkout (`inPlace`) forks it **in place** while the source is
 that checkout. It asks `repo:forkCheckoutPreflight`, submits
 `repo:forkCheckout`, and draws `ForkRemotePlan` (shared with

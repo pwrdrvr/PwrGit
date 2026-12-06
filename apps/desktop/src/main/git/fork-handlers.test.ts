@@ -67,7 +67,7 @@ describe("fork handlers", () => {
     const bus = new CommandBus();
     registerForkHandlers(
       bus,
-      { fork } as unknown as ForkService,
+      { fork, invalidateDialogReads: vi.fn() } as unknown as ForkService,
       {} as IdentityService,
       {} as RepoIndexer
     );
@@ -107,7 +107,7 @@ describe("fork handlers", () => {
     const bus = new CommandBus();
     registerForkHandlers(
       bus,
-      { forkCheckout: async () => ok(repo) } as unknown as ForkService,
+      { forkCheckout: async () => ok(repo), invalidateDialogReads: vi.fn() } as unknown as ForkService,
       { refresh } as unknown as IdentityService,
       { refreshRepoRemoteBranches } as unknown as RepoIndexer,
       { refreshRepoWorktrees }
@@ -137,6 +137,7 @@ describe("fork handlers", () => {
     registerForkHandlers(
       bus,
       {
+        invalidateDialogReads: vi.fn(),
         forkCheckout: async () =>
           err({ kind: "remote", code: "fork_failed", message: "no" })
       } as unknown as ForkService,

@@ -4,8 +4,8 @@ import { dispatch, subscribe } from "../../lib/pwrgit";
 
 /** CLI enumeration can finish after the initial catalog read. Refresh both
  * host status and indexed owners, and keep the newest request's answer. */
-export function useCloneCatalog(profileId: ProfileId) {
-  const [catalog, setCatalog] = useState<CloneCatalog | null>(null);
+export function useCloneCatalog(profileId: ProfileId, initial?: CloneCatalog) {
+  const [catalog, setCatalog] = useState<CloneCatalog | null>(initial ?? null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   useEffect(() => {
     let revision = 0;
@@ -18,6 +18,8 @@ export function useCloneCatalog(profileId: ProfileId) {
     };
     const stopStatus = subscribe("forge:statusChanged", () => { void read(); });
     const stopProfile = subscribe("profile:changed", () => { void read(); });
+    // Read even with a catalog handed in: a sign-in change between that
+    // answer and these subscriptions would otherwise go unseen.
     void read();
     return () => {
       ++revision;

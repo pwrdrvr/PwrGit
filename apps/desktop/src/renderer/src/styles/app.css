@@ -4356,6 +4356,19 @@ a.forge-chip:focus-visible {
   color: var(--success-text);
   font: 500 9.5px/1 var(--font-mono);
 }
+.fork-name-ok.is-checking {
+  color: var(--text-subtle);
+}
+/* Stands in for the account cards: the row's full width and one card's
+   height (`.clone-protocol`), so accounts arriving replace it in place. */
+.fork-targets-empty {
+  grid-column: 1 / -1;
+  height: 45px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+}
 
 /* The already-forked callout. Accent-tinted rather than a warning colour:
    finding an existing fork is a good outcome that changes what the button

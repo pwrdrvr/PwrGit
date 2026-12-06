@@ -18,6 +18,7 @@ import {
   type ForkPreflight,
   type ForkProgress,
   type PwrGitError,
+  type Req,
   type Repo,
   type Result
 } from "@pwrgit/shared";
@@ -25,6 +26,7 @@ import type { ProfileService } from "../profiles/profile-service";
 import type { CommandContext } from "../command-bus";
 import type { ForgeRepoRegistry } from "../forge/repo-provider";
 import type { ForgeStatusService } from "../forge/status";
+import { ForkDialogReads, type ForkDialogDefaults } from "./fork-dialog-reads";
 import type { GitExec } from "./dugite";
 import {
   CloneService,
@@ -142,6 +144,9 @@ export function isForkOf(
 }
 
 export class ForkService {
+  private reads = new ForkDialogReads();
+  private statusRevision: number;
+
   constructor(
     private readonly git: GitExec,
     private readonly indexer: RepoIndexer,
@@ -158,7 +163,25 @@ export class ForkService {
      *  host PwrGit talks to all day. Defaulted so existing callers and specs
      *  that only fork-and-clone need not supply it. */
     private readonly hosts: () => ForgeHostMap = () => ({})
-  ) {}
+  ) {
+    this.statusRevision = forgeStatus.readRevision;
+  }
+
+  invalidateDialogReads(): void {
+    this.reads = new ForkDialogReads();
+  }
+
+  private dialogReads(): ForkDialogReads {
+    if (this.statusRevision !== this.forgeStatus.readRevision) {
+      this.invalidateDialogReads();
+      this.statusRevision = this.forgeStatus.readRevision;
+    }
+    return this.reads;
+  }
+
+  prepare(input: Req<"repo:forkDialogPrepare">) {
+    return this.dialogReads().prepare(input, this.clones, this);
+  }
 
   /**
    * Answer everything the dialog needs before anything is created: what the
@@ -167,17 +190,10 @@ export class ForkService {
    * blocked. Every one of those costs a round trip the user would otherwise
    * spend pressing a button and reading a CLI error.
    */
-  async preflight(input: {
-    profileId: string;
-    source: string;
-    host: ForgeHost;
-    /** The instance the source lives on. Without it a self-managed project is
-     *  preflighted against the forge's SaaS instance, which answers about a
-     *  different repository that shares the slug. */
-    hostname?: string;
-    targetOwner?: string;
-    targetName?: string;
-  }): Promise<Result<ForkPreflight>> {
+  async preflight(
+    input: Req<"repo:forkPreflight">,
+    dialog?: ForkDialogDefaults
+  ): Promise<Result<ForkPreflight>> {
     if (this.profiles.get(input.profileId) === null) {
       return err({
         kind: "profile",
@@ -194,8 +210,9 @@ export class ForkService {
       });
     }
     const provider = this.forges.get(input.host, input.hostname);
+    const requestedOwner = dialog?.targetOwner ?? input.targetOwner;
     if (provider === null) {
-      return this.blocked(source, input.targetOwner, {
+      return this.blocked(source, await requestedOwner, {
         code: "unsupported_host",
         message: unsupportedHostMessage("fork")
       });
@@ -204,7 +221,7 @@ export class ForkService {
       (candidate) => candidate.kind === input.host
     );
     if (status === undefined || !status.installed) {
-      return this.blocked(source, input.targetOwner, {
+      return this.blocked(source, await requestedOwner, {
         code: "cli_missing",
         message: `Forking on ${forgeName(input.host)} needs the ${forgeName(input.host)} CLI.`
       });
@@ -219,39 +236,43 @@ export class ForkService {
     // that cannot work.
     const block = forgeBlockAt(status, provider.hostname);
     if (block === "host_off") {
-      return this.blocked(source, input.targetOwner, {
+      return this.blocked(source, await requestedOwner, {
         code: "login_required",
         message: `${provider.hostname} is switched off in Settings → Forges.`
       });
     }
     if (block !== null) {
-      return this.blocked(source, input.targetOwner, {
+      return this.blocked(source, await requestedOwner, {
         code: "login_required",
         message: `Sign in with the ${forgeName(input.host)} CLI to fork.`
       });
     }
 
-    let repository: CloneRepository;
-    try {
-      repository = await provider.viewRepo(source);
-    } catch (cause) {
-      return err({
-        kind: "remote",
-        code: "repository_not_found",
-        message: `Couldn't find ${source}. ${provider.errorMessage(cause)}`
-      });
-    }
+    const reads = this.dialogReads();
+    const sourceRead = reads.view(provider, source).then(ok, cause => err({
+      kind: "remote" as const,
+      code: "repository_not_found",
+      message: `Couldn't find ${source}. ${provider.errorMessage(cause)}`
+    }));
+    // Preparing the dialog supplies its own account selection. Direct callers
+    // without a selection retain the forge's first owner as their default.
+    const owner = requestedOwner === undefined
+      ? (await reads.owners(provider).catch(() => []))[0]?.login
+      : await requestedOwner;
+    const editedName = input.targetName?.trim();
+    const lastSlash = source.lastIndexOf("/");
+    const guessedName = editedName || source.slice(lastSlash + 1);
+    const sourceOwner = source.slice(0, lastSlash).toLowerCase();
+    const guessedSlug = owner == null || owner.toLowerCase() === sourceOwner
+      ? null : `${owner}/${guessedName}`;
+    const viewTarget = (slug: string) => reads.view(provider, slug).catch(() => null);
+    const guessed = guessedSlug === null ? null : viewTarget(guessedSlug);
 
-    // Only when the caller did not name one: resolving owners costs one or
-    // two more forge calls, and the dialog supplies a target on every
-    // preflight after its picker has a value.
-    const targetOwner =
-      input.targetOwner ??
-      (await provider.owners().catch(() => []))[0]?.login ??
-      repository.owner;
-    // The fork name is editable, and every answer below — the existing fork,
-    // the collision — is about the name actually being created.
-    const targetName = input.targetName?.trim() || repository.name;
+    const result = await sourceRead;
+    if (!result.ok) return result;
+    const repository = result.value;
+    const targetOwner = owner ?? repository.owner;
+    const targetName = editedName || repository.name;
     const target = {
       owner: targetOwner,
       name: targetName,
@@ -280,13 +301,13 @@ export class ForkService {
     // A repository already at the target name is only "your fork" if it
     // actually descends from the source; otherwise it is a name collision the
     // user has to resolve, and forking would fail server-side.
-    const existing = await provider
-      .viewRepo(target.nameWithOwner)
-      .catch(() => null);
+    // A renamed source may redirect to a different canonical repository name.
+    const existing = await (target.nameWithOwner.toLowerCase() === guessedSlug?.toLowerCase()
+      ? guessed
+      : viewTarget(target.nameWithOwner));
     if (existing !== null) {
       if (isForkOf(existing, repository)) {
-        existing.localPaths = this.checkoutsFor(input.profileId, existing);
-        preflight.existing = existing;
+        preflight.existing = { ...existing, localPaths: this.checkoutsFor(input.profileId, existing) };
       } else {
         preflight.blocked = {
           code: "forking_disabled",
@@ -307,16 +328,10 @@ export class ForkService {
    * `origin` holds now, which protocol it speaks, and what the remote keeping
    * the original will end up being called.
    */
-  async checkoutPreflight(input: {
-    profileId: string;
-    repoId: string;
-    targetOwner?: string;
-    targetName?: string;
-    /** The `upstream` choice the dialog is currently showing, when the source
-     *  is itself a fork and the choice is open. Defaults to `origin`'s own
-     *  repository, which is the only candidate for an unforked source. */
-    upstream?: string;
-  }): Promise<Result<ForkCheckoutPreflight>> {
+  async checkoutPreflight(
+    input: Req<"repo:forkCheckoutPreflight">,
+    dialog?: ForkDialogDefaults
+  ): Promise<Result<ForkCheckoutPreflight>> {
     const origin = await this.readOrigin(input.profileId, input.repoId);
     if (!origin.ok) return origin;
     const fork = await this.preflight({
@@ -330,9 +345,10 @@ export class ForkService {
       ...(input.targetName === undefined
         ? {}
         : { targetName: input.targetName })
-    });
+    }, dialog);
     if (!fork.ok) return fork;
-    const upstreamFor = input.upstream ?? origin.value.nameWithOwner;
+    const dialogUpstream = dialog && fork.value.upstreamChoices[0]?.nameWithOwner;
+    const upstreamFor = input.upstream ?? dialogUpstream ?? origin.value.nameWithOwner;
     return ok({
       fork: fork.value,
       origin: {
@@ -601,7 +617,7 @@ export class ForkService {
     );
     if (forgeBlockAt(status, provider.hostname) !== null) return ok([]);
     try {
-      return ok(await provider.owners());
+      return ok(await this.dialogReads().owners(provider));
     } catch {
       return ok([]);
     }
@@ -968,7 +984,7 @@ export class ForkService {
 
   private blocked(
     source: string,
-    targetOwner: string | undefined,
+    targetOwner: string | null | undefined,
     blocked: NonNullable<ForkPreflight["blocked"]>
   ): Result<ForkPreflight> {
     const lastSlash = source.lastIndexOf("/");

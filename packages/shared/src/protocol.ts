@@ -53,6 +53,7 @@ import type {
   ForgeKind,
   ForgeOwner,
   ForkCheckoutPreflight,
+  ForkDialogPrepared,
   ForkPreflight,
   ForkProgress,
   ForkStatus,
@@ -1413,6 +1414,23 @@ export interface Commands {
       upstream?: string;
     };
     res: ForkCheckoutPreflight;
+  };
+  /**
+   * The Fork… dialog's whole first frame — catalog, accounts and preflight
+   * (in place, the checkout's) — answered in one call, in parallel, so the
+   * renderer can open the dialog already drawn. Repeating the same request
+   * while one is in flight, or shortly after, costs no second forge round
+   * trip: the Add menu asks as it opens, and the click asks again.
+   */
+  "repo:forkDialogPrepare": {
+    req: {
+      profileId: ProfileId;
+      /** The repository the dialog opens on, when the sidebar had one. */
+      source?: { nameWithOwner: string; host: ForgeHost; hostname?: string };
+      /** The checkout `source` was read from: answers in place. */
+      repoId?: RepoId;
+    };
+    res: ForkDialogPrepared;
   };
   /**
    * Fork what this checkout was cloned from and point the checkout at the

@@ -13,6 +13,7 @@ import {
   type ForgeKind,
   type ForgeOwner,
   type ForkCheckoutPreflight,
+  type ForkDialogPrepared,
   type ForkPreflight,
   type ForkProgress,
   type Profile,
@@ -55,7 +56,8 @@ import {
   forgeCanAnswerAnywhere,
   forgeCanAnswerDialog
 } from "./fork-dialog";
-import { forkInPlaceAction } from "./fork-checkout-dialog";
+import { forkInPlaceAction, upstreamAnswerIsCurrent } from "./fork-checkout-dialog";
+import { autoPickSource } from "./fork-auto-pick";
 import { ForkRemotePlan } from "./ForkRemotePlan";
 import { GitForkIcon, RepoIdentityChips } from "./RepoIdentityMarks";
 import { CloseGlyph } from "../../lib/CloseGlyph";
@@ -72,6 +74,7 @@ export function ForkRepoDialog({
   profile,
   initialSource,
   inPlace,
+  prepared,
   onForked,
   onReveal,
   onClose
@@ -90,6 +93,12 @@ export function ForkRepoDialog({
    *  original stays as upstream, nothing is cloned. Cloning a second copy is
    *  the rare case, one quiet link away. See design/Fork While Cloning, turn 4. */
   inPlace?: { repoId: string; repoName: string; branch?: string | null };
+  /** The dialog's first frame, asked for before it opened
+   *  (`repo:forkDialogPrepare`): catalog, accounts and preflight. With it the
+   *  dialog opens fully drawn and asks none of them again until the user
+   *  changes an input. Without it (the answer was too slow, or failed) every
+   *  part is asked for here, as before. */
+  prepared?: ForkDialogPrepared;
   onForked: (repo: Repo) => void;
   onReveal: (path: string) => void;
   onClose: () => void;
@@ -111,7 +120,7 @@ export function ForkRepoDialog({
    *  can call it rather than overwrite it — see the call site. */
   const destinationTip = (destination: CloneDestination) =>
     hoverTooltip(tip, destination.path);
-  const { catalog, catalogError } = useCloneCatalog(profile.id);
+  const { catalog, catalogError } = useCloneCatalog(profile.id, prepared?.catalog);
   const [destinations, setDestinations] = useState<CloneDestination[]>([]);
   const [destinationsLoading, setDestinationsLoading] = useState(true);
   const [sourceQuery, setSourceQuery] = useState(
@@ -120,28 +129,59 @@ export function ForkRepoDialog({
   const [sourceSelection, setSourceSelection] = useState(0);
   /** Arrowed or hovered since the last edit. */
   const [sourceSteered, setSourceSteered] = useState(false);
-  const [host, setHost] = useState<ForgeKind>(
+  /** Arrowed since the last edit. Hover moves the highlight too, but a
+   *  pointer left resting over the list is no choice of a row. */
+  const [sourceArrowed, setSourceArrowed] = useState(false);
+  const [host, setHost] = useState<ForgeKind>(() =>
     // The seed's own forge, so the picker does not open on a tab that cannot
-    // fork it. `other` is not a ForgeKind and falls back like an empty open.
+    // fork it. `other` is not a ForgeKind and falls back like an empty open:
+    // to the first forge the prepared catalog says can answer, the one main
+    // asked for accounts on, so the first frame shows that tab.
     initialSource !== undefined && isForgeKind(initialSource.host)
       ? initialSource.host
-      : "github"
+      : prepared?.catalog.forges.find((status) => forgeCanAnswerAnywhere(status))
+          ?.kind ?? "github"
   );
+  // A prepared preflight read the real repository, so it stands in for the
+  // seed's identity-shaped placeholder from the first frame.
+  const preparedFork =
+    prepared?.checkoutPreflight?.fork ?? prepared?.preflight ?? null;
   const [selectedSource, setSelectedSource] = useState<CloneRepository | null>(
-    initialSource ?? null
+    () =>
+      initialSource === undefined
+        ? null
+        : preparedFork !== null &&
+            preparedFork.blocked?.code === undefined &&
+            preparedFork.source.nameWithOwner.toLowerCase() ===
+              initialSource.nameWithOwner.toLowerCase()
+          ? preparedFork.source
+          : initialSource
   );
-  const [preflight, setPreflight] = useState<ForkPreflight | null>(null);
+  const [preflight, setPreflight] = useState<ForkPreflight | null>(preparedFork);
   const [checking, setChecking] = useState(false);
-  const [checkError, setCheckError] = useState<string | null>(null);
-  const [targetOwner, setTargetOwner] = useState<ForgeOwner | null>(null);
-  const [forkOwners, setForkOwners] = useState<ForgeOwner[]>([]);
-  const [forkName, setForkName] = useState("");
+  const [checkError, setCheckError] = useState<string | null>(
+    prepared?.preflightError ?? null
+  );
+  const [forkOwners, setForkOwners] = useState<ForgeOwner[]>(
+    prepared?.owners ?? []
+  );
+  const [ownersLoading, setOwnersLoading] = useState(prepared === undefined);
+  const [targetOwner, setTargetOwner] = useState<ForgeOwner | null>(
+    () =>
+      prepared?.owners.find((owner) => owner.login === prepared.targetOwner) ??
+      null
+  );
+  const [forkName, setForkName] = useState(preparedFork?.target.name ?? "");
   const [forkNameTouched, setForkNameTouched] = useState(false);
   // Preflight costs two forge round trips, so the name it is keyed on settles
   // before it re-runs rather than firing on every keystroke.
-  const [debouncedForkName, setDebouncedForkName] = useState("");
+  const [debouncedForkName, setDebouncedForkName] = useState(
+    preparedFork?.target.name ?? ""
+  );
   const [addUpstream, setAddUpstream] = useState(true);
-  const [upstream, setUpstream] = useState<string | null>(null);
+  const [upstream, setUpstream] = useState<string | null>(() =>
+    defaultUpstream(preparedFork)
+  );
   const [defaultBranchOnly, setDefaultBranchOnly] = useState(false);
   const [protocol, setProtocol] = useState<CloneProtocol>("ssh");
   const [destinationQuery, setDestinationQuery] = useState("");
@@ -160,7 +200,7 @@ export function ForkRepoDialog({
    *  it speaks, what the original will be kept as. Null outside in-place
    *  mode, where `preflight` alone is the whole answer. */
   const [checkoutPreflight, setCheckoutPreflight] =
-    useState<ForkCheckoutPreflight | null>(null);
+    useState<ForkCheckoutPreflight | null>(prepared?.checkoutPreflight ?? null);
   const activeForkIdRef = useRef<string | null>(null);
   const sourceInputRef = useRef<HTMLInputElement>(null);
   const destinationInputRef = useRef<HTMLInputElement>(null);
@@ -176,6 +216,12 @@ export function ForkRepoDialog({
     },
     initialFocusRef: sourceInputRef
   });
+  // Opened on a repository, the box's text is selected: a slug or URL on the
+  // clipboard replaces it with one paste, and typing starts a new search.
+  // After useModal's focus, which runs first.
+  useEffect(() => {
+    if (initialSource !== undefined) sourceInputRef.current?.select();
+  }, []);
 
   useEffect(() => {
     const timeout = window.setTimeout(
@@ -260,13 +306,21 @@ export function ForkRepoDialog({
     selectedSource?.hostname ??
     searchable.find((instance) => instance.host === ownersHost)?.hostname ??
     (ownersHost === "other" ? null : defaultHostname(ownersHost));
+  const ownersKey = `${ownersHost}|${ownersHostname ?? ""}`;
+  /** The owners question `prepared` already answered, until it changes. A key
+   *  rather than a first-run flag, because StrictMode runs effects twice. */
+  const preparedOwnersKey = useRef(prepared === undefined ? null : ownersKey);
   useEffect(() => {
+    if (preparedOwnersKey.current === ownersKey) return;
+    preparedOwnersKey.current = null;
     if (ownersHost === "other") {
       setForkOwners([]);
+      setOwnersLoading(false);
       return;
     }
     let active = true;
     setForkOwners([]);
+    setOwnersLoading(true);
     void dispatch("repo:forkTargets", {
       host: ownersHost,
       // A fork lands on the instance the source lives on, so the accounts
@@ -274,12 +328,14 @@ export function ForkRepoDialog({
       // user's github.com/gitlab.com orgs for an Enterprise source.
       ...(ownersHostname === null ? {} : { hostname: ownersHostname })
     }).then((result) => {
-      if (active && result.ok) setForkOwners(result.value);
+      if (!active) return;
+      setOwnersLoading(false);
+      if (result.ok) setForkOwners(result.value);
     });
     return () => {
       active = false;
     };
-  }, [ownersHost, ownersHostname]);
+  }, [ownersKey]);
 
   // A pasted URL names its own instance, but only main knows which forge runs
   // there — see `useForgeHostMap`. Without the list a self-managed host reads
@@ -312,6 +368,7 @@ export function ForkRepoDialog({
   useEffect(() => {
     setSourceSelection(0);
     setSourceSteered(false);
+    setSourceArrowed(false);
   }, [sourceQuery]);
 
   // The seed is still the source: forking it is forking the checkout it came
@@ -350,9 +407,38 @@ export function ForkRepoDialog({
       ? debouncedForkName.trim()
       : null;
 
+  const preflightKey = JSON.stringify([
+    preflightSource,
+    preflightHost,
+    preflightHostname,
+    preflightTargetName,
+    targetOwner?.login ?? null,
+    inPlaceMode,
+    upstreamQuery
+  ]);
+  /** The preflight `prepared` already answered, until an input changes. Only
+   *  when it answered for exactly what the first frame shows — the account,
+   *  the name, in place the upstream — or the dialog would keep an answer
+   *  about something else. */
+  const preparedPreflightKey = useRef<string | null | undefined>(undefined);
+  if (preparedPreflightKey.current === undefined) {
+    preparedPreflightKey.current =
+      prepared !== undefined &&
+      (prepared.preflight !== null || prepared.preflightError !== null) &&
+      selectedSource !== null &&
+      (targetOwner?.login ?? null) === prepared.targetOwner &&
+      (!inPlaceMode ||
+        (prepared.checkoutPreflight !== null &&
+          upstreamAnswerIsCurrent(prepared.checkoutPreflight, upstream)))
+        ? preflightKey
+        : null;
+  }
+
   // Preflight runs on the *chosen* source, not on every keystroke: it costs
   // two forge round trips, and its answers only matter once a source is real.
   useEffect(() => {
+    if (preparedPreflightKey.current === preflightKey) return;
+    preparedPreflightKey.current = null;
     if (selectedSource === null) {
       setChecking(false);
       setPreflight(null);
@@ -441,16 +527,7 @@ export function ForkRepoDialog({
     return () => {
       active = false;
     };
-  }, [
-    preflightSource,
-    preflightHost,
-    preflightHostname,
-    preflightTargetName,
-    targetOwner?.login,
-    profile.id,
-    inPlaceMode,
-    upstreamQuery
-  ]);
+  }, [preflightKey, profile.id]);
 
   const targets = useMemo(
     () => forkTargets(forkOwners, selectedSource, host),
@@ -473,6 +550,17 @@ export function ForkRepoDialog({
       search.query || sourceQuery
     );
     if (exact !== null && !rows.some((r) => r.nameWithOwner === exact.nameWithOwner)) {
+      // The picked source itself when the box names it: preflight (or the
+      // prepared answer) has read the real repository, and an `unknown`
+      // visibility chip beside it would say PwrGit had not.
+      if (
+        selectedSource !== null &&
+        selectedSource.nameWithOwner === exact.nameWithOwner &&
+        selectedSource.hostname === exact.hostname
+      ) {
+        rows.unshift(selectedSource);
+        return rows;
+      }
       rows.unshift({
         name: exact.nameWithOwner.slice(exact.nameWithOwner.lastIndexOf("/") + 1),
         owner: exact.nameWithOwner.slice(0, exact.nameWithOwner.lastIndexOf("/")),
@@ -486,7 +574,23 @@ export function ForkRepoDialog({
       });
     }
     return rows;
-  }, [search.repositories, search.query, host, sourceQuery, exact?.nameWithOwner, exact?.host, exact?.hostname]);
+  }, [search.repositories, search.query, host, sourceQuery, exact?.nameWithOwner, exact?.host, exact?.hostname, selectedSource]);
+
+  // A settled search that found something picks the row Enter would take.
+  // The box keeps what was typed: rewriting it would move the caret under a
+  // user who is still typing. See `autoPickSource`.
+  const autoPick = autoPickSource({
+    query: sourceQuery,
+    rows: sourceResults,
+    highlighted: sourceArrowed ? sourceSelection : 0,
+    answered: search.query,
+    searching: search.searching,
+    picked: selectedSource
+  });
+  useEffect(() => {
+    if (autoPick === null || busy) return;
+    pickSource(autoPick);
+  }, [autoPick?.host, autoPick?.hostname, autoPick?.nameWithOwner, busy]);
 
   const destinationResults = useMemo(
     () => filterCloneDestinations(destinations, destinationQuery),
@@ -509,6 +613,13 @@ export function ForkRepoDialog({
       ? forkInPlaceAction(checkoutPreflight)
       : cloneAction;
   const nameProblem = forkNameProblem(forkName, preflight);
+  /** Preflight's answer is not yet about what the dialog shows: one is in
+   *  flight, or the typed name is still inside its debounce and has not been
+   *  asked about. Either way the label, the "name is free" chip and any
+   *  existing-fork or collision answer describe other inputs. */
+  const answering =
+    checking ||
+    (forkNameTouched && forkName.trim() !== debouncedForkName.trim());
   const sourceHost = selectedSource?.host ?? host;
   const forgeStatus = statusFor(forges, sourceHost);
   const cliLabel = cliProtocolLabel(sourceHost);
@@ -531,7 +642,8 @@ export function ForkRepoDialog({
     setSubmitError(null);
   };
 
-  const chooseSource = (repository: CloneRepository): void => {
+  /** Make `repository` the source, by click, Enter or automatic pick. */
+  function pickSource(repository: CloneRepository): void {
     // A pasted URL names its own forge, which may not be the one the picker
     // shows. Follow the selection rather than leaving the two disagreeing —
     // set `host` directly, not through `selectHost`, which clears the
@@ -540,9 +652,18 @@ export function ForkRepoDialog({
       setHost(repository.host);
     }
     setSelectedSource(repository);
-    setSourceQuery(repository.nameWithOwner);
+    // The fork's name follows the new source at once — main's default, and
+    // what its preflight will say. Kept until then, the previous source's
+    // name sat under an enabled button that would have created it.
     setForkNameTouched(false);
+    setForkName(repository.name);
+    setDebouncedForkName(repository.name);
     setSubmitError(null);
+  }
+
+  const chooseSource = (repository: CloneRepository): void => {
+    pickSource(repository);
+    setSourceQuery(repository.nameWithOwner);
     window.requestAnimationFrame(() => destinationInputRef.current?.focus());
   };
 
@@ -583,6 +704,10 @@ export function ForkRepoDialog({
   };
 
   const submit = async (): Promise<void> => {
+    // The button's own rule, for Enter in Check out to as much as for a
+    // click: a pick's preflight still out means the label and the name are
+    // not yet about the source being forked.
+    if (submitDisabled) return;
     if (action.kind === "reveal_existing") {
       onReveal(action.path);
       return;
@@ -595,7 +720,6 @@ export function ForkRepoDialog({
       selectedSource === null ||
       activeDestination === null ||
       busy ||
-      action.kind === "blocked" ||
       nameProblem !== null ||
       targetOwner === null
     ) {
@@ -652,11 +776,14 @@ export function ForkRepoDialog({
         // `checking` too: a re-check for another account or name keeps the
         // previous answer on screen, and its label ("Switch origin to my
         // fork") can describe a fork the new target does not have.
-        (checking ||
+        (answering ||
           checkoutPreflight === null ||
           nameProblem !== null ||
           targetOwner === null)
       : activeDestination === null ||
+        // Until preflight answers for this source and name, the button's
+        // label and the chip beside the name are not yet about them.
+        answering ||
         (action.kind !== "reveal_existing" &&
           (nameProblem !== null || targetOwner === null)));
   const emptyHostname =
@@ -769,12 +896,14 @@ export function ForkRepoDialog({
                   if (event.key === "ArrowDown") {
                     event.preventDefault();
                     setSourceSteered(true);
+                    setSourceArrowed(true);
                     setSourceSelection((selection) =>
                       moveCloneSelection(selection, 1, sourceResults.length)
                     );
                   } else if (event.key === "ArrowUp") {
                     event.preventDefault();
                     setSourceSteered(true);
+                    setSourceArrowed(true);
                     setSourceSelection((selection) =>
                       moveCloneSelection(selection, -1, sourceResults.length)
                     );
@@ -944,9 +1073,11 @@ export function ForkRepoDialog({
                     <small>{ownerKindLabel(owner)}</small>
                   </button>
                 ))}
+                {/* One card tall and the row's full width, so accounts
+                    arriving replace it rather than move what is below. */}
                 {targets.length === 0 && (
-                  <div className="clone-empty">
-                    {catalog === null
+                  <div className="clone-empty fork-targets-empty">
+                    {ownersLoading || catalog === null
                       ? "Loading accounts…"
                       : `Sign in with the ${cliLabel.label} to choose a fork target.`}
                   </div>
@@ -968,7 +1099,9 @@ export function ForkRepoDialog({
                   }}
                 />
                 {nameProblem === null && forkName !== "" && (
-                  <span className="fork-name-ok">name is free</span>
+                  <span className={`fork-name-ok${answering ? " is-checking" : ""}`}>
+                    {answering ? "checking…" : "name is free"}
+                  </span>
                 )}
               </div>
               {nameProblem !== null && forkName !== "" && (
