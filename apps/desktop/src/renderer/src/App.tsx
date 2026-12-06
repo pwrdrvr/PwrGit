@@ -146,6 +146,11 @@ export function App() {
   const [forkPreparing, setForkPreparing] = useState<string | null>(null);
   /** The latest Fork… press; an older answer landing late opens nothing. */
   const forkPressRef = useRef(0);
+  /** Forget a Fork… press still waiting for its first frame. */
+  const cancelForkOpen = (): void => {
+    forkPressRef.current += 1;
+    setForkPreparing(null);
+  };
   /**
    * Fork… opens its dialog once, fully drawn. Every forge answer it shows —
    * accounts, the fork's name, the in-place plan — is asked for first, in one
@@ -163,10 +168,17 @@ export function App() {
         setForkPreparing(seed?.nameWithOwner ?? "");
       }
     }, 250);
+    // Escape takes the press back while it waits, as it would close the
+    // dialog it is waiting to open.
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape" && forkPressRef.current === press) cancelForkOpen();
+    };
+    window.addEventListener("keydown", onKey);
     const prepared = await prepareForkDialog(
       forkPrepareRequest(activeProfile.id, seed, checkout)
     );
     window.clearTimeout(grace);
+    window.removeEventListener("keydown", onKey);
     if (forkPressRef.current !== press) return;
     setForkPreparing(null);
     setForkOpen({ seed, checkout, prepared });
@@ -177,6 +189,11 @@ export function App() {
   const [forkCheckout, setForkCheckout] = useState<
     { profileId: string; repoId: string; repoName: string; branch: string | null } | null
   >(null);
+  // Another dialog opened while Fork… was waiting: the Fork dialog must not
+  // mount over it seconds later.
+  useEffect(() => {
+    if (cloneOpen || overlayOpen || forkCheckout !== null) cancelForkOpen();
+  }, [cloneOpen, overlayOpen, forkCheckout !== null]);
   const openForkCheckout = (repo: Repo): void =>
     setForkCheckout({
       profileId: repo.profileId,

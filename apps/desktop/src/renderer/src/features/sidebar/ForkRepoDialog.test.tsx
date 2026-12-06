@@ -516,11 +516,80 @@ it("after a pick, the fork's name and the button describe the new source, never 
     // the button does not offer to create anything yet.
     expect(name()).toBe("kite");
     expect(submit().disabled).toBe(true);
+    // Enter in Check out to keeps the button's rule: nothing is forked.
+    const destination = container.querySelector<HTMLInputElement>("#fork-destination")!;
+    await act(async () => {
+      destination.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(dispatchMock.mock.calls.some(([channel]) => channel === "repo:fork")).toBe(false);
     await act(async () => {
       for (const resolve of held.splice(0)) resolve(preflightAnswer({ source: "glide/kite", host: "github" }));
     });
     expect(name()).toBe("kite");
     expect(submit().disabled).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.useRealTimers();
+    vi.resetAllMocks();
+  }
+});
+
+it("a pointer resting over the list does not choose the automatic pick", async () => {
+  vi.useFakeTimers();
+  const held: ((value: unknown) => void)[] = [];
+  const row = (nameWithOwner: string) => ({
+    name: nameWithOwner.split("/")[1]!, owner: nameWithOwner.split("/")[0]!, nameWithOwner,
+    visibility: "public", host: "github", hostname: "github.com", sshUrl: "", httpsUrl: "", localPaths: []
+  });
+  dispatchMock.mockImplementation((channel: string) => {
+    if (channel === "repo:cloneCatalog") {
+      return Promise.resolve(ok({ owners: [], forges: [{
+        kind: "github", cli: "gh", installed: true, loggedIn: true,
+        capabilities: forgeCapabilities("github"),
+        hosts: [{ host: "github.com", enabled: true, loggedIn: true }]
+      }] }));
+    }
+    if (channel === "forge:hosts") return Promise.resolve(ok({ overrides: {} }));
+    if (channel === "repo:searchCloneSources") return new Promise((resolve) => held.push(resolve));
+    if (channel === "repo:forkPreflight") return new Promise(() => undefined);
+    return Promise.resolve(ok([]));
+  });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const type = (input: HTMLInputElement, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  try {
+    await act(async () => root.render(
+      <ForkRepoDialog
+        profile={{ id: "p", name: "Demo", email: "dev@example.com", mono: "D",
+          roots: ["/src"], onboardingCompleted: true, showInMenu: true }}
+        onForked={() => undefined} onReveal={() => undefined} onClose={() => undefined}
+      />
+    ));
+    const input = container.querySelector<HTMLInputElement>("#fork-source")!;
+    await type(input, "rock");
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    // A first answer, then the next query typed while its rows are held.
+    await act(async () => {
+      held.splice(0)[0]!(ok({ repositories: [row("acme/rock"), row("acme/rocker"), row("zed/rocks")], skipped: [] }));
+    });
+    expect(container.querySelector(".clone-source-row.is-picked")?.textContent).toContain("acme/rock");
+    await type(input, "rocket");
+    // The pointer comes to rest over the held third row.
+    const rows = container.querySelectorAll<HTMLElement>(".clone-source-row");
+    await act(async () => {
+      rows[2]!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    await act(async () => {
+      held.splice(0)[0]!(ok({ repositories: [row("acme/rocket"), row("acme/rocket-docs"), row("zed/rocket")], skipped: [] }));
+    });
+    // The top answer, not whichever row now sits at the hovered index.
+    expect(container.querySelector(".clone-source-row.is-picked strong")?.textContent).toBe("acme/rocket");
   } finally {
     await act(async () => root.unmount());
     container.remove();

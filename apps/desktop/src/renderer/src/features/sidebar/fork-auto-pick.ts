@@ -21,7 +21,8 @@ export function autoPickSource(input: {
   query: string;
   /** The rows the box draws, top first. */
   rows: readonly CloneRepository[];
-  /** The highlighted row's index: the one Enter takes. */
+  /** The row the keyboard highlighted since the last edit, else 0. Not a
+   *  hovered row: the pointer may simply be resting over the list. */
   highlighted: number;
   /** The query the search rows answered (`CloneSearch.query`). */
   answered: string;

@@ -18,9 +18,9 @@ export function useCloneCatalog(profileId: ProfileId, initial?: CloneCatalog) {
     };
     const stopStatus = subscribe("forge:statusChanged", () => { void read(); });
     const stopProfile = subscribe("profile:changed", () => { void read(); });
-    // A catalog handed in was read for this open; the subscriptions above
-    // still pick up any change after it.
-    if (initial === undefined) void read();
+    // Read even with a catalog handed in: a sign-in change between that
+    // answer and these subscriptions would otherwise go unseen.
+    void read();
     return () => {
       ++revision;
       stopStatus();

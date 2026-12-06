@@ -109,8 +109,9 @@ measures it in a harness (the Fork button must not move).
 
 **Opened on a repository, the source box is focused with its text
 selected**, so one paste replaces it. **A settled search picks the row Enter
-would take** (`autoPickSource`, held by its property test), and the box keeps
-what was typed; a lone result used to leave the button disabled until
+would take**: the top one, or the one arrowed to, never one the pointer
+merely rests over (`autoPickSource`, held by its property test). The box
+keeps what was typed; a lone result used to leave the button disabled until
 clicked. A pasted `owner/name` the search did not return is picked as typed,
 never swapped for another repository.
 

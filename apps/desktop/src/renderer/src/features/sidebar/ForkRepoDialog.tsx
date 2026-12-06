@@ -129,6 +129,9 @@ export function ForkRepoDialog({
   const [sourceSelection, setSourceSelection] = useState(0);
   /** Arrowed or hovered since the last edit. */
   const [sourceSteered, setSourceSteered] = useState(false);
+  /** Arrowed since the last edit. Hover moves the highlight too, but a
+   *  pointer left resting over the list is no choice of a row. */
+  const [sourceArrowed, setSourceArrowed] = useState(false);
   const [host, setHost] = useState<ForgeKind>(() =>
     // The seed's own forge, so the picker does not open on a tab that cannot
     // fork it. `other` is not a ForgeKind and falls back like an empty open:
@@ -365,6 +368,7 @@ export function ForkRepoDialog({
   useEffect(() => {
     setSourceSelection(0);
     setSourceSteered(false);
+    setSourceArrowed(false);
   }, [sourceQuery]);
 
   // The seed is still the source: forking it is forking the checkout it came
@@ -578,7 +582,7 @@ export function ForkRepoDialog({
   const autoPick = autoPickSource({
     query: sourceQuery,
     rows: sourceResults,
-    highlighted: sourceSelection,
+    highlighted: sourceArrowed ? sourceSelection : 0,
     answered: search.query,
     searching: search.searching,
     picked: selectedSource
@@ -693,6 +697,10 @@ export function ForkRepoDialog({
   };
 
   const submit = async (): Promise<void> => {
+    // The button's own rule, for Enter in Check out to as much as for a
+    // click: a pick's preflight still out means the label and the name are
+    // not yet about the source being forked.
+    if (submitDisabled) return;
     if (action.kind === "reveal_existing") {
       onReveal(action.path);
       return;
@@ -705,7 +713,6 @@ export function ForkRepoDialog({
       selectedSource === null ||
       activeDestination === null ||
       busy ||
-      action.kind === "blocked" ||
       nameProblem !== null ||
       targetOwner === null
     ) {
@@ -882,12 +889,14 @@ export function ForkRepoDialog({
                   if (event.key === "ArrowDown") {
                     event.preventDefault();
                     setSourceSteered(true);
+                    setSourceArrowed(true);
                     setSourceSelection((selection) =>
                       moveCloneSelection(selection, 1, sourceResults.length)
                     );
                   } else if (event.key === "ArrowUp") {
                     event.preventDefault();
                     setSourceSteered(true);
+                    setSourceArrowed(true);
                     setSourceSelection((selection) =>
                       moveCloneSelection(selection, -1, sourceResults.length)
                     );
