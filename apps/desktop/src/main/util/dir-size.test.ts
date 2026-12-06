@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { directorySize, pathSize } from "./dir-size";
+import { directorySize, directorySizeInWorker, pathSize } from "./dir-size";
 
 describe("directorySize", () => {
   let root: string;
@@ -120,6 +120,30 @@ describe("directorySize", () => {
     const result = await directorySize(join(root, "never-existed"));
     expect(result.bytes).toBe(0);
     expect(result.inaccessible).toBe(1);
+  });
+
+  it("matches excludePaths case-insensitively on Windows", async () => {
+    file("own.txt", 42);
+    file(".Worktrees/Agent/nested.txt", 500);
+    const mismatchedCaseExclude = join(root, ".worktrees", "agent");
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    try {
+      const asyncResult = await directorySize(root, {
+        excludePaths: [mismatchedCaseExclude]
+      });
+      expect(asyncResult.bytes).toBe(42);
+      const flag = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+      const workerResult = await directorySizeInWorker(root, flag, {
+        trackActivity: false,
+        excludePaths: [mismatchedCaseExclude]
+      });
+      expect(workerResult.bytes).toBe(42);
+    } finally {
+      if (originalPlatform !== undefined) {
+        Object.defineProperty(process, "platform", originalPlatform);
+      }
+    }
   });
 });
 

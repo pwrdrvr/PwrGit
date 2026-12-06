@@ -76,10 +76,17 @@ export function parseStashList(stdout: string): StashEntry[] {
 
 export async function listStashes(
   git: GitExec,
-  cwd: string
+  cwd: string,
+  options?: { signal?: AbortSignal }
 ): Promise<Result<StashEntry[]>> {
   const args = ["stash", "list", `--format=${STASH_FORMAT}`];
-  const raw = await git(args, cwd, NO_OPTIONAL_LOCKS);
+  const raw = await git(
+    args,
+    cwd,
+    options?.signal === undefined
+      ? NO_OPTIONAL_LOCKS
+      : { ...NO_OPTIONAL_LOCKS, signal: options.signal }
+  );
   if (!raw.ok) return raw;
   const checked = requireExit0(raw.value, args);
   return checked.ok ? ok(parseStashList(checked.value.stdout)) : checked;

@@ -368,14 +368,15 @@ export async function reviewRepoRemoval(
       message: `The main checkout is not on disk: ${repo.path}. PwrGit drops it on the next scan.`
     });
   }
-  const listed = await listWorktrees(deps.git, repo.path);
+  const gitSignal = signal === undefined ? undefined : { signal };
+  const listed = await listWorktrees(deps.git, repo.path, gitSignal);
   if (isAborted(signal)) return reviewCancelled();
   if (!listed.ok) return listed;
   const infos = listed.value.filter((w) => !w.bare);
   const [remoteOut, branches, stashes, atRisk] = await Promise.all([
     run(deps.git, ["remote", "-v"], repo.path, signal),
     readBranches(deps.git, repo.path, signal),
-    listStashes(deps.git, repo.path),
+    listStashes(deps.git, repo.path, gitSignal),
     branchesOnNoRemote(deps.git, repo.path, signal)
   ]);
   if (isAborted(signal)) return reviewCancelled();

@@ -239,3 +239,115 @@ it("serializes concurrent session calls onto one lazy worker and handles files, 
   });
   expect(logMain).not.toHaveBeenCalled();
 });
+
+it("resets the shared cancel flag after a per-call abort and still honors session aborts over a live call signal", async () => {
+  const dirA = join(root, "per-call-a");
+  const dirB = join(root, "per-call-b");
+  mkdirSync(dirA);
+  mkdirSync(dirB);
+  for (let i = 0; i < 40; i += 1) {
+    writeFileSync(join(dirA, `f-${i}.bin`), Buffer.alloc(10));
+  }
+  writeFileSync(join(dirB, "keep.bin"), Buffer.alloc(256));
+
+  // Worker that pauses briefly before replying when first request arrives, so a
+  // per-call AbortController can flip the shared cancel flag mid-call.
+  const workerPath = join(root, "per-call-worker.mjs");
+  writeFileSync(workerPath, `
+    import { parentPort, workerData } from "node:worker_threads";
+    const cancelled = workerData;
+    let first = true;
+    parentPort.on("message", ({ root }) => {
+      if (first) {
+        first = false;
+        const deadline = Date.now() + 250;
+        while (Atomics.load(cancelled, 0) === 0 && Date.now() < deadline) {
+          Atomics.wait(cancelled, 0, 0, 5);
+        }
+      }
+      const aborted = Atomics.load(cancelled, 0) !== 0;
+      parentPort.postMessage({
+        bytes: aborted ? 0 : 256,
+        entries: aborted ? 0 : 1,
+        partial: aborted,
+        inaccessible: 0,
+        hardLinks: 0
+      });
+    });
+  `);
+
+  const sessionController = new AbortController();
+  await runDirectorySizeSession(workerPath, sessionController.signal, async (session) => {
+    const callController = new AbortController();
+    const first = session.measureDir(dirA, { signal: callController.signal });
+    setTimeout(() => callController.abort(), 15);
+    const firstResult = await first;
+    expect(firstResult.partial).toBe(true);
+
+    // Subsequent call on the same live session must NOT see a latched cancel flag.
+    const second = await session.measureDir(dirB);
+    expect(second).toEqual({
+      bytes: 256,
+      entries: 1,
+      partial: false,
+      inaccessible: 0,
+      hardLinks: 0
+    });
+
+    // Once the session aborts, even a distinct non-aborted call signal must abort
+    // rather than falling back to a main-thread walk.
+    sessionController.abort();
+    const freshCallController = new AbortController();
+    const afterSessionAbort = await session.measureDir(dirB, {
+      signal: freshCallController.signal
+    });
+    expect(afterSessionAbort).toEqual({
+      bytes: 0,
+      entries: 0,
+      partial: true,
+      inaccessible: 0,
+      hardLinks: 0
+    });
+  });
+  expect(logMain).not.toHaveBeenCalled();
+});
+
+it("guards against session teardown while a measurement is in flight without warning or fallback", async () => {
+  const dirA = join(root, "teardown-a");
+  mkdirSync(dirA);
+  writeFileSync(join(dirA, "a.bin"), Buffer.alloc(64));
+
+  const slowWorkerPath = join(root, "slow-worker.mjs");
+  writeFileSync(slowWorkerPath, `
+    import { parentPort, workerData } from "node:worker_threads";
+    const cancelled = workerData;
+    parentPort.on("message", () => {
+      // Wait until terminated or cancelled.
+      setTimeout(() => {
+        if (Atomics.load(cancelled, 0) === 0) {
+          parentPort.postMessage({ bytes: 64, entries: 1, partial: false, inaccessible: 0, hardLinks: 0 });
+        }
+      }, 200);
+    });
+  `);
+
+  let dangling!: Promise<Awaited<ReturnType<typeof directorySize>>>;
+  let capturedSession!: Parameters<Parameters<typeof runDirectorySizeSession>[2]>[0];
+  await runDirectorySizeSession(slowWorkerPath, undefined, async (session) => {
+    capturedSession = session;
+    dangling = session.measureDir(dirA);
+    // Let the session close while the measurement is still pending.
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 20));
+  });
+
+  const danglingResult = await dangling;
+  expect(danglingResult.partial).toBe(true);
+  expect(await capturedSession.measureDir(dirA)).toEqual({
+    bytes: 0,
+    entries: 0,
+    partial: true,
+    inaccessible: 0,
+    hardLinks: 0
+  });
+  expect(logMain).not.toHaveBeenCalled();
+});

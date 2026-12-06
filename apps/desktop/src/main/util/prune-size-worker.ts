@@ -1,11 +1,10 @@
 import { parentPort, workerData } from "node:worker_threads";
-import { directorySizeInWorker, pathSizeInWorker, type WorkerDirSizeOptions } from "./dir-size.ts";
+import { directorySizeInWorker, type WorkerDirSizeOptions } from "./dir-size.ts";
 
 export type SizeWorkerRequest =
   | string
   | ({
       root: string;
-      pathMode?: boolean;
     } & WorkerDirSizeOptions);
 
 const port = parentPort;
@@ -26,9 +25,5 @@ port.on("message", async (request: SizeWorkerRequest) => {
       ? {}
       : { excludePaths: request.excludePaths })
   };
-  port.postMessage(
-    request.pathMode === true
-      ? await pathSizeInWorker(request.root, cancelled, options)
-      : await directorySizeInWorker(request.root, cancelled, options)
-  );
+  port.postMessage(await directorySizeInWorker(request.root, cancelled, options));
 });

@@ -98,7 +98,9 @@ export function registerRepoRemovalHandlers(
   bus.register("repo:hiddenList", (req) => ok(hidden.list(req.profileId ?? null)));
 
   bus.register("repo:cancelRemovalReview", (req, ctx) => {
-    const operation = activeReviews.get(req.operationId);
+    const operationId = req.operationId.trim();
+    if (operationId === "") return ok({ cancelled: false });
+    const operation = activeReviews.get(operationId);
     if (operation === undefined) return ok({ cancelled: false });
     if (
       operation.webContentsId !== undefined &&

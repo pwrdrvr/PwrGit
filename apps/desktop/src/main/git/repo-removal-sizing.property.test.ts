@@ -298,7 +298,9 @@ describe("repo removal sizing invariants", () => {
     const statusEntered = new Promise<void>((resolvePromise) => {
       enteredStatus = resolvePromise;
     });
+    const seenSignals = new Map<string, AbortSignal | undefined>();
     const gatedGit: GitExec = async (args, cwd, options) => {
+      seenSignals.set(args[0] ?? "", options?.signal);
       if (args[0] === "status") {
         enteredStatus();
         await new Promise<void>((resolvePromise) => {
@@ -328,10 +330,14 @@ describe("repo removal sizing invariants", () => {
 
     const pending = bus.dispatch(
       "repo:removalReview",
-      { repoId: f.repoId, operationId: "rev-1" },
+      { repoId: f.repoId, operationId: " rev-1 " },
       { webContentsId: 7 }
     );
     await statusEntered;
+
+    // Both `worktree list` and `stash list` receive the review AbortSignal.
+    expect(seenSignals.get("worktree")).toBeDefined();
+    expect(seenSignals.get("stash")).toBeDefined();
 
     // A different window cannot cancel this review.
     const foreign = await bus.dispatch(
@@ -341,10 +347,10 @@ describe("repo removal sizing invariants", () => {
     );
     expect(foreign.ok && foreign.value.cancelled).toBe(false);
 
-    // The owning window cancels it cleanly.
+    // The owning window cancels it cleanly, trimming whitespace consistently.
     const cancelled = await bus.dispatch(
       "repo:cancelRemovalReview",
-      { operationId: "rev-1" },
+      { operationId: "  rev-1  " },
       { webContentsId: 7 }
     );
     expect(cancelled.ok && cancelled.value.cancelled).toBe(true);

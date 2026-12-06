@@ -80,12 +80,16 @@ function joinChild(dir: string, name: string): string {
   return dir + sep + name;
 }
 
+const excludeKey = (path: string, caseInsensitive: boolean): string =>
+  caseInsensitive ? path.toLowerCase() : path;
+
 function normalizeExcludes(
-  excludePaths: readonly string[] | ReadonlySet<string> | undefined
+  excludePaths: readonly string[] | ReadonlySet<string> | undefined,
+  caseInsensitive: boolean
 ): Set<string> | null {
   if (excludePaths === undefined) return null;
   const out = new Set<string>();
-  for (const path of excludePaths) out.add(resolve(path));
+  for (const path of excludePaths) out.add(excludeKey(resolve(path), caseInsensitive));
   return out.size === 0 ? null : out;
 }
 
@@ -128,56 +132,14 @@ export function directorySizeInWorker(
   );
 }
 
-/** Synchronous worker counterpart of `pathSize`. */
-export function pathSizeInWorker(
-  target: string,
-  cancelled: Int32Array,
-  options: WorkerDirSizeOptions = {}
-): Promise<DirSizeResult> {
-  if (Atomics.load(cancelled, 0) !== 0) {
-    return Promise.resolve({
-      bytes: 0,
-      entries: 0,
-      partial: true,
-      inaccessible: 0,
-      hardLinks: 0
-    });
-  }
-  let stats: Stats;
-  try {
-    stats = lstatSync(target);
-  } catch {
-    return Promise.resolve({
-      bytes: 0,
-      entries: 0,
-      partial: false,
-      inaccessible: 1,
-      hardLinks: 0
-    });
-  }
-  if (stats.isDirectory()) {
-    return directorySizeInWorker(target, cancelled, {
-      ...options,
-      trackActivity: options.trackActivity ?? false
-    });
-  }
-  const bytes = stats.isFile() ? stats.size : 0;
-  return Promise.resolve({
-    bytes,
-    entries: 1,
-    partial: false,
-    inaccessible: 0,
-    hardLinks: 0
-  });
-}
-
 type ReadStats = (path: string) => Stats | Promise<Stats>;
 
 function readWorkerDirectory(
   path: string,
   remaining: number,
   aborted: () => boolean,
-  excluded: Set<string> | null
+  excluded: Set<string> | null,
+  caseInsensitive: boolean
 ): Dirent[] {
   if (aborted()) return [];
   // Node may stat entries whose types the filesystem omitted. Bound that work
@@ -192,7 +154,7 @@ function readWorkerDirectory(
       if (
         excluded !== null &&
         entry.isDirectory() &&
-        excluded.has(joinChild(path, entry.name))
+        excluded.has(excludeKey(joinChild(path, entry.name), caseInsensitive))
       ) {
         continue;
       }
@@ -221,9 +183,12 @@ async function walkDirectory(
     inaccessible: 0,
     hardLinks: 0
   };
-  const excluded = normalizeExcludes(excludePaths);
+  const caseInsensitive = process.platform === "win32";
+  const excluded = normalizeExcludes(excludePaths, caseInsensitive);
   const initialRoot = excluded === null ? root : resolve(root);
-  if (excluded !== null && excluded.has(initialRoot)) return result;
+  if (excluded !== null && excluded.has(excludeKey(initialRoot, caseInsensitive))) {
+    return result;
+  }
   // Only files with nlink > 1 are recorded, so the ordinary case costs nothing:
   // a tree with no hard links never puts a key in here.
   const seenLinks = new Set<string>();
@@ -272,7 +237,13 @@ async function walkDirectory(
     try {
       if (trackActivity) observe(await readStats(dir));
       dirents = inWorker
-        ? readWorkerDirectory(dir, Math.ceil(entryCap - result.entries), aborted, excluded)
+        ? readWorkerDirectory(
+            dir,
+            Math.ceil(entryCap - result.entries),
+            aborted,
+            excluded,
+            caseInsensitive
+          )
         : await readdir(dir, { withFileTypes: true });
     } catch {
       result.inaccessible += 1;
@@ -289,7 +260,11 @@ async function walkDirectory(
     const files: string[] = [];
     for (const dirent of dirents) {
       const childPath = joinChild(dir, dirent.name);
-      if (excluded !== null && dirent.isDirectory() && excluded.has(childPath)) {
+      if (
+        excluded !== null &&
+        dirent.isDirectory() &&
+        excluded.has(excludeKey(childPath, caseInsensitive))
+      ) {
         continue;
       }
       // The ceiling is enforced per ENTRY, not per directory: one

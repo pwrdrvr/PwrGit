@@ -121,9 +121,10 @@ export async function runDirectorySizeSession<T>(
   const cancel = (): void => {
     Atomics.store(cancelled, 0, 1);
   };
-  if (signal?.aborted === true) cancel();
+  if (isAborted(signal)) cancel();
   else signal?.addEventListener("abort", cancel, { once: true });
 
+  let closed = false;
   let worker: Worker | undefined;
   let useFallback = workerModule === undefined;
   let failure: Error | undefined;
@@ -139,19 +140,32 @@ export async function runDirectorySizeSession<T>(
     return next;
   };
 
+  const isCallStopped = (callSignal: AbortSignal | undefined): boolean =>
+    closed || isAborted(signal) || isAborted(callSignal);
+
+  const combineSignal = (
+    callSignal: AbortSignal | undefined
+  ): AbortSignal | undefined => {
+    if (signal === undefined) return callSignal;
+    if (callSignal === undefined || callSignal === signal) return signal;
+    return AbortSignal.any([signal, callSignal]);
+  };
+
   const fail = (error: Error): void => {
     failure ??= error;
     pending?.reject(failure);
   };
 
   const ensureWorker = async (): Promise<Worker | null> => {
-    if (useFallback || workerModule === undefined) return null;
+    if (useFallback || workerModule === undefined || closed || isAborted(signal)) {
+      return null;
+    }
     if (worker !== undefined) return failure === undefined ? worker : null;
     try {
       const entry = typeof workerModule === "string"
         ? new URL(`data:text/javascript;base64,${await readFile(workerModule, "base64")}`)
         : workerModule;
-      if (isAborted(signal)) return null;
+      if (closed || isAborted(signal)) return null;
       const created = new Worker(entry, { workerData: cancelled });
       created.on("error", fail);
       created.once("exit", (code) => fail(new Error(`Sizing worker exited with code ${code}.`)));
@@ -159,6 +173,7 @@ export async function runDirectorySizeSession<T>(
       worker = created;
       return created;
     } catch (error) {
+      if (closed || isAborted(signal)) return null;
       useFallback = true;
       logMain("warn", "prune", `Could not start the sizing worker: ${String(error)}`);
       return null;
@@ -168,9 +183,9 @@ export async function runDirectorySizeSession<T>(
   const dirOptions = (
     options: SizeSessionMeasureOptions | undefined
   ) => {
-    const activeSignal = options?.signal ?? signal;
+    const mergedSignal = combineSignal(options?.signal);
     return {
-      ...(activeSignal === undefined ? {} : { signal: activeSignal }),
+      ...(mergedSignal === undefined ? {} : { signal: mergedSignal }),
       ...(options?.entryCap === undefined ? {} : { entryCap: options.entryCap }),
       ...(options?.trackActivity === undefined
         ? {}
@@ -186,20 +201,26 @@ export async function runDirectorySizeSession<T>(
     options?: SizeSessionMeasureOptions
   ): Promise<DirSizeResult> =>
     serialize(async () => {
-      const activeSignal = options?.signal ?? signal;
-      if (isAborted(activeSignal)) return abortedResult();
+      const callSignal = options?.signal;
+      if (isCallStopped(callSignal)) return abortedResult();
       const activeWorker = await ensureWorker();
+      if (isCallStopped(callSignal)) return abortedResult();
       if (activeWorker === null) {
-        if (isAborted(activeSignal)) return abortedResult();
         return directorySize(root, dirOptions(options));
       }
+      const hasDistinctCallSignal =
+        callSignal !== undefined && callSignal !== signal;
       const onCallAbort = (): void => cancel();
-      if (options?.signal !== undefined && options.signal !== signal) {
-        if (options.signal.aborted) cancel();
-        else options.signal.addEventListener("abort", onCallAbort, { once: true });
+      if (hasDistinctCallSignal) {
+        if (isAborted(callSignal)) return abortedResult();
+        callSignal.addEventListener("abort", onCallAbort, { once: true });
       }
       try {
         return await new Promise<DirSizeResult>((resolve, reject) => {
+          if (closed || isAborted(signal) || isAborted(callSignal)) {
+            resolve(abortedResult());
+            return;
+          }
           if (failure !== undefined) {
             reject(failure);
             return;
@@ -215,13 +236,18 @@ export async function runDirectorySizeSession<T>(
           });
         });
       } catch (error) {
+        if (closed || isAborted(signal)) return abortedResult();
         useFallback = true;
         logMain("warn", "prune", `Sizing worker failed: ${String(error)}`);
+        if (isAborted(callSignal)) return abortedResult();
         return directorySize(root, dirOptions(options));
       } finally {
         pending = undefined;
-        if (options?.signal !== undefined && options.signal !== signal) {
-          options.signal.removeEventListener("abort", onCallAbort);
+        if (hasDistinctCallSignal) {
+          callSignal.removeEventListener("abort", onCallAbort);
+          if (!closed && !isAborted(signal)) {
+            Atomics.store(cancelled, 0, 0);
+          }
         }
       }
     });
@@ -230,8 +256,8 @@ export async function runDirectorySizeSession<T>(
     target: string,
     options?: SizeSessionMeasureOptions
   ): Promise<DirSizeResult> => {
-    const activeSignal = options?.signal ?? signal;
-    if (isAborted(activeSignal)) return abortedResult();
+    const callSignal = options?.signal;
+    if (isCallStopped(callSignal)) return abortedResult();
     if (useFallback || workerModule === undefined) {
       return pathSize(target, dirOptions(options));
     }
@@ -247,7 +273,7 @@ export async function runDirectorySizeSession<T>(
         hardLinks: 0
       };
     }
-    if (isAborted(activeSignal)) return abortedResult();
+    if (isCallStopped(callSignal)) return abortedResult();
     if (stats.isDirectory()) return measureDir(target, options);
     const bytes = stats.isFile() ? stats.size : 0;
     return { bytes, entries: 1, partial: false, inaccessible: 0, hardLinks: 0 };
@@ -256,6 +282,8 @@ export async function runDirectorySizeSession<T>(
   try {
     return await run({ measureDir, measurePath });
   } finally {
+    closed = true;
+    cancel();
     signal?.removeEventListener("abort", cancel);
     if (worker !== undefined) await worker.terminate();
   }
