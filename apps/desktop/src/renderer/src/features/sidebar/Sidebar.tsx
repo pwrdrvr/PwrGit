@@ -55,6 +55,7 @@ import {
   type FocusVisits
 } from "./focus-visits";
 import { forkSeedFromOrigin, forkSeedFromRepo } from "./fork-dialog";
+import { forkPrepareRequest } from "./fork-prepare";
 import { useForgeNaming } from "../../state/useForgeNaming";
 import { LensFilter } from "./LensFilter";
 import { NewWorktreeModal } from "./NewWorktreeModal";
@@ -774,6 +775,20 @@ export function Sidebar({
       openingFork.current = false;
     }
   };
+  /** Ask for Fork…'s first frame as the Add menu opens, so the click finds
+   *  it answered (main shares one answer between the two). Only for a seed
+   *  known without a `git remote -v`; the origin fallback waits for the
+   *  click. */
+  const prewarmFork = (): void => {
+    if (activeProfile === null) return;
+    const repo = selectedRepo;
+    const seed = repo === undefined ? null : forkSeedFromRepo(repo);
+    if (repo !== undefined && seed === null) return;
+    void dispatch(
+      "repo:forkDialogPrepare",
+      forkPrepareRequest(activeProfile.id, seed, seed === null ? null : repo ?? null)
+    );
+  };
   const filteredIds = filtered.map((repo) => repo.id);
 
   // Whether the index fits: the sidebar's width past the tree's floor, against
@@ -1458,6 +1473,7 @@ export function Sidebar({
         onRescanFolders={onRescanFolders}
         onClone={onCloneRepo}
         onFork={() => void openFork()}
+        onAddMenuOpen={prewarmFork}
         recentCount={recent.length}
         syncVerb={bulk.verb}
         syncScope={bulk.scope}

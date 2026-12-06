@@ -202,6 +202,7 @@ export function SidebarToolbar({
   onRescanFolders,
   onClone,
   onFork,
+  onAddMenuOpen,
   onSync,
   onPickSync,
   onPickFetchInterval,
@@ -240,6 +241,9 @@ export function SidebarToolbar({
   onRescanFolders?: (() => void) | undefined;
   onClone: () => void;
   onFork: () => void;
+  /** The Add menu is opening. Fork… asks the forge before its dialog opens,
+   *  and starting now hides most of that wait behind the trip to the item. */
+  onAddMenuOpen?: (() => void) | undefined;
   /** The face: run the remembered verb and scope, or show the run in flight. */
   onSync: () => void;
   /** Remember a verb and scope as the face. Runs nothing: the face does. */
@@ -431,6 +435,7 @@ export function SidebarToolbar({
         {...hoverTooltip(tip, "Add folders, clone, or fork")}
         onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
+          if (menu === null) onAddMenuOpen?.();
           setMenu((current) =>
             current === null ? { x: rect.left, y: rect.bottom + 4 } : null
           );

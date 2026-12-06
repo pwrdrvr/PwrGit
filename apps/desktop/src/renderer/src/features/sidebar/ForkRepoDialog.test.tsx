@@ -17,14 +17,31 @@ vi.mock("../../lib/pwrgit", () => ({
 }));
 import { ForkRepoDialog } from "./ForkRepoDialog";
 
+/** A preflight answer for whatever source was asked about, for tests whose
+ *  subject is the source box: an automatic pick asks for one. */
+function preflightAnswer(req: { source: string; host: "github" | "gitlab"; hostname?: string }) {
+  const slash = req.source.lastIndexOf("/");
+  const name = req.source.slice(slash + 1);
+  return ok({
+    source: {
+      name, owner: req.source.slice(0, slash), nameWithOwner: req.source,
+      visibility: "public" as const, host: req.host,
+      hostname: req.hostname ?? "github.com", sshUrl: "", httpsUrl: "", localPaths: []
+    },
+    target: { owner: "me", name, nameWithOwner: `me/${name}` },
+    upstreamChoices: []
+  });
+}
+
 it("preserves a search typed before the catalog chooses the usable forge", async () => {
   vi.useFakeTimers();
   let resolveCatalog!: (value: ReturnType<typeof ok<CloneCatalog>>) => void;
   const catalog = new Promise<ReturnType<typeof ok<CloneCatalog>>>((resolve) => {
     resolveCatalog = resolve;
   });
-  dispatchMock.mockImplementation((channel: string) => {
+  dispatchMock.mockImplementation((channel: string, req: never) => {
     if (channel === "repo:cloneCatalog") return catalog;
+    if (channel === "repo:forkPreflight") return Promise.resolve(preflightAnswer(req));
     if (channel === "forge:hosts") return Promise.resolve(ok({ overrides: {} }));
     if (channel === "repo:searchCloneSources") return Promise.resolve(ok({ repositories: [], skipped: [] }));
     return Promise.resolve(ok([]));
@@ -247,7 +264,8 @@ it("forks the seeded checkout in place, and only while it is the source", async 
 it("Enter while the next query is asked does not pick the last query's rows", async () => {
   vi.useFakeTimers();
   const held: ((value: unknown) => void)[] = [];
-  dispatchMock.mockImplementation((channel: string) => {
+  dispatchMock.mockImplementation((channel: string, req: never) => {
+    if (channel === "repo:forkPreflight") return Promise.resolve(preflightAnswer(req));
     if (channel === "repo:cloneCatalog") {
       return Promise.resolve(ok({ owners: [], forges: [{
         kind: "github", cli: "gh", installed: true, loggedIn: true,
@@ -284,6 +302,10 @@ it("Enter while the next query is asked does not pick the last query's rows", as
       }
     });
     expect(container.querySelectorAll(".clone-source-row")).toHaveLength(1);
+    // The lone answer to what is typed is picked without a click, and the box
+    // keeps the user's text.
+    expect(container.querySelector(".clone-source-row.is-picked")?.textContent).toContain("glide/kite");
+    expect(input.value).toBe("glide");
     await type(input, "kite-");
     await act(async () => {
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
@@ -304,8 +326,9 @@ it("updates the synthetic bare-slug row hostname and empty prompt once a self-ho
   const catalog = new Promise<ReturnType<typeof ok<CloneCatalog>>>((resolve) => {
     resolveCatalog = resolve;
   });
-  dispatchMock.mockImplementation((channel: string) => {
+  dispatchMock.mockImplementation((channel: string, req: never) => {
     if (channel === "repo:cloneCatalog") return catalog;
+    if (channel === "repo:forkPreflight") return Promise.resolve(preflightAnswer(req));
     if (channel === "forge:hosts") {
       return Promise.resolve(ok({ overrides: { "github.northwind-labs.net": "github" } }));
     }
@@ -432,5 +455,76 @@ it("drops stale out-of-order catalog replies and clears catalogError on a fresh 
     container.remove();
     vi.resetAllMocks();
     listeners.clear();
+  }
+});
+
+it("after a pick, the fork's name and the button describe the new source, never the last one", async () => {
+  vi.useFakeTimers();
+  const held: ((value: unknown) => void)[] = [];
+  dispatchMock.mockImplementation((channel: string, req: { source: string; host: "github" }) => {
+    if (channel === "repo:cloneCatalog") {
+      return Promise.resolve(ok({ owners: [], forges: [{
+        kind: "github", cli: "gh", installed: true, loggedIn: true,
+        capabilities: forgeCapabilities("github"),
+        hosts: [{ host: "github.com", enabled: true, loggedIn: true }]
+      }] }));
+    }
+    if (channel === "forge:hosts") return Promise.resolve(ok({ overrides: {} }));
+    if (channel === "repo:forkTargets") return Promise.resolve(ok([{ login: "me", kind: "user", host: "github" }]));
+    if (channel === "repo:cloneDestinations") {
+      return Promise.resolve(ok([{ path: "/src", root: "/src", relativePath: "", repoCount: 1 }]));
+    }
+    if (channel === "repo:searchCloneSources") {
+      return Promise.resolve(ok({ repositories: [{ name: "kite", owner: "glide", nameWithOwner: "glide/kite",
+        visibility: "public", host: "github", hostname: "github.com", sshUrl: "", httpsUrl: "", localPaths: [] }], skipped: [] }));
+    }
+    // The seed's preflight answers; the new source's is held, as a slow
+    // forge's would be.
+    if (channel === "repo:forkPreflight") {
+      return req.source === "acme/rocket"
+        ? Promise.resolve(preflightAnswer(req))
+        : new Promise((resolve) => held.push(resolve));
+    }
+    return Promise.resolve(ok([]));
+  });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const submit = () => container.querySelector<HTMLButtonElement>(".clone-dialog__submit")!;
+  const name = () => container.querySelector<HTMLInputElement>("#fork-name")!.value;
+  try {
+    await act(async () => root.render(
+      <ForkRepoDialog
+        profile={{ id: "p", name: "Demo", email: "dev@example.com", mono: "D",
+          roots: ["/src"], onboardingCompleted: true, showInMenu: true }}
+        initialSource={{ name: "rocket", owner: "acme", nameWithOwner: "acme/rocket", visibility: "public",
+          host: "github", hostname: "github.com", sshUrl: "", httpsUrl: "", localPaths: [] }}
+        onForked={() => undefined} onReveal={() => undefined} onClose={() => undefined}
+      />
+    ));
+    expect(name()).toBe("rocket");
+    expect(submit().disabled).toBe(false);
+
+    const input = container.querySelector<HTMLInputElement>("#fork-source")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "glide");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(container.querySelector(".clone-source-row.is-picked")?.textContent).toContain("glide/kite");
+    // Its preflight is still out: the name is already the new source's, and
+    // the button does not offer to create anything yet.
+    expect(name()).toBe("kite");
+    expect(submit().disabled).toBe(true);
+    await act(async () => {
+      for (const resolve of held.splice(0)) resolve(preflightAnswer({ source: "glide/kite", host: "github" }));
+    });
+    expect(name()).toBe("kite");
+    expect(submit().disabled).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.useRealTimers();
+    vi.resetAllMocks();
   }
 });

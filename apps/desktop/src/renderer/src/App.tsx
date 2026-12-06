@@ -8,6 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type {
   ChangeRequestEntry,
   CloneRepository,
+  ForkDialogPrepared,
   BranchReveal,
   Commit,
   OpenChangeRequest,
@@ -64,6 +65,7 @@ import { forgeProductState } from "./features/settings/ForgeProductSection";
 import { useForgeStatuses } from "./features/settings/useForgeStatuses";
 import { CloneRepoDialog } from "./features/sidebar/CloneRepoDialog";
 import { ForkRepoDialog } from "./features/sidebar/ForkRepoDialog";
+import { forkPrepareRequest, prepareForkDialog } from "./features/sidebar/fork-prepare";
 import { ForkCheckoutDialog } from "./features/sidebar/ForkCheckoutDialog";
 import { routeBranch } from "./features/sidebar/fork-checkout-dialog";
 import { NewWorktreeModal } from "./features/sidebar/NewWorktreeModal";
@@ -132,8 +134,43 @@ export function App() {
    *  is the row the seed came from, which is what lets the dialog offer to
    *  fork that checkout in place rather than clone a second copy. */
   const [forkOpen, setForkOpen] = useState<
-    { seed: CloneRepository | null; checkout: Repo | null } | null
+    {
+      seed: CloneRepository | null;
+      checkout: Repo | null;
+      prepared: ForkDialogPrepared | undefined;
+    } | null
   >(null);
+  /** Fork… was pressed and its first frame is on its way: the repository it
+   *  is about, for the status pill. Shown only past a short grace period, so a
+   *  prewarmed answer opens the dialog with nothing in between. */
+  const [forkPreparing, setForkPreparing] = useState<string | null>(null);
+  /** The latest Fork… press; an older answer landing late opens nothing. */
+  const forkPressRef = useRef(0);
+  /**
+   * Fork… opens its dialog once, fully drawn. Every forge answer it shows —
+   * accounts, the fork's name, the in-place plan — is asked for first, in one
+   * call, and the dialog opens when it lands. Opening first and filling in
+   * moved every row three times over two seconds.
+   */
+  const openForkDialog = async (
+    seed: CloneRepository | null,
+    checkout: Repo | null
+  ): Promise<void> => {
+    if (activeProfile === null) return;
+    const press = ++forkPressRef.current;
+    const grace = window.setTimeout(() => {
+      if (forkPressRef.current === press) {
+        setForkPreparing(seed?.nameWithOwner ?? "");
+      }
+    }, 250);
+    const prepared = await prepareForkDialog(
+      forkPrepareRequest(activeProfile.id, seed, checkout)
+    );
+    window.clearTimeout(grace);
+    if (forkPressRef.current !== press) return;
+    setForkPreparing(null);
+    setForkOpen({ seed, checkout, prepared });
+  };
   /** The repository whose checkout is being re-pointed at a fork, raised from
    *  the sidebar's read-only mark. Held here rather than in the row so the
    *  dialog outlives a re-render of the tree beneath it. */
@@ -1243,7 +1280,7 @@ export function App() {
             refreshPullRequest(repoId, branch, "user")
           }
           onCloneRepo={() => setCloneOpen(true)}
-          onForkRepo={(seed, checkout) => setForkOpen({ seed, checkout })}
+          onForkRepo={(seed, checkout) => void openForkDialog(seed, checkout)}
           onForkCheckout={openForkCheckout}
           onOpenRepoSetup={(repo) => { setSetupPage("hooks"); setSetupRepo(repo); }}
           onAddFolder={() => void addFolders()}
@@ -1654,6 +1691,7 @@ export function App() {
           profile={activeProfile}
           {...(forkOpen.seed === null ? {} : { initialSource: forkOpen.seed })}
           {...inPlaceFor(forkOpen.checkout)}
+          {...(forkOpen.prepared === undefined ? {} : { prepared: forkOpen.prepared })}
           onForked={(repo) => {
             setForkOpen(null);
             setPendingReveal({
@@ -1679,6 +1717,17 @@ export function App() {
           onClose={() => setForkCheckout(null)}
           onForked={() => setForkCheckout(null)}
         />
+      )}
+
+      {forkPreparing !== null && forkOpen === null && (
+        <div className="removal-toast" role="status" aria-live="polite">
+          <span className="removal-toast__spinner" />
+          <span>
+            {forkPreparing === ""
+              ? "Getting ready to fork…"
+              : `Getting ready to fork ${forkPreparing}…`}
+          </span>
+        </div>
       )}
 
       {removalProgress !== null && (
