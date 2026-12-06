@@ -50,3 +50,35 @@ export async function readGraphTagIndex(
   }
   return ok({ prominent: tags, all });
 }
+
+/**
+ * The drawn chips with a hidden remote's tags taken off: a commit whose chip
+ * was hidden shows its most prominent visible tag, as the scan would have
+ * picked it without the hidden ones, or none.
+ */
+export function withoutHiddenTags(
+  drawn: Tags,
+  all: Iterable<GraphLocalTag>,
+  hidden: ReadonlyMap<string, string>
+): Tags {
+  // The commits whose chip goes: one pass over every tag picks each one's
+  // replacement, as the scan picks (highest priority, first in its order).
+  const replaced = new Map<string, { name: string; annotated: boolean; priority: number } | null>();
+  for (const [hash, tag] of Object.entries(drawn)) if (hidden.has(tag.name)) replaced.set(hash, null);
+  if (replaced.size === 0) return drawn;
+  for (const candidate of all) {
+    if (!replaced.has(candidate.targetId) || hidden.has(candidate.name)) continue;
+    const annotated = candidate.objectId !== candidate.targetId;
+    const priority = tagPriority(candidate.name, annotated);
+    const best = replaced.get(candidate.targetId);
+    if (priority > 0 && (best == null || priority > best.priority)) {
+      replaced.set(candidate.targetId, { name: candidate.name, annotated, priority });
+    }
+  }
+  const out: Tags = { ...drawn };
+  for (const [hash, best] of replaced) {
+    if (best === null || best === undefined) delete out[hash];
+    else out[hash] = { name: best.name, kind: best.annotated ? "annotated" : "lightweight" };
+  }
+  return out;
+}

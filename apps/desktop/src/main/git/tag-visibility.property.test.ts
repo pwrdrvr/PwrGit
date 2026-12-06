@@ -212,42 +212,71 @@ describe("the store", () => {
 
   // Review of #740: the user's own unpublished tags are missing from every
   // listing, and listed the hidden remote on every Tags-tab open and Fetch.
-  // Rule: within the TTL, each missing name forces at most one listing.
-  it("lists a hidden remote at most once per unexplained name within the TTL", () => {
-    fc.assert(
-      fc.property(
-        fc.array(
-          fc.record({
-            // Which of the user's own tags exist at this call.
-            own: fc.subarray(["wip-1", "wip-2", "wip-3"]),
-            // Whether the due listing (if any) ran and landed.
-            listed: fc.boolean()
-          }),
-          { minLength: 1, maxLength: 12 }
-        ),
-        (calls) => {
-          const db = database();
-          const store = new TagSourceStore(db);
-          const remotes = ["origin", "upstream"];
-          writeTagVisibility(db, "r1", "upstream", { mode: "hide", auto: true, tagOptSetByPwrGit: false });
-          store.recordListing("r1", "origin", "/o.git", [tag("v0.27.1", A)], 1_000);
-          store.recordListing("r1", "upstream", "/u.git", [tag("v1.5.0", B)], 1_000);
-          let now = 1_000;
-          let due = 0;
-          const names = new Set<string>();
-          for (const call of calls) {
-            now += 1;
-            for (const name of call.own) names.add(name);
-            const local = [{ name: "v0.27.1", objectId: A }, ...call.own.map((name) => ({ name, objectId: C }))];
-            if (store.hiddenListingsDue("r1", remotes, local, now, 1_000_000).length > 0) {
-              due += 1;
-              // The remote still lacks the user's own tags when listed again.
-              if (call.listed) store.recordListing("r1", "upstream", "/u.git", [tag("v1.5.0", B)], now);
-            }
-          }
-          expect(due).toBeLessThanOrEqual(names.size);
-        }
-      )
-    );
+  // Then a fix that remembered a name when it was *asked about* left a tag
+  // the hidden remote had just brought visible until the TTL whenever that
+  // listing did not run (paused for the user's operation, or backed off).
+  //
+  // Model: within the TTL, a listing is due exactly when some local tag that
+  // neither listing explains first appeared after the hidden remote's last
+  // listing. So every name gets one listing that landed after it arrived, and
+  // no more.
+  type Step = { own: string[]; upstream: string[]; lands: boolean };
+  const step = fc.record({
+    // The user's own tags present at this call.
+    own: fc.subarray(["wip-1", "wip-2", "wip-3"]),
+    // Tags the hidden remote publishes at this call (a fetch brings them).
+    upstream: fc.subarray(["v1.5.0", "v1.6.0"]),
+    // Whether a due listing runs and lands (paused, backed off or failed if not).
+    lands: fc.boolean()
+  });
+
+  function replayDue(steps: Step[]): void {
+    const db = database();
+    const store = new TagSourceStore(db);
+    const remotes = ["origin", "upstream"];
+    writeTagVisibility(db, "r1", "upstream", { mode: "hide", auto: true, tagOptSetByPwrGit: false });
+    store.recordListing("r1", "origin", "/o.git", [tag("v0.27.1", A)], 1_000);
+    store.recordListing("r1", "upstream", "/u.git", [], 1_000);
+    let listedAt = 1_000;
+    let listed = new Set<string>();
+    const firstSeen = new Map<string, number>();
+    let now = 1_000;
+    for (const { own, upstream, lands } of steps) {
+      now += 1;
+      const names = [...own, ...upstream];
+      const local = [{ name: "v0.27.1", objectId: A }, ...names.map((name) => ({ name, objectId: C }))];
+      const misses = names.filter((name) => !listed.has(name));
+      for (const name of [...firstSeen.keys()]) if (!misses.includes(name)) firstSeen.delete(name);
+      for (const name of misses) if (!firstSeen.has(name)) firstSeen.set(name, now);
+      const expected = misses.some((name) => firstSeen.get(name)! > listedAt);
+      const due = store.hiddenListingsDue("r1", remotes, local, now, 1_000_000).length > 0;
+      expect(due, `call at ${now}: misses ${misses.join(",")}, listed at ${listedAt}`).toBe(expected);
+      if (due && lands) {
+        listedAt = now;
+        listed = new Set(upstream);
+        store.recordListing("r1", "upstream", "/u.git", upstream.map((name) => tag(name, C)), now);
+      }
+    }
+  }
+
+  it("lists a hidden remote exactly when an unexplained tag arrived after its last listing", () => {
+    fc.assert(fc.property(fc.array(step, { minLength: 1, maxLength: 12 }), replayDue));
+  });
+
+  it("asks again after a listing that did not run", () => {
+    // Shrunk: v1.6.0 arrives, the listing is paused, and it must still be due.
+    replayDue([
+      { own: [], upstream: ["v1.6.0"], lands: false },
+      { own: [], upstream: ["v1.6.0"], lands: true },
+      { own: [], upstream: ["v1.6.0"], lands: true }
+    ]);
+  });
+
+  it("lists once for the user's own tag, not on every call", () => {
+    replayDue([
+      { own: ["wip-1"], upstream: [], lands: true },
+      { own: ["wip-1"], upstream: [], lands: true },
+      { own: ["wip-1"], upstream: [], lands: true }
+    ]);
   });
 });

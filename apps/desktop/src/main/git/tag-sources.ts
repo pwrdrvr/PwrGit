@@ -415,9 +415,9 @@ type SnapshotRow = {
  *  20,000-tag snapshot reads the table once, not once per page. */
 export class TagSourceStore {
   private readonly cache = new Map<string, { checkedAt: number; rows: Map<string, ListedTag> }>();
-  /** Per hidden remote: the unexplained local tags that already asked for
-   *  its listing since its TTL last ran out (`hiddenListingsDue`). */
-  private readonly hiddenMisses = new Map<string, ReadonlySet<string>>();
+  /** Per hidden remote: each local tag neither listing explains, with when
+   *  it was first seen missing (`hiddenListingsDue`). */
+  private readonly hiddenMisses = new Map<string, ReadonlyMap<string, number>>();
 
   constructor(private readonly db: DB) {}
 
@@ -632,10 +632,10 @@ export class TagSourceStore {
    * either (a tag that may have just arrived from that remote). The publisher
    * is never here: its own checks list it.
    *
-   * A missing tag forces one listing per name until the TTL runs out, not one
-   * per call: the user's own unpublished tags are missing from every listing,
-   * and would otherwise list the hidden remote on every Tags-tab open and
-   * every Fetch.
+   * A missing tag forces a listing until one taken after it appeared has
+   * landed, then none until the TTL: the user's own unpublished tags are
+   * missing from every listing, and would otherwise list the hidden remote on
+   * every Tags-tab open and every Fetch.
    */
   hiddenListingsDue(
     repoId: string,
@@ -655,17 +655,21 @@ export class TagSourceStore {
         const meta = this.snapshot(repoId, remote);
         const listing = this.tags(repoId, remote);
         if (meta === null || meta.checked_at_ms === null || listing === null) return true;
+        // When each unexplained name first appeared (and stayed). A name is
+        // answered by a listing taken at or after that moment, not by being
+        // asked about: the caller may skip the listing (paused, backed off).
         const key = `${repoId}\0${remote}`;
-        if (now - meta.checked_at_ms > ttlMs) {
-          // The TTL's listing answers every name again.
-          this.hiddenMisses.delete(key);
-          return true;
+        const before = this.hiddenMisses.get(key);
+        const seen = new Map<string, number>();
+        for (const tag of unexplained) {
+          if (listing.has(tag.name)) continue;
+          seen.set(tag.name, before?.get(tag.name) ?? now);
         }
-        const misses = unexplained.filter((tag) => !listing.has(tag.name)).map((tag) => tag.name);
-        const known = this.hiddenMisses.get(key) ?? new Set<string>();
-        if (misses.every((name) => known.has(name))) return false;
-        this.hiddenMisses.set(key, new Set([...known, ...misses]));
-        return true;
+        if (seen.size === 0) this.hiddenMisses.delete(key);
+        else this.hiddenMisses.set(key, seen);
+        const listedAt = meta.checked_at_ms;
+        if (now - listedAt > ttlMs) return true;
+        return [...seen.values()].some((at) => at > listedAt);
       })
       .map(({ remote }) => remote);
   }

@@ -27,7 +27,7 @@ import {
   topoMergeCommits,
   unappliedUpstreams
 } from "./git-service";
-import { readGraphTagIndex, tagPriority, type GraphLocalTag } from "./graph-tags";
+import { readGraphTagIndex, withoutHiddenTags, type GraphLocalTag } from "./graph-tags";
 import { readRemoteConfig, tagSourcesFor } from "./tag-sources";
 import { readShallowState } from "./shallow-history";
 import type { WorktreeStateService } from "./worktree-state";
@@ -132,23 +132,6 @@ function drawnMovedTags(
     });
   }
   return out;
-}
-
-/** The most prominent tag on `hash` that is not hidden, as the scan picks one. */
-function visibleTagAt(
-  all: Iterable<GraphLocalTag>,
-  hash: string,
-  hidden: ReadonlyMap<string, string>
-): NonNullable<LaneGraph["tags"]>[string] | undefined {
-  let best: { name: string; annotated: boolean; priority: number } | undefined;
-  for (const tag of all) {
-    if (tag.targetId !== hash || hidden.has(tag.name)) continue;
-    // A tag that peels to a commit other than its own object is annotated.
-    const annotated = tag.objectId !== tag.targetId;
-    const priority = tagPriority(tag.name, annotated);
-    if (priority > 0 && (best === undefined || priority > best.priority)) best = { name: tag.name, annotated, priority };
-  }
-  return best === undefined ? undefined : { name: best.name, kind: best.annotated ? "annotated" : "lightweight" };
 }
 
 export function registerGraphHandlers(
@@ -586,14 +569,7 @@ export function registerGraphHandlers(
     // tag, or none. Read per request, like the moved tags, from the stored
     // listings: hiding never rebuilds the lanes.
     const hiddenTags = tagSourcesFor(db).store.hidden(wt.repo_id, out.remotes, out.localTags.values());
-    if (hiddenTags.size > 0) {
-      for (const [hash, tag] of Object.entries(tags)) {
-        if (!hiddenTags.has(tag.name)) continue;
-        const next = visibleTagAt(out.localTags.values(), hash, hiddenTags);
-        if (next === undefined) delete tags[hash];
-        else tags[hash] = next;
-      }
-    }
+    const drawnTags = hiddenTags.size > 0 ? withoutHiddenTags(tags, out.localTags.values(), hiddenTags) : tags;
     const movedTags = drawnMovedTags(db, wt.repo_id, out, commits);
     const shallowState = await shallowRead;
     const shallow =
@@ -608,7 +584,7 @@ export function registerGraphHandlers(
         : undefined;
     return ok({
       commits,
-      tags,
+      tags: drawnTags,
       ...(movedTags.length === 0 ? {} : { movedTags }),
       tips: out.tips,
       remoteTips: out.remoteTips,
