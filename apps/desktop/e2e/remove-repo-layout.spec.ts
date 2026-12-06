@@ -26,16 +26,21 @@ type Rect = { top: number; bottom: number; height: number } | null;
 type Frame = {
   viewportHeight: number;
   dialog: Rect;
+  dialogOverflow: number;
   list: Rect;
   listClientHeight: number;
   discards: Rect;
+  discardsOverflow: number;
+  discardsList: Rect;
   gate: Rect;
   button: Rect;
   undecided: boolean;
 };
 type Harness = {
   ready: Promise<void>;
-  mount: (options: { branches: number }) => void;
+  mount: (options: { branches: number; remotes?: number; theme?: "light" | "dark" }) => void;
+  pinEntranceStart: () => void;
+  finishAnimations: () => void;
   measure: () => Frame;
 };
 
@@ -50,11 +55,18 @@ const harness = <T,>(page: Page, run: (h: Harness, arg: unknown) => T, arg?: unk
     [run.toString(), arg] as const
   );
 
-async function resize(app: ElectronApplication, page: Page, height: number): Promise<void> {
-  await app.evaluate(({ BrowserWindow }, h) => {
-    BrowserWindow.getAllWindows()[0]?.setContentSize(1360, h);
-  }, height);
-  await page.waitForFunction((h) => window.innerHeight === h, height, { polling: POLL_MS });
+async function resize(app: ElectronApplication, page: Page, height: number, width = 1360): Promise<void> {
+  await app.evaluate(
+    ({ BrowserWindow }, size) => {
+      BrowserWindow.getAllWindows()[0]?.setContentSize(size.width, size.height);
+    },
+    { width, height }
+  );
+  await page.waitForFunction(
+    (size) => window.innerWidth === size.width && window.innerHeight === size.height,
+    { width, height },
+    { polling: POLL_MS }
+  );
 }
 
 /** Answer every at-risk row with Discard: the bulk button where the dialog
@@ -101,16 +113,30 @@ test.describe("Remove repository dialog layout (harness)", () => {
         await resize(app, page, height);
         await harness(page, (h, arg) => h.mount(arg as { branches: number }), { branches });
         await page.locator(".remove-repo__list").waitFor();
+        // Pin the backdrop entrance animation at t = 0 before answering, matching
+        // a hidden window whose compositor has not yet ticked pg-fade past frame 0.
+        await harness(page, (h) => h.pinEntranceStart());
         await discardEverything(page);
         await page.locator(".remove-repo__gate input").fill("harborapi");
 
+        const entrance = await harness(page, (h) => h.measure());
+        expect(entrance.dialog!.top, "dialog top during entrance").toBeGreaterThanOrEqual(0);
+        expect(entrance.dialog!.bottom, "dialog bottom during entrance").toBeLessThanOrEqual(height);
+        expect(entrance.button!.bottom, "button inside dialog during entrance").toBeLessThanOrEqual(
+          entrance.dialog!.bottom
+        );
+
+        await harness(page, (h) => h.finishAnimations());
         const frame = await harness(page, (h) => h.measure());
         expect(frame.undecided).toBe(false);
         // The list is never squeezed below a few rows' worth of space…
         expect(frame.listClientHeight).toBeGreaterThanOrEqual(Math.min(200, Math.floor(height * 0.22)));
-        // …the warning does not grow with the branch count…
+        // …the warning does not grow with the branch count and stays unclipped…
         expect(frame.discards!.height).toBeLessThanOrEqual(90);
+        expect(frame.discardsOverflow).toBe(0);
         // …and the gate and the button stay inside the dialog and the window.
+        expect(frame.dialogOverflow).toBeLessThanOrEqual(1);
+        expect(frame.dialog!.top).toBeGreaterThanOrEqual(0);
         expect(frame.button!.bottom).toBeLessThanOrEqual(frame.dialog!.bottom);
         expect(frame.dialog!.bottom).toBeLessThanOrEqual(height);
         expect(frame.gate!.bottom).toBeLessThanOrEqual(frame.button!.top);
@@ -125,4 +151,76 @@ test.describe("Remove repository dialog layout (harness)", () => {
       });
     }
   }
+
+  test("expanding Show each on short windows keeps the Remove button inside the dialog and viewport", async () => {
+    // Check settled layout across the app's minimum window (940x600), the 640px
+    // regression height, and standard 860px, with Show each expanded and remotes.
+    const cases: Array<{ width: number; height: number; branches: number; remotes: number }> = [
+      { width: 940, height: 600, branches: 80, remotes: 0 },
+      { width: 940, height: 600, branches: 80, remotes: 2 },
+      { width: 1360, height: 640, branches: 3, remotes: 0 },
+      { width: 1360, height: 640, branches: 80, remotes: 0 },
+      { width: 1360, height: 640, branches: 80, remotes: 2 },
+      { width: 1360, height: 860, branches: 80, remotes: 2 }
+    ];
+
+    for (const c of cases) {
+      const label = `${c.width}x${c.height} branches=${c.branches} remotes=${c.remotes}`;
+      await resize(app, page, c.height, c.width);
+      await harness(
+        page,
+        (h, arg) => h.mount(arg as { branches: number; remotes: number }),
+        { branches: c.branches, remotes: c.remotes }
+      );
+      await page.locator(".remove-repo__list").waitFor();
+      await harness(page, (h) => h.finishAnimations());
+      await discardEverything(page);
+      await page.locator(".remove-repo__gate input").fill("harborapi");
+      await page.locator(".remove-repo__discards-detail summary").click();
+
+      const frame = await harness(page, (h) => h.measure());
+      expect(frame.undecided, `${label} undecided`).toBe(false);
+      expect(frame.dialogOverflow, `${label} dialog overflow`).toBeLessThanOrEqual(1);
+      expect(frame.dialog!.top, `${label} top`).toBeGreaterThanOrEqual(0);
+      expect(frame.dialog!.bottom, `${label} bottom`).toBeLessThanOrEqual(c.height);
+      expect(frame.button!.bottom, `${label} button inside dialog`).toBeLessThanOrEqual(frame.dialog!.bottom);
+      expect(frame.button!.bottom, `${label} button inside viewport`).toBeLessThanOrEqual(c.height);
+      expect(frame.gate!.bottom, `${label} gate above button`).toBeLessThanOrEqual(frame.button!.top);
+      expect(frame.listClientHeight, `${label} list height`).toBeGreaterThanOrEqual(
+        Math.min(200, Math.floor(c.height * 0.22))
+      );
+      expect(frame.discardsList!.height, `${label} expanded list visible`).toBeGreaterThan(0);
+      await expect(page.locator(".modal__create--danger")).toBeEnabled();
+    }
+  });
+
+  test("minimum window (940x600) stays inside the viewport during entrance and once settled", async () => {
+    for (const branches of [0, 80]) {
+      await resize(app, page, 600, 940);
+      await harness(page, (h, arg) => h.mount(arg as { branches: number }), { branches });
+      await page.locator(".remove-repo__list").waitFor();
+      await harness(page, (h) => h.pinEntranceStart());
+      await discardEverything(page);
+      await page.locator(".remove-repo__gate input").fill("harborapi");
+
+      const entrance = await harness(page, (h) => h.measure());
+      expect(entrance.dialog!.top, `940x600 b=${branches} entrance top`).toBeGreaterThanOrEqual(0);
+      expect(entrance.dialog!.bottom, `940x600 b=${branches} entrance bottom`).toBeLessThanOrEqual(600);
+      expect(entrance.button!.bottom, `940x600 b=${branches} entrance button`).toBeLessThanOrEqual(
+        entrance.dialog!.bottom
+      );
+
+      await harness(page, (h) => h.finishAnimations());
+      const frame = await harness(page, (h) => h.measure());
+      expect(frame.undecided).toBe(false);
+      expect(frame.dialogOverflow).toBeLessThanOrEqual(1);
+      expect(frame.discardsOverflow).toBe(0);
+      expect(frame.dialog!.top).toBeGreaterThanOrEqual(0);
+      expect(frame.dialog!.bottom).toBeLessThanOrEqual(600);
+      expect(frame.button!.bottom).toBeLessThanOrEqual(frame.dialog!.bottom);
+      expect(frame.gate!.bottom).toBeLessThanOrEqual(frame.button!.top);
+      expect(frame.listClientHeight).toBeGreaterThanOrEqual(Math.floor(600 * 0.22));
+      await expect(page.locator(".modal__create--danger")).toBeEnabled();
+    }
+  });
 });
