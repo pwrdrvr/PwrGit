@@ -82,6 +82,7 @@ import {
   type DeleteTreeProgress
 } from "../util/delete-tree";
 import { delay } from "../util/timing";
+import { parseGitBoolean } from "./checkout-config-variance";
 import { NO_OPTIONAL_LOCKS, requireExit0, type GitExec } from "./dugite";
 import { readReviewedFetch } from "./bulk-fetch-freshness";
 import { parseHookTrace } from "./hook-trace";
@@ -3966,6 +3967,8 @@ const REPO_REFS_FORMAT = [
   "%(contents:subject)"
 ].join("%09");
 
+const REPO_REFS_WITH_SYMREF_FORMAT = `%(symref)%09${REPO_REFS_FORMAT}`;
+
 type RepoRefRow = {
   fullName: string;
   shortName: string;
@@ -3974,6 +3977,7 @@ type RepoRefRow = {
   track: string;
   lastCommitAt: string;
   subject: string;
+  symref?: string;
 };
 
 /** Parse repository ref rows separately from remote configuration metadata. */
@@ -3999,6 +4003,35 @@ export function parseRepoRefRows(stdout: string): RepoRefRow[] {
       track,
       lastCommitAt,
       subject: fields.slice(6).join("\t")
+    });
+  }
+  return rows;
+}
+
+function parseRepoRefRowsWithSymref(stdout: string): RepoRefRow[] {
+  const rows: RepoRefRow[] = [];
+  for (const line of stdout.split("\n")) {
+    if (line.trim() === "") continue;
+    const fields = line.split("\t");
+    const [
+      symref = "",
+      fullName = "",
+      shortName = "",
+      head = "",
+      upstream = "",
+      track = "",
+      lastCommitAt = ""
+    ] = fields;
+    if (fullName === "" || shortName === "" || head === "") continue;
+    rows.push({
+      fullName,
+      shortName,
+      head,
+      upstream,
+      track,
+      lastCommitAt,
+      subject: fields.slice(7).join("\t"),
+      ...(symref === "" ? {} : { symref })
     });
   }
   return rows;
@@ -4570,16 +4603,11 @@ function trackingStatus(
  * The push URL falls back to the fetch URL, as `git remote get-url --push`
  * does; a remote with several push URLs is drawn by its first.
  */
-export async function listRemoteEndpoints(
-  git: GitExec,
-  cwd: string
-): Promise<Result<RemoteEndpoint[]>> {
-  const raw = await git(["remote", "-v"], cwd);
-  if (!raw.ok) return raw;
-  const checked = requireExit0(raw.value, ["remote", "-v"]);
-  if (!checked.ok) return checked;
+function parseRemoteVerbose(
+  stdout: string
+): Map<string, { fetch?: string; push: string[] }> {
   const urls = new Map<string, { fetch?: string; push: string[] }>();
-  for (const line of checked.value.stdout.split("\n")) {
+  for (const line of stdout.split("\n")) {
     const match = /^([^\t]+)\t(.*) \((fetch|push)\)$/.exec(line.trimEnd());
     if (match === null) continue;
     const [, name = "", url = "", role] = match;
@@ -4588,6 +4616,18 @@ export async function listRemoteEndpoints(
     else entry.fetch ??= url;
     urls.set(name, entry);
   }
+  return urls;
+}
+
+export async function listRemoteEndpoints(
+  git: GitExec,
+  cwd: string
+): Promise<Result<RemoteEndpoint[]>> {
+  const raw = await git(["remote", "-v"], cwd);
+  if (!raw.ok) return raw;
+  const checked = requireExit0(raw.value, ["remote", "-v"]);
+  if (!checked.ok) return checked;
+  const urls = parseRemoteVerbose(checked.value.stdout);
   return ok(
     [...urls].map(([name, entry]) => ({
       name,
@@ -4858,38 +4898,36 @@ export async function applyRemoteTagPlan(
   });
 }
 
-async function remoteValue(
-  git: GitExec,
-  cwd: string,
-  args: string[]
-): Promise<string> {
-  const raw = await git(args, cwd);
-  return raw.ok && raw.value.exitCode === 0 ? raw.value.stdout.trim() : "";
+function parseSkipFetchAllMap(stdout: string): Map<string, boolean> {
+  const out = new Map<string, boolean>();
+  const prefix = "remote.";
+  const suffix = ".skipfetchall";
+  for (const record of stdout.split("\0")) {
+    if (record === "") continue;
+    const newline = record.indexOf("\n");
+    const key = newline < 0 ? record : record.slice(0, newline);
+    const value = newline < 0 ? null : record.slice(newline + 1);
+    if (!key.startsWith(prefix) || !key.endsWith(suffix)) continue;
+    const name = key.slice(prefix.length, -suffix.length);
+    if (name === "") continue;
+    out.set(name, parseGitBoolean(value) === true);
+  }
+  return out;
 }
 
-async function remoteSummary(
-  git: GitExec,
-  cwd: string,
+function buildRemoteSummary(
   name: string,
+  urlsByRemote: ReadonlyMap<string, { fetch?: string; push: string[] }>,
+  skipFetchAllByRemote: ReadonlyMap<string, boolean>,
+  symbolicHeadByRef: ReadonlyMap<string, string>,
   rows: RepoRefRow[],
   localNames: ReadonlySet<string>
-): Promise<RemoteSummary> {
-  const [fetchUrl, pushUrl, symbolicHead, skipFetchAll] = await Promise.all([
-    remoteValue(git, cwd, ["remote", "get-url", name]),
-    remoteValue(git, cwd, ["remote", "get-url", "--push", "--all", "--", name]),
-    remoteValue(git, cwd, [
-      "symbolic-ref",
-      "--quiet",
-      `refs/remotes/${name}/HEAD`
-    ]),
-    remoteValue(git, cwd, [
-      "config",
-      "--bool",
-      "--get",
-      `remote.${name}.skipFetchAll`
-    ])
-  ]);
+): RemoteSummary {
+  const entry = urlsByRemote.get(name);
+  const fetchUrl = entry?.fetch ?? "";
+  const pushUrls = entry?.push ?? [];
   const prefix = `refs/remotes/${name}/`;
+  const symbolicHead = symbolicHeadByRef.get(`${prefix}HEAD`) ?? "";
   // Exclude only the ref that IS the remote's symbolic HEAD, not everything
   // whose last segment happens to be HEAD: `feature/HEAD` is a legal branch,
   // and `listRemoteBranchPage` lists it — so counting it out here would make
@@ -4897,17 +4935,15 @@ async function remoteSummary(
   const branches = rows.filter(
     (row) => row.fullName.startsWith(prefix) && row.fullName !== `${prefix}HEAD`
   );
-  const headPrefix = `refs/remotes/${name}/`;
-  const pushUrls = pushUrl.split(/\r?\n/).filter(Boolean);
   return {
     name,
     fetchUrl,
     pushUrl: pushUrls[0] ?? fetchUrl,
     ...(pushUrls.length > 1 ? { pushUrls } : {}),
-    ...(symbolicHead.startsWith(headPrefix)
-      ? { defaultBranch: symbolicHead.slice(headPrefix.length) }
+    ...(symbolicHead.startsWith(prefix)
+      ? { defaultBranch: symbolicHead.slice(prefix.length) }
       : {}),
-    skipFetchAll: skipFetchAll === "true",
+    skipFetchAll: skipFetchAllByRemote.get(name) === true,
     previewBranches: previewRemoteBranches(branches, prefix, localNames),
     branchCount: branches.length
   };
@@ -4971,25 +5007,33 @@ function remoteBranchOf(row: RepoRefRow, prefix: string): RemoteBranchSummary {
 
 /**
  * Repository-wide local branch relationships and fetched remote snapshots.
- * One `for-each-ref` keeps branch-heavy repositories cheap; remote metadata
- * costs a few bounded configuration probes per configured endpoint.
+ * Uses constant O(1) Git invocations regardless of remote or branch count:
+ * `git remote`, `git remote -v`, one `for-each-ref` with `%(symref)`, one
+ * `config --null --get-regexp` for `skipFetchAll`, and one bounded tag page.
  */
 export async function listRepoRefs(
   git: GitExec,
   cwd: string,
   checkedOutByBranch: ReadonlyMap<string, string[]> = new Map()
 ): Promise<Result<RepoRefs>> {
-  const [names, raw, tagPage] = await Promise.all([
+  const [names, verboseRemotes, skipFetchAllRaw, raw, tagPage] = await Promise.all([
     listRemoteNames(git, cwd),
+    git(["remote", "-v"], cwd, NO_OPTIONAL_LOCKS),
+    git(
+      ["config", "--null", "--get-regexp", "^remote\\..*\\.skipfetchall$"],
+      cwd,
+      NO_OPTIONAL_LOCKS
+    ),
     git(
       [
         "for-each-ref",
         "--sort=-committerdate",
-        `--format=${REPO_REFS_FORMAT}`,
+        `--format=${REPO_REFS_WITH_SYMREF_FORMAT}`,
         "refs/heads",
         "refs/remotes"
       ],
-      cwd
+      cwd,
+      NO_OPTIONAL_LOCKS
     ),
     listTagPage(git, cwd, { limit: TAG_PREVIEW })
   ]);
@@ -4998,7 +5042,21 @@ export async function listRepoRefs(
   if (!tagPage.ok) return tagPage;
   const checked = requireExit0(raw.value, ["for-each-ref"]);
   if (!checked.ok) return checked;
-  const rows = parseRepoRefRows(checked.value.stdout);
+  const rows = parseRepoRefRowsWithSymref(checked.value.stdout);
+  const symbolicHeadByRef = new Map<string, string>();
+  for (const row of rows) {
+    if (row.symref !== undefined && row.symref !== "") {
+      symbolicHeadByRef.set(row.fullName, row.symref);
+    }
+  }
+  const urlsByRemote =
+    verboseRemotes.ok && verboseRemotes.value.exitCode === 0
+      ? parseRemoteVerbose(verboseRemotes.value.stdout)
+      : new Map<string, { fetch?: string; push: string[] }>();
+  const skipFetchAllByRemote =
+    skipFetchAllRaw.ok && skipFetchAllRaw.value.exitCode === 0
+      ? parseSkipFetchAllMap(skipFetchAllRaw.value.stdout)
+      : new Map<string, boolean>();
   const branches = rows
     .filter((row) => row.fullName.startsWith("refs/heads/"))
     .map((row): LocalBranchSummary => {
@@ -5015,8 +5073,15 @@ export async function listRepoRefs(
       };
     });
   const localNames = new Set(branches.map((branch) => branch.name));
-  const remotes = await Promise.all(
-    names.value.map((name) => remoteSummary(git, cwd, name, rows, localNames))
+  const remotes = names.value.map((name) =>
+    buildRemoteSummary(
+      name,
+      urlsByRemote,
+      skipFetchAllByRemote,
+      symbolicHeadByRef,
+      rows,
+      localNames
+    )
   );
   return ok({
     branches,

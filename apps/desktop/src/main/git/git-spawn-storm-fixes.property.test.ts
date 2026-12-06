@@ -15,6 +15,7 @@ import {
   readScopedConfiguration
 } from "./checkout-config-variance";
 import type { GitExec } from "./dugite";
+import { listRepoRefs } from "./git-service";
 import { RepoIndexer } from "./repo-indexer";
 import { createSystemGit } from "./test-support/system-git";
 import { VisibleWorktreeRefresher } from "./visible-refresh";
@@ -614,6 +615,121 @@ describe("Git spawn storm & cache-bypass regression oracles", () => {
       );
     } finally {
       db.close();
+    }
+  });
+
+  it("listRepoRefs runs in O(1) Git spawns across many remotes and matches per-remote Git oracle", async () => {
+    const f = buildFleetFixture(2);
+    f.calls.length = 0;
+    const baselineRefs = await listRepoRefs(f.exec, f.primary, new Map([["main", ["wt-0"]]]));
+    expect(baselineRefs.ok).toBe(true);
+    const singleRemoteSpawns = f.calls.length;
+
+    const originUrl = runGitSync(f.primary, f.env, "remote", "get-url", "origin");
+    const extraRemotes = [
+      "upstream",
+      "MyRemote",
+      "team.fork",
+      "team/fork",
+      "mirror-1",
+      "mirror-2",
+      "mirror-3",
+      "mirror-4",
+      "mirror-5",
+      "mirror-6",
+      "mirror-7"
+    ];
+    for (const name of extraRemotes) {
+      runGitSync(f.primary, f.env, "remote", "add", name, originUrl);
+    }
+    // Exercise multiple push URLs, skipFetchAll true/false, insteadOf, and symbolic HEAD.
+    runGitSync(f.primary, f.env, "remote", "set-url", "--add", "--push", "MyRemote", originUrl);
+    runGitSync(
+      f.primary,
+      f.env,
+      "remote",
+      "set-url",
+      "--add",
+      "--push",
+      "MyRemote",
+      "https://mirror.example.test/org/repo.git"
+    );
+    runGitSync(f.primary, f.env, "config", "remote.team.fork.skipFetchAll", "true");
+    runGitSync(f.primary, f.env, "config", "remote.team/fork.skipFetchAll", "false");
+    runGitSync(f.primary, f.env, "config", "remote.MyRemote.skipFetchAll", "yes");
+    runGitSync(f.primary, f.env, "fetch", "MyRemote");
+    runGitSync(
+      f.primary,
+      f.env,
+      "symbolic-ref",
+      "refs/remotes/MyRemote/HEAD",
+      "refs/remotes/MyRemote/main"
+    );
+
+    f.calls.length = 0;
+    const refs = await listRepoRefs(f.exec, f.primary, new Map([["main", ["wt-0"]]]));
+    expect(refs.ok).toBe(true);
+    if (!refs.ok) return;
+
+    // 12 remotes used to spawn 4 + 4 * 12 = 52 Git processes; now strictly O(1)
+    // (identical spawn count for 1 remote vs 12 remotes, <= 6 total).
+    expect(refs.value.remotes).toHaveLength(1 + extraRemotes.length);
+    expect(f.calls.length).toBe(singleRemoteSpawns);
+    expect(f.calls.length).toBeLessThanOrEqual(6);
+
+    // Differential oracle: compare every remote summary field against direct per-remote Git commands.
+    for (const summary of refs.value.remotes) {
+      const expectedFetch = runGitSync(f.primary, f.env, "remote", "get-url", summary.name);
+      const expectedPushLines = runGitSync(
+        f.primary,
+        f.env,
+        "remote",
+        "get-url",
+        "--push",
+        "--all",
+        "--",
+        summary.name
+      )
+        .split(/\r?\n/)
+        .filter(Boolean);
+      let expectedSymref = "";
+      try {
+        expectedSymref = runGitSync(
+          f.primary,
+          f.env,
+          "symbolic-ref",
+          "--quiet",
+          `refs/remotes/${summary.name}/HEAD`
+        );
+      } catch {
+        expectedSymref = "";
+      }
+      let expectedSkip = false;
+      try {
+        expectedSkip =
+          runGitSync(
+            f.primary,
+            f.env,
+            "config",
+            "--bool",
+            "--get",
+            `remote.${summary.name}.skipFetchAll`
+          ) === "true";
+      } catch {
+        expectedSkip = false;
+      }
+      expect(summary.fetchUrl).toBe(expectedFetch);
+      expect(summary.pushUrl).toBe(expectedPushLines[0] ?? expectedFetch);
+      expect(summary.pushUrls).toEqual(
+        expectedPushLines.length > 1 ? expectedPushLines : undefined
+      );
+      const headPrefix = `refs/remotes/${summary.name}/`;
+      expect(summary.defaultBranch).toBe(
+        expectedSymref.startsWith(headPrefix)
+          ? expectedSymref.slice(headPrefix.length)
+          : undefined
+      );
+      expect(summary.skipFetchAll).toBe(expectedSkip);
     }
   });
 });

@@ -81,7 +81,11 @@ export function isGitLaunchCircuitOpenError(error: unknown): error is GitLaunchC
   );
 }
 
-export const DEFAULT_GIT_LAUNCH_MAX_LAUNCHES = 400;
+// Dedicated Git clients (multi-repo fetches, refs/graph refreshes, and fast
+// Apple Silicon CI) can legitimately burst several hundred Git spawns inside a
+// 2s window, while a runaway spawn storm (like the ~1,500-3,000+ spawns/sec
+// macOS CPU peg incident) exceeds 800 launches in well under a second.
+export const DEFAULT_GIT_LAUNCH_MAX_LAUNCHES = 800;
 export const DEFAULT_GIT_LAUNCH_WINDOW_MS = 2_000;
 export const DEFAULT_GIT_LAUNCH_COOLDOWN_MS = 5_000;
 export const DEFAULT_GIT_LAUNCH_LOG_INTERVAL_MS = 10_000;
