@@ -281,9 +281,11 @@ async function configuredRemotes(
     readScopedConfigurationResult(git, cwd),
     listRemoteEndpoints(git, cwd)
   ]);
-  const config = scopedRes.ok ? scopedRes.value?.values ?? null : null;
+  if (!scopedRes.ok) return scopedRes;
+  if (!endpointsRes.ok) return endpointsRes;
+  const config = scopedRes.value?.values ?? null;
   const urlByName = new Map(
-    (endpointsRes.ok ? endpointsRes.value : []).map((endpoint) => [endpoint.name, endpoint.fetchUrl])
+    endpointsRes.value.map((endpoint) => [endpoint.name, endpoint.fetchUrl])
   );
   const remotes: ConfiguredRemote[] = [];
   for (const name of names) {
