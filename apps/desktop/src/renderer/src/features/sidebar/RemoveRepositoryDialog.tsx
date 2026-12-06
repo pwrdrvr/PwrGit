@@ -126,8 +126,15 @@ export function RemoveRepositoryDialog({
   }, [cancelReview, repo.id]);
 
   useEffect(() => {
-    void load();
+    // StrictMode mounts, cleans up, then mounts again in development; deferring
+    // by a microtask avoids firing a throwaway review + cancel IPC pair.
+    let live = true;
+    queueMicrotask(() => {
+      if (!live) return;
+      void load();
+    });
     return () => {
+      live = false;
       reviewRunRef.current += 1;
       cancelReview();
     };

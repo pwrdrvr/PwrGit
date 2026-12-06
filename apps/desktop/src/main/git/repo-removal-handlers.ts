@@ -48,30 +48,52 @@ export function registerRepoRemovalHandlers(
   deps: RepoRemovalHandlerDeps
 ): RepoRemovalHandlers {
   const hidden = deps.hidden ?? new HiddenRepoStore(deps.db);
-  const activeReviews = new Map<
-    string,
-    { controller: AbortController; webContentsId?: number }
-  >();
+  type ActiveReview = {
+    key: string;
+    owner: number | "local";
+    controller: AbortController;
+    webContentsId?: number;
+  };
+  const activeReviews = new Map<string, ActiveReview>();
+  const activeReviewsByOwner = new Map<number | "local", ActiveReview>();
   let anonymousSeq = 0;
 
   const beginReview = (
     operationId: string,
     ctx: { signal?: AbortSignal; webContentsId?: number }
   ): { controller: AbortController; release: () => void } => {
+    const owner: number | "local" = ctx.webContentsId ?? "local";
+    const previous = activeReviewsByOwner.get(owner);
+    if (previous !== undefined) {
+      previous.controller.abort({
+        kind: "git",
+        code: "aborted",
+        message: "A newer repository removal review superseded this one."
+      });
+    }
     const controller = new AbortController();
     const abortFromContext = (): void => controller.abort(ctx.signal?.reason);
     if (ctx.signal?.aborted === true) abortFromContext();
     else ctx.signal?.addEventListener("abort", abortFromContext, { once: true });
-    activeReviews.set(operationId, {
+    const entry: ActiveReview = {
+      key: operationId,
+      owner,
       controller,
       ...(ctx.webContentsId === undefined
         ? {}
         : { webContentsId: ctx.webContentsId })
-    });
+    };
+    activeReviews.set(operationId, entry);
+    activeReviewsByOwner.set(owner, entry);
     return {
       controller,
       release: () => {
-        activeReviews.delete(operationId);
+        if (activeReviews.get(operationId) === entry) {
+          activeReviews.delete(operationId);
+        }
+        if (activeReviewsByOwner.get(owner) === entry) {
+          activeReviewsByOwner.delete(owner);
+        }
         ctx.signal?.removeEventListener("abort", abortFromContext);
       }
     };

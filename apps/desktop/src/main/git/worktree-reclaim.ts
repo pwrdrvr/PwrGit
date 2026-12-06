@@ -8,7 +8,7 @@ import {
   type ReclaimPlan,
   type Result
 } from "@pwrgit/shared";
-import { pathSize } from "../util/dir-size";
+import { DIR_SIZE_ENTRY_CAP, pathSize } from "../util/dir-size";
 import { NO_OPTIONAL_LOCKS, requireExit0, type GitExec } from "./dugite";
 
 /**
@@ -132,10 +132,17 @@ export type ReclaimPreviewInput = {
 
 export type ReclaimPreviewOptions = {
   signal?: AbortSignal;
+  /** Maximum filesystem entries walked across all paths in one worktree preview. */
+  entryCap?: number;
   /** Injected in tests; production measures the real filesystem. */
-  sizeOf?: (target: string, signal?: AbortSignal) => Promise<{
+  sizeOf?: (
+    target: string,
+    signal?: AbortSignal,
+    entryCap?: number
+  ) => Promise<{
     bytes: number;
     partial: boolean;
+    entries?: number;
   }>;
 };
 
@@ -174,36 +181,53 @@ export async function previewReclaim(
   const parsed = parseCleanDryRun(checked.value.stdout);
   const sizeOf =
     options.sizeOf ??
-    (async (target, signal) => {
-      const measured = await pathSize(
-        target,
-        signal === undefined ? {} : { signal }
-      );
-      return { bytes: measured.bytes, partial: measured.partial };
+    (async (target, signal, entryCap) => {
+      const measured = await pathSize(target, {
+        ...(signal === undefined ? {} : { signal }),
+        ...(entryCap === undefined ? {} : { entryCap })
+      });
+      return {
+        bytes: measured.bytes,
+        partial: measured.partial,
+        entries: measured.entries
+      };
     });
 
   const entries: ReclaimEntry[] = [];
   let totalBytes = 0;
-  // Set when the signal cut sizing short. Every unsized path still gets a row
-  // — dropping them would misrepresent what the command deletes — but at zero
-  // bytes, so the total becomes a floor and has to say so: a confirm reading
-  // "free 8 KB" for a multi-gigabyte delete is the worst outcome here.
-  let sizesPartial = false;
+  let remainingEntries = Math.max(0, options.entryCap ?? DIR_SIZE_ENTRY_CAP);
+  // Set when sizing was cut short (signal, per-worktree entry budget, a path
+  // hitting its entry cap, or dry-run output past RECLAIM_PARSE_CAP). Every
+  // unsized path still gets a row — dropping them would misrepresent what the
+  // command deletes — so the total becomes a floor and has to say so: a
+  // confirm reading "free 8 KB" for a multi-gigabyte delete is the worst
+  // outcome here.
+  let sizesPartial = parsed.truncated;
+  let stopSizing = false;
   for (const path of parsed.paths) {
     const isDirectory = path.endsWith("/");
     // Git paths are always forward-slash, on every platform. Joining with
     // node:path would produce separators git never emitted.
     const absolute = `${input.path.replace(/[/\\]+$/, "")}/${path}`;
-    if (options.signal?.aborted === true) sizesPartial = true;
-    const measured = sizesPartial
-      ? { bytes: 0, partial: true }
-      : await sizeOf(absolute, options.signal);
+    if (options.signal?.aborted === true || remainingEntries <= 0) {
+      stopSizing = true;
+      sizesPartial = true;
+    }
+    const measured = stopSizing
+      ? { bytes: 0, partial: true, entries: 0 }
+      : await sizeOf(absolute, options.signal, remainingEntries);
+    if (!stopSizing) {
+      remainingEntries = Math.max(0, remainingEntries - (measured.entries ?? 0));
+    }
     const entry: ReclaimEntry = {
       path,
       isDirectory,
       sizeBytes: measured.bytes
     };
-    if (measured.partial) entry.sizePartial = true;
+    if (measured.partial) {
+      entry.sizePartial = true;
+      sizesPartial = true;
+    }
     entries.push(entry);
     totalBytes += measured.bytes;
   }

@@ -374,4 +374,139 @@ describe("repo removal sizing invariants", () => {
     expect(!secondResult.ok && secondResult.error.code).toBe("aborted");
     releaseGate?.();
   });
+
+  it("excludes worktrees nested in ..-prefixed directories and linked worktrees nested inside other linked worktrees", async () => {
+    let outerPath = "";
+    let innerPath = "";
+    const f = await createRepoFixture(({ repo, root }) => {
+      writeFileSync(join(repo, ".gitignore"), "..worktrees/\n.worktrees/\nnode_modules/\n");
+      git(repo, ["add", ".gitignore"]);
+      git(repo, ["commit", "-q", "-m", "ignore ..worktrees"]);
+      git(repo, ["push", "-q", "origin", "main"]);
+
+      // Nested under a `..`-prefixed directory name, plus a linked worktree
+      // nested inside that linked worktree.
+      outerPath = gitPath(repo, "..worktrees", "outer");
+      git(repo, ["worktree", "add", "-q", "-b", "feat/outer", outerPath]);
+      git(outerPath, ["push", "-q", "-u", "origin", "feat/outer"]);
+      writeFileSync(join(outerPath, "outer-big.bin"), "x".repeat(4000));
+
+      innerPath = gitPath(outerPath, ".worktrees", "inner");
+      git(repo, ["worktree", "add", "-q", "-b", "feat/inner", innerPath]);
+      git(innerPath, ["push", "-q", "-u", "origin", "feat/inner"]);
+      writeFileSync(join(innerPath, "inner-big.bin"), "y".repeat(6000));
+
+      const store = join(root, "shared-store.bin");
+      writeFileSync(store, "z".repeat(999));
+      linkSync(store, join(repo, "shared.bin"));
+      linkSync(store, join(outerPath, "shared.bin"));
+      linkSync(store, join(innerPath, "shared.bin"));
+    });
+
+    const reviewed = await reviewRepoRemoval(
+      { db: f.db, git: systemGit, sizeWorkerModule: sizeWorkerEntry },
+      f.repoId
+    );
+    expect(reviewed.ok).toBe(true);
+    if (!reviewed.ok) return;
+
+    const primaryRow = reviewed.value.checkouts.find((c) => c.path === f.repo)!;
+    const outerRow = reviewed.value.checkouts.find((c) => c.path === outerPath)!;
+    const innerRow = reviewed.value.checkouts.find((c) => c.path === innerPath)!;
+    expect(primaryRow.bytes).toBe(oracleDirectorySize(f.repo, [outerPath, innerPath]).bytes);
+    expect(outerRow.bytes).toBe(oracleDirectorySize(outerPath, [innerPath]).bytes);
+    expect(innerRow.bytes).toBe(oracleDirectorySize(innerPath).bytes);
+
+    // Custom `measure` fallback without `excludePaths` subtracts direct children only.
+    const rawSizes = new Map<string, number>([
+      [f.repo, 20_000],
+      [outerPath, 10_000],
+      [innerPath, 6_000]
+    ]);
+    const customReviewed = await reviewRepoRemoval(
+      {
+        db: f.db,
+        git: systemGit,
+        measure: async (path) => ({
+          bytes: rawSizes.get(path) ?? 0,
+          entries: 1,
+          partial: false,
+          inaccessible: 0,
+          hardLinks: 0
+        })
+      },
+      f.repoId
+    );
+    expect(customReviewed.ok).toBe(true);
+    if (!customReviewed.ok) return;
+    expect(customReviewed.value.checkouts.find((c) => c.path === f.repo)?.bytes).toBe(10_000);
+    expect(customReviewed.value.checkouts.find((c) => c.path === outerPath)?.bytes).toBe(4_000);
+    expect(customReviewed.value.checkouts.find((c) => c.path === innerPath)?.bytes).toBe(6_000);
+  });
+
+  it("supersedes prior in-flight repo:removalReview calls from the same window even with distinct operationIds", async () => {
+    const f = await createRepoFixture(() => {});
+    const gates: Array<() => void> = [];
+    const statusEntered: Array<() => void> = [];
+    const nextStatus = (): Promise<void> =>
+      new Promise((resolvePromise) => statusEntered.push(resolvePromise));
+
+    const slowGit: GitExec = async (args, cwd, options) => {
+      if (args[0] === "status") {
+        statusEntered.shift()?.();
+        await new Promise<void>((resolvePromise) => {
+          gates.push(resolvePromise);
+          options?.signal?.addEventListener("abort", () => resolvePromise(), { once: true });
+        });
+        if (options?.signal?.aborted) {
+          return {
+            ok: false,
+            error: { kind: "git", code: "aborted", message: "aborted" }
+          };
+        }
+      }
+      return systemGit(args, cwd, options);
+    };
+
+    const bus = new CommandBus();
+    registerRepoRemovalHandlers(bus, {
+      db: f.db,
+      git: slowGit,
+      indexer: f.indexer,
+      state: { lockForRemoval: async () => () => {} },
+      operations: new WorktreeOperationQueue(),
+      trash: trashIntoDirectory(join(f.root, "trash")),
+      sizeWorkerModule: sizeWorkerEntry
+    });
+
+    const wait1 = nextStatus();
+    const r1 = bus.dispatch(
+      "repo:removalReview",
+      { repoId: f.repoId, operationId: "op-1" },
+      { webContentsId: 42 }
+    );
+    await wait1;
+
+    const wait2 = nextStatus();
+    const r2 = bus.dispatch(
+      "repo:removalReview",
+      { repoId: f.repoId, operationId: "op-2" },
+      { webContentsId: 42 }
+    );
+    await wait2;
+
+    const wait3 = nextStatus();
+    const r3 = bus.dispatch(
+      "repo:removalReview",
+      { repoId: f.repoId, operationId: "op-3" },
+      { webContentsId: 42 }
+    );
+    await wait3;
+
+    for (const release of gates) release();
+    const [res1, res2, res3] = await Promise.all([r1, r2, r3]);
+    expect(!res1.ok && res1.error.code).toBe("aborted");
+    expect(!res2.ok && res2.error.code).toBe("aborted");
+    expect(res3.ok).toBe(true);
+  });
 });

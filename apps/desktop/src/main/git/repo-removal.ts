@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   confirmNameMatches,
   err,
@@ -394,17 +394,25 @@ export async function reviewRepoRemoval(
   }
   const remoteNames = remotes.map((r) => r.name);
 
-  const primaryInfo = infos[0];
-  const nestedLinkedPaths =
-    primaryInfo === undefined
-      ? []
-      : infos
-          .slice(1)
-          .filter((info) => {
-            const within = relative(primaryInfo.path, info.path);
-            return within !== "" && !within.startsWith("..") && !isAbsolute(within);
-          })
-          .map((info) => info.path);
+  const isStrictlyWithin = (parent: string, child: string): boolean => {
+    const within = relative(resolve(parent), resolve(child));
+    return (
+      within !== "" &&
+      within !== ".." &&
+      !within.startsWith(`..${sep}`) &&
+      !within.startsWith("../") &&
+      !isAbsolute(within)
+    );
+  };
+
+  const nestedByIndex = infos.map((owner, ownerIndex) =>
+    infos
+      .filter(
+        (other, otherIndex) =>
+          otherIndex !== ownerIndex && isStrictlyWithin(owner.path, other.path)
+      )
+      .map((other) => other.path)
+  );
 
   const includeSizes = deps.includeSizes ?? true;
   const entryCap = deps.sizeEntryCap ?? REMOVAL_SIZE_ENTRY_CAP;
@@ -417,6 +425,7 @@ export async function reviewRepoRemoval(
       REMOVAL_INSPECT_CONCURRENCY,
       async ({ info, index }) => {
         if (isAborted(signal)) return;
+        const excludePaths = nestedByIndex[index];
         checkouts[index] = await inspectCheckout(
           deps.git,
           measure,
@@ -424,7 +433,9 @@ export async function reviewRepoRemoval(
           index === 0,
           branches.value,
           remoteNames,
-          index === 0 && nestedLinkedPaths.length > 0 ? nestedLinkedPaths : undefined,
+          excludePaths !== undefined && excludePaths.length > 0
+            ? excludePaths
+            : undefined,
           signal
         );
       }
@@ -456,19 +467,40 @@ export async function reviewRepoRemoval(
   }
   if (isAborted(signal)) return reviewCancelled();
 
-  // The built-in sizer skips nested worktrees while walking the main checkout,
+  // The built-in sizer skips nested worktrees while walking any parent checkout,
   // avoiding double walks, cap truncation, and hard-link subtraction error.
-  // Keep the subtraction only when a caller injected a custom `measure` that
-  // does not accept `excludePaths`.
+  // Keep direct-child subtraction only when a caller injected a custom `measure`
+  // that does not accept `excludePaths`.
   if (customMeasure !== undefined) {
-    const [main, ...others] = checkouts;
-    if (main !== undefined && main.bytes !== null && !main.bytesPartial) {
-      for (const checkout of others) {
-        const within = relative(main.path, checkout.path);
-        if (checkout.bytes === null || within === "" || within.startsWith("..") || isAbsolute(within)) {
+    const rawBytes = checkouts.map((checkout) => checkout.bytes);
+    for (let ownerIndex = 0; ownerIndex < checkouts.length; ownerIndex += 1) {
+      const owner = checkouts[ownerIndex];
+      if (owner === undefined || owner.bytes === null || owner.bytesPartial) {
+        continue;
+      }
+      for (let childIndex = 0; childIndex < checkouts.length; childIndex += 1) {
+        if (childIndex === ownerIndex) continue;
+        const child = checkouts[childIndex];
+        const childBytes = rawBytes[childIndex];
+        if (
+          child === undefined ||
+          childBytes === null ||
+          childBytes === undefined ||
+          !isStrictlyWithin(owner.path, child.path)
+        ) {
           continue;
         }
-        main.bytes = Math.max(0, main.bytes - checkout.bytes);
+        const hasIntermediate = checkouts.some(
+          (mid, midIndex) =>
+            mid !== undefined &&
+            midIndex !== ownerIndex &&
+            midIndex !== childIndex &&
+            isStrictlyWithin(owner.path, mid.path) &&
+            isStrictlyWithin(mid.path, child.path)
+        );
+        if (!hasIntermediate) {
+          owner.bytes = Math.max(0, owner.bytes - childBytes);
+        }
       }
     }
   }

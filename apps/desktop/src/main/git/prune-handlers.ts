@@ -312,12 +312,16 @@ export function registerPruneHandlers(
         runDirectorySizeSession(sizeWorkerModule, signal, (session) =>
           previewReclaim(git, input, {
             ...(signal === undefined ? {} : { signal }),
-            sizeOf: async (target, sizeSignal) => {
-              const measured = await session.measurePath(
-                target,
-                sizeSignal === undefined ? {} : { signal: sizeSignal }
-              );
-              return { bytes: measured.bytes, partial: measured.partial };
+            sizeOf: async (target, sizeSignal, entryCap) => {
+              const measured = await session.measurePath(target, {
+                ...(sizeSignal === undefined ? {} : { signal: sizeSignal }),
+                ...(entryCap === undefined ? {} : { entryCap })
+              });
+              return {
+                bytes: measured.bytes,
+                partial: measured.partial,
+                entries: measured.entries
+              };
             }
           })
         )
@@ -515,12 +519,16 @@ export function registerPruneHandlers(
           { ...base, excludes },
           {
             signal,
-            sizeOf: async (target, sizeSignal) => {
-              const measured = await sizeSession.measurePath(
-                target,
-                sizeSignal === undefined ? {} : { signal: sizeSignal }
-              );
-              return { bytes: measured.bytes, partial: measured.partial };
+            sizeOf: async (target, sizeSignal, entryCap) => {
+              const measured = await sizeSession.measurePath(target, {
+                ...(sizeSignal === undefined ? {} : { signal: sizeSignal }),
+                ...(entryCap === undefined ? {} : { entryCap })
+              });
+              return {
+                bytes: measured.bytes,
+                partial: measured.partial,
+                entries: measured.entries
+              };
             }
           }
         );

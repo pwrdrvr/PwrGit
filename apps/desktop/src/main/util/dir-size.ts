@@ -252,7 +252,7 @@ async function walkDirectory(
     dirsRead += 1;
     if (!inWorker && dirsRead % YIELD_EVERY_DIRS === 0) await yieldToEventLoop();
 
-    if (inWorker && aborted()) {
+    if (aborted()) {
       result.partial = true;
       return finish();
     }
@@ -314,6 +314,9 @@ async function walkDirectory(
   return finish();
 }
 
+const isAborted = (signal: AbortSignal | undefined): boolean =>
+  signal?.aborted === true;
+
 /**
  * Size one path whose kind is not known yet — a `git clean` dry run reports
  * both files and directories, and the caller should not have to stat first.
@@ -322,6 +325,15 @@ export async function pathSize(
   target: string,
   options: DirSizeOptions = {}
 ): Promise<DirSizeResult> {
+  if (isAborted(options.signal)) {
+    return {
+      bytes: 0,
+      entries: 0,
+      partial: true,
+      inaccessible: 0,
+      hardLinks: 0
+    };
+  }
   let stats;
   try {
     stats = await lstat(target);
@@ -331,6 +343,15 @@ export async function pathSize(
       entries: 0,
       partial: false,
       inaccessible: 1,
+      hardLinks: 0
+    };
+  }
+  if (isAborted(options.signal)) {
+    return {
+      bytes: 0,
+      entries: 0,
+      partial: true,
+      inaccessible: 0,
       hardLinks: 0
     };
   }

@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { directorySize, directorySizeInWorker, pathSize } from "./dir-size";
 
 describe("directorySize", () => {
@@ -145,6 +145,27 @@ describe("directorySize", () => {
       }
     }
   });
+
+  it("marks partial when async directorySize aborts during the last-directory yield", async () => {
+    // 24 directories total (root + 23 empty subdirs) hits YIELD_EVERY_DIRS on
+    // the final iteration with an empty stack.
+    for (let i = 0; i < 23; i += 1) mkdirSync(join(root, `d-${i}`));
+    const controller = new AbortController();
+    const originalSetImmediate = globalThis.setImmediate;
+    const spy = vi.spyOn(globalThis, "setImmediate").mockImplementation(((
+      fn: (...args: unknown[]) => void,
+      ...args: unknown[]
+    ) => {
+      controller.abort();
+      return originalSetImmediate(fn, ...args);
+    }) as typeof setImmediate);
+    try {
+      const result = await directorySize(root, { signal: controller.signal });
+      expect(result.partial).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe("pathSize", () => {
@@ -172,5 +193,19 @@ describe("pathSize", () => {
     const result = await pathSize(join(root, "gone"));
     expect(result.bytes).toBe(0);
     expect(result.inaccessible).toBe(1);
+  });
+
+  it("returns partial immediately when called with an already-aborted signal", async () => {
+    const target = join(root, "one.txt");
+    writeFileSync(target, "x".repeat(64));
+    const controller = new AbortController();
+    controller.abort();
+    expect(await pathSize(target, { signal: controller.signal })).toEqual({
+      bytes: 0,
+      entries: 0,
+      partial: true,
+      inaccessible: 0,
+      hardLinks: 0
+    });
   });
 });

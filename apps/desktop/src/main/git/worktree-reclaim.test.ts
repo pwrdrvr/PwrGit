@@ -284,4 +284,91 @@ describe("reclaim against real git", () => {
       "build.log"
     );
   });
+
+  it("shares one entryCap across all ignored paths and sets sizesPartial whenever any entry is capped", async () => {
+    writeFileSync(join(repo, ".gitignore"), "packages/*/node_modules/\n");
+    // 8 tracked monorepo packages, each with an ignored node_modules of 20 files.
+    for (let pkg = 0; pkg < 8; pkg += 1) {
+      const pkgDir = join(repo, "packages", `pkg-${pkg}`);
+      mkdirSync(pkgDir, { recursive: true });
+      writeFileSync(join(pkgDir, "package.json"), `{"name":"pkg-${pkg}"}\n`);
+    }
+    git(repo, ["add", ".gitignore", "packages"]);
+    git(repo, ["commit", "-q", "-m", "add monorepo packages"]);
+
+    for (let pkg = 0; pkg < 8; pkg += 1) {
+      const nm = join(repo, "packages", `pkg-${pkg}`, "node_modules");
+      mkdirSync(nm, { recursive: true });
+      for (let i = 0; i < 20; i += 1) {
+        writeFileSync(join(nm, `f-${i}.js`), bytes(100));
+      }
+    }
+
+    const observedCaps: number[] = [];
+    let walkedEntries = 0;
+    const plan = await previewReclaim(
+      systemGit,
+      {
+        worktreeId: "w1",
+        repoName: "demo",
+        branch: "main",
+        path: repo,
+        excludes: []
+      },
+      {
+        entryCap: 35,
+        sizeOf: async (target, signal, entryCap) => {
+          if (entryCap !== undefined) observedCaps.push(entryCap);
+          const measured = await import("../util/dir-size").then((m) =>
+            m.pathSize(target, {
+              ...(signal === undefined ? {} : { signal }),
+              ...(entryCap === undefined ? {} : { entryCap })
+            })
+          );
+          walkedEntries += measured.entries;
+          return {
+            bytes: measured.bytes,
+            partial: measured.partial,
+            entries: measured.entries
+          };
+        }
+      }
+    );
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+
+    // Total entries walked across ALL 8 directories stay strictly within entryCap.
+    expect(walkedEntries).toBeLessThanOrEqual(35);
+    expect(observedCaps).toEqual([35, 15]);
+    // Every reported path still keeps a row (confirm must never drop paths).
+    expect(plan.value.pathCount).toBe(8);
+    expect(plan.value.entries.length).toBe(8);
+    // Because sizing was capped, both the capped/unsized entries and the plan
+    // total must flag themselves as a lower bound.
+    expect(plan.value.entries.filter((entry) => entry.sizePartial === true).length).toBe(7);
+    expect(plan.value.sizesPartial).toBe(true);
+  });
+
+  it("marks plan.sizesPartial when a single entry reports partial even without exhausting the worktree budget", async () => {
+    const plan = await previewReclaim(
+      systemGit,
+      {
+        worktreeId: "w1",
+        repoName: "demo",
+        branch: "main",
+        path: repo,
+        excludes: []
+      },
+      {
+        sizeOf: async (target) => ({
+          bytes: target.endsWith("node_modules/") ? 4096 : 512,
+          partial: target.endsWith("node_modules/")
+        })
+      }
+    );
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    expect(plan.value.entries.some((entry) => entry.sizePartial === true)).toBe(true);
+    expect(plan.value.sizesPartial).toBe(true);
+  });
 });

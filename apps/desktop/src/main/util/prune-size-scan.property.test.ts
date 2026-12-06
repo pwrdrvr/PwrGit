@@ -351,3 +351,122 @@ it("guards against session teardown while a measurement is in flight without war
   });
   expect(logMain).not.toHaveBeenCalled();
 });
+
+it("survives randomized worker crashes, per-call aborts, session aborts, and early close without hanging", async () => {
+  const dirA = join(root, "chaos-a");
+  const dirB = join(root, "chaos-b");
+  const fileC = join(root, "chaos-c.bin");
+  const linkD = join(root, "chaos-d.link");
+  mkdirSync(dirA);
+  mkdirSync(dirB);
+  writeFileSync(join(dirA, "f1"), Buffer.alloc(100));
+  writeFileSync(join(dirB, "f2"), Buffer.alloc(200));
+  writeFileSync(fileC, Buffer.alloc(50));
+  symlinkSync(fileC, linkD);
+
+  const workerPath = join(root, "chaos-worker.mjs");
+  writeFileSync(
+    workerPath,
+    `
+      import { parentPort, workerData } from "node:worker_threads";
+      const cancelled = workerData;
+      parentPort.on("message", ({ root }) => {
+        if (root.endsWith("CRASH")) process.exit(1);
+        const delayMs = root.endsWith("chaos-a") ? 5 : 1;
+        setTimeout(() => {
+          if (Atomics.load(cancelled, 0) !== 0) {
+            parentPort.postMessage({ bytes: 0, entries: 0, partial: true, inaccessible: 0, hardLinks: 0 });
+            return;
+          }
+          const bytes = root.endsWith("chaos-a") ? 100 : 200;
+          parentPort.postMessage({ bytes, entries: 1, partial: false, inaccessible: 0, hardLinks: 0 });
+        }, delayMs);
+      });
+    `
+  );
+
+  type Op =
+    | { kind: "dirA"; abortCall: boolean }
+    | { kind: "dirB"; abortCall: boolean }
+    | { kind: "fileC" }
+    | { kind: "linkD" }
+    | { kind: "crash" }
+    | { kind: "abortSession" };
+
+  await fc.assert(
+    fc.asyncProperty(
+      fc.array(
+        fc.oneof(
+          fc.record({ kind: fc.constant("dirA" as const), abortCall: fc.boolean() }),
+          fc.record({ kind: fc.constant("dirB" as const), abortCall: fc.boolean() }),
+          fc.record({ kind: fc.constant("fileC" as const) }),
+          fc.record({ kind: fc.constant("linkD" as const) }),
+          fc.record({ kind: fc.constant("crash" as const) }),
+          fc.record({ kind: fc.constant("abortSession" as const) })
+        ),
+        { minLength: 1, maxLength: 7 }
+      ),
+      fc.boolean(),
+      async (ops: Op[], closeEarly: boolean) => {
+        vi.clearAllMocks();
+        const sessionCtrl = new AbortController();
+        const dangling: Promise<unknown>[] = [];
+
+        await runDirectorySizeSession(workerPath, sessionCtrl.signal, async (session) => {
+          let sessionAborted = false;
+          for (const op of ops) {
+            if (op.kind === "abortSession") {
+              sessionCtrl.abort();
+              sessionAborted = true;
+              continue;
+            }
+            if (op.kind === "crash") {
+              const pending = session.measureDir(join(root, "CRASH"));
+              if (closeEarly) dangling.push(pending);
+              else {
+                const res = await pending;
+                if (sessionAborted) expect(res.partial).toBe(true);
+                else expect(res.inaccessible).toBe(1);
+              }
+              continue;
+            }
+            if (op.kind === "fileC") {
+              const res = await session.measurePath(fileC);
+              if (sessionAborted) expect(res.partial).toBe(true);
+              else expect(res.bytes).toBe(50);
+              continue;
+            }
+            if (op.kind === "linkD") {
+              const res = await session.measurePath(linkD);
+              if (sessionAborted) expect(res.partial).toBe(true);
+              else expect(res.bytes).toBe(0);
+              continue;
+            }
+            const target = op.kind === "dirA" ? dirA : dirB;
+            const expectedBytes = op.kind === "dirA" ? 100 : 200;
+            const callCtrl = op.abortCall ? new AbortController() : undefined;
+            const pending = session.measureDir(
+              target,
+              callCtrl === undefined ? undefined : { signal: callCtrl.signal }
+            );
+            if (callCtrl !== undefined) setTimeout(() => callCtrl.abort(), 1);
+            if (closeEarly) {
+              dangling.push(pending);
+            } else {
+              const res = await pending;
+              if (sessionAborted) expect(res.partial).toBe(true);
+              else if (!op.abortCall) {
+                expect(res.bytes).toBe(expectedBytes);
+                expect(res.partial).toBe(false);
+              }
+            }
+          }
+        });
+
+        const settled = await Promise.all(dangling);
+        for (const res of settled) expect(res).toBeDefined();
+      }
+    ),
+    { numRuns: 15 }
+  );
+});
