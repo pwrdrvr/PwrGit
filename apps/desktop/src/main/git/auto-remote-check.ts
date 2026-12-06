@@ -158,12 +158,18 @@ export async function checkRemoteTips(
     remote: string; cwd: string;
     targets: Map<string, { target: Target; cwd: string; owners: Map<string, boolean> }>
   }>();
-  const sharedResult = await readSharedTrackingBatch(git, worktrees);
-  if (sharedResult.kind === "abort") {
-    for (const worktree of worktrees) {
-      answers.set(worktree.id, err(sharedResult.error));
+  const abortRemaining = (stop: TipAnswer): Map<string, TipAnswer> => {
+    for (const rest of worktrees) {
+      const existing = answers.get(rest.id);
+      if (existing === undefined || (existing.ok && existing.value === "unavailable")) {
+        answers.set(rest.id, stop);
+      }
     }
     return answers;
+  };
+  const sharedResult = await readSharedTrackingBatch(git, worktrees);
+  if (sharedResult.kind === "abort") {
+    return abortRemaining(err(sharedResult.error));
   }
   const shared = sharedResult.kind === "shared" ? sharedResult.batch : null;
   for (const worktree of worktrees) {
@@ -194,12 +200,7 @@ export async function checkRemoteTips(
       const config = await readTrackingConfiguration(git, worktree.path, worktree.branch);
       if (!config.ok) {
         answers.set(worktree.id, config);
-        if (isBatchStopError(config.error)) {
-          for (const rest of worktrees) {
-            if (!answers.has(rest.id)) answers.set(rest.id, config);
-          }
-          return answers;
-        }
+        if (isBatchStopError(config.error)) return abortRemaining(config);
         continue;
       }
       ({ endpoints, upstreamRef, mergeRef } = config.value);
@@ -218,7 +219,11 @@ export async function checkRemoteTips(
     };
     const planned = await remoteTargets(worktree.branch, parent, endpoints, upstreamRef, mergeRef, symbolicHead,
       fetchMappings);
-    if (!planned.ok) { answers.set(worktree.id, planned); continue; }
+    if (!planned.ok) {
+      answers.set(worktree.id, planned);
+      if (isBatchStopError(planned.error)) return abortRemaining(planned);
+      continue;
+    }
     answers.set(worktree.id, ok(planned.value.length === 0 ? "untracked" : "unavailable"));
     for (const target of planned.value) {
       const endpoint = endpoints.find((endpoint) => endpoint.name === target.remote)!;
@@ -255,7 +260,11 @@ export async function checkRemoteTips(
     // Windows' command-line limit: ask for all heads, then select exact refs.
     const patterns = refs.reduce((length, ref) => length + ref.length + 1, 0) < 8_000 ? refs : [];
     const advertised = await git(["ls-remote", "--heads", remote, ...patterns], cwd);
-    if (!advertised.ok) { fail(advertised); continue; }
+    if (!advertised.ok) {
+      fail(advertised);
+      if (isBatchStopError(advertised.error)) return abortRemaining(advertised);
+      continue;
+    }
     if (advertised.value.exitCode !== 0) {
       fail(err({ kind: "remote", code: "fetch_failed", message: sanitizeGitLogDetail(advertised.value.stderr) || "Remote tip check failed." }));
       continue;
@@ -268,11 +277,19 @@ export async function checkRemoteTips(
       const remoteHead = heads.get(target.remoteRef) ?? "";
       const deleted = !heads.has(target.remoteRef);
       const local = await git(["rev-parse", "--verify", "--quiet", target.localRef], targetCwd);
-      if (!local.ok) { failOwners(owners, local); continue; }
+      if (!local.ok) {
+        failOwners(owners, local);
+        if (isBatchStopError(local.error)) return abortRemaining(local);
+        continue;
+      }
       const current = local.value.exitCode === 0 ? local.value.stdout.trim() : null;
       if (!(deleted ? current === null : current === remoteHead)) {
         const updated = await exclusive(() => syncTrackingRef(git, targetCwd, target, remoteHead, deleted));
-        if (!updated.ok) { failOwners(owners, updated); continue; }
+        if (!updated.ok) {
+          failOwners(owners, updated);
+          if (isBatchStopError(updated.error)) return abortRemaining(updated);
+          continue;
+        }
         if (updated.value) onFetched();
       }
       for (const id of owners.keys()) if (answers.get(id)?.ok) answers.set(id, ok("checked"));
@@ -338,7 +355,10 @@ async function remoteTargets(
     for (const endpoint of endpoints) {
       const optional = endpoint.name !== source?.remote;
       const mappings = await fetchMappings(endpoint.name);
-      if (!mappings.ok) { if (!optional) return mappings; continue; }
+      if (!mappings.ok) {
+        if (!optional || isBatchStopError(mappings.error)) return mappings;
+        continue;
+      }
       if (mappings.value.exitCode !== 0 && mappings.value.exitCode !== 1) {
         if (!optional) return err({ kind: "remote", code: "remote_config_failed", message: "Could not read fetch mappings." });
         continue;

@@ -198,6 +198,36 @@ describe("GitLaunchCircuitBreaker", () => {
     expect(() => breaker.admit({ cwd: "/repo/a", args: ["status"] })).not.toThrow();
   });
 
+  it("aggregates startsByCommand safely when argv tokens collide with Object.prototype keys", () => {
+    const logs: GitLaunchCircuitLogDetails[] = [];
+    const breaker = new GitLaunchCircuitBreaker({
+      maxLaunches: 4,
+      windowMs: 2_000,
+      cooldownMs: 5_000,
+      now: () => 1_000,
+      onLog: (details) => logs.push(details)
+    });
+    breaker.admit({ cwd: "/repo/a", args: ["toString"] });
+    breaker.admit({ cwd: "/repo/a", args: ["constructor"] });
+    breaker.admit({ cwd: "/repo/a", args: ["valueOf"] });
+    breaker.admit({ cwd: "/repo/a", args: ["__proto__"] });
+    expect(() => breaker.admit({ cwd: "/repo/a", args: ["status"] })).toThrow();
+
+    expect(logs).toHaveLength(1);
+    const cmds = logs[0]!.startsByCommand!;
+    expect(cmds["toString"]).toBe(1);
+    expect(cmds["constructor"]).toBe(1);
+    expect(cmds["valueOf"]).toBe(1);
+    expect(cmds["__proto__"]).toBe(1);
+    const payload = formatGitLaunchCircuitLogPayload(logs[0]!);
+    expect(payload["startsByCommand"]).toEqual([
+      "__proto__:1",
+      "constructor:1",
+      "toString:1",
+      "valueOf:1"
+    ]);
+  });
+
   it("keeps formatted structured log payload well under logger field compaction limits", () => {
     const payload = formatGitLaunchCircuitLogPayload({
       event: "opened",

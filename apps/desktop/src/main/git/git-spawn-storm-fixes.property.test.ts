@@ -544,6 +544,66 @@ describe("Git spawn storm & cache-bypass regression oracles", () => {
         expect(answer.error.code).toBe("git_launch_circuit_open");
       }
     }
+
+    // If the circuit opens later (during `ls-remote` or `rev-parse` across multiple
+    // worktrees/remotes), checkRemoteTips must short-circuit immediately instead of
+    // iterating over remaining remotes/targets.
+    const secondRemote = join(f.root, "remote2.git");
+    runGitSync(f.root, f.env, "init", "--bare", "-b", "main", secondRemote);
+    runGitSync(f.primary, f.env, "remote", "add", "mirror", secondRemote);
+    let lsRemoteAttempts = 0;
+    const stopOnLsRemote: GitExec = (args, cwd, options) => {
+      if (args[0] === "ls-remote") {
+        lsRemoteAttempts++;
+        return Promise.resolve({
+          ok: false,
+          error: { kind: "git", code: "git_launch_circuit_open", message: "circuit open" }
+        });
+      }
+      return f.exec(args, cwd, options);
+    };
+    const lsStopped = await checkRemoteTips(
+      stopOnLsRemote,
+      f.worktrees,
+      null,
+      (run) => run(),
+      () => undefined
+    );
+    expect(lsRemoteAttempts).toBe(1);
+    for (const wt of f.worktrees) {
+      const answer = lsStopped.get(wt.id);
+      expect(answer?.ok).toBe(false);
+      if (answer !== undefined && !answer.ok) {
+        expect(answer.error.code).toBe("git_launch_circuit_open");
+      }
+    }
+
+    let revParseAttempts = 0;
+    const stopOnRevParse: GitExec = (args, cwd, options) => {
+      if (args[0] === "rev-parse") {
+        revParseAttempts++;
+        return Promise.resolve({
+          ok: false,
+          error: { kind: "git", code: "aborted", message: "aborted" }
+        });
+      }
+      return f.exec(args, cwd, options);
+    };
+    const revStopped = await checkRemoteTips(
+      stopOnRevParse,
+      f.worktrees,
+      null,
+      (run) => run(),
+      () => undefined
+    );
+    expect(revParseAttempts).toBe(1);
+    for (const wt of f.worktrees) {
+      const answer = revStopped.get(wt.id);
+      expect(answer?.ok).toBe(false);
+      if (answer !== undefined && !answer.ok) {
+        expect(answer.error.code).toBe("aborted");
+      }
+    }
   });
 
   it("property: any subset of visible worktrees scrolling never triggers false compute on untouched checkouts", async () => {

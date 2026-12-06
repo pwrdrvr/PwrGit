@@ -3981,19 +3981,23 @@ type RepoRefRow = {
 };
 
 /** Parse repository ref rows separately from remote configuration metadata. */
-export function parseRepoRefRows(stdout: string): RepoRefRow[] {
+export function parseRepoRefRows(
+  stdout: string,
+  options: { withSymref?: boolean } = {}
+): RepoRefRow[] {
+  const withSymref = options.withSymref === true;
+  const offset = withSymref ? 1 : 0;
   const rows: RepoRefRow[] = [];
   for (const line of stdout.split("\n")) {
     if (line.trim() === "") continue;
     const fields = line.split("\t");
-    const [
-      fullName = "",
-      shortName = "",
-      head = "",
-      upstream = "",
-      track = "",
-      lastCommitAt = ""
-    ] = fields;
+    const symref = withSymref ? (fields[0] ?? "") : "";
+    const fullName = fields[offset] ?? "";
+    const shortName = fields[offset + 1] ?? "";
+    const head = fields[offset + 2] ?? "";
+    const upstream = fields[offset + 3] ?? "";
+    const track = fields[offset + 4] ?? "";
+    const lastCommitAt = fields[offset + 5] ?? "";
     if (fullName === "" || shortName === "" || head === "") continue;
     rows.push({
       fullName,
@@ -4002,35 +4006,7 @@ export function parseRepoRefRows(stdout: string): RepoRefRow[] {
       upstream,
       track,
       lastCommitAt,
-      subject: fields.slice(6).join("\t")
-    });
-  }
-  return rows;
-}
-
-function parseRepoRefRowsWithSymref(stdout: string): RepoRefRow[] {
-  const rows: RepoRefRow[] = [];
-  for (const line of stdout.split("\n")) {
-    if (line.trim() === "") continue;
-    const fields = line.split("\t");
-    const [
-      symref = "",
-      fullName = "",
-      shortName = "",
-      head = "",
-      upstream = "",
-      track = "",
-      lastCommitAt = ""
-    ] = fields;
-    if (fullName === "" || shortName === "" || head === "") continue;
-    rows.push({
-      fullName,
-      shortName,
-      head,
-      upstream,
-      track,
-      lastCommitAt,
-      subject: fields.slice(7).join("\t"),
+      subject: fields.slice(offset + 6).join("\t"),
       ...(symref === "" ? {} : { symref })
     });
   }
@@ -5042,7 +5018,7 @@ export async function listRepoRefs(
   if (!tagPage.ok) return tagPage;
   const checked = requireExit0(raw.value, ["for-each-ref"]);
   if (!checked.ok) return checked;
-  const rows = parseRepoRefRowsWithSymref(checked.value.stdout);
+  const rows = parseRepoRefRows(checked.value.stdout, { withSymref: true });
   const symbolicHeadByRef = new Map<string, string>();
   for (const row of rows) {
     if (row.symref !== undefined && row.symref !== "") {

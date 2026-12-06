@@ -490,23 +490,30 @@ export class GitLaunchCircuitBreaker {
     startsByCommand: Record<string, number>;
     topCwds: Array<{ cwd: string; count: number }>;
   } {
-    const startsByPurpose: Record<string, number> = {};
-    const startsByCommand: Record<string, number> = {};
+    const purposeCounts = new Map<string, number>();
+    const commandCounts = new Map<string, number>();
     const cwdCounts = new Map<string, number>();
     for (let i = this.head; i < this.launches.length; i++) {
       const entry = this.launches[i]!;
-      startsByPurpose[entry.purpose] = (startsByPurpose[entry.purpose] ?? 0) + 1;
-      startsByCommand[entry.command] = (startsByCommand[entry.command] ?? 0) + 1;
+      purposeCounts.set(entry.purpose, (purposeCounts.get(entry.purpose) ?? 0) + 1);
+      commandCounts.set(entry.command, (commandCounts.get(entry.command) ?? 0) + 1);
       cwdCounts.set(entry.cwd, (cwdCounts.get(entry.cwd) ?? 0) + 1);
     }
+    const toCountRecord = (counts: Map<string, number>): Record<string, number> => {
+      const record = Object.create(null) as Record<string, number>;
+      for (const [key, count] of counts) {
+        record[key] = count;
+      }
+      return record;
+    };
     const topCwds = [...cwdCounts.entries()]
       .sort((left, right) => right[1] - left[1] || (left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0))
       .slice(0, MAX_TOP_CWDS)
       .map(([cwd, count]) => ({ cwd: cleanSingleLine(cwd, MAX_LOGGED_CWD_CHARS), count }));
     return {
       distinctCwds: cwdCounts.size,
-      startsByPurpose,
-      startsByCommand,
+      startsByPurpose: toCountRecord(purposeCounts),
+      startsByCommand: toCountRecord(commandCounts),
       topCwds
     };
   }
