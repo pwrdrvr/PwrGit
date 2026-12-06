@@ -47,6 +47,18 @@ change.
    access, capacity or ownership; never silently fall back to the physical
    desktop. Existing GitHub Actions jobs and genuinely hidden harnesses keep
    their own execution paths.
+9. **Use PwrAgent CPU Reservations for substantial local workloads when
+   available.** Reserve before running a full test suite, heavy build, or other
+   CPU-intensive job, and whenever the operator asks. Use
+   `resource_checkout_discover` to find the machine's CPU capacity. Cap the
+   job's parallelism to fit and request that worker count as explicit `units`.
+   Estimate the job's duration and wait for the grant before starting.
+   Release it when the job exits, including on failure. In Code Mode, prefer
+   `resource_checkout_acquire` and pass its `releaseAction` to
+   `resource_checkout_action` in `finally`. For a queued request outside Code
+   Mode, use `resource_checkout_wait` with a continuation. Routine Dev
+   launches and lightweight checks can proceed directly. When CPU checkout
+   is unavailable, use conservative worker limits.
 
 ## Set up a checkout or worktree
 
