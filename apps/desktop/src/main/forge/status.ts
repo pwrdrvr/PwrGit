@@ -179,6 +179,13 @@ export class ForgeStatusService {
   private inFlight: Promise<ForgeStatus[]> | null = null;
   /** Bumped by every forced read; a pass whose epoch is stale may not publish. */
   private epoch = 0;
+  private revision = 0;
+
+  /** Cached forge reads belong to these credentials and host switches. A
+   * forced recheck can switch accounts even if both report signed in. */
+  get readRevision(): number {
+    return this.revision;
+  }
   /**
    * The last value listeners were given, kept separately from the read cache.
    *
@@ -225,6 +232,7 @@ export class ForgeStatusService {
         githubCredentials.clear();
         clearGitLabTokenCache();
       }
+      this.revision += 1;
     } else {
       const now = this.now();
       if (this.cached !== null) {
@@ -272,6 +280,7 @@ export class ForgeStatusService {
       (statuses.length > 0 && statuses.every((status) => forgeAllHostsOff(status)));
     const changed =
       this.published === null || !sameStatuses(this.published, statuses);
+    if (changed && this.published !== null) this.revision += 1;
     this.cached = { statuses, at: this.now(), healthy };
     this.published = statuses;
     if (changed) {

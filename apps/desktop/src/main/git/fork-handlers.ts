@@ -46,6 +46,7 @@ export function registerForkHandlers(
         );
       });
   };
+  bus.register("repo:forkDialogPrepare", (req) => forks.prepare(req));
   bus.register("repo:forkTargets", (req) =>
     forks.targets(req.host, req.hostname)
   );
@@ -95,6 +96,7 @@ export function registerForkHandlers(
       return result;
     } finally {
       active.delete(req.operationId);
+      forks.invalidateDialogReads();
     }
   });
   bus.register("repo:forkCheckout", async (req) => {
@@ -145,6 +147,7 @@ export function registerForkHandlers(
       return result;
     } finally {
       active.delete(req.operationId);
+      forks.invalidateDialogReads();
     }
   });
   bus.register("repo:cancelFork", (req) => {
