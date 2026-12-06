@@ -1,5 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -358,5 +365,57 @@ describe("prune:reclaim", () => {
       operationId: "reclaim-live"
     });
     expect(cancelled.ok && cancelled.value.cancelled).toBe(false);
+  });
+
+  it("reuses one sizing worker across all worktrees in a multi-worktree reclaim", async () => {
+    const bootLog = join(root, "reclaim-worker-boots.log");
+    const countingWorker = join(root, "counting-reclaim-worker.mjs");
+    writeFileSync(
+      countingWorker,
+      `
+        import { appendFileSync } from "node:fs";
+        import { parentPort } from "node:worker_threads";
+        appendFileSync(${JSON.stringify(bootLog)}, "boot\\n");
+        parentPort.on("message", () => {
+          parentPort.postMessage({
+            bytes: 256,
+            entries: 1,
+            partial: false,
+            inaccessible: 0,
+            hardLinks: 0
+          });
+        });
+      `
+    );
+
+    // Put an ignored directory in both linked worktrees so both trigger directory sizing.
+    mkdirSync(join(root, "wt-done", "node_modules"), { recursive: true });
+    writeFileSync(join(root, "wt-done", "node_modules", "a.js"), "x".repeat(256));
+    mkdirSync(join(root, "wt-busy", "node_modules"), { recursive: true });
+    writeFileSync(join(root, "wt-busy", "node_modules", "b.js"), "y".repeat(256));
+
+    const ops = new WorktreeOperationQueue();
+    const state = new WorktreeStateService(db, recordingGit, ops);
+    const localBus = new CommandBus();
+    registerPruneHandlers(
+      localBus,
+      db,
+      recordingGit,
+      indexer,
+      createWorktreeRefresher(state, db),
+      ops,
+      countingWorker
+    );
+
+    const result = await localBus.dispatch("prune:reclaim", {
+      operationId: "reclaim-shared-worker",
+      worktreeIds: [mergedWorktreeId, dirtyWorktreeId]
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.counts.worktrees.reclaimed).toBe(2);
+    expect(result.value.counts.deletedBytes).toBe(512);
+    const boots = readFileSync(bootLog, "utf8").trim().split("\n");
+    expect(boots).toHaveLength(1);
   });
 });

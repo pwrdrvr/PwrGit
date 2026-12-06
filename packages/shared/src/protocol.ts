@@ -1204,8 +1204,16 @@ export interface Commands {
    * stashes and local branches nothing has checked out. Reads only.
    */
   "repo:removalReview": {
-    req: { repoId: RepoId };
+    req: {
+      repoId: RepoId;
+      /** Pass one to make this review cancellable via `repo:cancelRemovalReview`. */
+      operationId?: string;
+    };
     res: RepoRemovalReview;
+  };
+  "repo:cancelRemovalReview": {
+    req: { operationId: string };
+    res: { cancelled: boolean };
   };
   /**
    * Move a repository's linked worktrees and then its main checkout to the

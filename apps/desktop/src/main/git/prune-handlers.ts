@@ -13,8 +13,11 @@ import type { CommandBus } from "../command-bus";
 import { emitEvent } from "../ipc";
 import { logMain } from "../logs";
 import type { DB } from "../persistence/db";
-import { pathSize } from "../util/dir-size";
-import { runPruneSizeWorker } from "../util/prune-size-scan";
+import {
+  runDirectorySizeSession,
+  runPruneSizeWorker,
+  type SizeWorkerSession
+} from "../util/prune-size-scan";
 import { sanitizeGitLogDetail, type GitExec } from "./dugite";
 import type { RepoIndexer } from "./repo-indexer";
 import { previewReclaim, reclaimIgnored } from "./worktree-reclaim";
@@ -304,8 +307,27 @@ export function registerPruneHandlers(
     // issued one after another under one id: cancelling reaches the one that
     // is running, and the caller stops asking for the rest.
     const operationId = req.operationId?.trim() ?? "";
+    const runPreview = (signal?: AbortSignal) =>
+      operations.run(req.worktreeId, () =>
+        runDirectorySizeSession(sizeWorkerModule, signal, (session) =>
+          previewReclaim(git, input, {
+            ...(signal === undefined ? {} : { signal }),
+            sizeOf: async (target, sizeSignal, entryCap) => {
+              const measured = await session.measurePath(target, {
+                ...(sizeSignal === undefined ? {} : { signal: sizeSignal }),
+                ...(entryCap === undefined ? {} : { entryCap })
+              });
+              return {
+                bytes: measured.bytes,
+                partial: measured.partial,
+                entries: measured.entries
+              };
+            }
+          })
+        )
+      );
     if (operationId === "") {
-      return operations.run(req.worktreeId, () => previewReclaim(git, input));
+      return runPreview(ctx.signal);
     }
     const existing = active.get(operationId);
     const { controller, release } =
@@ -313,9 +335,7 @@ export function registerPruneHandlers(
         ? begin(operationId, ctx)
         : { controller: existing.controller, release: () => {} };
     try {
-      return await operations.run(req.worktreeId, () =>
-        previewReclaim(git, input, { signal: controller.signal })
-      );
+      return await runPreview(controller.signal);
     } finally {
       release();
     }
@@ -363,69 +383,80 @@ export function registerPruneHandlers(
     );
     try {
       progress({ phase: "starting", completedWorktrees: 0 });
-      for (const worktreeId of req.worktreeIds) {
-        const row = reclaimRow(db, worktreeId);
-        if (row === undefined) {
-          results.push({
-            worktreeId,
-            repoName: "",
-            branch: "",
-            path: "",
-            outcome: "failed",
-            plannedBytes: 0,
-            plannedPaths: 0,
-            message: "worktree not found"
-          });
-          progress({
-            phase: "worktree_completed",
-            completedWorktrees: results.length,
-            worktreeId,
-            result: results[results.length - 1]!
-          });
-          continue;
+      await runDirectorySizeSession(
+        sizeWorkerModule,
+        controller.signal,
+        async (sizeSession) => {
+          for (const worktreeId of req.worktreeIds) {
+            const row = reclaimRow(db, worktreeId);
+            if (row === undefined) {
+              results.push({
+                worktreeId,
+                repoName: "",
+                branch: "",
+                path: "",
+                outcome: "failed",
+                plannedBytes: 0,
+                plannedPaths: 0,
+                message: "worktree not found"
+              });
+              progress({
+                phase: "worktree_completed",
+                completedWorktrees: results.length,
+                worktreeId,
+                result: results[results.length - 1]!
+              });
+              continue;
+            }
+            const base = {
+              worktreeId,
+              repoName: row.repoName,
+              branch: row.branch,
+              path: row.path
+            };
+            if (controller.signal.aborted) {
+              results.push({
+                ...base,
+                outcome: "cancelled",
+                reason: "cancelled",
+                plannedBytes: 0,
+                plannedPaths: 0
+              });
+              progress({
+                phase: "worktree_completed",
+                completedWorktrees: results.length,
+                worktreeId,
+                branch: row.branch,
+                repoName: row.repoName,
+                result: results[results.length - 1]!
+              });
+              continue;
+            }
+            progress({
+              phase: "worktree_started",
+              completedWorktrees: results.length,
+              worktreeId,
+              branch: row.branch,
+              repoName: row.repoName
+            });
+            const result = await reclaimOne(
+              base,
+              excludes,
+              controller.signal,
+              sizeSession
+            );
+            results.push(result);
+            progress({
+              phase: "worktree_completed",
+              completedWorktrees: results.length,
+              worktreeId,
+              branch: row.branch,
+              repoName: row.repoName,
+              result
+            });
+          }
         }
-        const base = {
-          worktreeId,
-          repoName: row.repoName,
-          branch: row.branch,
-          path: row.path
-        };
-        if (controller.signal.aborted) {
-          results.push({
-            ...base,
-            outcome: "cancelled",
-            reason: "cancelled",
-            plannedBytes: 0,
-            plannedPaths: 0
-          });
-          progress({
-            phase: "worktree_completed",
-            completedWorktrees: results.length,
-            worktreeId,
-            branch: row.branch,
-            repoName: row.repoName,
-            result: results[results.length - 1]!
-          });
-          continue;
-        }
-        progress({
-          phase: "worktree_started",
-          completedWorktrees: results.length,
-          worktreeId,
-          branch: row.branch,
-          repoName: row.repoName
-        });
-        const result = await reclaimOne(base, excludes, controller.signal);
-        results.push(result);
-        progress({
-          phase: "worktree_completed",
-          completedWorktrees: results.length,
-          worktreeId,
-          branch: row.branch,
-          repoName: row.repoName,
-          result
-        });
-      }
+      );
     } finally {
       release();
     }
@@ -467,7 +498,8 @@ export function registerPruneHandlers(
       path: string;
     },
     excludes: string[],
-    signal: AbortSignal
+    signal: AbortSignal,
+    sizeSession: SizeWorkerSession
   ): Promise<ReclaimWorktreeResult> {
     const gone = missingWorktreeError(db, base.worktreeId);
     if (gone !== null) {
@@ -487,12 +519,16 @@ export function registerPruneHandlers(
           { ...base, excludes },
           {
             signal,
-            sizeOf: async (target, sizeSignal) => {
-              const measured = await pathSize(
-                target,
-                sizeSignal === undefined ? {} : { signal: sizeSignal }
-              );
-              return { bytes: measured.bytes, partial: measured.partial };
+            sizeOf: async (target, sizeSignal, entryCap) => {
+              const measured = await sizeSession.measurePath(target, {
+                ...(sizeSignal === undefined ? {} : { signal: sizeSignal }),
+                ...(entryCap === undefined ? {} : { entryCap })
+              });
+              return {
+                bytes: measured.bytes,
+                partial: measured.partial,
+                entries: measured.entries
+              };
             }
           }
         );

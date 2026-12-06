@@ -1092,9 +1092,14 @@ export function parseWorktreeList(stdout: string): WorktreeInfo[] {
 /** List a repository's worktrees (primary first). */
 export async function listWorktrees(
   git: GitExec,
-  repoPath: string
+  repoPath: string,
+  options?: { signal?: AbortSignal }
 ): Promise<Result<WorktreeInfo[]>> {
-  const raw = await git(["worktree", "list", "--porcelain"], repoPath);
+  const raw = await git(
+    ["worktree", "list", "--porcelain"],
+    repoPath,
+    options?.signal === undefined ? undefined : { signal: options.signal }
+  );
   if (!raw.ok) return raw;
   const checked = requireExit0(raw.value, ["worktree", "list"]);
   if (!checked.ok) return checked;

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   confirmNameMatches,
   err,
@@ -17,6 +17,7 @@ import type { DB } from "../persistence/db";
 import { deleteTree } from "../util/delete-tree";
 import { directorySize, type DirSizeResult } from "../util/dir-size";
 import { mapLimit } from "../util/map-limit";
+import { runDirectorySizeSession } from "../util/prune-size-scan";
 import { NO_OPTIONAL_LOCKS, requireExit0, type GitExec } from "./dugite";
 import { listWorktrees, worktreeRemove, type WorktreeInfo } from "./git-service";
 import { hashId } from "./repo-indexer";
@@ -36,18 +37,43 @@ export type RemovalReviewDeps = {
   db: DB;
   git: GitExec;
   measure?: (path: string) => Promise<DirSizeResult>;
+  /** Sizing worker module for off-main serialized directory walks. */
+  sizeWorkerModule?: string | URL;
+  /** Abort an in-flight review (for example when the dialog or window closes). */
+  signal?: AbortSignal;
+  /** Measure checkout disk sizes. Execute-time revalidation sets this to false:
+   *  sizes are display context and never participate in removal safety checks. */
+  includeSizes?: boolean;
+  /** Entry ceiling per checkout walk; defaults to REMOVAL_SIZE_ENTRY_CAP. */
+  sizeEntryCap?: number;
 };
 
 type RepoRow = { id: string; profile_id: string; name: string; path: string };
 
+const isAborted = (signal: AbortSignal | undefined): boolean =>
+  signal?.aborted ?? false;
+
+const reviewCancelled = (): Result<never> =>
+  err({
+    kind: "git",
+    code: "aborted",
+    message: "The repository removal review was cancelled."
+  });
+
 const run = async (
   git: GitExec,
   args: string[],
-  cwd: string
+  cwd: string,
+  signal?: AbortSignal
 ): Promise<Result<string>> => {
+  if (isAborted(signal)) return reviewCancelled();
   // Every call goes through `git -C` (gitProcessInvocation): a process cwd
   // inside a checkout about to be moved is what makes Windows refuse the move.
-  const raw = await git(args, cwd, NO_OPTIONAL_LOCKS);
+  const raw = await git(
+    args,
+    cwd,
+    signal === undefined ? NO_OPTIONAL_LOCKS : { ...NO_OPTIONAL_LOCKS, signal }
+  );
   if (!raw.ok) return raw;
   const checked = requireExit0(raw.value, args);
   return checked.ok ? ok(checked.value.stdout) : checked;
@@ -96,13 +122,14 @@ const IN_PROGRESS_PATHS: [string, RemovalInProgress][] = [
 
 async function inProgressOperation(
   git: GitExec,
-  checkoutPath: string
+  checkoutPath: string,
+  signal?: AbortSignal
 ): Promise<Result<RemovalInProgress | null>> {
   // One spawn for all six: `--git-path` resolves each name inside this
   // checkout's own admin directory, which for a linked worktree is not
   // `<path>/.git/…`. Relative answers are relative to the `-C` directory.
   const args = ["rev-parse", ...IN_PROGRESS_PATHS.flatMap(([name]) => ["--git-path", name])];
-  const out = await run(git, args, checkoutPath);
+  const out = await run(git, args, checkoutPath, signal);
   if (!out.ok) return out;
   const paths = lines(out.value);
   for (const [index, [, kind]] of IN_PROGRESS_PATHS.entries()) {
@@ -135,13 +162,20 @@ function pushRemoteFor(
   return remotes.length === 1 ? (remotes[0] ?? null) : null;
 }
 
+type CheckoutMeasurer = (
+  path: string,
+  excludePaths?: readonly string[]
+) => Promise<DirSizeResult>;
+
 async function inspectCheckout(
   git: GitExec,
-  measure: (path: string) => Promise<DirSizeResult>,
+  measure: CheckoutMeasurer | null,
   info: WorktreeInfo,
   isPrimary: boolean,
   branches: Map<string, BranchInfo>,
-  remotes: string[]
+  remotes: string[],
+  excludePaths: readonly string[] | undefined,
+  signal: AbortSignal | undefined
 ): Promise<RemovalCheckout> {
   const base: RemovalCheckout = {
     worktreeId: hashId(info.path),
@@ -163,6 +197,7 @@ async function inspectCheckout(
     inspectError: null,
     committedAt: null
   };
+  if (isAborted(signal)) return base;
   // Git's `prunable` is its own `.git`-link test; it never says so for a
   // locked worktree, so stat those (repo-indexer.ts makes the same call).
   if (info.prunable || (!isPrimary && !checkoutExists(info.path))) {
@@ -171,13 +206,14 @@ async function inspectCheckout(
   const status = await run(
     git,
     ["status", "--porcelain=v2", "--branch", "--untracked-files=all"],
-    info.path
+    info.path,
+    signal
   );
   if (!status.ok) {
     return { ...base, inspectError: status.error.message };
   }
   const parsed = parseRemovalStatus(status.value);
-  const operation = await inProgressOperation(git, info.path);
+  const operation = await inProgressOperation(git, info.path, signal);
   let unpushed = 0;
   if (/^[0-9a-f]{7,}$/i.test(parsed.head)) {
     // Reachable from HEAD and from no remote-tracking ref. One question for a
@@ -185,12 +221,14 @@ async function inspectCheckout(
     const counted = await run(
       git,
       ["rev-list", "--count", "HEAD", "--not", "--remotes"],
-      info.path
+      info.path,
+      signal
     );
     if (!counted.ok) return { ...base, inspectError: counted.error.message };
     unpushed = Number(counted.value.trim()) || 0;
   }
-  const size = await measure(info.path);
+  if (isAborted(signal)) return base;
+  const size = measure === null ? null : await measure(info.path, excludePaths);
   return {
     ...base,
     branch: parsed.branch,
@@ -203,14 +241,15 @@ async function inspectCheckout(
     inProgress: operation.ok ? operation.value : null,
     inspectError: operation.ok ? null : operation.error.message,
     pushRemote: pushRemoteFor(parsed.branch, branches, remotes),
-    bytes: size.bytes,
-    bytesPartial: size.partial
+    bytes: size === null ? null : size.bytes,
+    bytesPartial: size === null ? false : size.partial
   };
 }
 
 async function readBranches(
   git: GitExec,
-  repoPath: string
+  repoPath: string,
+  signal?: AbortSignal
 ): Promise<Result<Map<string, BranchInfo>>> {
   const out = await run(
     git,
@@ -219,7 +258,8 @@ async function readBranches(
       "--format=%(refname:short)%00%(upstream:remotename)%00%(upstream:short)%00%(committerdate:iso-strict)",
       "refs/heads"
     ],
-    repoPath
+    repoPath,
+    signal
   );
   if (!out.ok) return out;
   const map = new Map<string, BranchInfo>();
@@ -245,18 +285,21 @@ const COMMIT_DATE_CHUNK = 200;
 async function commitDates(
   git: GitExec,
   repoPath: string,
-  shas: string[]
+  shas: string[],
+  signal?: AbortSignal
 ): Promise<Map<string, string>> {
   const unique = [...new Set(shas.filter((sha) => /^[0-9a-f]{7,}$/i.test(sha)))];
   const dates = new Map<string, string>();
   for (let start = 0; start < unique.length; start += COMMIT_DATE_CHUNK) {
+    if (isAborted(signal)) break;
     const chunk = unique.slice(start, start + COMMIT_DATE_CHUNK);
     const out = await run(
       git,
       // No signature checks: with log.showSignature set, each signed head
       // would run gpg and print its verdict into the output.
       ["log", "--no-walk=unsorted", "--no-show-signature", "--format=%H%x00%cI", ...chunk, "--"],
-      repoPath
+      repoPath,
+      signal
     );
     if (!out.ok) continue;
     for (const line of lines(out.value)) {
@@ -272,7 +315,8 @@ async function commitDates(
  *  only the decorated (tip) commits printed. */
 async function branchesOnNoRemote(
   git: GitExec,
-  repoPath: string
+  repoPath: string,
+  signal?: AbortSignal
 ): Promise<Result<Set<string>>> {
   const out = await run(
     git,
@@ -285,7 +329,8 @@ async function branchesOnNoRemote(
       "--decorate-refs=refs/heads/",
       "--format=%D"
     ],
-    repoPath
+    repoPath,
+    signal
   );
   if (!out.ok) return out;
   const names = new Set<string>();
@@ -308,6 +353,8 @@ export async function reviewRepoRemoval(
   repoId: string,
   now: () => number = Date.now
 ): Promise<Result<RepoRemovalReview>> {
+  const signal = deps.signal;
+  if (isAborted(signal)) return reviewCancelled();
   const repo = deps.db
     .prepare("SELECT id, profile_id, name, path FROM repos WHERE id = ?")
     .get(repoId) as RepoRow | undefined;
@@ -321,18 +368,18 @@ export async function reviewRepoRemoval(
       message: `The main checkout is not on disk: ${repo.path}. PwrGit drops it on the next scan.`
     });
   }
-  const measure =
-    deps.measure ??
-    ((path: string) => directorySize(path, { entryCap: REMOVAL_SIZE_ENTRY_CAP }));
-  const listed = await listWorktrees(deps.git, repo.path);
+  const gitSignal = signal === undefined ? undefined : { signal };
+  const listed = await listWorktrees(deps.git, repo.path, gitSignal);
+  if (isAborted(signal)) return reviewCancelled();
   if (!listed.ok) return listed;
   const infos = listed.value.filter((w) => !w.bare);
   const [remoteOut, branches, stashes, atRisk] = await Promise.all([
-    run(deps.git, ["remote", "-v"], repo.path),
-    readBranches(deps.git, repo.path),
-    listStashes(deps.git, repo.path),
-    branchesOnNoRemote(deps.git, repo.path)
+    run(deps.git, ["remote", "-v"], repo.path, signal),
+    readBranches(deps.git, repo.path, signal),
+    listStashes(deps.git, repo.path, gitSignal),
+    branchesOnNoRemote(deps.git, repo.path, signal)
   ]);
+  if (isAborted(signal)) return reviewCancelled();
   if (!remoteOut.ok) return remoteOut;
   if (!branches.ok) return branches;
   if (!stashes.ok) return stashes;
@@ -347,33 +394,114 @@ export async function reviewRepoRemoval(
   }
   const remoteNames = remotes.map((r) => r.name);
 
-  const checkouts = new Array<RemovalCheckout>(infos.length);
-  await mapLimit(
-    infos.map((info, index) => ({ info, index })),
-    REMOVAL_INSPECT_CONCURRENCY,
-    async ({ info, index }) => {
-      checkouts[index] = await inspectCheckout(
-        deps.git,
-        measure,
-        info,
-        index === 0,
-        branches.value,
-        remoteNames
-      );
-    }
+  const isStrictlyWithin = (parent: string, child: string): boolean => {
+    const within = relative(resolve(parent), resolve(child));
+    return (
+      within !== "" &&
+      within !== ".." &&
+      !within.startsWith(`..${sep}`) &&
+      !within.startsWith("../") &&
+      !isAbsolute(within)
+    );
+  };
+
+  const nestedByIndex = infos.map((owner, ownerIndex) =>
+    infos
+      .filter(
+        (other, otherIndex) =>
+          otherIndex !== ownerIndex && isStrictlyWithin(owner.path, other.path)
+      )
+      .map((other) => other.path)
   );
 
-  // A worktree nested in the main checkout's folder was measured twice, and
-  // goes to the Trash before the main checkout does: the main checkout's
-  // share is what is left. Not from a floor, which may not have reached it.
-  const [main, ...others] = checkouts;
-  if (main !== undefined && main.bytes !== null && !main.bytesPartial) {
-    for (const checkout of others) {
-      const within = relative(main.path, checkout.path);
-      if (checkout.bytes === null || within === "" || within.startsWith("..") || isAbsolute(within)) {
+  const includeSizes = deps.includeSizes ?? true;
+  const entryCap = deps.sizeEntryCap ?? REMOVAL_SIZE_ENTRY_CAP;
+  const customMeasure = deps.measure;
+  const checkouts = new Array<RemovalCheckout>(infos.length);
+
+  const inspectAll = async (measure: CheckoutMeasurer | null): Promise<void> => {
+    await mapLimit(
+      infos.map((info, index) => ({ info, index })),
+      REMOVAL_INSPECT_CONCURRENCY,
+      async ({ info, index }) => {
+        if (isAborted(signal)) return;
+        const excludePaths = nestedByIndex[index];
+        checkouts[index] = await inspectCheckout(
+          deps.git,
+          measure,
+          info,
+          index === 0,
+          branches.value,
+          remoteNames,
+          excludePaths !== undefined && excludePaths.length > 0
+            ? excludePaths
+            : undefined,
+          signal
+        );
+      }
+    );
+  };
+
+  if (!includeSizes) {
+    await inspectAll(null);
+  } else if (customMeasure !== undefined) {
+    await inspectAll((path) => customMeasure(path));
+  } else if (deps.sizeWorkerModule !== undefined) {
+    await runDirectorySizeSession(deps.sizeWorkerModule, signal, (session) =>
+      inspectAll((path, excludePaths) =>
+        session.measureDir(path, {
+          entryCap,
+          trackActivity: false,
+          ...(excludePaths === undefined ? {} : { excludePaths })
+        })
+      )
+    );
+  } else {
+    await inspectAll((path, excludePaths) =>
+      directorySize(path, {
+        entryCap,
+        ...(signal === undefined ? {} : { signal }),
+        ...(excludePaths === undefined ? {} : { excludePaths })
+      })
+    );
+  }
+  if (isAborted(signal)) return reviewCancelled();
+
+  // The built-in sizer skips nested worktrees while walking any parent checkout,
+  // avoiding double walks, cap truncation, and hard-link subtraction error.
+  // Keep direct-child subtraction only when a caller injected a custom `measure`
+  // that does not accept `excludePaths`.
+  if (customMeasure !== undefined) {
+    const rawBytes = checkouts.map((checkout) => checkout.bytes);
+    for (let ownerIndex = 0; ownerIndex < checkouts.length; ownerIndex += 1) {
+      const owner = checkouts[ownerIndex];
+      if (owner === undefined || owner.bytes === null || owner.bytesPartial) {
         continue;
       }
-      main.bytes = Math.max(0, main.bytes - checkout.bytes);
+      for (let childIndex = 0; childIndex < checkouts.length; childIndex += 1) {
+        if (childIndex === ownerIndex) continue;
+        const child = checkouts[childIndex];
+        const childBytes = rawBytes[childIndex];
+        if (
+          child === undefined ||
+          childBytes === null ||
+          childBytes === undefined ||
+          !isStrictlyWithin(owner.path, child.path)
+        ) {
+          continue;
+        }
+        const hasIntermediate = checkouts.some(
+          (mid, midIndex) =>
+            mid !== undefined &&
+            midIndex !== ownerIndex &&
+            midIndex !== childIndex &&
+            isStrictlyWithin(owner.path, mid.path) &&
+            isStrictlyWithin(mid.path, child.path)
+        );
+        if (!hasIntermediate) {
+          owner.bytes = Math.max(0, owner.bytes - childBytes);
+        }
+      }
     }
   }
 
@@ -386,21 +514,26 @@ export async function reviewRepoRemoval(
     ),
     REMOVAL_INSPECT_CONCURRENCY,
     async (checkout) => {
+      if (isAborted(signal)) return;
       const counted = await run(
         deps.git,
         ["rev-list", "--count", `refs/heads/${checkout.branch}`, "--not", "--remotes"],
-        repo.path
+        repo.path,
+        signal
       );
       checkout.unpushed = counted.ok ? Number(counted.value.trim()) || 1 : 1;
     }
   );
+  if (isAborted(signal)) return reviewCancelled();
 
   // When each checkout last saw a commit: HEAD's date, one spawn for all.
   const dates = await commitDates(
     deps.git,
     repo.path,
-    checkouts.map((c) => c.head)
+    checkouts.map((c) => c.head),
+    signal
   );
+  if (isAborted(signal)) return reviewCancelled();
   // Heads are full ids (`worktree list` and `status --porcelain=v2` print
   // them whole), so this is a lookup, not a prefix search.
   for (const checkout of checkouts) {
@@ -418,14 +551,17 @@ export async function reviewRepoRemoval(
     loose.slice(0, REMOVAL_BRANCH_COUNT_CAP),
     REMOVAL_INSPECT_CONCURRENCY,
     async (name) => {
+      if (isAborted(signal)) return;
       const counted = await run(
         deps.git,
         ["rev-list", "--count", `refs/heads/${name}`, "--not", "--remotes"],
-        repo.path
+        repo.path,
+        signal
       );
       counts.set(name, counted.ok ? Number(counted.value.trim()) || 1 : 1);
     }
   );
+  if (isAborted(signal)) return reviewCancelled();
 
   const newest = stashes.value[0];
   const [primary, ...linked] = checkouts;
@@ -491,7 +627,12 @@ export async function executeRepoRemoval(
   deps: RemovalExecuteDeps,
   request: RemovalRequest
 ): Promise<Result<RepoRemovalResult>> {
-  const reviewed = await reviewRepoRemoval(deps, request.repoId);
+  // Revalidate Git state without re-walking every checkout's filesystem for
+  // display byte totals: removal decisions and safety gates never read `bytes`.
+  const reviewed = await reviewRepoRemoval(
+    { ...deps, includeSizes: false },
+    request.repoId
+  );
   if (!reviewed.ok) return reviewed;
   const review = reviewed.value;
   const status = removalStatus(review, request.decisions);

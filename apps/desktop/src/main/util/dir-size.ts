@@ -1,6 +1,6 @@
 import { lstatSync, opendirSync, type Dirent, type Stats } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { resolve, sep } from "node:path";
 
 /**
  * Measuring a checkout is measuring its `node_modules`, so this is the one
@@ -57,10 +57,41 @@ export type DirSizeOptions = {
   signal?: AbortSignal;
   entryCap?: number;
   trackActivity?: boolean;
+  /** Directory roots to skip descending into (for example, linked worktrees
+   *  nested inside the primary checkout). */
+  excludePaths?: readonly string[] | ReadonlySet<string>;
+};
+
+export type WorkerDirSizeOptions = {
+  entryCap?: number;
+  trackActivity?: boolean;
+  excludePaths?: readonly string[];
 };
 
 const yieldToEventLoop = (): Promise<void> =>
-  new Promise((resolve) => setImmediate(resolve));
+  new Promise((resolvePromise) => setImmediate(resolvePromise));
+
+/** Fast path for joining a directory path and a single `Dirent.name` entry
+ *  without `path.join`'s full path normalization on every file. */
+function joinChild(dir: string, name: string): string {
+  if (dir === "") return name;
+  const last = dir.charCodeAt(dir.length - 1);
+  if (last === 47 || last === 92) return dir + name;
+  return dir + sep + name;
+}
+
+const excludeKey = (path: string, caseInsensitive: boolean): string =>
+  caseInsensitive ? path.toLowerCase() : path;
+
+function normalizeExcludes(
+  excludePaths: readonly string[] | ReadonlySet<string> | undefined,
+  caseInsensitive: boolean
+): Set<string> | null {
+  if (excludePaths === undefined) return null;
+  const out = new Set<string>();
+  for (const path of excludePaths) out.add(excludeKey(resolve(path), caseInsensitive));
+  return out.size === 0 ? null : out;
+}
 
 /**
  * Sum the apparent size of everything under `root`, bounded and cancellable.
@@ -76,16 +107,26 @@ export async function directorySize(
   return walkDirectory(root, options, () => options.signal?.aborted === true);
 }
 
-/** Used in the prune worker, where blocking metadata calls avoid a libuv
+/** Used in the sizing worker, where blocking metadata calls avoid a libuv
  * round trip for each entry without blocking main. */
 export function directorySizeInWorker(
   root: string,
   cancelled: Int32Array,
-  entryCap = DIR_SIZE_ENTRY_CAP
+  options: number | WorkerDirSizeOptions = DIR_SIZE_ENTRY_CAP
 ): Promise<DirSizeResult> {
+  const normalized: DirSizeOptions =
+    typeof options === "number"
+      ? { trackActivity: true, entryCap: options }
+      : {
+          trackActivity: options.trackActivity ?? true,
+          entryCap: options.entryCap ?? DIR_SIZE_ENTRY_CAP,
+          ...(options.excludePaths === undefined
+            ? {}
+            : { excludePaths: options.excludePaths })
+        };
   return walkDirectory(
     root,
-    { trackActivity: true, entryCap },
+    normalized,
     () => Atomics.load(cancelled, 0) !== 0,
     true
   );
@@ -96,7 +137,9 @@ type ReadStats = (path: string) => Stats | Promise<Stats>;
 function readWorkerDirectory(
   path: string,
   remaining: number,
-  aborted: () => boolean
+  aborted: () => boolean,
+  excluded: Set<string> | null,
+  caseInsensitive: boolean
 ): Dirent[] {
   if (aborted()) return [];
   // Node may stat entries whose types the filesystem omitted. Bound that work
@@ -108,6 +151,13 @@ function readWorkerDirectory(
     while (entries.length <= remaining && !aborted()) {
       const entry = directory.readSync();
       if (entry === null) break;
+      if (
+        excluded !== null &&
+        entry.isDirectory() &&
+        excluded.has(excludeKey(joinChild(path, entry.name), caseInsensitive))
+      ) {
+        continue;
+      }
       entries.push(entry);
     }
   } finally {
@@ -118,7 +168,11 @@ function readWorkerDirectory(
 
 async function walkDirectory(
   root: string,
-  { entryCap = DIR_SIZE_ENTRY_CAP, trackActivity = false }: DirSizeOptions,
+  {
+    entryCap = DIR_SIZE_ENTRY_CAP,
+    trackActivity = false,
+    excludePaths
+  }: DirSizeOptions,
   aborted: () => boolean,
   inWorker = false
 ): Promise<DirSizeResult> {
@@ -129,6 +183,12 @@ async function walkDirectory(
     inaccessible: 0,
     hardLinks: 0
   };
+  const caseInsensitive = process.platform === "win32";
+  const excluded = normalizeExcludes(excludePaths, caseInsensitive);
+  const initialRoot = excluded === null ? root : resolve(root);
+  if (excluded !== null && excluded.has(excludeKey(initialRoot, caseInsensitive))) {
+    return result;
+  }
   // Only files with nlink > 1 are recorded, so the ordinary case costs nothing:
   // a tree with no hard links never puts a key in here.
   const seenLinks = new Set<string>();
@@ -160,7 +220,7 @@ async function walkDirectory(
     result.bytes += stats.size;
   };
   const readStats: ReadStats = inWorker ? lstatSync : lstat;
-  const stack: string[] = [root];
+  const stack: string[] = [initialRoot];
   let dirsRead = 0;
 
   while (stack.length > 0) {
@@ -177,7 +237,13 @@ async function walkDirectory(
     try {
       if (trackActivity) observe(await readStats(dir));
       dirents = inWorker
-        ? readWorkerDirectory(dir, Math.ceil(entryCap - result.entries), aborted)
+        ? readWorkerDirectory(
+            dir,
+            Math.ceil(entryCap - result.entries),
+            aborted,
+            excluded,
+            caseInsensitive
+          )
         : await readdir(dir, { withFileTypes: true });
     } catch {
       result.inaccessible += 1;
@@ -186,13 +252,21 @@ async function walkDirectory(
     dirsRead += 1;
     if (!inWorker && dirsRead % YIELD_EVERY_DIRS === 0) await yieldToEventLoop();
 
-    if (inWorker && aborted()) {
+    if (aborted()) {
       result.partial = true;
       return finish();
     }
 
     const files: string[] = [];
     for (const dirent of dirents) {
+      const childPath = joinChild(dir, dirent.name);
+      if (
+        excluded !== null &&
+        dirent.isDirectory() &&
+        excluded.has(excludeKey(childPath, caseInsensitive))
+      ) {
+        continue;
+      }
       // The ceiling is enforced per ENTRY, not per directory: one
       // `node_modules/.pnpm` can hold hundreds of thousands of children, so a
       // check that only ran between directories would sail straight past it.
@@ -203,11 +277,11 @@ async function walkDirectory(
       result.entries += 1;
       // Observe a symlink's own activity without following its target.
       if (dirent.isSymbolicLink()) {
-        if (trackActivity) files.push(join(dir, dirent.name));
+        if (trackActivity) files.push(childPath);
         continue;
       }
-      if (dirent.isDirectory()) stack.push(join(dir, dirent.name));
-      else if (dirent.isFile()) files.push(join(dir, dirent.name));
+      if (dirent.isDirectory()) stack.push(childPath);
+      else if (dirent.isFile()) files.push(childPath);
     }
 
     for (let at = 0; at < files.length; at += STAT_BATCH) {
@@ -240,6 +314,9 @@ async function walkDirectory(
   return finish();
 }
 
+const isAborted = (signal: AbortSignal | undefined): boolean =>
+  signal?.aborted === true;
+
 /**
  * Size one path whose kind is not known yet — a `git clean` dry run reports
  * both files and directories, and the caller should not have to stat first.
@@ -248,6 +325,15 @@ export async function pathSize(
   target: string,
   options: DirSizeOptions = {}
 ): Promise<DirSizeResult> {
+  if (isAborted(options.signal)) {
+    return {
+      bytes: 0,
+      entries: 0,
+      partial: true,
+      inaccessible: 0,
+      hardLinks: 0
+    };
+  }
   let stats;
   try {
     stats = await lstat(target);
@@ -257,6 +343,15 @@ export async function pathSize(
       entries: 0,
       partial: false,
       inaccessible: 1,
+      hardLinks: 0
+    };
+  }
+  if (isAborted(options.signal)) {
+    return {
+      bytes: 0,
+      entries: 0,
+      partial: true,
+      inaccessible: 0,
       hardLinks: 0
     };
   }
