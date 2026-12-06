@@ -9,9 +9,9 @@ overrides:
   hono: "4.13.18"
   "@hono/node-server": "2.1.7"
   qs: "6.17.0"
-  "glob@13.0.6": "14.0.6"
-  "minimatch@9.0.9": "11.0.9"
-  "minimatch@10.2.6": "11.0.9"
+  glob: "14.0.6"
+  "minimatch@>=9 <12": "11.0.10"
+  tar: "8.0.4"
 
 # Ignore machine-local hooks so every install hashes only .pnpmfile.cjs.
 globalPnpmfile: null
@@ -56,6 +56,12 @@ minimumReleaseAgeExclude:
   # Required by the patched glob release.
   - "path-scurry@3.0.0"
 
+  # Security updates for GHSA-3924-r96c-gp9w and node-tar v8 advisories
+  # (Dependabot alerts 82-90, 92-101, 103-104); published 2026-11-30.
+  # Owner-approved before the seven-day cooldown ends.
+  - "minimatch@11.0.10"
+  - "tar@8.0.4"
+
   # Windows security fixes through GHSA-w3gc-668g-rf8f and a batch-file
   # compatibility fix. Owner-approved before the seven-day cooldown ends.
   - "cross-spawn@7.1.2"
@@ -75,7 +81,12 @@ minimumReleaseAgeExclude:
   - "zod@4.5.1"
 
 patchedDependencies:
+  # Preserve @electron/asar@3 and rimraf@2 compatibility when overriding glob to v14.
+  "@electron/asar@3.4.1": patches/@electron__asar@3.4.1.patch
   # Backport sverweij/dependency-cruiser#1136 (merged) and #1137 at
   # a71569c64ffbd3503b78951ce451064cf53ad9a3, with local resolution invalidation fixes.
   # Retire once a published version includes the optimizations and passes depcruise-cache.test.mjs.
   dependency-cruiser@18.9.0: patches/dependency-cruiser@18.9.0.patch
+  # Finish hashing downloaded headers before tar 8 extracts them.
+  node-gyp@12.4.0: patches/node-gyp@12.4.0.patch
+  rimraf@2.6.3: patches/rimraf@2.6.3.patch
