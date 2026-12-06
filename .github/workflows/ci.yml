@@ -86,7 +86,10 @@ jobs:
           cache-key-suffix: pwrgit-tree-d416c1c78119b25fe03ee3ef78b75af0d69b10a7-v1
           cache-inputs: |
             .nvmrc
+            patches/@electron__asar@3.4.1.patch
             patches/dependency-cruiser@18.9.0.patch
+            patches/node-gyp@12.4.0.patch
+            patches/rimraf@2.6.3.patch
             scripts/check-node-version.mjs
             scripts/linux-sandbox.mjs
             scripts/lib/cli-entrypoint.mjs
@@ -112,7 +115,10 @@ jobs:
           cache-key-suffix: pwrgit-tree-d416c1c78119b25fe03ee3ef78b75af0d69b10a7-v1
           cache-inputs: |
             .nvmrc
+            patches/@electron__asar@3.4.1.patch
             patches/dependency-cruiser@18.9.0.patch
+            patches/node-gyp@12.4.0.patch
+            patches/rimraf@2.6.3.patch
             scripts/check-node-version.mjs
             scripts/linux-sandbox.mjs
             scripts/lib/cli-entrypoint.mjs
