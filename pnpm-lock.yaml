@@ -178,7 +178,7 @@ patchedDependencies:
   '@electron/asar@3.4.1': 89dc61285c40169a50e42225fcb6207e021d299b5a2fdc796492deb52c6a3515
   dependency-cruiser@18.9.0: f912389e493dd38107eae1222bf7b1907dee9df5e4e61f906383105043076dce
   node-gyp@12.4.0: 859363a6a28f11e13392fd42c66c6ce94f5c727a482c8e9de56a5d425f13fd9c
-  rimraf@2.6.3: 8f08ca308c7ed67b191c085624bf71a3856242bfdb20ff1b0deb8969a8714a41
+  rimraf@2.6.3: d4c0c6b97b34505c9b7d310033930d8748a621b5070aaa39853522ba461fd55e
 
 importers:
 
@@ -5800,7 +5800,7 @@ snapshots:
 
   retry@0.12.0: {}
 
-  rimraf@2.6.3(patch_hash=8f08ca308c7ed67b191c085624bf71a3856242bfdb20ff1b0deb8969a8714a41):
+  rimraf@2.6.3(patch_hash=d4c0c6b97b34505c9b7d310033930d8748a621b5070aaa39853522ba461fd55e):
     dependencies:
       glob: 14.0.6
 
@@ -6090,7 +6090,7 @@ snapshots:
   temp@0.9.4:
     dependencies:
       mkdirp: 0.5.6
-      rimraf: 2.6.3(patch_hash=8f08ca308c7ed67b191c085624bf71a3856242bfdb20ff1b0deb8969a8714a41)
+      rimraf: 2.6.3(patch_hash=d4c0c6b97b34505c9b7d310033930d8748a621b5070aaa39853522ba461fd55e)
 
   text-decoder@1.2.7:
     dependencies:

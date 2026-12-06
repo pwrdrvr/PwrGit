@@ -21,7 +21,7 @@ const rimraf = tempPkg("rimraf");
 const rimrafAsync = promisify(rimraf);
 const temp = winstaller("temp");
 const { glob } = asar3Req("glob");
-const { Minimatch } = appBuilder("minimatch");
+const { minimatch } = appBuilder("minimatch");
 
 const directories = [];
 
@@ -115,9 +115,13 @@ describe("glob 14 and minimatch 11 compatibility", () => {
     await mkdir(join(syncDir, "nested"), { recursive: true });
     await writeFile(join(asyncDir, "drop-1.tmp"), "1");
     await writeFile(join(asyncDir, "drop-2.tmp"), "2");
+    await writeFile(join(asyncDir, "brace-a.log"), "a");
+    await writeFile(join(asyncDir, "brace-b.log"), "b");
     await writeFile(join(asyncDir, "keep.txt"), "keep");
     await writeFile(join(asyncDir, "nested", "inner.txt"), "inner");
     await writeFile(join(syncDir, "drop-1.tmp"), "1");
+    await writeFile(join(syncDir, "brace-a.log"), "a");
+    await writeFile(join(syncDir, "brace-b.log"), "b");
     await writeFile(join(syncDir, "keep.txt"), "keep");
     await writeFile(join(syncDir, "nested", "inner.txt"), "inner");
 
@@ -126,11 +130,21 @@ describe("glob 14 and minimatch 11 compatibility", () => {
     expect(fs.existsSync(join(asyncDir, "drop-2.tmp"))).toBe(false);
     expect(await readFile(join(asyncDir, "keep.txt"), "utf8")).toBe("keep");
 
+    await rimrafAsync(join(asyncDir, "brace-{a,b}.log"));
+    expect(fs.existsSync(join(asyncDir, "brace-a.log"))).toBe(false);
+    expect(fs.existsSync(join(asyncDir, "brace-b.log"))).toBe(false);
+    expect(await readFile(join(asyncDir, "keep.txt"), "utf8")).toBe("keep");
+
     await rimrafAsync(join(asyncDir, "nested"));
     expect(fs.existsSync(join(asyncDir, "nested"))).toBe(false);
 
     rimraf.sync(join(syncDir, "*.tmp"));
     expect(fs.existsSync(join(syncDir, "drop-1.tmp"))).toBe(false);
+    expect(await readFile(join(syncDir, "keep.txt"), "utf8")).toBe("keep");
+
+    rimraf.sync(join(syncDir, "brace-{a,b}.log"));
+    expect(fs.existsSync(join(syncDir, "brace-a.log"))).toBe(false);
+    expect(fs.existsSync(join(syncDir, "brace-b.log"))).toBe(false);
     expect(await readFile(join(syncDir, "keep.txt"), "utf8")).toBe("keep");
 
     rimraf.sync(join(syncDir, "nested"));
@@ -162,9 +176,12 @@ describe("glob 14 and minimatch 11 compatibility", () => {
     expect(matched).toEqual(["keep.txt"]);
   });
 
-  it("handles __proto__ patterns safely on minimatch 11.0.10 (GHSA-3924-r96c-gp9w)", () => {
-    const matcher = new Minimatch("__proto__");
-    expect(matcher.match("__proto__")).toBe(true);
-    expect(matcher.match("other")).toBe(false);
+  it("prevents __proto__ options from poisoning minimatch() shared cache (GHSA-3924-r96c-gp9w)", () => {
+    const poisonedOptions = JSON.parse('{"__proto__":{"nocase":true}}');
+    expect(minimatch("A", "a", poisonedOptions)).toBe(false);
+    expect(minimatch("A", "a")).toBe(false);
+    expect(minimatch("__proto__", "__proto__")).toBe(true);
+    expect(minimatch("other", "__proto__")).toBe(false);
+    expect(["__proto__", "other"].filter(minimatch.filter("__proto__"))).toEqual(["__proto__"]);
   });
 });

@@ -1,12 +1,15 @@
 diff --git a/rimraf.js b/rimraf.js
 --- a/rimraf.js
 +++ b/rimraf.js
-@@ -59,14 +59,20 @@ function rimraf (p, options, cb) {
+@@ -59,14 +59,23 @@ function rimraf (p, options, cb) {
    var errState = null
    var n = 0
  
 -  if (options.disableGlob || !glob.hasMagic(p))
-+  var globOpts = isWindows ? Object.assign({ windowsPathsNoEscape: true }, options.glob) : options.glob
++  var globOpts = Object.assign(
++    isWindows ? { magicalBraces: true, windowsPathsNoEscape: true } : { magicalBraces: true },
++    options.glob
++  )
 +  if (options.disableGlob || !glob.hasMagic(p, globOpts))
      return afterGlob(null, [p])
  
@@ -24,12 +27,15 @@ diff --git a/rimraf.js b/rimraf.js
    })
  
    function next (er) {
-@@ -270,14 +276,15 @@ function rimrafSync (p, options) {
+@@ -270,14 +279,18 @@ function rimrafSync (p, options) {
  
    var results
  
 -  if (options.disableGlob || !glob.hasMagic(p)) {
-+  var globOpts = isWindows ? Object.assign({ windowsPathsNoEscape: true }, options.glob) : options.glob
++  var globOpts = Object.assign(
++    isWindows ? { magicalBraces: true, windowsPathsNoEscape: true } : { magicalBraces: true },
++    options.glob
++  )
 +  if (options.disableGlob || !glob.hasMagic(p, globOpts)) {
      results = [p]
    } else {
