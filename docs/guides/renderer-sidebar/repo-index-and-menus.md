@@ -128,6 +128,11 @@ Design: `design/Pinned Repos Lead Every Lens - UX Review.dc.html` (1c, turn 3,
 - **Remove opens `RemoveRepositoryDialog`.** Its rules (`removalStatus`,
   `checkoutChoices`) live in `@pwrgit/shared`, so the dialog enables exactly
   what main accepts.
+- **Remove's name gate takes the name in any case** (`confirmNameMatches`,
+  called by both the dialog and main); the label uppercases. Bulk answers go
+  through `decideAll`, never a renderer loop, and the discard warning gives
+  totals (`discardTotals`) with the per-item list behind a disclosure. The
+  list's floor is held by `e2e/remove-repo-layout.spec.ts` (hidden harness).
 - **Both move the selection to the neighbouring repository first**
   (`selectNeighbourOf`); otherwise the window falls back to the first repo.
 - **Hidden repositories return through** `HiddenReposButton` (footer row,

@@ -3,6 +3,8 @@ import {
   branchChoices,
   checkoutChoices,
   checkoutVerdict,
+  confirmNameMatches,
+  decideAll,
   removalStatus,
   type RemovalBranch,
   type RemovalChoice,
@@ -21,6 +23,10 @@ import { revealLabel, revealPath } from "../shell/reveal";
 import {
   checkoutFacts,
   checkoutLabel,
+  commitAge,
+  commitSpan,
+  discardSummary,
+  lastCommitLabel,
   partialCallout,
   pushOffReason,
   removeButtonLabel,
@@ -181,7 +187,7 @@ export function RemoveRepositoryDialog({
 
   const start = async (): Promise<void> => {
     if (review === null || status === null || !status.ready || busy) return;
-    if (status.needsName && name !== review.name) return;
+    if (status.needsName && !confirmNameMatches(name, review.name)) return;
     setError(null);
     let current = review;
     if (status.pushWorktreeIds.length > 0 || status.pushBranches.length > 0) {
@@ -217,6 +223,28 @@ export function RemoveRepositoryDialog({
   const primary = review?.checkouts.find((c) => c.isPrimary) ?? null;
   const decidedRow = (worktreeId: string): RemovalChoice | undefined =>
     decisions.checkouts[worktreeId];
+  const withAge = (facts: string, committedAt: string | null): string => {
+    const age = lastCommitLabel(committedAt);
+    return age === null ? facts : `${facts} · ${age}`;
+  };
+
+  // Everything that takes Keep or Discard and is still on screen: at-risk
+  // checkouts, and — while the main checkout is going — the stash and branch
+  // rows under it. Two or more earn the Discard all / Keep all bar.
+  const answerable =
+    review === null || status === null
+      ? []
+      : [
+          ...review.checkouts
+            .filter((c) => checkoutVerdict(c) === "at_risk" && !(c.isPrimary && status.partial))
+            .map((c) => c.committedAt),
+          ...(status.partial ? [] : review.branches.map((b) => b.committedAt)),
+          ...(status.partial || review.stashes.count === 0 ? [] : [review.stashes.newestAt])
+        ];
+  const span = commitSpan(answerable);
+  const answerAll = (choice: "keep" | "discard"): void => {
+    if (review !== null) setDecisions((d) => decideAll(review, choice, d));
+  };
 
   const renderCheckout = (checkout: RemovalCheckout) => {
     const verdict = checkoutVerdict(checkout);
@@ -241,7 +269,9 @@ export function RemoveRepositoryDialog({
           )}
         </div>
         <div className="remove-repo__path">{checkout.path}</div>
-        <div className="remove-repo__facts">{checkoutFacts(checkout)}</div>
+        <div className="remove-repo__facts">
+          {withAge(checkoutFacts(checkout), checkout.committedAt)}
+        </div>
         {!stays && verdict === "blocked" && (
           <div className="remove-repo__choice">
             <button
@@ -291,7 +321,10 @@ export function RemoveRepositoryDialog({
           </span>
         </div>
         <div className="remove-repo__facts">
-          {branch.unpushed} {branch.unpushed === 1 ? "commit" : "commits"} on no remote · not checked out
+          {withAge(
+            `${branch.unpushed} ${branch.unpushed === 1 ? "commit" : "commits"} on no remote · not checked out`,
+            branch.committedAt
+          )}
         </div>
         <div className="remove-repo__choice">
           <SettingsSegmented<RemovalChoice | "">
@@ -319,7 +352,10 @@ export function RemoveRepositoryDialog({
           </span>
         </div>
         {r.stashes.newestSubject !== null && (
-          <div className="remove-repo__facts">Newest: {r.stashes.newestSubject}</div>
+          <div className="remove-repo__facts">
+            Newest: {r.stashes.newestSubject}
+            {commitAge(r.stashes.newestAt) !== null && ` · ${commitAge(r.stashes.newestAt)}`}
+          </div>
         )}
         <div className="remove-repo__choice">
           <SettingsSegmented<RemovalChoice | "">
@@ -423,9 +459,35 @@ export function RemoveRepositoryDialog({
                     </div>
                   ))
                 )}
-                <div className="remove-repo__fate-note">The remote keeps every pushed branch.</div>
+                {review.remotes.length > 0 && (
+                  <div className="remove-repo__fate-note">The remote keeps every pushed branch.</div>
+                )}
               </div>
             </div>
+
+            {answerable.length >= 2 && (
+              <div className="remove-repo__bulk" role="group" aria-label="Answer every item">
+                <span className="remove-repo__bulk-text">
+                  {answerable.length} at risk{span === null ? "" : ` · ${span}`}
+                </span>
+                <button
+                  type="button"
+                  className="settings-button"
+                  disabled={busy}
+                  onClick={() => answerAll("keep")}
+                >
+                  Keep all
+                </button>
+                <button
+                  type="button"
+                  className="settings-button settings-button--danger"
+                  disabled={busy}
+                  onClick={() => answerAll("discard")}
+                >
+                  Discard all
+                </button>
+              </div>
+            )}
 
             <div className="remove-repo__list">
               {linked.length > 0 && (
@@ -453,17 +515,30 @@ export function RemoveRepositoryDialog({
             {status.partial && <p className="remove-repo__callout">{partialCallout(review, status)}</p>}
 
             {status.needsName && (
-              <p className="remove-repo__discards">
-                This discards {status.discards.join("; ")}. None of it is on a remote.
-              </p>
+              <div className="remove-repo__discards">
+                <p>{discardSummary(status.discardTotals)}</p>
+                {status.discards.length > 1 && (
+                  <details className="remove-repo__discards-detail">
+                    <summary>Show each ({status.discards.length})</summary>
+                    <ul>
+                      {status.discards.map((loss, index) => (
+                        <li key={index}>{loss}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </div>
             )}
             {status.needsName && (
               <label className="field remove-repo__gate">
-                <span className="field__label">Type {review.name} to remove it</span>
+                <span className="field__label">
+                  Type <span className="remove-repo__gate-name">{review.name}</span> to remove it
+                </span>
                 <input
                   className="modal__input"
                   autoComplete="off"
                   spellCheck={false}
+                  placeholder={review.name}
                   disabled={busy}
                   value={name}
                   onChange={(event) => setName(event.target.value)}
@@ -528,7 +603,7 @@ export function RemoveRepositoryDialog({
                     busy ||
                     phase.kind !== "review" ||
                     !status.ready ||
-                    (status.needsName && name !== review.name)
+                    (status.needsName && !confirmNameMatches(name, review.name))
                   }
                   onClick={() => void start()}
                 >

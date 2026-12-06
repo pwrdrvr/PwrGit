@@ -19217,9 +19217,24 @@ button.agent-auth-node:focus-visible,
   color: var(--text-secondary);
   font: 500 11.5px/1.45 var(--font-mono);
 }
+.remove-repo__bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+.remove-repo__bulk-text {
+  margin-right: auto;
+  color: var(--text-secondary);
+  font: 500 12px/1.4 var(--font-sans);
+}
+/* The list always keeps room to read and answer rows: whatever sits below it
+   (the discard warning, the name gate) is bounded instead, so a review of
+   dozens of branches cannot squeeze the list to nothing. */
 .remove-repo__list {
   flex: 1 1 auto;
-  min-height: 0;
+  min-height: clamp(120px, 24vh, 220px);
   overflow: auto;
   margin: 0 -4px;
   padding: 0 4px;
@@ -19339,6 +19354,7 @@ button.agent-auth-node:focus-visible,
   font: 500 12.5px/1.5 var(--font-sans);
 }
 .remove-repo__discards {
+  flex: 0 0 auto;
   margin: 4px 0 0;
   padding: 8px 10px;
   border: 1px solid var(--danger-border);
@@ -19347,8 +19363,36 @@ button.agent-auth-node:focus-visible,
   color: var(--danger-text);
   font: 500 12.5px/1.5 var(--font-sans);
 }
+.remove-repo__discards p {
+  margin: 0;
+}
+.remove-repo__discards-detail {
+  margin: 4px 0 0;
+}
+.remove-repo__discards-detail summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.remove-repo__discards-detail summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.remove-repo__discards-detail ul {
+  max-height: 96px;
+  overflow: auto;
+  margin: 4px 0 0;
+  padding: 0 0 0 18px;
+}
 .remove-repo__gate {
+  flex: 0 0 auto;
   margin: 8px 0 0;
+}
+/* The name is typed as written; the label's uppercase must not hide its case. */
+.remove-repo__gate-name {
+  color: var(--text-primary);
+  font: 600 12px/1 var(--font-mono);
+  letter-spacing: 0;
+  text-transform: none;
 }
 .remove-repo__actions {
   align-items: center;

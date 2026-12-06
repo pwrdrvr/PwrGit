@@ -7,7 +7,11 @@ import {
 } from "@pwrgit/shared";
 import {
   checkoutFacts,
+  commitAge,
+  commitSpan,
+  discardSummary,
   hiddenToast,
+  lastCommitLabel,
   pushOffReason,
   removeButtonLabel,
   resultHeadline,
@@ -33,6 +37,7 @@ const checkout = (over: Partial<RemovalCheckout> = {}): RemovalCheckout => ({
   bytes: 1024 * 1024,
   bytesPartial: false,
   inspectError: null,
+  committedAt: null,
   ...over
 });
 
@@ -116,6 +121,59 @@ describe("remove-repo-view", () => {
     const worktree = { repoId: "r", path: "/y", branch: "b", dirty: 0, ahead: 0, behind: 0, pinned: false, isPrimary: false } as Repo["worktrees"][number];
     expect(hiddenToast({ ...repo, worktrees: [worktree, { ...worktree, id: "2" }] }).message).toContain(
       "Its 2 worktrees are hidden with it."
+    );
+  });
+});
+
+describe("commit ages", () => {
+  const now = Date.parse("2026-12-05T12:00:00Z");
+  const ago = (ms: number) => new Date(now - ms).toISOString();
+  const HOUR = 3_600_000;
+  const DAY = 24 * HOUR;
+
+  it("tells this morning from last spring", () => {
+    expect(commitAge(ago(20_000), now)).toBe("just now");
+    expect(commitAge(ago(5 * 60_000), now)).toBe("5 minutes ago");
+    expect(commitAge(ago(3 * HOUR), now)).toBe("3 hours ago");
+    expect(commitAge(ago(1 * HOUR), now)).toBe("1 hour ago");
+    expect(commitAge(ago(30 * HOUR), now)).toBe("yesterday");
+    expect(commitAge(ago(4 * DAY), now)).toBe("4 days ago");
+    expect(commitAge(ago(15 * DAY), now)).toBe("2 weeks ago");
+    expect(commitAge(ago(95 * DAY), now)).toBe("3 months ago");
+    expect(commitAge(ago(800 * DAY), now)).toBe("2 years ago");
+  });
+
+  it("says nothing for an unknown or unreadable date, and never a future one", () => {
+    expect(commitAge(null, now)).toBeNull();
+    expect(commitAge("not a date", now)).toBeNull();
+    expect(lastCommitLabel(null, now)).toBeNull();
+    expect(commitAge(new Date(now + DAY).toISOString(), now)).toBe("just now");
+  });
+
+  it("spans the oldest and newest of a set, ignoring unknowns", () => {
+    expect(lastCommitLabel(ago(95 * DAY), now)).toBe("last commit 3 months ago");
+    expect(commitSpan([ago(150 * DAY), null, ago(3 * HOUR), ago(40 * DAY)], now)).toBe(
+      "last commits 5 months ago to 3 hours ago"
+    );
+    expect(commitSpan([ago(95 * DAY), ago(96 * DAY)], now)).toBe("last commit 3 months ago");
+    expect(commitSpan([null, null], now)).toBeNull();
+  });
+});
+
+describe("discardSummary", () => {
+  const zero = { uncommitted: 0, untracked: 0, conflicted: 0, commits: 0, stashes: 0, checkouts: 0, branches: 0 };
+
+  it("says what goes in one sentence, however many branches it comes from", () => {
+    expect(
+      discardSummary({ ...zero, uncommitted: 6, untracked: 5, commits: 112, checkouts: 1, branches: 26 })
+    ).toBe(
+      "This discards 6 uncommitted files, 5 untracked files and 112 commits across 1 checkout and 26 branches. None of it is on a remote."
+    );
+    expect(discardSummary({ ...zero, commits: 2, checkouts: 1 })).toBe(
+      "This discards 2 commits. None of it is on a remote."
+    );
+    expect(discardSummary({ ...zero, stashes: 1 })).toBe(
+      "This discards 1 stash. None of it is on a remote."
     );
   });
 });

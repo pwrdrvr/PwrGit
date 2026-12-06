@@ -71,6 +71,9 @@ export type RemovalCheckout = {
   bytesPartial: boolean;
   /** Git could not inspect the checkout; treated as at risk. */
   inspectError: string | null;
+  /** Committer date of HEAD (ISO), or null when Git could not say. Context
+   *  only: lets the user see "all of this is months old" at a glance. */
+  committedAt: string | null;
 };
 
 /** A local branch nothing has checked out, holding commits on no remote. */
@@ -78,6 +81,8 @@ export type RemovalBranch = {
   name: string;
   unpushed: number;
   pushRemote: string | null;
+  /** Committer date of the branch tip (ISO), or null when unknown. */
+  committedAt: string | null;
 };
 
 export type RemovalStashes = {
@@ -174,6 +179,8 @@ export type RemovalStatus = {
   pushBranches: string[];
   /** Plain-English list of what a Discard gives up, for the name gate. */
   discards: string[];
+  /** The same losses, added up, so the gate can say it in one line. */
+  discardTotals: DiscardTotals;
   /** A full removal that discards work: the repository's name is typed. */
   needsName: boolean;
   /** Every item is safe or decided and there is something to remove. */
@@ -183,8 +190,66 @@ export type RemovalStatus = {
   bytes: number;
 };
 
+/** What the Discards add up to. `checkouts` and `branches` count the
+ *  checkouts and not-checked-out branches that lose something. */
+export type DiscardTotals = {
+  uncommitted: number;
+  untracked: number;
+  conflicted: number;
+  commits: number;
+  stashes: number;
+  checkouts: number;
+  branches: number;
+};
+
 const plural = (n: number, one: string, many = `${one}s`): string =>
   `${n} ${n === 1 ? one : many}`;
+
+/**
+ * The name gate. The repository's name is what is typed, in any case and with
+ * stray space around it: the gate is there to make the user stop and read,
+ * not to test whether they guessed how the label was capitalised. Main and the
+ * dialog both call this, so the button never enables on a name main refuses.
+ */
+export function confirmNameMatches(typed: string | undefined, name: string): boolean {
+  if (typed === undefined) return false;
+  const want = name.trim().toLocaleLowerCase();
+  return want !== "" && typed.trim().toLocaleLowerCase() === want;
+}
+
+/**
+ * Give every item the same answer: Discard all, or Keep all. Only an answer
+ * the item is offered is set; any other item keeps the answer it had, so a
+ * blocked checkout (which can only be kept) keeps its Keep through Discard
+ * all, and still holds the removal back until it has one. Safe checkouts take
+ * no answer and get none.
+ */
+export function decideAll(
+  review: RepoRemovalReview,
+  choice: "keep" | "discard",
+  current: RemovalDecisions = { checkouts: {}, branches: {} }
+): RemovalDecisions {
+  const checkouts: Record<string, RemovalChoice> = { ...current.checkouts };
+  for (const checkout of review.checkouts) {
+    if (checkoutChoices(checkout).includes(choice)) checkouts[checkout.worktreeId] = choice;
+  }
+  const branches: Record<string, RemovalChoice> = { ...current.branches };
+  for (const branch of review.branches) {
+    if (branchChoices(branch).includes(choice)) branches[branch.name] = choice;
+  }
+  const stashes = review.stashes.count > 0 ? choice : current.stashes;
+  return { checkouts, branches, ...(stashes === undefined ? {} : { stashes }) };
+}
+
+function addLoss(totals: DiscardTotals, checkout: RemovalCheckout): void {
+  totals.checkouts += 1;
+  totals.commits += checkout.unpushed;
+  // A missing folder's files are out of reach: only its commits count.
+  if (checkout.missing) return;
+  totals.uncommitted += checkout.uncommitted;
+  totals.untracked += checkout.untracked;
+  totals.conflicted += checkout.conflicted;
+}
 
 function checkoutLoss(checkout: RemovalCheckout): string {
   const label = checkout.branch === "" ? checkout.path : checkout.branch;
@@ -229,6 +294,15 @@ export function removalStatus(
   const removeWorktreeIds: WorktreeId[] = [];
   const pushWorktreeIds: WorktreeId[] = [];
   const discards: string[] = [];
+  const discardTotals: DiscardTotals = {
+    uncommitted: 0,
+    untracked: 0,
+    conflicted: 0,
+    commits: 0,
+    stashes: 0,
+    checkouts: 0,
+    branches: 0
+  };
   let keptLinked = 0;
 
   for (const checkout of linked) {
@@ -253,7 +327,10 @@ export function removalStatus(
     }
     removeWorktreeIds.push(checkout.worktreeId);
     if (choice === "push") pushWorktreeIds.push(checkout.worktreeId);
-    else discards.push(checkoutLoss(checkout));
+    else {
+      discards.push(checkoutLoss(checkout));
+      addLoss(discardTotals, checkout);
+    }
   }
 
   // Everything below lives in the main checkout's .git: keeping any of it
@@ -285,17 +362,27 @@ export function removalStatus(
     else if (primaryVerdict === "blocked") blocked += 1;
     else if (primaryChoice === undefined) undecided += 1;
     else if (primaryChoice === "push") pushWorktreeIds.push(primary.worktreeId);
-    else discards.push(checkoutLoss(primary));
+    else {
+      discards.push(checkoutLoss(primary));
+      addLoss(discardTotals, primary);
+    }
 
     if (review.stashes.count > 0) {
       if (stashChoice === undefined) undecided += 1;
-      else discards.push(plural(review.stashes.count, "stash", "stashes"));
+      else {
+        discards.push(plural(review.stashes.count, "stash", "stashes"));
+        discardTotals.stashes += review.stashes.count;
+      }
     }
     for (const branch of review.branches) {
       const choice = branchChoice(branch);
       if (choice === undefined) undecided += 1;
       else if (choice === "push") pushBranches.push(branch.name);
-      else discards.push(`${plural(branch.unpushed, "commit")} on ${branch.name}`);
+      else {
+        discards.push(`${plural(branch.unpushed, "commit")} on ${branch.name}`);
+        discardTotals.branches += 1;
+        discardTotals.commits += branch.unpushed;
+      }
     }
     removePrimary = true;
   }
@@ -318,6 +405,7 @@ export function removalStatus(
     pushWorktreeIds,
     pushBranches,
     discards,
+    discardTotals,
     needsName: removePrimary && discards.length > 0,
     ready,
     folderCount: present.length,

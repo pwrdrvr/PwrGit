@@ -2,6 +2,7 @@ import {
   canPushCheckout,
   checkoutVerdict,
   formatBytes,
+  type DiscardTotals,
   type RemovalCheckout,
   type RemovalStatus,
   type RemovalStep,
@@ -69,6 +70,74 @@ export function pushOffReason(checkout: RemovalCheckout): string | null {
   }
   const files = checkout.uncommitted + checkout.untracked + checkout.conflicted;
   return `Push first is off: it would save the ${commits} but not the ${plural(files, "uncommitted file")}.`;
+}
+
+/**
+ * How long ago a commit was, in words a person reads at a glance: "3 hours
+ * ago", "2 weeks ago", "5 months ago". The review is there to tell "this is
+ * all from last spring" from "this is from this morning", so it says hours
+ * on the first day, where the sidebar's day-grained `relativeAge` says only
+ * "today".
+ */
+export function commitAge(iso: string | null, now: number = Date.now()): string | null {
+  if (iso === null) return null;
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return null;
+  const minutes = Math.floor(Math.max(0, now - then) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${plural(minutes, "minute")} ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${plural(hours, "hour")} ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return days === 1 ? "yesterday" : `${days} days ago`;
+  if (days < 30) return `${plural(Math.floor(days / 7), "week")} ago`;
+  if (days < 365) return `${plural(Math.max(1, Math.floor(days / 30)), "month")} ago`;
+  return `${plural(Math.floor(days / 365), "year")} ago`;
+}
+
+/** "last commit 3 months ago", or null when the date is unknown. */
+export function lastCommitLabel(iso: string | null, now?: number): string | null {
+  const age = commitAge(iso, now);
+  return age === null ? null : `last commit ${age}`;
+}
+
+/** The oldest and newest of the given commit dates, for the bulk-answer bar:
+ *  "last commits from 5 months ago to 3 hours ago". Null when none is known. */
+export function commitSpan(dates: (string | null)[], now?: number): string | null {
+  const times = dates
+    .filter((d): d is string => d !== null)
+    .map((d) => new Date(d).getTime())
+    .filter((t) => !Number.isNaN(t));
+  if (times.length === 0) return null;
+  const oldest = commitAge(new Date(Math.min(...times)).toISOString(), now);
+  const newest = commitAge(new Date(Math.max(...times)).toISOString(), now);
+  if (oldest === newest) return `last commit ${newest}`;
+  return `last commits ${oldest} to ${newest}`;
+}
+
+const andList = (items: string[]): string =>
+  items.length <= 1
+    ? (items[0] ?? "")
+    : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+
+/**
+ * What the name gate warns about, in one sentence however many branches are
+ * discarded: totals, not a list. The list goes behind a disclosure, so a
+ * repository with dozens of branches cannot push the review out of the dialog.
+ */
+export function discardSummary(totals: DiscardTotals): string {
+  const parts: string[] = [];
+  if (totals.uncommitted > 0) parts.push(plural(totals.uncommitted, "uncommitted file"));
+  if (totals.untracked > 0) parts.push(plural(totals.untracked, "untracked file"));
+  if (totals.conflicted > 0) parts.push(plural(totals.conflicted, "conflicted file"));
+  if (totals.commits > 0) parts.push(plural(totals.commits, "commit"));
+  if (totals.stashes > 0) parts.push(plural(totals.stashes, "stash", "stashes"));
+  if (parts.length === 0) parts.push("the records of missing worktrees");
+  const places: string[] = [];
+  if (totals.checkouts > 0) places.push(plural(totals.checkouts, "checkout"));
+  if (totals.branches > 0) places.push(plural(totals.branches, "branch", "branches"));
+  const where = totals.checkouts + totals.branches > 1 ? ` across ${andList(places)}` : "";
+  return `This discards ${andList(parts)}${where}. None of it is on a remote.`;
 }
 
 export const verdictLabel = {

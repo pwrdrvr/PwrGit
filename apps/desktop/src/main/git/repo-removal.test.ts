@@ -261,8 +261,15 @@ describe("reviewRepoRemoval", () => {
     expect(r.stashes).toMatchObject({ count: 1 });
     expect(r.stashes.newestSubject).toContain("wip harbor");
     expect(r.branches).toEqual([
-      { name: "spike/loose", unpushed: 1, pushRemote: "origin" }
+      { name: "spike/loose", unpushed: 1, pushRemote: "origin", committedAt: expect.any(String) }
     ]);
+    // Every checkout, detached ones included, and every loose branch carries
+    // the date of its last commit, read from Git.
+    const dateOf = (sha: string) => git(f.repo, ["log", "-1", "--format=%cI", sha]);
+    for (const c of r.checkouts) {
+      expect(c.committedAt).toBe(dateOf(c.head));
+    }
+    expect(r.branches[0]?.committedAt).toBe(dateOf("refs/heads/spike/loose"));
 
     const status = removalStatus(r, { checkouts: {}, branches: {} });
     // Three checkouts, the stash and the loose branch.
@@ -512,12 +519,16 @@ describe("executeRepoRemoval", () => {
     const { deps, trashed } = executeDeps(f);
     const refused = await executeRepoRemoval(deps, { repoId: f.repoId, decisions });
     expect(!refused.ok && refused.error.code).toBe("confirm_name");
+    const wrong = await executeRepoRemoval(deps, { repoId: f.repoId, decisions, confirmName: "harbor-ap" });
+    expect(!wrong.ok && wrong.error.code).toBe("confirm_name");
     expect(trashed).toEqual([]);
 
+    // The dialog's label shows the name in capitals; main takes it in any
+    // case, the same rule the dialog's button follows (confirmNameMatches).
     const result = await executeRepoRemoval(deps, {
       repoId: f.repoId,
       decisions,
-      confirmName: "harbor-api"
+      confirmName: " HARBOR-API "
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
