@@ -5,7 +5,7 @@ import fc from "fast-check";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { logMain } from "../logs";
 import { directorySize, directorySizeInWorker } from "./dir-size";
-import { runPruneSizeWorker } from "./prune-size-scan";
+import { runDirectorySizeSession, runPruneSizeWorker } from "./prune-size-scan";
 
 vi.mock("../logs", () => ({ logMain: vi.fn() }));
 
@@ -138,4 +138,104 @@ it("falls back to the asynchronous walk when the worker cannot load", async () =
     expect(await measure(root)).toEqual(expected);
   });
   expect(logMain).toHaveBeenCalledTimes(1);
+});
+
+it("matches async directorySize and skips excludePaths without counting them toward entryCap", async () => {
+  let next = 0;
+  await runDirectorySizeSession(entry, undefined, async (session) => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.integer({ min: 1, max: 200 }), { minLength: 1, maxLength: 12 }),
+        fc.array(fc.integer({ min: 1, max: 200 }), { minLength: 1, maxLength: 12 }),
+        async (ownSizes, excludedSizes) => {
+          const checkout = join(root, `ex-${next++}`);
+          const ownDir = join(checkout, "pkg");
+          const excludedDir = join(checkout, ".worktrees", "nested");
+          mkdirSync(ownDir, { recursive: true });
+          mkdirSync(excludedDir, { recursive: true });
+
+          ownSizes.forEach((size, index) => {
+            writeFileSync(join(ownDir, `own-${index}.js`), Buffer.alloc(size));
+          });
+          excludedSizes.forEach((size, index) => {
+            writeFileSync(join(excludedDir, `nested-${index}.js`), Buffer.alloc(size));
+          });
+          // Shared hard link between own and excluded must still count in own.
+          linkSync(join(ownDir, "own-0.js"), join(excludedDir, "shared-hardlink.js"));
+
+          const expectedBytes = ownSizes.reduce((sum, s) => sum + s, 0);
+          // Entries under checkout excluding `.worktrees/nested`:
+          // `pkg`, `.worktrees`, and `ownSizes.length` files. Give +1 headroom so
+          // an empty `.worktrees` directory remaining on the stack can be opened
+          // without triggering the cap, while staying well below `own + excluded`.
+          const exactOwnEntries = ownSizes.length + 2;
+          const cap = exactOwnEntries + 1;
+
+          const asyncMeasured = await directorySize(checkout, {
+            entryCap: cap,
+            excludePaths: [excludedDir]
+          });
+          const workerMeasured = await session.measureDir(checkout, {
+            entryCap: cap,
+            trackActivity: false,
+            excludePaths: [excludedDir]
+          });
+
+          expect(asyncMeasured).toEqual({
+            bytes: expectedBytes,
+            entries: exactOwnEntries,
+            partial: false,
+            inaccessible: 0,
+            hardLinks: 0
+          });
+          expect(workerMeasured).toEqual(asyncMeasured);
+        }
+      ),
+      { numRuns: 20 }
+    );
+  });
+  expect(logMain).not.toHaveBeenCalled();
+});
+
+it("serializes concurrent session calls onto one lazy worker and handles files, symlinks, missing paths, and cancellation", async () => {
+  const dirA = join(root, "dir-a");
+  const dirB = join(root, "dir-b");
+  const plainFile = join(root, "plain.bin");
+  const linkFile = join(root, "link.bin");
+  mkdirSync(dirA);
+  mkdirSync(dirB);
+  writeFileSync(join(dirA, "a.bin"), Buffer.alloc(120));
+  writeFileSync(join(dirB, "b.bin"), Buffer.alloc(340));
+  writeFileSync(plainFile, Buffer.alloc(77));
+  symlinkSync(plainFile, linkFile);
+
+  // Plain files and symlinks resolve without loading any worker module.
+  await runDirectorySizeSession(join(root, "never-loaded-worker.mjs"), undefined, async (session) => {
+    expect(await session.measurePath(plainFile)).toEqual({
+      bytes: 77, entries: 1, partial: false, inaccessible: 0, hardLinks: 0
+    });
+    expect(await session.measurePath(linkFile)).toEqual({
+      bytes: 0, entries: 1, partial: false, inaccessible: 0, hardLinks: 0
+    });
+    expect(await session.measurePath(join(root, "gone"))).toEqual({
+      bytes: 0, entries: 0, partial: false, inaccessible: 1, hardLinks: 0
+    });
+  });
+  expect(logMain).not.toHaveBeenCalled();
+
+  // Concurrent measureDir/measurePath calls serialize safely through one worker.
+  const controller = new AbortController();
+  await runDirectorySizeSession(entry, controller.signal, async (session) => {
+    const [a, b] = await Promise.all([
+      session.measureDir(dirA, { trackActivity: false }),
+      session.measurePath(dirB)
+    ]);
+    expect(a.bytes).toBe(120);
+    expect(b.bytes).toBe(340);
+    controller.abort();
+    expect(await session.measureDir(dirA)).toEqual({
+      bytes: 0, entries: 0, partial: true, inaccessible: 0, hardLinks: 0
+    });
+  });
+  expect(logMain).not.toHaveBeenCalled();
 });

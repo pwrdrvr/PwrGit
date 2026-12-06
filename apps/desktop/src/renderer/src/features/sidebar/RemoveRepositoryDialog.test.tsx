@@ -318,4 +318,28 @@ describe("RemoveRepositoryDialog", () => {
     expect(text()).toContain("PwrAgent stays in PwrGit");
     expect(container.querySelector(".remove-repo__discards")).toBeNull();
   });
+
+  it("cancels an in-flight review when the dialog unmounts while loading", async () => {
+    let resolveReview!: (value: unknown) => void;
+    dispatch.mockImplementation((channel: string) => {
+      if (channel === "repo:removalReview") {
+        return new Promise((resolvePromise) => {
+          resolveReview = resolvePromise;
+        });
+      }
+      return Promise.resolve(ok({ cancelled: true }));
+    });
+    await act(async () => {
+      root.render(
+        <RemoveRepositoryDialog repo={repo} onClose={onClose} onOpenWorktree={onOpenWorktree} />
+      );
+    });
+    const reviewCall = dispatch.mock.calls.find(([channel]) => channel === "repo:removalReview");
+    const operationId = (reviewCall?.[1] as { operationId?: string } | undefined)?.operationId;
+    expect(typeof operationId).toBe("string");
+
+    await act(async () => root.unmount());
+    expect(dispatch).toHaveBeenCalledWith("repo:cancelRemovalReview", { operationId });
+    resolveReview(ok(reviewOf([primary])));
+  });
 });

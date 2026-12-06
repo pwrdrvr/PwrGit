@@ -11,6 +11,11 @@ import { executeRepoRemoval, reviewRepoRemoval } from "./repo-removal";
 import type { WorktreeOperationQueue } from "./worktree-operation-queue";
 import type { WorktreeStateService } from "./worktree-state";
 
+export type RepoRemovalHandlers = {
+  /** Cancel in-flight removal reviews owned by a renderer window that closed. */
+  releaseWebContents: (webContentsId: number) => void;
+};
+
 export type RepoRemovalHandlerDeps = {
   db: DB;
   git: GitExec;
@@ -20,6 +25,8 @@ export type RepoRemovalHandlerDeps = {
   /** `shell.trashItem` in the app; see `trashIntoDirectory` for E2E. */
   trash: (path: string) => Promise<void>;
   hidden?: HiddenRepoStore;
+  /** Sizing worker module for off-main serialized directory walks. */
+  sizeWorkerModule?: string | URL;
 };
 
 /**
@@ -39,8 +46,36 @@ export function trashIntoDirectory(dir: string): (path: string) => Promise<void>
 export function registerRepoRemovalHandlers(
   bus: CommandBus,
   deps: RepoRemovalHandlerDeps
-): void {
+): RepoRemovalHandlers {
   const hidden = deps.hidden ?? new HiddenRepoStore(deps.db);
+  const activeReviews = new Map<
+    string,
+    { controller: AbortController; webContentsId?: number }
+  >();
+  let anonymousSeq = 0;
+
+  const beginReview = (
+    operationId: string,
+    ctx: { signal?: AbortSignal; webContentsId?: number }
+  ): { controller: AbortController; release: () => void } => {
+    const controller = new AbortController();
+    const abortFromContext = (): void => controller.abort(ctx.signal?.reason);
+    if (ctx.signal?.aborted === true) abortFromContext();
+    else ctx.signal?.addEventListener("abort", abortFromContext, { once: true });
+    activeReviews.set(operationId, {
+      controller,
+      ...(ctx.webContentsId === undefined
+        ? {}
+        : { webContentsId: ctx.webContentsId })
+    });
+    return {
+      controller,
+      release: () => {
+        activeReviews.delete(operationId);
+        ctx.signal?.removeEventListener("abort", abortFromContext);
+      }
+    };
+  };
 
   bus.register("repo:hide", (req) => {
     const entry = hidden.hide(req.profileId, req.repoId);
@@ -62,9 +97,52 @@ export function registerRepoRemovalHandlers(
 
   bus.register("repo:hiddenList", (req) => ok(hidden.list(req.profileId ?? null)));
 
-  bus.register("repo:removalReview", (req) =>
-    reviewRepoRemoval({ db: deps.db, git: deps.git }, req.repoId)
-  );
+  bus.register("repo:cancelRemovalReview", (req, ctx) => {
+    const operation = activeReviews.get(req.operationId);
+    if (operation === undefined) return ok({ cancelled: false });
+    if (
+      operation.webContentsId !== undefined &&
+      ctx.webContentsId !== undefined &&
+      operation.webContentsId !== ctx.webContentsId
+    ) {
+      return ok({ cancelled: false });
+    }
+    operation.controller.abort({
+      kind: "git",
+      code: "aborted",
+      message: "The repository removal review was cancelled."
+    });
+    return ok({ cancelled: true });
+  });
+
+  bus.register("repo:removalReview", async (req, ctx) => {
+    const requestedId = req.operationId?.trim() ?? "";
+    if (requestedId !== "" && activeReviews.has(requestedId)) {
+      return err({
+        kind: "git",
+        code: "operation_in_progress",
+        message: "This repository removal review is already running."
+      });
+    }
+    const key =
+      requestedId !== "" ? requestedId : `__anonymous_review_${++anonymousSeq}`;
+    const { controller, release } = beginReview(key, ctx);
+    try {
+      return await reviewRepoRemoval(
+        {
+          db: deps.db,
+          git: deps.git,
+          signal: controller.signal,
+          ...(deps.sizeWorkerModule === undefined
+            ? {}
+            : { sizeWorkerModule: deps.sizeWorkerModule })
+        },
+        req.repoId
+      );
+    } finally {
+      release();
+    }
+  });
 
   bus.register("repo:remove", async (req) => {
     const profileId = (
@@ -109,4 +187,17 @@ export function registerRepoRemovalHandlers(
     emitEvent("repo:changed", { profileId });
     return result;
   });
+
+  return {
+    releaseWebContents: (webContentsId) => {
+      for (const operation of activeReviews.values()) {
+        if (operation.webContentsId !== webContentsId) continue;
+        operation.controller.abort({
+          kind: "git",
+          code: "aborted",
+          message: "The window that started this operation was closed."
+        });
+      }
+    }
+  };
 }

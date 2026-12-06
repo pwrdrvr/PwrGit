@@ -13,8 +13,10 @@ import type { CommandBus } from "../command-bus";
 import { emitEvent } from "../ipc";
 import { logMain } from "../logs";
 import type { DB } from "../persistence/db";
-import { pathSize } from "../util/dir-size";
-import { runPruneSizeWorker } from "../util/prune-size-scan";
+import {
+  runDirectorySizeSession,
+  runPruneSizeWorker
+} from "../util/prune-size-scan";
 import { sanitizeGitLogDetail, type GitExec } from "./dugite";
 import type { RepoIndexer } from "./repo-indexer";
 import { previewReclaim, reclaimIgnored } from "./worktree-reclaim";
@@ -304,8 +306,23 @@ export function registerPruneHandlers(
     // issued one after another under one id: cancelling reaches the one that
     // is running, and the caller stops asking for the rest.
     const operationId = req.operationId?.trim() ?? "";
+    const runPreview = (signal?: AbortSignal) =>
+      operations.run(req.worktreeId, () =>
+        runDirectorySizeSession(sizeWorkerModule, signal, (session) =>
+          previewReclaim(git, input, {
+            ...(signal === undefined ? {} : { signal }),
+            sizeOf: async (target, sizeSignal) => {
+              const measured = await session.measurePath(
+                target,
+                sizeSignal === undefined ? {} : { signal: sizeSignal }
+              );
+              return { bytes: measured.bytes, partial: measured.partial };
+            }
+          })
+        )
+      );
     if (operationId === "") {
-      return operations.run(req.worktreeId, () => previewReclaim(git, input));
+      return runPreview(ctx.signal);
     }
     const existing = active.get(operationId);
     const { controller, release } =
@@ -313,9 +330,7 @@ export function registerPruneHandlers(
         ? begin(operationId, ctx)
         : { controller: existing.controller, release: () => {} };
     try {
-      return await operations.run(req.worktreeId, () =>
-        previewReclaim(git, input, { signal: controller.signal })
-      );
+      return await runPreview(controller.signal);
     } finally {
       release();
     }
@@ -482,19 +497,24 @@ export function registerPruneHandlers(
     }
     try {
       return await operations.run(base.worktreeId, async () => {
-        const plan = await previewReclaim(
-          git,
-          { ...base, excludes },
-          {
-            signal,
-            sizeOf: async (target, sizeSignal) => {
-              const measured = await pathSize(
-                target,
-                sizeSignal === undefined ? {} : { signal: sizeSignal }
-              );
-              return { bytes: measured.bytes, partial: measured.partial };
-            }
-          }
+        const plan = await runDirectorySizeSession(
+          sizeWorkerModule,
+          signal,
+          (session) =>
+            previewReclaim(
+              git,
+              { ...base, excludes },
+              {
+                signal,
+                sizeOf: async (target, sizeSignal) => {
+                  const measured = await session.measurePath(
+                    target,
+                    sizeSignal === undefined ? {} : { signal: sizeSignal }
+                  );
+                  return { bytes: measured.bytes, partial: measured.partial };
+                }
+              }
+            )
         );
         if (!plan.ok) {
           return {

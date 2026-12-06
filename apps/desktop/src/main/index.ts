@@ -1378,12 +1378,13 @@ if (!gotSingleInstanceLock) {
     const e2eTrashDir = app.isPackaged
       ? undefined
       : process.env["PWRGIT_E2E_TRASH_DIR"];
-    registerRepoRemovalHandlers(bus, {
+    const repoRemovalHandlers = registerRepoRemovalHandlers(bus, {
       db,
       git: execGit,
       indexer,
       state: stateService,
       operations: worktreeOperations,
+      sizeWorkerModule: pruneSizeWorker,
       trash:
         e2eTrashDir === undefined || e2eTrashDir === ""
           ? (path) => shell.trashItem(path)
@@ -1632,6 +1633,7 @@ if (!gotSingleInstanceLock) {
         bulkSyncHandlers.releaseWebContents(webContentsId);
         maintenanceHandlers.releaseWebContents(webContentsId);
         pruneHandlers.releaseWebContents(webContentsId);
+        repoRemovalHandlers.releaseWebContents(webContentsId);
         fileInsightHandlers.releaseWebContents(webContentsId);
         repoSearchHandlers.releaseWebContents(webContentsId);
         visibleRefresher.releaseWebContents(webContentsId);

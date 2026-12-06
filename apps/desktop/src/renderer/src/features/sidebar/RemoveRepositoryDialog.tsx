@@ -84,6 +84,8 @@ export function RemoveRepositoryDialog({
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const reviewRunRef = useRef(0);
+  const reviewOperationRef = useRef("");
   const busy = phase.kind === "pushing" || phase.kind === "running";
   const titleId = `remove-repo-${repo.id}-title`;
   const modalRef = useModal<HTMLDivElement>({
@@ -93,8 +95,26 @@ export function RemoveRepositoryDialog({
     initialFocusRef: cancelRef
   });
 
+  const cancelReview = useCallback((): void => {
+    const operationId = reviewOperationRef.current;
+    if (operationId === "") return;
+    reviewOperationRef.current = "";
+    void dispatch("repo:cancelRemovalReview", { operationId });
+  }, []);
+
   const load = useCallback(async (): Promise<RepoRemovalReview | null> => {
-    const result = await dispatch("repo:removalReview", { repoId: repo.id });
+    cancelReview();
+    const run = ++reviewRunRef.current;
+    const operationId = crypto.randomUUID();
+    reviewOperationRef.current = operationId;
+    const result = await dispatch("repo:removalReview", {
+      repoId: repo.id,
+      operationId
+    });
+    if (reviewRunRef.current !== run) return null;
+    if (reviewOperationRef.current === operationId) {
+      reviewOperationRef.current = "";
+    }
     if (!result.ok) {
       setError(firstLine(result.error.message));
       setPhase({ kind: "review" });
@@ -103,11 +123,15 @@ export function RemoveRepositoryDialog({
     setReview(result.value);
     setPhase({ kind: "review" });
     return result.value;
-  }, [repo.id]);
+  }, [cancelReview, repo.id]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+    return () => {
+      reviewRunRef.current += 1;
+      cancelReview();
+    };
+  }, [cancelReview, load]);
 
   const status = useMemo(
     () => (review === null ? null : removalStatus(review, decisions)),
