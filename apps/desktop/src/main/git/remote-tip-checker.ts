@@ -145,19 +145,27 @@ export class RemoteTipChecker {
    * wait until any already-running check for this repository has settled.
    */
   async lockForRemoval(repository: string): Promise<() => void> {
+    const decrement = (): void => {
+      const count = this.removalLocks.get(repository) ?? 0;
+      if (count <= 1) this.removalLocks.delete(repository);
+      else this.removalLocks.set(repository, count - 1);
+    };
     this.removalLocks.set(repository, (this.removalLocks.get(repository) ?? 0) + 1);
-    this.invalidateRepository(repository);
-    this.deps.onLockForRemoval?.(repository);
-    while (this.running.has(repository)) {
-      await this.running.get(repository);
+    try {
+      this.invalidateRepository(repository);
+      this.deps.onLockForRemoval?.(repository);
+      while (this.running.has(repository)) {
+        await this.running.get(repository);
+      }
+    } catch (cause) {
+      decrement();
+      throw cause;
     }
     let released = false;
     return () => {
       if (released) return;
       released = true;
-      const count = this.removalLocks.get(repository) ?? 0;
-      if (count <= 1) this.removalLocks.delete(repository);
-      else this.removalLocks.set(repository, count - 1);
+      decrement();
     };
   }
 

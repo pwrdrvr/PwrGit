@@ -127,4 +127,35 @@ describe("checkout-config-variance", () => {
       { section: "commit", key: "gpgsign", value: null }
     ]);
   });
+
+  it("property: redundant slashes after tilde (~//, ~///, ~\\/) resolve inside home and never fail open", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.constantFrom("~//", "~///", "~\\/", "~/\\"),
+        async (prefix) => {
+          const root = tempDir();
+          writeFileSync(
+            join(root, "override.conf"),
+            `[remote "origin"]\n\turl = https://override.example/repo.git\n`
+          );
+          const globalCfg = join(root, "gitconfig");
+          const stdout = `global\0file:${globalCfg}\0includeif.gitdir:~/linked/.path\n${prefix}override.conf\0`;
+          const parsed = parseScopedConfiguration(stdout);
+          expect(parsed).not.toBeNull();
+          expect(await canConfigVaryAcrossWorktrees(parsed!, root, { homeDir: root })).toBe(true);
+        }
+      ),
+      { numRuns: 10 }
+    );
+  });
+
+  it("local extensions.worktreeConfig=true still fails closed even if command scope overrides it to false", async () => {
+    const root = tempDir();
+    const stdout =
+      `local\0file:${join(root, ".git", "config")}\0extensions.worktreeconfig\ntrue\0` +
+      `command\0command line:\0extensions.worktreeconfig\nfalse\0`;
+    const parsed = parseScopedConfiguration(stdout);
+    expect(parsed).not.toBeNull();
+    expect(await canConfigVaryAcrossWorktrees(parsed!, root, { homeDir: root })).toBe(true);
+  });
 });

@@ -14,6 +14,15 @@ export type WorktreeRefresher = {
   refreshWorktree: (worktreeId: string) => Promise<void>;
   /** Recompute a repo; emit moved worktrees individually, then its tree once. */
   refreshRepoWorktrees: (repoId: string) => void | Promise<void>;
+  /**
+   * Recompute a specific batch of worktrees belonging to one repo using
+   * `state.refreshMany`, emitting `worktree:changed` only for moved snapshots
+   * and publishing `graph:changed` + `repo:changed` once for the whole batch.
+   */
+  refreshWorktrees?: (
+    repoId: string,
+    worktrees: readonly { id: string; branch: string }[]
+  ) => Promise<void>;
 };
 
 export function createWorktreeRefresher(
@@ -56,14 +65,14 @@ export function createWorktreeRefresher(
     }
   };
 
-  const runRepoRefreshOnce = async (repoId: string): Promise<void> => {
-    const rows = db
-      .prepare("SELECT id, branch FROM worktrees WHERE repo_id = ?")
-      .all(repoId) as { id: string; branch: string }[];
+  const runWorktreeBatch = async (
+    repoId: string,
+    rows: readonly { id: string; branch: string }[]
+  ): Promise<void> => {
     const ids = rows.map((r) => r.id);
     if (ids.length === 0) return;
     const before = new Map(ids.map((id) => [id, state.getCached(id)]));
-    await state.refreshMany(rows);
+    await state.refreshMany([...rows]);
     // A repo refresh is also the user's explicit escape hatch when a watcher
     // misses an external filesystem change. The repo event repaints sidebar
     // badges, but the header, graph, and Changes rail subscribe to the focused
@@ -94,6 +103,13 @@ export function createWorktreeRefresher(
         repoIds: [repoId]
       });
     }
+  };
+
+  const runRepoRefreshOnce = async (repoId: string): Promise<void> => {
+    const rows = db
+      .prepare("SELECT id, branch FROM worktrees WHERE repo_id = ?")
+      .all(repoId) as { id: string; branch: string }[];
+    await runWorktreeBatch(repoId, rows);
   };
 
   // Single-flight with one coalesced trailing pass: N overlapping callers
@@ -143,7 +159,12 @@ export function createWorktreeRefresher(
     return firstRun;
   };
 
-  return { refreshWorktree, refreshRepoWorktrees };
+  const refreshWorktrees = (
+    repoId: string,
+    worktrees: readonly { id: string; branch: string }[]
+  ): Promise<void> => runWorktreeBatch(repoId, worktrees);
+
+  return { refreshWorktree, refreshRepoWorktrees, refreshWorktrees };
 }
 
 export function registerWorktreeHandlers(
@@ -154,10 +175,16 @@ export function registerWorktreeHandlers(
   git: GitExec,
   onActivate: (worktreeId: string) => void
 ): void {
+  const swallowBackgroundRefresh = (label: string, result: void | Promise<void>): void => {
+    void Promise.resolve(result).catch((cause) => {
+      logMain("warn", "worktree", `${label} failed:`, cause);
+    });
+  };
+
   bus.register("worktree:getState", (req) => {
     const cached = state.getCached(req.worktreeId);
     if (req.refresh !== false) {
-      refresher.refreshWorktree(req.worktreeId);
+      swallowBackgroundRefresh(`worktree:getState refresh ${req.worktreeId}`, refresher.refreshWorktree(req.worktreeId));
     }
     return ok(cached);
   });
@@ -168,7 +195,7 @@ export function registerWorktreeHandlers(
       .get(req.worktreeId) as { id: string } | undefined;
     if (row !== undefined) {
       onActivate(row.id);
-      refresher.refreshWorktree(row.id);
+      swallowBackgroundRefresh(`worktree:activate refresh ${row.id}`, refresher.refreshWorktree(row.id));
     }
     return ok(null);
   });
@@ -176,7 +203,7 @@ export function registerWorktreeHandlers(
   // Lazily compute a repo's worktree states when its row is expanded, so a
   // 156-worktree repo only pays for git when the user looks at it.
   bus.register("repo:computeState", (req) => {
-    refresher.refreshRepoWorktrees(req.repoId);
+    swallowBackgroundRefresh(`repo:computeState refresh ${req.repoId}`, refresher.refreshRepoWorktrees(req.repoId));
     return ok(null);
   });
 

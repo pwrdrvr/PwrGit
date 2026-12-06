@@ -64,7 +64,8 @@ export class VisibleWorktreeRefresher {
   private readonly reports = new Map<number, Set<string>>();
   private readonly lastRead = new Map<string, number>();
   private readonly fingerprints = new Map<string, string>();
-  private readonly checkoutFingerprints = new Map<string, string>();
+  private readonly checkoutRefFingerprints = new Map<string, string>();
+  private readonly checkoutIndexFingerprints = new Map<string, string>();
   private running: Promise<void> | null = null;
 
   constructor(private readonly deps: VisibleRefreshDeps) {}
@@ -154,10 +155,18 @@ export class VisibleWorktreeRefresher {
           movedRepos.add(repoId);
         }
         for (const row of list) {
-          const wtStamp = checkoutFingerprint(row.path);
-          const prevWt = this.checkoutFingerprints.get(row.id);
-          this.checkoutFingerprints.set(row.id, wtStamp);
-          if (prevWt !== undefined && prevWt !== wtStamp) {
+          const wtRefStamp = checkoutRefFingerprint(row.path);
+          const prevWtRef = this.checkoutRefFingerprints.get(row.id);
+          this.checkoutRefFingerprints.set(row.id, wtRefStamp);
+          const wtIndexStamp = checkoutIndexFingerprint(row.path);
+          const prevWtIndex = this.checkoutIndexFingerprints.get(row.id);
+          this.checkoutIndexFingerprints.set(row.id, wtIndexStamp);
+          if (prevWtRef !== undefined && prevWtRef !== wtRefStamp) {
+            // A HEAD / logs/HEAD move (commit, merge, reset, checkout) can change
+            // siblings' `behindDefault` / `mergedIntoDefault` badges too.
+            movedRepos.add(repoId);
+          } else if (prevWtIndex !== undefined && prevWtIndex !== wtIndexStamp) {
+            // Index-only staging changes affect only this checkout.
             movedWorktrees.add(row.id);
           }
         }
@@ -281,6 +290,20 @@ export function repoRefsFingerprint(repoPath: string): string {
   if (primary === null) return "missing";
   const common = commonDirOf(primary);
   return `${stamp(join(common, "FETCH_HEAD"))}|${stamp(join(common, "packed-refs"))}`;
+}
+
+/** Single-checkout HEAD/reflog stamp (`HEAD`, `logs/HEAD`). */
+export function checkoutRefFingerprint(worktreePath: string): string {
+  const dir = checkoutGitDir(worktreePath);
+  if (dir === null) return "missing";
+  return `${stamp(join(dir, "HEAD"))}|${stamp(join(dir, "logs", "HEAD"))}`;
+}
+
+/** Single-checkout index stamp (`index`). */
+export function checkoutIndexFingerprint(worktreePath: string): string {
+  const dir = checkoutGitDir(worktreePath);
+  if (dir === null) return "missing";
+  return stamp(join(dir, "index"));
 }
 
 /** Single-checkout stamp (`HEAD`, `logs/HEAD`, `index`). */

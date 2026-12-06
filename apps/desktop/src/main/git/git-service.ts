@@ -5,11 +5,11 @@ import {
   rmSync,
   statSync
 } from "node:fs";
-import { realpath } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { nestedWorktreePathspec } from "@pwrgit/mcp-server/nested-worktrees";
+import { checkoutCommonGitDir, nestedWorktreePathspec } from "@pwrgit/mcp-server/nested-worktrees";
 import {
   type BranchRef,
   type BranchTrackingStatus,
@@ -70,6 +70,7 @@ import {
   TAG_PAGE_MAX,
   TAG_PAGE_SIZE,
   TAG_PREVIEW,
+  type WorktreeForkSource,
   err,
   type FileStatus,
   ok,
@@ -1509,6 +1510,15 @@ export async function fetchRefspec(
   return fetchWithRefRaceRetry(git, cwd, ["fetch", "--no-tags", remote, refspec]);
 }
 
+export async function fetchRefspecs(
+  git: GitExec,
+  cwd: string,
+  remote: string,
+  refspecs: readonly string[]
+): Promise<Result<void>> {
+  return fetchWithRefRaceRetry(git, cwd, ["fetch", "--no-tags", remote, ...refspecs]);
+}
+
 /** Fetch the checked-out branch's configured remote (or origin) and prune. */
 export async function fetchRemote(
   git: GitExec,
@@ -2644,6 +2654,45 @@ async function forkSourceDefaultRef(
   sourceRemote: string,
   homeRemotes: readonly string[]
 ): Promise<string | null> {
+  // Read all remote HEAD symrefs and source remote branches in one ref walk
+  // rather than looping symbolic-ref + rev-parse per home remote (O(R) -> O(1)).
+  const refsRaw = await git(
+    [
+      "for-each-ref",
+      "--format=%(refname)%00%(symref)",
+      `refs/remotes/${sourceRemote}`,
+      ...homeRemotes.map((remote) => `refs/remotes/${remote}/HEAD`)
+    ],
+    cwd,
+    NO_OPTIONAL_LOCKS
+  );
+  if (refsRaw.ok && refsRaw.value.exitCode === 0) {
+    const symrefs = new Map<string, string>();
+    const sourceBranches = new Set<string>();
+    const sourcePrefix = `refs/remotes/${sourceRemote}/`;
+    for (const line of refsRaw.value.stdout.split("\n")) {
+      if (line === "") continue;
+      const sep = line.indexOf("\0");
+      if (sep <= 0) continue;
+      const refname = line.slice(0, sep);
+      const symref = line.slice(sep + 1).trim();
+      if (symref !== "") {
+        symrefs.set(refname, symref);
+      } else if (refname.startsWith(sourcePrefix)) {
+        sourceBranches.add(refname);
+      }
+    }
+    const ownTarget = symrefs.get(`${sourcePrefix}HEAD`) ?? "";
+    if (ownTarget.startsWith(sourcePrefix)) return ownTarget;
+    for (const remote of homeRemotes) {
+      const prefix = `refs/remotes/${remote}/`;
+      const target = symrefs.get(`${prefix}HEAD`) ?? "";
+      if (!target.startsWith(prefix)) continue;
+      const candidate = `${sourcePrefix}${target.slice(prefix.length)}`;
+      if (sourceBranches.has(candidate)) return candidate;
+    }
+    return null;
+  }
   const symbolic = async (remote: string): Promise<string | null> => {
     const raw = await git(
       ["symbolic-ref", "--quiet", `refs/remotes/${remote}/HEAD`],
@@ -2815,6 +2864,120 @@ export async function verifiedForkPushUrl(
   return lines.every((url) => matchesForkSyncRepository(url, expected, hosts))
     ? lines[0] ?? null
     : null;
+}
+
+/**
+ * Lightweight fork-source probe for `WorktreeStateService` / `fork-source-probe.ts`.
+ * Computes only `{ remote, label, ahead, behind, parent }` using already-known
+ * repository `endpoints`, skipping the header's `tracked`, `pushBack`, `drift`,
+ * and `syncTargets` probes (which `WorktreeForkSource` discards).
+ */
+export async function resolveWorktreeForkSource(
+  git: GitExec,
+  cwd: string,
+  forkParent: ForkParentHint | null,
+  endpoints: readonly RemoteEndpoint[]
+): Promise<Result<WorktreeForkSource | null>> {
+  const headRaw = await git(
+    ["symbolic-ref", "--quiet", "HEAD"],
+    cwd,
+    NO_OPTIONAL_LOCKS
+  );
+  if (!headRaw.ok) return headRaw;
+  if (headRaw.value.exitCode !== 0) return ok(null);
+  const headRef = headRaw.value.stdout.trim();
+  if (!headRef.startsWith("refs/heads/")) return ok(null);
+  const branch = headRef.slice("refs/heads/".length);
+
+  // Read `HEAD` OID + configured upstream in one `for-each-ref` call.
+  const refRaw = await git(
+    ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(upstream)", headRef],
+    cwd,
+    NO_OPTIONAL_LOCKS
+  );
+  if (!refRaw.ok) return refRaw;
+  if (refRaw.value.exitCode !== 0) return ok(null);
+  const row = refRaw.value.stdout
+    .split("\n")
+    .find((line) => line.startsWith(`${headRef}\0`));
+  if (row === undefined) return ok(null);
+  const [, headOid = "", rawUpstream = ""] = row.split("\0");
+  if (headOid === "") return ok(null);
+  const upstreamRef = rawUpstream.startsWith("refs/remotes/") ? rawUpstream : null;
+
+  const longestFirst = endpoints
+    .map((endpoint) => endpoint.name)
+    .sort((a, b) => b.length - a.length);
+  const tracked =
+    upstreamRef === null ? null : splitRemoteRef(upstreamRef, longestFirst);
+
+  const source = forkSourceRemote(endpoints, tracked?.remote ?? null, forkParent);
+  if (source === null) return ok(null);
+
+  const branchName = tracked?.name ?? branch;
+  const sourcePrefix = `refs/remotes/${source.remote}/`;
+  const primaryCandidate = `${sourcePrefix}${branchName}`;
+  const taken = new Set(upstreamRef === null ? [] : [upstreamRef]);
+
+  const refQueries = [primaryCandidate];
+  if (tracked !== null && upstreamRef !== null) {
+    refQueries.push(`refs/remotes/${tracked.remote}/HEAD`, `${sourcePrefix}HEAD`);
+  }
+  const sourceRefsRaw = await git(
+    ["for-each-ref", "--format=%(refname)%00%(refname:short)%00%(symref)", ...refQueries],
+    cwd,
+    NO_OPTIONAL_LOCKS
+  );
+  if (!sourceRefsRaw.ok) return sourceRefsRaw;
+  if (sourceRefsRaw.value.exitCode !== 0) return ok(null);
+
+  const shortByFull = new Map<string, string>();
+  const symByFull = new Map<string, string>();
+  for (const line of sourceRefsRaw.value.stdout.split("\n")) {
+    if (line === "") continue;
+    const [full = "", short = "", sym = ""] = line.split("\0");
+    if (full === "") continue;
+    if (short !== "") shortByFull.set(full, short);
+    if (sym !== "") symByFull.set(full, sym);
+  }
+
+  let targetRef: string | null = null;
+  let targetLabel = "";
+  if (!taken.has(primaryCandidate) && shortByFull.has(primaryCandidate)) {
+    targetRef = primaryCandidate;
+    targetLabel = shortByFull.get(primaryCandidate)!;
+  } else if (
+    tracked !== null &&
+    upstreamRef !== null &&
+    symByFull.get(`refs/remotes/${tracked.remote}/HEAD`) === upstreamRef
+  ) {
+    const sourceHead = symByFull.get(`${sourcePrefix}HEAD`) ?? "";
+    if (sourceHead.startsWith(sourcePrefix) && !taken.has(sourceHead)) {
+      targetRef = sourceHead;
+      targetLabel = shortByFull.get(sourceHead) ?? sourceHead.slice("refs/remotes/".length);
+    }
+  }
+  if (targetRef === null) return ok(null);
+
+  const countRaw = await git(
+    ["rev-list", "--left-right", "--count", `${headOid}...${targetRef}`],
+    cwd,
+    NO_OPTIONAL_LOCKS
+  );
+  if (!countRaw.ok) return countRaw;
+  const counts = leftRightCounts(countRaw);
+  if (counts === null) return ok(null);
+
+  const result: WorktreeForkSource = {
+    remote: source.remote,
+    label: targetLabel,
+    ahead: counts.left,
+    behind: counts.right
+  };
+  if (source.confirmed && forkParent !== null) {
+    result.parent = forkParent.nameWithOwner;
+  }
+  return ok(result);
 }
 
 /**
@@ -3873,19 +4036,14 @@ const BRANCH_FORMAT = [
   "%(contents:subject)"
 ].join("%09");
 
-/** `refs/remotes/team/fork/main` → `team/fork` + `main` when `team/fork` is a
- *  configured remote. Longest remote name first: `team` is a prefix of
- *  `team/fork`. Null for a ref no configured remote owns, and for `HEAD`. */
-export function splitRemoteRefname(
+function splitRemoteRefnameSorted(
   refname: string,
-  remotes: readonly string[]
+  longestFirstRemotes: readonly string[]
 ): { remote: string; remoteBranch: string } | null {
   const prefix = "refs/remotes/";
   if (!refname.startsWith(prefix)) return null;
   const rest = refname.slice(prefix.length);
-  const remote = [...remotes]
-    .sort((a, b) => b.length - a.length)
-    .find((name) => rest.startsWith(`${name}/`));
+  const remote = longestFirstRemotes.find((name) => rest.startsWith(`${name}/`));
   if (remote === undefined) return null;
   const remoteBranch = rest.slice(remote.length + 1);
   return remoteBranch === "" || remoteBranch === "HEAD"
@@ -3893,11 +4051,25 @@ export function splitRemoteRefname(
     : { remote, remoteBranch };
 }
 
+/** `refs/remotes/team/fork/main` → `team/fork` + `main` when `team/fork` is a
+ *  configured remote. Longest remote name first: `team` is a prefix of
+ *  `team/fork`. Null for a ref no configured remote owns, and for `HEAD`. */
+export function splitRemoteRefname(
+  refname: string,
+  remotes: readonly string[]
+): { remote: string; remoteBranch: string } | null {
+  return splitRemoteRefnameSorted(
+    refname,
+    [...remotes].sort((a, b) => b.length - a.length)
+  );
+}
+
 /** Parse the tab-delimited `git for-each-ref` output produced with BRANCH_FORMAT. */
 export function parseBranchRefs(
   stdout: string,
   remotes: readonly string[] = []
 ): BranchRef[] {
+  const longestFirstRemotes = [...remotes].sort((a, b) => b.length - a.length);
   const out: BranchRef[] = [];
   for (const line of stdout.split("\n")) {
     if (line.trim() === "") continue;
@@ -3910,7 +4082,7 @@ export function parseBranchRefs(
     if (isRemote && /^refs\/remotes\/[^/]+\/HEAD$/.test(full)) continue;
     // A merge group's `gh-readonly-queue/<base>/…` is GitHub's, made and
     // deleted by the queue: never a branch to switch to, list or index.
-    const owner = isRemote ? splitRemoteRefname(full, remotes) : null;
+    const owner = isRemote ? splitRemoteRefnameSorted(full, longestFirstRemotes) : null;
     if (isRemote && (owner === null ? isMergeQueueRemoteRef(full)
       : isMergeQueueBranchName(owner.remoteBranch))) continue;
     const ref: BranchRef = { name, isRemote, isCurrent: head === "*" };
@@ -4874,8 +5046,12 @@ export async function applyRemoteTagPlan(
   });
 }
 
-function parseSkipFetchAllMap(stdout: string): Map<string, boolean> {
-  const out = new Map<string, boolean>();
+function parseSkipFetchAllMap(stdout: string): {
+  resolved: Map<string, boolean>;
+  ambiguous: Set<string>;
+} {
+  const resolved = new Map<string, boolean>();
+  const ambiguous = new Set<string>();
   const prefix = "remote.";
   const suffix = ".skipfetchall";
   for (const record of stdout.split("\0")) {
@@ -4886,9 +5062,49 @@ function parseSkipFetchAllMap(stdout: string): Map<string, boolean> {
     if (!key.startsWith(prefix) || !key.endsWith(suffix)) continue;
     const name = key.slice(prefix.length, -suffix.length);
     if (name === "") continue;
-    out.set(name, parseGitBoolean(value) === true);
+    const parsed = parseGitBoolean(value);
+    if (parsed === null) {
+      resolved.delete(name);
+      ambiguous.add(name);
+    } else {
+      ambiguous.delete(name);
+      resolved.set(name, parsed);
+    }
   }
-  return out;
+  return { resolved, ambiguous };
+}
+
+/**
+ * Resolve a loose dangling `refs/remotes/<name>/HEAD` symref directly from disk
+ * (zero Git spawns) when `for-each-ref` omitted it because its target ref does
+ * not exist yet or was pruned.
+ */
+async function readLooseSymbolicRefTarget(
+  commonDir: string,
+  refName: string
+): Promise<string | null> {
+  let current = refName;
+  const seen = new Set<string>();
+  for (let depth = 0; depth < 8; depth++) {
+    if (seen.has(current)) return null;
+    seen.add(current);
+    const segments = current.split("/");
+    if (segments.some((part) => part === "" || part === "." || part === "..")) return null;
+    let raw: string;
+    try {
+      raw = await readFile(join(commonDir, ...segments), "utf8");
+    } catch {
+      return depth === 0 ? null : current;
+    }
+    const line = raw.split(/\r?\n/, 1)[0]?.trim() ?? "";
+    if (!line.startsWith("ref:")) {
+      return depth === 0 ? null : current;
+    }
+    const next = line.slice(4).trim();
+    if (next === "") return null;
+    current = next;
+  }
+  return null;
 }
 
 function buildRemoteSummary(
@@ -4896,7 +5112,7 @@ function buildRemoteSummary(
   urlsByRemote: ReadonlyMap<string, { fetch?: string; push: string[] }>,
   skipFetchAllByRemote: ReadonlyMap<string, boolean>,
   symbolicHeadByRef: ReadonlyMap<string, string>,
-  rows: RepoRefRow[],
+  branches: RepoRefRow[],
   localNames: ReadonlySet<string>
 ): RemoteSummary {
   const entry = urlsByRemote.get(name);
@@ -4904,13 +5120,6 @@ function buildRemoteSummary(
   const pushUrls = entry?.push ?? [];
   const prefix = `refs/remotes/${name}/`;
   const symbolicHead = symbolicHeadByRef.get(`${prefix}HEAD`) ?? "";
-  // Exclude only the ref that IS the remote's symbolic HEAD, not everything
-  // whose last segment happens to be HEAD: `feature/HEAD` is a legal branch,
-  // and `listRemoteBranchPage` lists it — so counting it out here would make
-  // `branchCount` disagree with the paged `total` for the same remote.
-  const branches = rows.filter(
-    (row) => row.fullName.startsWith(prefix) && row.fullName !== `${prefix}HEAD`
-  );
   return {
     name,
     fetchUrl,
@@ -5014,6 +5223,8 @@ export async function listRepoRefs(
     listTagPage(git, cwd, { limit: TAG_PREVIEW })
   ]);
   if (!names.ok) return names;
+  if (!verboseRemotes.ok) return verboseRemotes;
+  if (!skipFetchAllRaw.ok) return skipFetchAllRaw;
   if (!raw.ok) return raw;
   if (!tagPage.ok) return tagPage;
   const checked = requireExit0(raw.value, ["for-each-ref"]);
@@ -5025,19 +5236,58 @@ export async function listRepoRefs(
       symbolicHeadByRef.set(row.fullName, row.symref);
     }
   }
+  const missingHeadRemotes = names.value.filter(
+    (name) => !symbolicHeadByRef.has(`refs/remotes/${name}/HEAD`)
+  );
+  if (missingHeadRemotes.length > 0) {
+    const commonDir = await checkoutCommonGitDir(cwd);
+    if (commonDir !== null) {
+      await Promise.all(
+        missingHeadRemotes.map(async (name) => {
+          const headRef = `refs/remotes/${name}/HEAD`;
+          const target = await readLooseSymbolicRefTarget(commonDir, headRef);
+          if (target !== null) symbolicHeadByRef.set(headRef, target);
+        })
+      );
+    }
+  }
   const urlsByRemote =
-    verboseRemotes.ok && verboseRemotes.value.exitCode === 0
+    verboseRemotes.value.exitCode === 0
       ? parseRemoteVerbose(verboseRemotes.value.stdout)
       : new Map<string, { fetch?: string; push: string[] }>();
-  const skipFetchAllByRemote =
-    skipFetchAllRaw.ok && skipFetchAllRaw.value.exitCode === 0
+  const skipParsed =
+    skipFetchAllRaw.value.exitCode === 0
       ? parseSkipFetchAllMap(skipFetchAllRaw.value.stdout)
-      : new Map<string, boolean>();
-  const branches = rows
-    .filter((row) => row.fullName.startsWith("refs/heads/"))
-    .map((row): LocalBranchSummary => {
+      : { resolved: new Map<string, boolean>(), ambiguous: new Set<string>() };
+  const skipFetchAllByRemote = skipParsed.resolved;
+  if (skipParsed.ambiguous.size > 0) {
+    const exactBools = await Promise.all(
+      [...skipParsed.ambiguous].map(async (name) => {
+        const probe = await git(
+          ["config", "--bool", "--get", `remote.${name}.skipFetchAll`],
+          cwd,
+          NO_OPTIONAL_LOCKS
+        );
+        return { name, probe };
+      })
+    );
+    for (const { name, probe } of exactBools) {
+      if (!probe.ok) return probe;
+      skipFetchAllByRemote.set(
+        name,
+        probe.value.exitCode === 0 && probe.value.stdout.trim() === "true"
+      );
+    }
+  }
+  const branches: LocalBranchSummary[] = [];
+  const longestFirstRemotes = [...names.value].sort((a, b) => b.length - a.length);
+  const remoteRowsByName = new Map<string, RepoRefRow[]>(
+    names.value.map((name) => [name, []])
+  );
+  for (const row of rows) {
+    if (row.fullName.startsWith("refs/heads/")) {
       const status = trackingStatus(row.upstream, row.track);
-      return {
+      branches.push({
         name: row.shortName,
         fullName: row.fullName,
         head: row.head,
@@ -5046,8 +5296,17 @@ export async function listRepoRefs(
         checkedOutWorktreeIds: checkedOutByBranch.get(row.shortName) ?? [],
         ...(row.lastCommitAt === "" ? {} : { lastCommitAt: row.lastCommitAt }),
         ...(row.subject === "" ? {} : { subject: row.subject })
-      };
-    });
+      });
+    } else if (row.fullName.startsWith("refs/remotes/")) {
+      // Bucket once in O(B) instead of scanning all rows per remote in O(R * B).
+      // Exclude only the ref that IS the remote's symbolic HEAD, not `feature/HEAD`.
+      const rest = row.fullName.slice("refs/remotes/".length);
+      const owner = longestFirstRemotes.find((name) => rest.startsWith(`${name}/`));
+      if (owner !== undefined && row.fullName !== `refs/remotes/${owner}/HEAD`) {
+        remoteRowsByName.get(owner)?.push(row);
+      }
+    }
+  }
   const localNames = new Set(branches.map((branch) => branch.name));
   const remotes = names.value.map((name) =>
     buildRemoteSummary(
@@ -5055,7 +5314,7 @@ export async function listRepoRefs(
       urlsByRemote,
       skipFetchAllByRemote,
       symbolicHeadByRef,
-      rows,
+      remoteRowsByName.get(name) ?? [],
       localNames
     )
   );

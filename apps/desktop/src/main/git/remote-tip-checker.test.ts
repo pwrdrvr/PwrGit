@@ -516,4 +516,29 @@ describe("RemoteTipChecker", () => {
     expect(await afterRelease.result).toEqual(ok({ status: "checked" }));
     expect(batch).toHaveBeenCalledTimes(2);
   });
+
+  it("lockForRemoval rolls back its lock count if onLockForRemoval throws", async () => {
+    const batch = vi.fn(async (ids: string[]) =>
+      new Map(ids.map((id) => [id, ok({ status: "checked" as const })]))
+    );
+    let shouldThrow = true;
+    checker = new RemoteTipChecker({
+      check: batch,
+      isFocused: () => focused,
+      repositoryFor: () => "repo",
+      onLockForRemoval: () => {
+        if (shouldThrow) {
+          shouldThrow = false;
+          throw new Error("boom");
+        }
+      }
+    });
+
+    await expect(checker.lockForRemoval("repo")).rejects.toThrow("boom");
+
+    const afterError = checker.request("main", "selected");
+    await settle();
+    expect(await afterError.result).toEqual(ok({ status: "checked" }));
+    expect(batch).toHaveBeenCalledTimes(1);
+  });
 });

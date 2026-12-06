@@ -32,6 +32,11 @@ import {
   inspectScheduledWorktree, type BulkSyncSnapshot
 } from "./bulk-sync-preflight";
 import {
+  parseGitBoolean,
+  readScopedConfigurationResult
+} from "./checkout-config-variance";
+import { listRemoteEndpoints } from "./git-service";
+import {
   caseFoldingRefStore, followReviewedRemoteHead, includeUnresolvedTrackingRefs, parseRemoteBranchTips, parseTrackingRefs,
   reviewedFetchBlock, planReviewedRemoteFetch,
   standardFetchMapping, tagFollowingRefspecs, type LocalTrackingRef, type ReviewedRemoteFetch
@@ -230,6 +235,7 @@ type ConfiguredRemote = {
   configError: boolean;
   standardMapping?: boolean;
   noTags?: boolean;
+  fetchUrl?: string;
 };
 type ReadyWorktree = {
   branch: string;
@@ -270,16 +276,54 @@ async function configuredRemotes(
     .split("\n")
     .map((name) => name.trim())
     .filter((name) => name !== "");
+  if (names.length === 0) return ok([]);
+  const [scopedRes, endpointsRes] = await Promise.all([
+    readScopedConfigurationResult(git, cwd),
+    listRemoteEndpoints(git, cwd)
+  ]);
+  const config = scopedRes.ok ? scopedRes.value?.values ?? null : null;
+  const urlByName = new Map(
+    (endpointsRes.ok ? endpointsRes.value : []).map((endpoint) => [endpoint.name, endpoint.fetchUrl])
+  );
   const remotes: ConfiguredRemote[] = [];
   for (const name of names) {
-    const key = `remote.${name}.skipFetchAll`;
-    const raw = await git(["config", "--bool", "--get", key], cwd, NO_OPTIONAL_LOCKS);
-    if (!raw.ok) return raw;
+    let skipFetchAll = false;
+    let configError = false;
+    let standardMapping: boolean | undefined;
+    let noTags: boolean | undefined;
+    if (config !== null) {
+      const skipRaw = config.get(`remote.${name}.skipfetchall`)?.at(-1);
+      if (skipRaw !== undefined) {
+        const parsed = parseGitBoolean(skipRaw);
+        if (parsed !== null) {
+          skipFetchAll = parsed;
+        } else {
+          const exact = await git(["config", "--bool", "--get", `remote.${name}.skipFetchAll`], cwd, NO_OPTIONAL_LOCKS);
+          if (!exact.ok) return exact;
+          skipFetchAll = exact.value.exitCode === 0 && exact.value.stdout.trim() === "true";
+          configError = exact.value.exitCode !== 0 && exact.value.exitCode !== 1;
+        }
+      }
+      const mappings = (config.get(`remote.${name}.fetch`) ?? [])
+        .filter((value): value is string => value !== null);
+      standardMapping = mappings.length === 1 && mappings[0] === standardFetchMapping(name);
+      noTags = config.get(`remote.${name}.tagopt`)?.at(-1) === "--no-tags" &&
+        !config.has("fetch.prunetags") && !config.has(`remote.${name}.prunetags`);
+    } else {
+      const key = `remote.${name}.skipFetchAll`;
+      const raw = await git(["config", "--bool", "--get", key], cwd, NO_OPTIONAL_LOCKS);
+      if (!raw.ok) return raw;
+      skipFetchAll = raw.value.exitCode === 0 && raw.value.stdout.trim() === "true";
+      configError = raw.value.exitCode !== 0 && raw.value.exitCode !== 1;
+    }
+    const fetchUrl = urlByName.get(name);
     remotes.push({
       name,
-      skipFetchAll:
-        raw.value.exitCode === 0 && raw.value.stdout.trim() === "true",
-      configError: raw.value.exitCode !== 0 && raw.value.exitCode !== 1
+      skipFetchAll,
+      configError,
+      ...(standardMapping === undefined ? {} : { standardMapping }),
+      ...(noTags === undefined ? {} : { noTags }),
+      ...(fetchUrl === undefined ? {} : { fetchUrl })
     });
   }
   return ok(remotes);
@@ -687,8 +731,12 @@ async function fetchConfiguredRemotes(
         continue;
       }
       if (reviewed !== null && heldBack === undefined) {
-        const url = await git(["remote", "get-url", ...remoteArg], repo.path, NO_OPTIONAL_LOCKS);
-        if (url.ok && url.value.exitCode === 0) fetchedUrl = url.value.stdout.trim();
+        if (remote.fetchUrl !== undefined && remote.fetchUrl !== "") {
+          fetchedUrl = remote.fetchUrl;
+        } else {
+          const url = await git(["remote", "get-url", ...remoteArg], repo.path, NO_OPTIONAL_LOCKS);
+          if (url.ok && url.value.exitCode === 0) fetchedUrl = url.value.stdout.trim();
+        }
       }
       report({ detail: `Fetching ${remote.name}…` });
       const last = lastMaintenance?.get(repo.path);

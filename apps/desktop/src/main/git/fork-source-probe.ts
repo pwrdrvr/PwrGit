@@ -1,9 +1,9 @@
-import type { RemoteEndpoint, WorktreeForkSource } from "@pwrgit/shared";
+import type { RemoteEndpoint } from "@pwrgit/shared";
 import { parseRemoteUrl } from "../forge/resolve";
 import type { GitExec } from "./dugite";
 import {
   listRemoteEndpoints,
-  resolveForkStatus,
+  resolveWorktreeForkSource,
   type ForkParentHint
 } from "./git-service";
 import type { ForkSourceProbe } from "./worktree-state";
@@ -49,6 +49,7 @@ export function createForkSourceProbe(
   now: () => number = Date.now
 ): ForkSourceProbe {
   const remotes = new Map<string, CachedRemotes>();
+  const pendingRemotes = new Map<string, Promise<RemoteEndpoint[] | null>>();
 
   const endpointsOf = async (
     repoPath: string,
@@ -58,10 +59,20 @@ export function createForkSourceProbe(
     if (cached !== undefined && now() - cached.at < REMOTE_LIST_TTL_MS) {
       return cached.endpoints;
     }
-    const read = await listRemoteEndpoints(readGit, repoPath);
-    if (!read.ok) return null;
-    remotes.set(repoPath, { at: now(), endpoints: read.value });
-    return read.value;
+    const inFlight = pendingRemotes.get(repoPath);
+    if (inFlight !== undefined) return inFlight;
+    const readPromise = (async () => {
+      const read = await listRemoteEndpoints(readGit, repoPath);
+      if (!read.ok) return null;
+      remotes.set(repoPath, { at: now(), endpoints: read.value });
+      return read.value;
+    })().finally(() => {
+      if (pendingRemotes.get(repoPath) === readPromise) {
+        pendingRemotes.delete(repoPath);
+      }
+    });
+    pendingRemotes.set(repoPath, readPromise);
+    return readPromise;
   };
 
   return async (repoId, repoPath, worktreePath, readGit = git) => {
@@ -69,17 +80,8 @@ export function createForkSourceProbe(
     if (endpoints === null) return null;
     const parent = forkParentOf(repoId);
     if (!mayHaveForkSource(endpoints, parent)) return null;
-    const status = await resolveForkStatus(readGit, worktreePath, parent);
-    if (!status.ok || status.value === null) return null;
-    const target = status.value.source;
-    if (target === null) return null;
-    const source: WorktreeForkSource = {
-      remote: target.remote,
-      label: target.label,
-      ahead: target.ahead,
-      behind: target.behind
-    };
-    if (target.parent !== undefined) source.parent = target.parent;
-    return source;
+    const status = await resolveWorktreeForkSource(readGit, worktreePath, parent, endpoints);
+    if (!status.ok) return null;
+    return status.value;
   };
 }

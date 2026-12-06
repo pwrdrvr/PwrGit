@@ -298,7 +298,10 @@ function resolveIncludeTargets(
   if (targetPath === "") return null;
   if (targetPath.startsWith("~/") || targetPath.startsWith("~\\")) {
     if (homeDirs.length === 0) return null;
-    return homeDirs.map((home) => resolve(home, targetPath.slice(2)));
+    // Git's interpolate_path strips leading slashes after `~` relative to HOME;
+    // path.resolve(home, "/foo") would discard `home` and fail open on ENOENT.
+    const suffix = targetPath.slice(2).replace(/^[/\\]+/, "");
+    return homeDirs.map((home) => resolve(home, suffix));
   }
   // `~user/...` and `%(prefix)/...` depend on OS/install lookup — fail closed.
   if (targetPath.startsWith("~") || targetPath.startsWith("%(")) return null;
@@ -331,6 +334,14 @@ export async function canConfigVaryAcrossWorktrees(
 
   const worktreeConfig = config.values.get("extensions.worktreeconfig")?.at(-1);
   if (worktreeConfig !== undefined && parseGitBoolean(worktreeConfig) !== false) {
+    return true;
+  }
+  // Repository extensions live in local config; a command-line `-c` override
+  // cannot disable a local `extensions.worktreeConfig = true`.
+  const localWorktreeConfig = config.entries
+    .filter((entry) => entry.scope === "local" && entry.key === "extensions.worktreeconfig")
+    .at(-1);
+  if (localWorktreeConfig !== undefined && parseGitBoolean(localWorktreeConfig.value) !== false) {
     return true;
   }
 

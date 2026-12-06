@@ -285,7 +285,8 @@ describe("worktree:removeMany × pruned worktree", () => {
       worktreeId: wt.id
     });
     expect(vi.mocked(emitEvent)).toHaveBeenCalledWith("repo:changed", {
-      profileId
+      profileId,
+      repoIds: [repoId]
     });
   });
 

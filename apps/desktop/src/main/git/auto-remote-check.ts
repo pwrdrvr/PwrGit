@@ -20,6 +20,7 @@ import {
 } from "./fork-remotes";
 import {
   fetchRefspec,
+  fetchRefspecs,
   forkSourceRemote,
   listRemoteEndpoints,
   type ForkParentHint
@@ -65,21 +66,79 @@ function isBatchStopError(error: PwrGitError): boolean {
   return error.code === "git_launch_circuit_open" || error.code === "aborted";
 }
 
+const OID_PATTERN = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const GIT_DISCOVERY_ENV_OVERRIDES = ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"] as const;
+
+function hasGitDiscoveryEnvOverride(): boolean {
+  return GIT_DISCOVERY_ENV_OVERRIDES.some((key) => process.env[key] !== undefined);
+}
+
+/**
+ * Read exact local ref OIDs for a set of refs in a single `for-each-ref --stdin`
+ * process. Returns `ok(null)` on non-zero exit so callers can fall back per ref.
+ */
+async function readLocalRefOids(
+  git: GitExec,
+  cwd: string,
+  refs: readonly string[]
+): Promise<Result<Map<string, string> | null>> {
+  const unique = [...new Set(refs)];
+  if (unique.length === 0) return ok(new Map());
+  const wanted = new Set(unique);
+  const raw = await git(
+    ["for-each-ref", "--stdin", "--format=%(refname)%00%(objectname)"],
+    cwd,
+    { input: `${unique.join("\n")}\n` }
+  );
+  if (!raw.ok) return raw;
+  if (raw.value.exitCode !== 0) return ok(null);
+  const oids = new Map<string, string>();
+  for (const line of raw.value.stdout.split("\n")) {
+    const sep = line.indexOf("\0");
+    if (sep <= 0) continue;
+    const refName = line.slice(0, sep);
+    if (!wanted.has(refName)) continue;
+    const oid = line.slice(sep + 1).trim();
+    if (oid !== "") oids.set(refName, oid);
+  }
+  return ok(oids);
+}
+
+function parseRemoteFetchConfigs(stdout: string): Map<string, string[]> {
+  const byRemote = new Map<string, string[]>();
+  const prefix = "remote.";
+  const suffix = ".fetch";
+  for (const record of stdout.split("\0")) {
+    if (record === "") continue;
+    const newline = record.indexOf("\n");
+    if (newline <= 0) continue;
+    const key = record.slice(0, newline);
+    const value = record.slice(newline + 1);
+    if (!key.startsWith(prefix) || !key.endsWith(suffix)) continue;
+    const remote = key.slice(prefix.length, -suffix.length);
+    if (remote === "") continue;
+    const list = byRemote.get(remote) ?? [];
+    list.push(value);
+    byRemote.set(remote, list);
+  }
+  return byRemote;
+}
+
 async function readSharedTrackingBatch(
   git: GitExec,
-  worktrees: CheckedWorktree[]
+  worktrees: CheckedWorktree[],
+  commonDirById: ReadonlyMap<string, string | null>
 ): Promise<SharedTrackingBatchResult> {
-  if (worktrees.length <= 1) return { kind: "fallback" };
+  if (worktrees.length <= 1 || hasGitDiscoveryEnvOverride()) return { kind: "fallback" };
   // Group worktrees by their resolved common git dir so a single missing or
   // deleted worktree does not disable shared batching for the remaining
   // healthy siblings of the same repository.
-  const commonDirs = await Promise.all(worktrees.map((w) => checkoutCommonGitDir(w.path)));
   const groups = new Map<string, CheckedWorktree[]>();
-  for (let i = 0; i < worktrees.length; i++) {
-    const dir = commonDirs[i];
+  for (const worktree of worktrees) {
+    const dir = commonDirById.get(worktree.id);
     if (dir === null || dir === undefined) continue;
     const list = groups.get(dir) ?? [];
-    list.push(worktrees[i]!);
+    list.push(worktree);
     groups.set(dir, list);
   }
   let sharedWorktrees: CheckedWorktree[] | null = null;
@@ -156,7 +215,7 @@ export async function checkRemoteTips(
   const symbolicHeads = new Map<string, Promise<Awaited<ReturnType<GitExec>>>>();
   const byRemote = new Map<string, {
     remote: string; cwd: string;
-    targets: Map<string, { target: Target; cwd: string; owners: Map<string, boolean> }>
+    targets: Map<string, { target: Target; cwd: string; commonDir: string | null; owners: Map<string, boolean> }>
   }>();
   const abortRemaining = (stop: TipAnswer): Map<string, TipAnswer> => {
     for (const rest of worktrees) {
@@ -167,7 +226,14 @@ export async function checkRemoteTips(
     }
     return answers;
   };
-  const sharedResult = await readSharedTrackingBatch(git, worktrees);
+  const commonDirById = new Map<string, string | null>();
+  if (worktrees.length > 0 && !hasGitDiscoveryEnvOverride()) {
+    const dirs = await Promise.all(worktrees.map((w) => checkoutCommonGitDir(w.path)));
+    for (let i = 0; i < worktrees.length; i++) {
+      commonDirById.set(worktrees[i]!.id, dirs[i] ?? null);
+    }
+  }
+  const sharedResult = await readSharedTrackingBatch(git, worktrees, commonDirById);
   if (sharedResult.kind === "abort") {
     return abortRemaining(err(sharedResult.error));
   }
@@ -205,7 +271,34 @@ export async function checkRemoteTips(
       }
       ({ endpoints, upstreamRef, mergeRef } = config.value);
       symbolicScopeCwd = worktree.path;
-      fetchMappings = (remote) => git(["config", "--get-all", `remote.${remote}.fetch`], worktree.path);
+      let fallbackFetchSpecs: Promise<Result<Map<string, string[]> | null>> | null = null;
+      fetchMappings = async (remote) => {
+        if (endpoints.length <= 1) {
+          return git(["config", "--get-all", `remote.${remote}.fetch`], worktree.path);
+        }
+        if (fallbackFetchSpecs === null) {
+          fallbackFetchSpecs = git(
+            ["config", "--null", "--get-regexp", "^remote\\..*\\.fetch$"],
+            worktree.path
+          ).then((raw) => {
+            if (!raw.ok) return raw;
+            if (raw.value.exitCode === 0) return ok(parseRemoteFetchConfigs(raw.value.stdout));
+            if (raw.value.exitCode === 1) return ok(new Map<string, string[]>());
+            return ok(null);
+          });
+        }
+        const cached = await fallbackFetchSpecs;
+        if (!cached.ok) return cached;
+        if (cached.value !== null) {
+          const specs = cached.value.get(remote) ?? [];
+          return ok({
+            exitCode: specs.length > 0 ? 0 : 1,
+            stdout: specs.length > 0 ? `${specs.join("\n")}\n` : "",
+            stderr: ""
+          });
+        }
+        return git(["config", "--get-all", `remote.${remote}.fetch`], worktree.path);
+      };
     }
 
     const symbolicHead = (ref: string): ReturnType<GitExec> => {
@@ -225,6 +318,7 @@ export async function checkRemoteTips(
       continue;
     }
     answers.set(worktree.id, ok(planned.value.length === 0 ? "untracked" : "unavailable"));
+    const worktreeCommonDir = commonDirById.get(worktree.id) ?? null;
     for (const target of planned.value) {
       const endpoint = endpoints.find((endpoint) => endpoint.name === target.remote)!;
       // A worktree override can give the same remote name a different URL.
@@ -233,7 +327,9 @@ export async function checkRemoteTips(
       const group = byRemote.get(key) ?? { remote: target.remote, cwd: worktree.path, targets: new Map() };
       byRemote.set(key, group);
       const refKey = `${target.remoteRef}\0${target.localRef}`;
-      const entry = group.targets.get(refKey) ?? { target, cwd: worktree.path, owners: new Map<string, boolean>() };
+      const entry = group.targets.get(refKey) ?? {
+        target, cwd: worktree.path, commonDir: worktreeCommonDir, owners: new Map<string, boolean>()
+      };
       entry.owners.set(worktree.id, target.optional === true);
       group.targets.set(refKey, entry);
     }
@@ -273,26 +369,183 @@ export async function checkRemoteTips(
       const [oid, ref] = line.split("\t");
       return [ref, oid] as const;
     }));
-    for (const { target, cwd: targetCwd, owners } of targets.values()) {
-      const remoteHead = heads.get(target.remoteRef) ?? "";
-      const deleted = !heads.has(target.remoteRef);
-      const local = await git(["rev-parse", "--verify", "--quiet", target.localRef], targetCwd);
-      if (!local.ok) {
-        failOwners(owners, local);
-        if (isBatchStopError(local.error)) return abortRemaining(local);
+    const targetList = [...targets.values()];
+    // Batch local `refs/remotes/*` OID reads per commonDir in one `for-each-ref --stdin`
+    // call rather than spawning `git rev-parse` once per target (O(W * R) -> O(R)).
+    const localOidsByCommonDir = new Map<string, Map<string, string> | null>();
+    const refsByCommonDir = new Map<string, { cwd: string; refs: string[] }>();
+    for (const item of targetList) {
+      if (item.commonDir === null || !item.target.localRef.startsWith("refs/remotes/")) continue;
+      let bucket = refsByCommonDir.get(item.commonDir);
+      if (bucket === undefined) {
+        bucket = { cwd: item.cwd, refs: [] };
+        refsByCommonDir.set(item.commonDir, bucket);
+      }
+      bucket.refs.push(item.target.localRef);
+    }
+    for (const [commonDir, { cwd: readCwd, refs: localRefs }] of refsByCommonDir) {
+      const batchOids = await readLocalRefOids(git, readCwd, localRefs);
+      if (!batchOids.ok) {
+        for (const item of targetList) {
+          if (item.commonDir === commonDir) failOwners(item.owners, batchOids);
+        }
+        if (isBatchStopError(batchOids.error)) return abortRemaining(batchOids);
+        localOidsByCommonDir.set(commonDir, null);
         continue;
       }
-      const current = local.value.exitCode === 0 ? local.value.stdout.trim() : null;
-      if (!(deleted ? current === null : current === remoteHead)) {
-        const updated = await exclusive(() => syncTrackingRef(git, targetCwd, target, remoteHead, deleted));
-        if (!updated.ok) {
-          failOwners(owners, updated);
-          if (isBatchStopError(updated.error)) return abortRemaining(updated);
+      localOidsByCommonDir.set(commonDir, batchOids.value);
+    }
+
+    type PendingSync = {
+      target: Target;
+      cwd: string;
+      commonDir: string | null;
+      owners: Map<string, boolean>;
+      remoteHead: string;
+      deleted: boolean;
+    };
+    const pendingDeletes: PendingSync[] = [];
+    const pendingFetches: PendingSync[] = [];
+    const markChecked = (owners: Map<string, boolean>): void => {
+      for (const id of owners.keys()) if (answers.get(id)?.ok) answers.set(id, ok("checked"));
+    };
+
+    for (const item of targetList) {
+      const { target, cwd: targetCwd, commonDir, owners } = item;
+      const remoteHead = heads.get(target.remoteRef) ?? "";
+      const deleted = !heads.has(target.remoteRef);
+      const batchedMap =
+        commonDir !== null && target.localRef.startsWith("refs/remotes/")
+          ? localOidsByCommonDir.get(commonDir) ?? null
+          : null;
+      let current: string | null;
+      if (batchedMap !== null) {
+        current = batchedMap.get(target.localRef) ?? null;
+      } else {
+        const local = await git(["rev-parse", "--verify", "--quiet", target.localRef], targetCwd);
+        if (!local.ok) {
+          failOwners(owners, local);
+          if (isBatchStopError(local.error)) return abortRemaining(local);
           continue;
         }
-        if (updated.value) onFetched();
+        current = local.value.exitCode === 0 ? local.value.stdout.trim() : null;
       }
-      for (const id of owners.keys()) if (answers.get(id)?.ok) answers.set(id, ok("checked"));
+      if (deleted ? current === null : current === remoteHead) {
+        markChecked(owners);
+        continue;
+      }
+      if (deleted) {
+        pendingDeletes.push({ target, cwd: targetCwd, commonDir, owners, remoteHead, deleted });
+      } else if (!OID_PATTERN.test(remoteHead)) {
+        failOwners(owners, err({ kind: "remote", code: "remote_missing", message: "Remote branch was not advertised." }));
+      } else {
+        pendingFetches.push({ target, cwd: targetCwd, commonDir, owners, remoteHead, deleted });
+      }
+    }
+
+    const syncOne = async (item: PendingSync): Promise<Map<string, TipAnswer> | null> => {
+      const updated = await exclusive(() =>
+        syncTrackingRef(git, item.cwd, item.target, item.remoteHead, item.deleted)
+      );
+      if (!updated.ok) {
+        failOwners(item.owners, updated);
+        if (isBatchStopError(updated.error)) return abortRemaining(updated);
+        return null;
+      }
+      if (updated.value) onFetched();
+      markChecked(item.owners);
+      return null;
+    };
+
+    // Group moved non-deleted targets by commonDir so M moved branches on the
+    // same remote fetch in one `git fetch` under a single repository lock,
+    // falling back per target on non-stop errors so one bad ref never poisons siblings.
+    const fetchBuckets = new Map<string, PendingSync[]>();
+    const ungroupedFetches: PendingSync[] = [];
+    for (const item of pendingFetches) {
+      if (item.commonDir !== null && item.target.localRef.startsWith("refs/remotes/")) {
+        const list = fetchBuckets.get(item.commonDir) ?? [];
+        list.push(item);
+        fetchBuckets.set(item.commonDir, list);
+      } else {
+        ungroupedFetches.push(item);
+      }
+    }
+    for (const bucket of fetchBuckets.values()) {
+      if (bucket.length < 2) {
+        ungroupedFetches.push(...bucket);
+        continue;
+      }
+      const batchCwd = bucket[0]!.cwd;
+      const batchResult = await exclusive(async (): Promise<
+        | { kind: "ok"; fetched: boolean }
+        | { kind: "stop"; error: PwrGitError }
+        | { kind: "fallback" }
+      > => {
+        const reread = await readLocalRefOids(
+          git,
+          batchCwd,
+          bucket.map((item) => item.target.localRef)
+        );
+        if (!reread.ok) {
+          return isBatchStopError(reread.error)
+            ? { kind: "stop", error: reread.error }
+            : { kind: "fallback" };
+        }
+        if (reread.value === null) return { kind: "fallback" };
+        const stale = bucket.filter(
+          (item) => (reread.value!.get(item.target.localRef) ?? null) !== item.remoteHead
+        );
+        if (stale.length === 0) return { kind: "ok", fetched: false };
+        const refspecs = stale.map(
+          (item) => `+${item.target.remoteRef}:${item.target.localRef}`
+        );
+        // Chunk refspecs under Windows' ~8KB argv limit.
+        const chunks: string[][] = [];
+        let currentChunk: string[] = [];
+        let currentLen = 0;
+        for (const spec of refspecs) {
+          if (currentChunk.length > 0 && currentLen + spec.length + 1 >= 8_000) {
+            chunks.push(currentChunk);
+            currentChunk = [];
+            currentLen = 0;
+          }
+          currentChunk.push(spec);
+          currentLen += spec.length + 1;
+        }
+        if (currentChunk.length > 0) chunks.push(currentChunk);
+        for (const chunk of chunks) {
+          const fetched = await fetchRefspecs(git, batchCwd, remote, chunk);
+          if (!fetched.ok) {
+            return isBatchStopError(fetched.error)
+              ? { kind: "stop", error: fetched.error }
+              : { kind: "fallback" };
+          }
+        }
+        return { kind: "ok", fetched: true };
+      });
+      if (batchResult.kind === "ok") {
+        if (batchResult.fetched) onFetched();
+        for (const item of bucket) markChecked(item.owners);
+        continue;
+      }
+      if (batchResult.kind === "stop") {
+        const stopErr = err(batchResult.error);
+        for (const item of bucket) failOwners(item.owners, stopErr);
+        return abortRemaining(stopErr);
+      }
+      for (const item of bucket) {
+        const stopped = await syncOne(item);
+        if (stopped !== null) return stopped;
+      }
+    }
+    for (const item of ungroupedFetches) {
+      const stopped = await syncOne(item);
+      if (stopped !== null) return stopped;
+    }
+    for (const item of pendingDeletes) {
+      const stopped = await syncOne(item);
+      if (stopped !== null) return stopped;
     }
   }
   return answers;

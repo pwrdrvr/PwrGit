@@ -173,6 +173,35 @@ describe("GitLaunchCircuitBreaker — rolling-window reference-model MBT oracle"
             `X-Custom: ${secret}`
           ]);
           expect(configSanitized.join(" ")).not.toContain(secret);
+
+          // Config keys containing URL credentials/tokens in subsections must be redacted.
+          const urlKeySanitized = sanitizeGitArgsForLog([
+            "-c",
+            `url.https://alice:${secret}@github.com/.insteadOf=https://github.com/`,
+            "-c",
+            `http.https://ghp_${secret}@github.com/.sslVerify=true`,
+            "fetch"
+          ]);
+          expect(urlKeySanitized.join(" ")).not.toContain(secret);
+
+          // Bundled short flags with inline commit body/file (-am<body...>, -aF<file...>) must be redacted.
+          const inlineBundledSanitized = sanitizeGitArgsForLog([
+            "commit",
+            `-amSecret body ${secret}`,
+            `-aF/tmp/${secret}.txt`
+          ]);
+          expect(inlineBundledSanitized.join(" ")).not.toContain(secret);
+
+          // Git 2.46+ `git config set --comment <note> <sensitive-key> <secret>` must keep positional alignment.
+          const configCommentSanitized = sanitizeGitArgsForLog([
+            "config",
+            "set",
+            "--comment",
+            "added by tool",
+            sensitiveKey,
+            `opaque-${secret}`
+          ]);
+          expect(configCommentSanitized.join(" ")).not.toContain(secret);
         }
       ),
       { numRuns: 100 }

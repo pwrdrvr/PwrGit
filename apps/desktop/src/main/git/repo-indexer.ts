@@ -639,9 +639,19 @@ export class RepoIndexer {
       .all(profileId, ...(only ?? [])) as RepoRow[];
     // Ownership filter: a fossil DB (older builds) can hold the same worktree
     // under two repos, which renders as two "selected" rows at once.
+    if (repoRows.length === 0) return [];
     const identities = this.identityRows(profileId, only);
+    const worktreesByRepo = this.worktreeRowsByRepo(profileId, only);
+    const pinnedByRepo = this.pinnedBranchesByRepo(profileId, only);
     return claimWorktreeOwnership(
-      repoRows.map((r) => this.repoFromRow(r, identities.get(r.id) ?? null))
+      repoRows.map((r) =>
+        this.repoFromRow(
+          r,
+          identities.get(r.id) ?? null,
+          worktreesByRepo.get(r.id) ?? [],
+          pinnedByRepo.get(r.id) ?? []
+        )
+      )
     );
   }
 
@@ -1491,40 +1501,44 @@ export class RepoIndexer {
     // `undefined` means nothing looked yet. Collapsing the two made every
     // repository without an identity cost its own query, which is the N+1
     // the batch read exists to remove.
-    identity?: RepoIdentityRow | null
+    identity?: RepoIdentityRow | null,
+    batchedWorktrees?: WorktreeRow[],
+    batchedPinnedBranches?: string[]
   ): Repo {
-    const worktrees = (
-      this.db
-        .prepare(
-          `SELECT w.id, w.repo_id, w.branch, w.path, w.is_primary,
-                  ${PINNED_WORKTREE_SQL} AS pinned,
-                  w.missing, w.locked, w.custom_order AS custom_order,
-                  s.dirty AS dirty, s.ahead AS ahead, s.behind AS behind,
-                  s.has_upstream AS has_upstream,
-                  s.behind_default AS behind_default,
-                  s.default_branch AS default_branch,
-                  s.merged_into_default AS merged_into_default,
-                  s.diverged_from_default AS diverged_from_default,
-                  s.is_default_branch AS is_default_branch,
-                  s.last_activity_at AS last_activity_at,
-                  s.last_authored_at AS last_authored_at,
-                  s.head AS head,
-                  s.upstream_gone AS upstream_gone,
-                  s.source_remote AS source_remote,
-                  s.source_label AS source_label,
-                  s.source_parent AS source_parent,
-                  s.source_ahead AS source_ahead,
-                  s.source_behind AS source_behind,
-                  ${prSummarySelect("p")}
-           FROM worktrees w
-           LEFT JOIN worktree_state s ON s.worktree_id = w.id
-           LEFT JOIN branch_pr p ON p.repo_id = w.repo_id AND p.branch = w.branch
-           WHERE w.repo_id = ?
-           ORDER BY (w.custom_order IS NULL), w.custom_order, w.is_primary DESC,
-                    w.branch COLLATE NOCASE, w.branch`
-        )
-        .all(r.id) as WorktreeRow[]
-    ).map((w): Worktree => {
+    const rawWorktrees =
+      batchedWorktrees !== undefined
+        ? batchedWorktrees
+        : (this.db
+            .prepare(
+              `SELECT w.id, w.repo_id, w.branch, w.path, w.is_primary,
+                      ${PINNED_WORKTREE_SQL} AS pinned,
+                      w.missing, w.locked, w.custom_order AS custom_order,
+                      s.dirty AS dirty, s.ahead AS ahead, s.behind AS behind,
+                      s.has_upstream AS has_upstream,
+                      s.behind_default AS behind_default,
+                      s.default_branch AS default_branch,
+                      s.merged_into_default AS merged_into_default,
+                      s.diverged_from_default AS diverged_from_default,
+                      s.is_default_branch AS is_default_branch,
+                      s.last_activity_at AS last_activity_at,
+                      s.last_authored_at AS last_authored_at,
+                      s.head AS head,
+                      s.upstream_gone AS upstream_gone,
+                      s.source_remote AS source_remote,
+                      s.source_label AS source_label,
+                      s.source_parent AS source_parent,
+                      s.source_ahead AS source_ahead,
+                      s.source_behind AS source_behind,
+                      ${prSummarySelect("p")}
+               FROM worktrees w
+               LEFT JOIN worktree_state s ON s.worktree_id = w.id
+               LEFT JOIN branch_pr p ON p.repo_id = w.repo_id AND p.branch = w.branch
+               WHERE w.repo_id = ?
+               ORDER BY (w.custom_order IS NULL), w.custom_order, w.is_primary DESC,
+                        w.branch COLLATE NOCASE, w.branch`
+            )
+            .all(r.id) as WorktreeRow[]);
+    const worktrees = rawWorktrees.map((w): Worktree => {
       // A gone checkout has nothing dirty, ahead, behind or merged — the
       // cached counts are what was true before it went, and reading them as
       // live is exactly the stale green badge this flag exists to retire.
@@ -1577,15 +1591,17 @@ export class RepoIndexer {
     // Pinned branches nothing has checked out. A held one is already
     // represented by its worktree, which reads as pinned.
     const held = new Set(worktrees.map((wt) => wt.branch));
-    const pinnedBranches = (
-      this.db
-        .prepare(
-          "SELECT branch FROM pinned_branches WHERE repo_id = ? ORDER BY branch COLLATE NOCASE, branch"
-        )
-        .all(r.id) as { branch: string }[]
-    )
-      .map((row) => row.branch)
-      .filter((branch) => !held.has(branch));
+    const rawPinned =
+      batchedPinnedBranches !== undefined
+        ? batchedPinnedBranches
+        : (
+            this.db
+              .prepare(
+                "SELECT branch FROM pinned_branches WHERE repo_id = ? ORDER BY branch COLLATE NOCASE, branch"
+              )
+              .all(r.id) as { branch: string }[]
+          ).map((row) => row.branch);
+    const pinnedBranches = rawPinned.filter((branch) => !held.has(branch));
     if (pinnedBranches.length > 0) repo.pinnedBranches = pinnedBranches;
     // Attached here rather than fetched by the renderer: the identity marks
     // sit on every repo row, so they have to arrive with the first
@@ -1626,6 +1642,76 @@ export class RepoIndexer {
       )
       .all(profileId, ...(repoIds ?? [])) as RepoIdentityRow[];
     return new Map(rows.map((row) => [row.repo_id, row]));
+  }
+
+  /** Batched worktree+state+PR rows for one profile (avoids N+1 in `listRepos`). */
+  private worktreeRowsByRepo(
+    profileId: ProfileId,
+    repoIds?: readonly string[]
+  ): Map<string, WorktreeRow[]> {
+    const rows = this.db
+      .prepare(
+        `SELECT w.id, w.repo_id, w.branch, w.path, w.is_primary,
+                ${PINNED_WORKTREE_SQL} AS pinned,
+                w.missing, w.locked, w.custom_order AS custom_order,
+                s.dirty AS dirty, s.ahead AS ahead, s.behind AS behind,
+                s.has_upstream AS has_upstream,
+                s.behind_default AS behind_default,
+                s.default_branch AS default_branch,
+                s.merged_into_default AS merged_into_default,
+                s.diverged_from_default AS diverged_from_default,
+                s.is_default_branch AS is_default_branch,
+                s.last_activity_at AS last_activity_at,
+                s.last_authored_at AS last_authored_at,
+                s.head AS head,
+                s.upstream_gone AS upstream_gone,
+                s.source_remote AS source_remote,
+                s.source_label AS source_label,
+                s.source_parent AS source_parent,
+                s.source_ahead AS source_ahead,
+                s.source_behind AS source_behind,
+                ${prSummarySelect("p")}
+         FROM worktrees w
+         JOIN repos r ON r.id = w.repo_id
+         LEFT JOIN worktree_state s ON s.worktree_id = w.id
+         LEFT JOIN branch_pr p ON p.repo_id = w.repo_id AND p.branch = w.branch
+         WHERE r.profile_id = ?
+           ${repoIds === undefined ? "" : `AND r.id IN (${repoIds.map(() => "?").join(", ")})`}
+         ORDER BY w.repo_id, (w.custom_order IS NULL), w.custom_order, w.is_primary DESC,
+                  w.branch COLLATE NOCASE, w.branch`
+      )
+      .all(profileId, ...(repoIds ?? [])) as WorktreeRow[];
+    const byRepo = new Map<string, WorktreeRow[]>();
+    for (const row of rows) {
+      const list = byRepo.get(row.repo_id) ?? [];
+      list.push(row);
+      byRepo.set(row.repo_id, list);
+    }
+    return byRepo;
+  }
+
+  /** Batched pinned branches for one profile (avoids N+1 in `listRepos`). */
+  private pinnedBranchesByRepo(
+    profileId: ProfileId,
+    repoIds?: readonly string[]
+  ): Map<string, string[]> {
+    const rows = this.db
+      .prepare(
+        `SELECT pb.repo_id, pb.branch
+         FROM pinned_branches pb
+         JOIN repos r ON r.id = pb.repo_id
+         WHERE r.profile_id = ?
+           ${repoIds === undefined ? "" : `AND r.id IN (${repoIds.map(() => "?").join(", ")})`}
+         ORDER BY pb.repo_id, pb.branch COLLATE NOCASE, pb.branch`
+      )
+      .all(profileId, ...(repoIds ?? [])) as { repo_id: string; branch: string }[];
+    const byRepo = new Map<string, string[]>();
+    for (const row of rows) {
+      const list = byRepo.get(row.repo_id) ?? [];
+      list.push(row.branch);
+      byRepo.set(row.repo_id, list);
+    }
+    return byRepo;
   }
 
   private upsertRepoRow(

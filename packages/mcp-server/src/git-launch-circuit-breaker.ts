@@ -106,8 +106,9 @@ const URL_QUERY_SECRET =
   /([?&](?:access_token|private_token|auth|password|passwd|secret|token|api_key|apikey)=)[^&\s]+/gi;
 const REDACTED_NEXT_ARG_FLAGS = new Set(["-m", "--message", "-F", "--file", "--notes"]);
 const BUNDLED_REDACTED_NEXT_ARG = /^-[A-Za-z]+[mF]$/;
+const BUNDLED_REDACTED_INLINE = /^(-[A-Za-z]+[mF]).+$/;
 const GLOBAL_VALUE_FLAGS = new Set(["-C", "--git-dir", "--work-tree", "--namespace"]);
-const CONFIG_VALUE_FLAGS = new Set(["-f", "--blob", "--type", "--default"]);
+const CONFIG_VALUE_FLAGS = new Set(["-f", "--blob", "--type", "--default", "--comment"]);
 const CONFIG_SUBCOMMANDS = new Set([
   "set",
   "get",
@@ -153,8 +154,9 @@ function sanitizeConfigAssignment(value: string): string {
   if (eq <= 0) return SENSITIVE_CONFIG_KEY.test(value) ? "<redacted>" : redactInlineValue(value);
   const key = value.slice(0, eq);
   const rhs = value.slice(eq + 1);
-  if (SENSITIVE_CONFIG_KEY.test(key)) return `${key}=<redacted>`;
-  return `${key}=${redactInlineValue(rhs)}`;
+  const sanitizedKey = redactInlineValue(key);
+  if (SENSITIVE_CONFIG_KEY.test(key)) return `${sanitizedKey}=<redacted>`;
+  return `${sanitizedKey}=${redactInlineValue(rhs)}`;
 }
 
 /**
@@ -233,6 +235,11 @@ export function sanitizeGitArgsForLog(args: readonly string[]): string[] {
     }
     if (raw.startsWith("-F") && raw.length > 2) {
       result.push("-F<redacted>");
+      continue;
+    }
+    const bundledInline = BUNDLED_REDACTED_INLINE.exec(raw);
+    if (bundledInline !== null) {
+      result.push(`${bundledInline[1]}<redacted>`);
       continue;
     }
     if (subcommand === undefined) {

@@ -445,14 +445,21 @@ export class WorktreeStateService {
           "refs/heads/master",
           ...(cached.verifyRef.startsWith("refs/") ? [cached.verifyRef] : [])
         ];
+        const candidateSet = new Set(candidates);
         const refs = await this.git(
-          ["for-each-ref", "--format=%(refname)", ...new Set(candidates)],
+          ["for-each-ref", "--format=%(refname)", ...candidateSet],
           repoPath
         );
         if (!refs.ok || refs.value.exitCode !== 0) {
           return { value: cached.value, oid: null };
         }
-        if (refs.value.stdout.trim() === "") {
+        // `for-each-ref` treats positional patterns as ref prefixes, so a
+        // descendant branch like `refs/heads/main/v1` matches `refs/heads/main`.
+        // Only exact matches against the candidate set can promote the default.
+        const exactHit = refs.value.stdout
+          .split("\n")
+          .some((line) => candidateSet.has(line.trim()));
+        if (!exactHit) {
           const current = await this.git(["symbolic-ref", "--quiet", "HEAD"], repoPath);
           if (!current.ok) return { value: cached.value, oid: null };
           const stillSameUnborn =
