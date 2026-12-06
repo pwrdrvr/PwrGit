@@ -223,6 +223,24 @@ describe("a remote's Tags setting", () => {
     );
   });
 
+  // Review of #740: a setting from before the remote became the publisher
+  // stays undoable, and nothing but Show is offered for it.
+  it("lets the published remote's old setting go back to Show, and offers nothing else new", async () => {
+    await open("remotes", undefined, {
+      ...refs,
+      remotes: [remote("origin", { tagVisibility: { mode: "skip", auto: false, tagOptSetByPwrGit: true }, tagOpt: "no-tags" }), remote("upstream")]
+    });
+    const origin = card("origin");
+    expect([...origin.querySelectorAll<HTMLInputElement>('input[type="radio"]')].map((input) => input.value)).toEqual([
+      "show",
+      "skip"
+    ]);
+    expect(origin.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.value).toBe("skip");
+    expect(origin.querySelector(".refs-remote-card__tags-note")?.textContent).toContain("Published: its tags always show");
+    await act(async () => origin.querySelector<HTMLInputElement>('input[value="show"]')?.click());
+    expect(dispatchMock).toHaveBeenCalledWith("remote:setTagVisibility", { repoId: "repo-1", remote: "origin", mode: "show" });
+  });
+
   it("writes the pick and re-reads the refs", async () => {
     await open("remotes");
     const skip = card("upstream").querySelector<HTMLInputElement>('input[value="skip"]');

@@ -26,7 +26,9 @@ export function RemoteTagsSetting({
   const setting = remote.tagVisibility;
   const mode = setting?.mode ?? "show";
   const name = remote.name;
-  if (name === publisher) {
+  // A setting made before this remote became the publisher stays editable,
+  // so it can go back to Show (main refuses anything else for it).
+  if (name === publisher && mode === "show") {
     return (
       <div className="refs-remote-card__tags">
         <span className="refs-remote-card__tags-key">Tags</span>
@@ -37,7 +39,20 @@ export function RemoteTagsSetting({
     );
   }
   let note;
-  if (mode === "skip") {
+  if (name === publisher) {
+    note = (
+      <>
+        Published: its tags always show, so this setting does nothing.
+        {mode === "skip" && (
+          <>
+            {" "}
+            Its <code>tagOpt --no-tags</code> still stops a fetch bringing them.
+          </>
+        )}{" "}
+        Pick Show to clear it.
+      </>
+    );
+  } else if (mode === "skip") {
     note = (
       <>
         A fetch of <code>{name}</code> brings no tags (<code>tagOpt --no-tags</code>), in PwrGit or a terminal. Its tags
@@ -79,7 +94,7 @@ export function RemoteTagsSetting({
           aria-labelledby={`remote-tags-${name}`}
           aria-busy={busy}
         >
-          {MODES.map((option) => (
+          {MODES.filter((option) => name !== publisher || option.mode === "show" || option.mode === mode).map((option) => (
             <label key={option.mode} className={option.mode === mode ? "is-selected" : ""}>
               <input
                 type="radio"

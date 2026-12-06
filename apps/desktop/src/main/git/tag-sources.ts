@@ -415,6 +415,9 @@ type SnapshotRow = {
  *  20,000-tag snapshot reads the table once, not once per page. */
 export class TagSourceStore {
   private readonly cache = new Map<string, { checkedAt: number; rows: Map<string, ListedTag> }>();
+  /** Per hidden remote: the unexplained local tags that already asked for
+   *  its listing since its TTL last ran out (`hiddenListingsDue`). */
+  private readonly hiddenMisses = new Map<string, ReadonlySet<string>>();
 
   constructor(private readonly db: DB) {}
 
@@ -540,6 +543,7 @@ export class TagSourceStore {
       clearTagVisibility(this.db, repoId, remote);
     })();
     this.cache.delete(`${repoId}\0${remote}`);
+    this.hiddenMisses.delete(`${repoId}\0${remote}`);
   }
 
   /** Returns true when the stored count moved (the sidebar should re-read). */
@@ -627,6 +631,11 @@ export class TagSourceStore {
    * than `ttlMs`, or missing a local tag that the publisher does not list
    * either (a tag that may have just arrived from that remote). The publisher
    * is never here: its own checks list it.
+   *
+   * A missing tag forces one listing per name until the TTL runs out, not one
+   * per call: the user's own unpublished tags are missing from every listing,
+   * and would otherwise list the hidden remote on every Tags-tab open and
+   * every Fetch.
    */
   hiddenListingsDue(
     repoId: string,
@@ -646,8 +655,17 @@ export class TagSourceStore {
         const meta = this.snapshot(repoId, remote);
         const listing = this.tags(repoId, remote);
         if (meta === null || meta.checked_at_ms === null || listing === null) return true;
-        if (now - meta.checked_at_ms > ttlMs) return true;
-        return unexplained.some((tag) => !listing.has(tag.name));
+        const key = `${repoId}\0${remote}`;
+        if (now - meta.checked_at_ms > ttlMs) {
+          // The TTL's listing answers every name again.
+          this.hiddenMisses.delete(key);
+          return true;
+        }
+        const misses = unexplained.filter((tag) => !listing.has(tag.name)).map((tag) => tag.name);
+        const known = this.hiddenMisses.get(key) ?? new Set<string>();
+        if (misses.every((name) => known.has(name))) return false;
+        this.hiddenMisses.set(key, new Set([...known, ...misses]));
+        return true;
       })
       .map(({ remote }) => remote);
   }
@@ -735,7 +753,10 @@ export class TagSources {
         checkedAt: iso(checkedAt),
         publishedCount: meta?.tag_count ?? 0,
         error: failedAfter ? meta!.error : null,
-        hidden: this.store.hidingRemotes(repoId, remotes.map((candidate) => candidate.name)),
+        // The publisher's tags are never hidden, whatever its setting.
+        hidden: this.store
+          .hidingRemotes(repoId, remotes.map((candidate) => candidate.name))
+          .filter((entry) => entry.remote !== remote?.name),
         stale:
           remote !== null &&
           (checkedAt === null ||

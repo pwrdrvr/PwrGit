@@ -98,7 +98,13 @@ import { mapLimit } from "../util/map-limit";
 import { inspectForkTracking, repairForkTracking } from "./fork-tracking";
 import { inspectRetrack, listTrackingOptions, retrackBranch } from "./branch-tracking";
 import { readRemoteConfig, tagSourcesFor, wasStopped, type RemoteConfig } from "./tag-sources";
-import { noteMovedOn, readTagVisibility, writeTagVisibility } from "./tag-visibility";
+import {
+  clearTagVisibility,
+  noteMovedOn,
+  readTagVisibility,
+  renameTagVisibility,
+  writeTagVisibility
+} from "./tag-visibility";
 import { tagAutoChecksFor } from "./tag-auto-check";
 
 /** Forge reads at once while confirming extra forks for tracking repair. */
@@ -937,10 +943,20 @@ export function registerRemoteHandlers(
             nextForge.nameWithOwner.toLowerCase();
         if (sameRepo) {
           renameForkSyncRemotePref(db, req.repoId, req.originalName, req.name);
+          // The Tags setting follows the name too: Git moves its tagOpt.
+          renameTagVisibility(db, req.repoId, req.originalName, req.name);
         } else {
           forgetForkSyncRemotePref(db, req.repoId, req.originalName);
+          // Another repository behind the name: its tags are not the old
+          // one's, so the setting goes, with the tagOpt PwrGit wrote for it
+          // (Git kept it through the rename and URL change).
+          if (readTagVisibility(db, req.repoId).get(req.originalName)?.tagOptSetByPwrGit === true) {
+            await unsetPwrGitTagOpt(repo.path, req.name);
+          }
+          clearTagVisibility(db, req.repoId, req.originalName);
           if (req.name !== req.originalName) {
             forgetForkSyncRemotePref(db, req.repoId, req.name);
+            clearTagVisibility(db, req.repoId, req.name);
           }
         }
         await refreshRemoteBranches(req.repoId, "update remote");
@@ -1680,6 +1696,19 @@ export function registerRemoteHandlers(
     tagChecks.hiddenChanged(repoId, { path, remotes });
   };
 
+  /** Unset `remote.<name>.tagOpt` only while it is the `--no-tags` PwrGit
+   *  wrote; any other value was set by hand and stays. */
+  const unsetPwrGitTagOpt = async (path: string, remote: string): Promise<Result<void>> => {
+    const config = await readRemoteConfig(execGit, path);
+    if (!config.ok) return config;
+    if (config.value.find((entry) => entry.name === remote)?.tagOpt !== "--no-tags") return ok(undefined);
+    const key = `remote.${remote}.tagOpt`;
+    const unset = await execGit(["config", "--unset", key], path);
+    if (!unset.ok) return unset;
+    const checked = requireExit0(unset.value, ["config", "--unset", key]);
+    return checked.ok ? ok(undefined) : checked;
+  };
+
   bus.register("remote:setTagVisibility", async (req) => {
     const repo = repoOf(req.repoId);
     if (repo === null) return err({ ...notFound, message: "repo not found" });
@@ -1694,6 +1723,17 @@ export function registerRemoteHandlers(
       // next remote added under that name.
       if (remote === undefined) {
         return err({ ...notFound, message: `There is no remote named ${req.remote}.` });
+      }
+      // The published remote's tags are the repository's releases: the Tags
+      // tab compares against them, so they are never hidden. Show is still
+      // allowed, to undo a setting made before it became the publisher.
+      const names = config.value.map((entry) => entry.name);
+      if (req.mode !== "show" && tagSources.store.publisherOf(req.repoId, names) === remote.name) {
+        return err({
+          kind: "validation" as const,
+          code: "published_remote",
+          message: `${remote.name} publishes this repository's tags, so its tags always show.`
+        });
       }
       const current = readTagVisibility(db, req.repoId).get(remote.name);
       let tagOptSet = current?.tagOptSetByPwrGit ?? false;
@@ -1724,17 +1764,31 @@ export function registerRemoteHandlers(
     return ok(saved.value.value);
   });
 
+  // One repository's answers apply in the order they were given: each reads
+  // Git config before its read-modify-write, and a quick sync-then-fork in the
+  // Pull menu must not land as fork-then-sync.
+  const movedOnChains = new Map<string, Promise<unknown>>();
   bus.register("remote:noteMovedOn", async (req) => {
     const repo = repoOf(req.repoId);
     if (repo === null) return err({ ...notFound, message: "repo not found" });
-    const config = await readRemoteConfig(execGit, repo.path);
-    if (!config.ok) return config;
-    if (!config.value.some((entry) => entry.name === req.remote)) {
-      return err({ ...notFound, message: `There is no remote named ${req.remote}.` });
+    const apply = async (): Promise<Result<{ changed: boolean }>> => {
+      const config = await readRemoteConfig(execGit, repo.path);
+      if (!config.ok) return config;
+      if (!config.value.some((entry) => entry.name === req.remote)) {
+        return err({ ...notFound, message: `There is no remote named ${req.remote}.` });
+      }
+      const changed = noteMovedOn(db, req.repoId, req.remote, req.movedOn);
+      if (changed) announceTagVisibility(req.repoId, repo.profileId, repo.path, config.value);
+      return ok({ changed });
+    };
+    const previous = movedOnChains.get(req.repoId) ?? Promise.resolve();
+    const run = previous.then(apply, apply);
+    movedOnChains.set(req.repoId, run);
+    try {
+      return await run;
+    } finally {
+      if (movedOnChains.get(req.repoId) === run) movedOnChains.delete(req.repoId);
     }
-    const changed = noteMovedOn(db, req.repoId, req.remote, req.movedOn);
-    if (changed) announceTagVisibility(req.repoId, repo.profileId, repo.path, config.value);
-    return ok({ changed });
   });
 
   bus.register("remote:forkStatus", async (req) => {

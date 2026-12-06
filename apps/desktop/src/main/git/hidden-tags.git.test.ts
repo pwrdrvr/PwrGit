@@ -15,6 +15,7 @@ import { createSystemGit } from "./test-support/system-git";
 import type { WorktreeRefresher } from "./worktree-handlers";
 import { WorktreeOperationQueue } from "./worktree-operation-queue";
 import { WorktreeStateService } from "./worktree-state";
+import { readTagVisibility } from "./tag-visibility";
 
 vi.mock("../ipc", () => ({ emitEvent: vi.fn() }));
 vi.mock("../logs", () => ({ logMain: vi.fn() }));
@@ -216,6 +217,90 @@ describe("a hidden remote's tags", () => {
       .toEqual({ mode: "skip", auto: false, tagOptSetByPwrGit: false });
     await must(real.bus.dispatch("remote:setTagVisibility", { repoId: "repo-1", remote: "upstream", mode: "show" }));
     expect(tagOpt(real)).toBe("--no-tags");
+  });
+
+  // Review of #740: the setting is keyed by remote name, and Edit renames.
+  it("follows a rename of the same repository, and leaves with another one", async () => {
+    const real = start();
+    git(real.local, "remote", "set-url", "upstream", "https://github.com/acme-labs/disktree.git");
+    await must(real.bus.dispatch("remote:setTagVisibility", { repoId: "repo-1", remote: "upstream", mode: "skip" }));
+    expect(tagOpt(real)).toBe("--no-tags");
+
+    await must(real.bus.dispatch("remote:update", {
+      repoId: "repo-1", originalName: "upstream", name: "source", fetchUrl: "https://github.com/acme-labs/disktree.git"
+    }));
+    expect(git(real.local, "config", "--get", "remote.source.tagOpt")).toBe("--no-tags");
+    expect([...readTagVisibility(real.db, "repo-1")]).toEqual([
+      ["source", { mode: "skip", auto: false, tagOptSetByPwrGit: true }]
+    ]);
+
+    // Another repository behind the name: neither the setting nor the tagOpt
+    // PwrGit wrote for the old one applies to it.
+    await must(real.bus.dispatch("remote:update", {
+      repoId: "repo-1", originalName: "source", name: "source", fetchUrl: "https://github.com/someone/else.git"
+    }));
+    expect(readTagVisibility(real.db, "repo-1").size).toBe(0);
+    expect(() => git(real.local, "config", "--get", "remote.source.tagOpt")).toThrow();
+  });
+
+  // Review of #740: the published remote's tags are never hidden, and a
+  // setting it carried from before stays undoable.
+  it("never hides the published remote's tags, and only lets it go back to Show", async () => {
+    const real = start();
+    await list(real, "repo-1", "origin");
+    await list(real, "repo-1", "upstream");
+    const refused = await real.bus.dispatch("remote:setTagVisibility", { repoId: "repo-1", remote: "origin", mode: "skip" });
+    expect(refused.ok).toBe(false);
+    expect(readTagVisibility(real.db, "repo-1").size).toBe(0);
+
+    // upstream was set to Hide, then picked as the published remote.
+    await must(real.bus.dispatch("remote:setTagVisibility", { repoId: "repo-1", remote: "upstream", mode: "hide" }));
+    await must(real.bus.dispatch("tag:setPrimaryRemote", { repoId: "repo-1", remote: "upstream" }));
+    const status = await must(real.bus.dispatch("repo:tagStatus", { repoId: "repo-1", limit: 100 }));
+    expect(status.source.hidden).toEqual([]);
+    expect(status.counts.hidden).toBe(0);
+    expect((await sidebar(real)).hiddenTags).toBeUndefined();
+    expect(await must(real.bus.dispatch("remote:setTagVisibility", { repoId: "repo-1", remote: "upstream", mode: "show" })))
+      .toEqual({ mode: "show", auto: false, tagOptSetByPwrGit: false });
+  });
+
+  // Review of #740: each answer reads Git config before it writes, so two
+  // quick answers could land in the wrong order.
+  it("applies one repository's moved-on answers in the order they were given", async () => {
+    const real = start();
+    for (const answers of [[true, false, true], [false, true, false, true, false]]) {
+      const results = await Promise.all(
+        answers.map((movedOn) => real.bus.dispatch("remote:noteMovedOn", { repoId: "repo-1", remote: "upstream", movedOn }))
+      );
+      expect(results.every((result) => result.ok)).toBe(true);
+      expect(readTagVisibility(real.db, "repo-1").has("upstream")).toBe(answers.at(-1));
+    }
+  });
+
+  // Review of #740: rows the widened preview brings in carry their moved mark.
+  it("marks a tag that moved on the publisher when hiding brings it into the preview", async () => {
+    const real = start();
+    // Older releases of the fork's own, dated so the source's v1.5.0 is
+    // among the newest six and v0.1.2 is the seventh.
+    for (const [index, name] of ["v0.1.1", "v0.1.2", "v0.1.3", "v0.1.4", "v0.1.5"].entries()) {
+      execFileSync("git", ["-C", real.local, "tag", "-a", "-m", name, name, "HEAD~1"], {
+        cwd: tmpdir(), env: { ...env, GIT_COMMITTER_DATE: `2001-01-0${index + 1}T00:00:00Z` }
+      });
+    }
+    git(real.local, "push", "-q", "origin", "v0.1.1", "v0.1.2", "v0.1.3", "v0.1.4", "v0.1.5");
+    // Re-cut here after publishing: origin's v0.1.2 is another object.
+    execFileSync("git", ["-C", real.local, "tag", "-f", "-a", "-m", "re-cut", "v0.1.2", "HEAD~1"], {
+      cwd: tmpdir(), env: { ...env, GIT_COMMITTER_DATE: "2001-01-02T00:00:00Z" }, stdio: "pipe"
+    });
+    await list(real, "repo-1", "origin");
+    await list(real, "repo-1", "upstream");
+    expect((await sidebar(real)).previewTags.map((tag) => tag.name)).not.toContain("v0.1.2");
+
+    await must(real.bus.dispatch("remote:setTagVisibility", { repoId: "repo-1", remote: "upstream", mode: "hide" }));
+    const refs = await sidebar(real);
+    expect(refs.previewTags.map((tag) => tag.name)).toContain("v0.1.2");
+    expect(refs.previewTags.map((tag) => tag.name)).not.toContain("v1.5.0");
+    expect(Object.keys(refs.tagMoves ?? {})).toEqual(["v0.1.2"]);
   });
 
   it("refuses a remote that is not configured", async () => {

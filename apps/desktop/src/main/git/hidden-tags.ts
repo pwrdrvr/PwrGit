@@ -48,10 +48,16 @@ export async function applyTagVisibility(
     const wider = await listTagPage(git, cwd, { limit: Math.min(TAG_PREVIEW + hidden.size, TAG_PAGE_MAX) });
     if (wider.ok) preview = wider.value.rows.filter((tag) => !hidden.has(tag.name));
   }
+  const previewTags = preview.slice(0, TAG_PREVIEW);
+  // Rows the widening brought in need their moved marks too: `tagMoves` was
+  // read for the preview as it came.
+  const moves = store.moves(repoId, names, previewTags);
+  const { tagMoves: _stale, ...rest } = refs;
   return ok({
-    ...refs,
+    ...rest,
+    ...(moves.size === 0 ? {} : { tagMoves: Object.fromEntries(moves) }),
     remotes,
-    previewTags: preview.slice(0, TAG_PREVIEW),
+    previewTags,
     tagCount: Math.max(0, refs.tagCount - hidden.size),
     hiddenTags: { count: hidden.size, remotes: [...new Set(hidden.values())].sort() }
   });

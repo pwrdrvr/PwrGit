@@ -165,7 +165,7 @@ describe("the stored setting", () => {
 
 describe("the store", () => {
   const tag = (name: string, objectId: string): ListedTag => ({ name, objectId, targetId: objectId, annotated: false });
-  const [A, B] = IDS as [string, string];
+  const [A, B, C] = IDS as [string, string, string];
 
   it("reads hidden tags per repository, only while a remote is hiding", () => {
     const db = database();
@@ -208,5 +208,46 @@ describe("the store", () => {
     expect(store.hiddenListingsDue("r1", remotes, local, 2_000, 500)).toEqual(["upstream"]);
     // Nothing is due for a repository that hides nothing.
     expect(store.hiddenListingsDue("r2", remotes, local, 2_000, 500)).toEqual([]);
+  });
+
+  // Review of #740: the user's own unpublished tags are missing from every
+  // listing, and listed the hidden remote on every Tags-tab open and Fetch.
+  // Rule: within the TTL, each missing name forces at most one listing.
+  it("lists a hidden remote at most once per unexplained name within the TTL", () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            // Which of the user's own tags exist at this call.
+            own: fc.subarray(["wip-1", "wip-2", "wip-3"]),
+            // Whether the due listing (if any) ran and landed.
+            listed: fc.boolean()
+          }),
+          { minLength: 1, maxLength: 12 }
+        ),
+        (calls) => {
+          const db = database();
+          const store = new TagSourceStore(db);
+          const remotes = ["origin", "upstream"];
+          writeTagVisibility(db, "r1", "upstream", { mode: "hide", auto: true, tagOptSetByPwrGit: false });
+          store.recordListing("r1", "origin", "/o.git", [tag("v0.27.1", A)], 1_000);
+          store.recordListing("r1", "upstream", "/u.git", [tag("v1.5.0", B)], 1_000);
+          let now = 1_000;
+          let due = 0;
+          const names = new Set<string>();
+          for (const call of calls) {
+            now += 1;
+            for (const name of call.own) names.add(name);
+            const local = [{ name: "v0.27.1", objectId: A }, ...call.own.map((name) => ({ name, objectId: C }))];
+            if (store.hiddenListingsDue("r1", remotes, local, now, 1_000_000).length > 0) {
+              due += 1;
+              // The remote still lacks the user's own tags when listed again.
+              if (call.listed) store.recordListing("r1", "upstream", "/u.git", [tag("v1.5.0", B)], now);
+            }
+          }
+          expect(due).toBeLessThanOrEqual(names.size);
+        }
+      )
+    );
   });
 });

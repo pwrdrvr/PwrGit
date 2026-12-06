@@ -96,6 +96,19 @@ export function clearTagVisibility(db: DB, repoId: string, remote: string): void
 }
 
 /**
+ * A remote renamed in place (same repository behind it): its setting follows
+ * the name, as Git moves `remote.<name>.tagOpt` with it. A setting already
+ * under the new name is replaced.
+ */
+export function renameTagVisibility(db: DB, repoId: string, from: string, to: string): void {
+  if (from === to) return;
+  db.transaction(() => {
+    clearTagVisibility(db, repoId, to);
+    db.prepare("UPDATE remote_tag_visibility SET remote = ? WHERE repo_id = ? AND remote = ?").run(to, repoId, from);
+  })();
+}
+
+/**
  * The moved-on answer, applied to the source remote. Moving on hides the
  * source's tags only when the remote has no setting at all, so a setting the
  * user picked always wins. Changing the answer back ends a hide the answer
