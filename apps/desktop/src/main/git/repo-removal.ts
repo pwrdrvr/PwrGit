@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import {
+  confirmNameMatches,
   err,
   ok,
   removalStatus,
@@ -113,7 +114,12 @@ async function inProgressOperation(
   return ok(null);
 }
 
-type BranchInfo = { remote: string | null; upstream: string | null };
+type BranchInfo = {
+  remote: string | null;
+  upstream: string | null;
+  /** Committer date of the tip, ISO. */
+  committedAt: string | null;
+};
 
 /** Where Push first goes: the branch's upstream remote, else `origin`, else
  *  the only remote there is. */
@@ -154,7 +160,8 @@ async function inspectCheckout(
     pushRemote: null,
     bytes: null,
     bytesPartial: false,
-    inspectError: null
+    inspectError: null,
+    committedAt: null
   };
   // Git's `prunable` is its own `.git`-link test; it never says so for a
   // locked worktree, so stat those (repo-indexer.ts makes the same call).
@@ -209,7 +216,7 @@ async function readBranches(
     git,
     [
       "for-each-ref",
-      "--format=%(refname:short)%00%(upstream:remotename)%00%(upstream:short)",
+      "--format=%(refname:short)%00%(upstream:remotename)%00%(upstream:short)%00%(committerdate:iso-strict)",
       "refs/heads"
     ],
     repoPath
@@ -217,14 +224,47 @@ async function readBranches(
   if (!out.ok) return out;
   const map = new Map<string, BranchInfo>();
   for (const line of lines(out.value)) {
-    const [name, remote, upstream] = line.split("\0");
+    const [name, remote, upstream, committedAt] = line.split("\0");
     if (name === undefined || name === "") continue;
     map.set(name, {
       remote: remote === undefined || remote === "" ? null : remote,
-      upstream: upstream === undefined || upstream === "" ? null : upstream
+      upstream: upstream === undefined || upstream === "" ? null : upstream,
+      committedAt: committedAt === undefined || committedAt === "" ? null : committedAt
     });
   }
   return ok(map);
+}
+
+/** Commits whose dates one `git log --no-walk` asks for; keeps the command
+ *  line well under Windows' limit however many worktrees there are. */
+const COMMIT_DATE_CHUNK = 200;
+
+/** Committer dates of the given commits, in as few spawns as the chunking
+ *  allows. A chunk Git refuses (a commit it cannot find) leaves those dates
+ *  unknown: they are context on the review, never a reason to fail it. */
+async function commitDates(
+  git: GitExec,
+  repoPath: string,
+  shas: string[]
+): Promise<Map<string, string>> {
+  const unique = [...new Set(shas.filter((sha) => /^[0-9a-f]{7,}$/i.test(sha)))];
+  const dates = new Map<string, string>();
+  for (let start = 0; start < unique.length; start += COMMIT_DATE_CHUNK) {
+    const chunk = unique.slice(start, start + COMMIT_DATE_CHUNK);
+    const out = await run(
+      git,
+      // No signature checks: with log.showSignature set, each signed head
+      // would run gpg and print its verdict into the output.
+      ["log", "--no-walk=unsorted", "--no-show-signature", "--format=%H%x00%cI", ...chunk, "--"],
+      repoPath
+    );
+    if (!out.ok) continue;
+    for (const line of lines(out.value)) {
+      const [sha, date] = line.split("\0");
+      if (sha !== undefined && date !== undefined && date !== "") dates.set(sha, date);
+    }
+  }
+  return dates;
 }
 
 /** Local branch tips that no remote-tracking ref reaches, in one walk: the
@@ -355,6 +395,20 @@ export async function reviewRepoRemoval(
     }
   );
 
+  // When each checkout last saw a commit: HEAD's date, one spawn for all.
+  const dates = await commitDates(
+    deps.git,
+    repo.path,
+    checkouts.map((c) => c.head)
+  );
+  // Heads are full ids (`worktree list` and `status --porcelain=v2` print
+  // them whole), so this is a lookup, not a prefix search.
+  for (const checkout of checkouts) {
+    checkout.committedAt =
+      dates.get(checkout.head) ??
+      (checkout.branch === "" ? null : (branches.value.get(checkout.branch)?.committedAt ?? null));
+  }
+
   const checkedOut = new Set(checkouts.map((c) => c.branch).filter(Boolean));
   const loose = [...atRisk.value]
     .filter((name) => !checkedOut.has(name) && branches.value.has(name))
@@ -392,7 +446,8 @@ export async function reviewRepoRemoval(
     branches: loose.map((name) => ({
       name,
       unpushed: counts.get(name) ?? 1,
-      pushRemote: pushRemoteFor(name, branches.value, remoteNames)
+      pushRemote: pushRemoteFor(name, branches.value, remoteNames),
+      committedAt: branches.value.get(name)?.committedAt ?? null
     })),
     reviewedAt: new Date(now()).toISOString()
   });
@@ -455,7 +510,7 @@ export async function executeRepoRemoval(
         "Something changed since the review: a checkout now needs a decision. Review again."
     });
   }
-  if (status.needsName && request.confirmName !== review.name) {
+  if (status.needsName && !confirmNameMatches(request.confirmName, review.name)) {
     return err({
       kind: "repo",
       code: "confirm_name",

@@ -50,6 +50,7 @@ const checkout = (over: Partial<RemovalCheckout>): RemovalCheckout => ({
   bytes: 2048,
   bytesPartial: false,
   inspectError: null,
+  committedAt: null,
   ...over
 });
 
@@ -161,7 +162,7 @@ describe("RemoveRepositoryDialog", () => {
 
     await act(async () => radio("What to do with feat/dirty", "Discard").click());
     // A full removal that discards work asks for the name.
-    expect(text()).toContain("This discards 3 uncommitted files, 2 commits in feat/dirty. None of it is on a remote.");
+    expect(text()).toContain("This discards 3 uncommitted files and 2 commits. None of it is on a remote.");
     expect(text()).toContain("Type harbor-api to remove it");
     expect(dangerButton().textContent).toBe("Remove harbor-api");
     expect(dangerButton().disabled).toBe(true);
@@ -255,5 +256,66 @@ describe("RemoveRepositoryDialog", () => {
       worktreeId: "ahead",
       publish: { remote: "origin" }
     });
+  });
+
+  it("answers dozens of branches at once, keeps the warning to one line, and takes the name in any case", async () => {
+    const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+    const branches = Array.from({ length: 27 }, (_, i) => ({
+      name: `fix/branch-${String(i).padStart(2, "0")}`,
+      unpushed: 2,
+      pushRemote: null,
+      committedAt: daysAgo(150)
+    }));
+    await open({
+      ...reviewOf([
+        checkout({ worktreeId: "dirty", branch: "feat/dirty", uncommitted: 6, committedAt: daysAgo(10) }),
+        { ...primary, uncommitted: 1 }
+      ]),
+      name: "PwrAgent",
+      branches
+    });
+    expect(text()).toContain("29 need a choice");
+    // Every row says when it was last worked on.
+    expect(text()).toContain("2 commits on no remote · not checked out · last commit");
+    expect(text()).toContain("29 at risk · last commits 5 months ago to 1 week ago");
+
+    const discardAll = [...container.querySelectorAll("button")].find((b) => b.textContent === "Discard all")!;
+    await act(async () => discardAll.click());
+    expect(text()).not.toContain("need a choice");
+    for (const branch of branches) {
+      expect(radio(`What to do with ${branch.name}`, "Discard").getAttribute("aria-checked")).toBe("true");
+    }
+
+    // The warning totals the losses; the 29 items wait behind a disclosure
+    // that scrolls, so the list above keeps its room.
+    const warning = container.querySelector(".remove-repo__discards")!;
+    expect(warning.querySelector("p")?.textContent).toBe(
+      "This discards 7 uncommitted files and 54 commits across 2 checkouts and 27 branches. None of it is on a remote."
+    );
+    const detail = warning.querySelector("details")!;
+    expect(detail.open).toBe(false);
+    expect(detail.querySelector("summary")?.textContent).toBe("Show each (29)");
+
+    // The label uppercases; the name inside it keeps its case, and any case is accepted.
+    expect(container.querySelector(".remove-repo__gate-name")?.textContent).toBe("PwrAgent");
+    const input = container.querySelector<HTMLInputElement>(".remove-repo__gate input")!;
+    expect(input.placeholder).toBe("PwrAgent");
+    const type = async (value: string) =>
+      act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        setter.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    await type("PWRAGEN");
+    expect(dangerButton().disabled).toBe(true);
+    await type("PWRAGENT");
+    expect(dangerButton().disabled).toBe(false);
+    await type("pwragent ");
+    expect(dangerButton().disabled).toBe(false);
+
+    const keepAll = [...container.querySelectorAll("button")].find((b) => b.textContent === "Keep all")!;
+    await act(async () => keepAll.click());
+    expect(text()).toContain("PwrAgent stays in PwrGit");
+    expect(container.querySelector(".remove-repo__discards")).toBeNull();
   });
 });

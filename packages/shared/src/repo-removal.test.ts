@@ -27,6 +27,7 @@ const checkout = (over: Partial<RemovalCheckout> = {}): RemovalCheckout => ({
   bytes: 100,
   bytesPartial: false,
   inspectError: null,
+  committedAt: null,
   ...over
 });
 
@@ -88,12 +89,12 @@ describe("checkoutVerdict / checkoutChoices", () => {
   });
 
   it("offers a loose branch Push first only when it has somewhere to go", () => {
-    expect(branchChoices({ name: "b", unpushed: 1, pushRemote: "origin" })).toEqual([
+    expect(branchChoices({ name: "b", unpushed: 1, pushRemote: "origin", committedAt: null })).toEqual([
       "push",
       "keep",
       "discard"
     ]);
-    expect(branchChoices({ name: "b", unpushed: 1, pushRemote: null })).toEqual([
+    expect(branchChoices({ name: "b", unpushed: 1, pushRemote: null, committedAt: null })).toEqual([
       "keep",
       "discard"
     ]);
@@ -119,7 +120,7 @@ describe("removalStatus", () => {
       review({
         checkouts: [checkout({ uncommitted: 1 }), primary({ unpushed: 1 })],
         stashes: { count: 2, newestSubject: "wip", newestAt: null },
-        branches: [{ name: "spike", unpushed: 3, pushRemote: "origin" }]
+        branches: [{ name: "spike", unpushed: 3, pushRemote: "origin", committedAt: null }]
       }),
       none
     );
@@ -135,7 +136,7 @@ describe("removalStatus", () => {
           primary()
         ],
         stashes: { count: 2, newestSubject: "wip", newestAt: null },
-        branches: [{ name: "spike", unpushed: 1, pushRemote: null }]
+        branches: [{ name: "spike", unpushed: 1, pushRemote: null, committedAt: null }]
       }),
       {
         checkouts: { wt: "discard", gone: "discard" },
@@ -195,7 +196,7 @@ describe("removalStatus", () => {
     const status = removalStatus(
       review({
         checkouts: [checkout({ unpushed: 2 }), primary()],
-        branches: [{ name: "spike", unpushed: 1, pushRemote: "origin" }]
+        branches: [{ name: "spike", unpushed: 1, pushRemote: "origin", committedAt: null }]
       }),
       { checkouts: { wt: "push", main: "discard" }, branches: { spike: "push" } }
     );
