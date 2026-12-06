@@ -1021,6 +1021,22 @@ export function WorktreeHeader({
     setPullChoice(readPullChoice(repo.id));
     setMovedOnAnswer(readMovedOnAnswer(repo.id));
   }, [repo.id]);
+  /** The fork's source remote, as the live read names it. */
+  const movedOnSource = forkStatus?.source?.remote;
+  /** Repository and source remote pairs whose moved-on answer was sent to
+   *  main (`remote:noteMovedOn`) while this header is mounted: main keeps it,
+   *  and sending it again is harmless. */
+  const movedOnNoted = useRef(new Set<string>()).current;
+  // An answer given before tags followed it (or on another window) still
+  // hides the source's tags: main applies it only where the remote has no
+  // setting of its own, and writes no Git config. Once per session.
+  useEffect(() => {
+    if (movedOnAnswer !== "tracked" || movedOnSource === undefined) return;
+    const key = `${repo.id}\0${movedOnSource}`;
+    if (movedOnNoted.has(key)) return;
+    movedOnNoted.add(key);
+    void dispatch("remote:noteMovedOn", { repoId: repo.id, remote: movedOnSource, movedOn: true });
+  }, [movedOnAnswer, movedOnNoted, movedOnSource, repo.id]);
 
   // Header instances stay mounted while selection changes, so an operation
   // started for one worktree must never surface a dialog or flash on another.
@@ -1951,6 +1967,34 @@ export function WorktreeHeader({
   };
   /** The prompt's "also point gh at the fork" box; read when it is answered. */
   const pointGhBox = useRef<HTMLInputElement | null>(null);
+  /** The prompt's "also stop taking the original's tags" box. */
+  const stopTagsBox = useRef<HTMLInputElement | null>(null);
+  /** The source remote's Tags setting, as the moved-on prompt answered it:
+   *  Don't fetch when the box is ticked, else Show, picked either way, so the
+   *  answer alone never hides them later. */
+  const answerSourceTags = async (remote: string, stop: boolean): Promise<void> => {
+    movedOnNoted.add(`${repo.id}\0${remote}`);
+    const result = await dispatch("remote:setTagVisibility", {
+      repoId: repo.id,
+      remote,
+      mode: stop ? "skip" : "show"
+    });
+    if (!result.ok) {
+      showErrorToast({
+        title: `Couldn't stop taking ${remote}'s tags`,
+        message: result.error.message,
+        subject: { repoId: repo.id }
+      });
+    }
+  };
+  /** The answer moved: a hide the old answer made follows it. */
+  const noteSourceTags = (answer: MovedOnAnswer, remote: string | undefined): void => {
+    if (remote === undefined) return;
+    const key = `${repo.id}\0${remote}`;
+    if (answer === "tracked") movedOnNoted.add(key);
+    else movedOnNoted.delete(key);
+    void dispatch("remote:noteMovedOn", { repoId: repo.id, remote, movedOn: answer === "tracked" });
+  };
   const answerMovedOn = (answer: MovedOnAnswer, fork?: ForkChoice): void => {
     writeMovedOnAnswer(repo.id, answer, fork?.tracked.remote);
     setMovedOnAnswer(answer);
@@ -1958,6 +2002,9 @@ export function WorktreeHeader({
       setPullChoice("tracked");
       writePullChoice(repo.id, "tracked");
       if (fork !== undefined && pointGhBox.current?.checked === true) void pointGhAt(fork.tracked.remote);
+      if (fork !== undefined) void answerSourceTags(fork.source.remote, stopTagsBox.current?.checked !== false);
+    } else {
+      noteSourceTags("sync", forkChoice?.source.remote);
     }
     status.dismiss();
   };
@@ -2003,6 +2050,16 @@ export function WorktreeHeader({
             </span>
           </label>
         )}
+        {/* A project you moved on from numbers its own releases: its tags
+            are not yours. Design: Upstream Tags After Moving On, 2b. */}
+        <label className="pull-moved-on__gh pull-moved-on__tags">
+          <input type="checkbox" ref={stopTagsBox} defaultChecked />
+          <span>
+            Also stop taking <b>{names.original}</b>’s tags. Hides those already here and fetches{" "}
+            <code>{fork.source.remote}</code> without tags (<code>tagOpt --no-tags</code>). Change it on the
+            remote any time.
+          </span>
+        </label>
         <p className="pull-moved-on__cap">
           Remembered for {repo.name}. Change it in the Pull menu.
         </p>
@@ -2026,6 +2083,7 @@ export function WorktreeHeader({
       const answer: MovedOnAnswer = next === "tracked" ? "tracked" : "sync";
       writeMovedOnAnswer(repo.id, answer, forkChoice?.tracked.remote);
       setMovedOnAnswer(answer);
+      if (answer !== movedOnAnswer) noteSourceTags(answer, forkChoice?.source.remote);
     }
     runPull(next, pullButton.current);
   };

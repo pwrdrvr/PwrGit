@@ -53,8 +53,11 @@ export function TagStatusTableRow({
   const { local, published, status } = row;
   const remote = published?.remote ?? "";
   const label = STATUS_LABEL[status];
+  // A hidden remote's tag says whose it is: it is shown only under its filter.
   const statusText =
-    label === undefined
+    row.hiddenBy !== undefined
+      ? `${row.hiddenBy}'s · hidden`
+      : label === undefined
       ? null
       : status === "differs" || status === "remote_only"
         ? `${label} ${remote}`
@@ -219,7 +222,7 @@ export function TagStatusTableRow({
             <small className="refs-tag-status">
               {(local?.kind ?? published?.kind) === "annotated" && <span>annotated</span>}
               {statusText !== null && (
-                <span className={`refs-tag-pill refs-tag-pill--${status.replace("_", "-")}`}>{statusText}</span>
+                <span className={`refs-tag-pill refs-tag-pill--${row.hiddenBy !== undefined ? "hidden" : status.replace("_", "-")}`}>{statusText}</span>
               )}
               {status === "remote_only" && published?.available !== true && (
                 <span className="refs-tag-pill refs-tag-pill--missing">not downloaded</span>

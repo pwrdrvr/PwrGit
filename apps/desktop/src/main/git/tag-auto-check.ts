@@ -5,7 +5,7 @@ import type { DB } from "../persistence/db";
 import { limitConcurrency } from "../util/map-limit";
 import { execGit, sanitizeGitLogDetail, type GitExec } from "./dugite";
 import { controlledGit } from "./git-service";
-import { tagSourcesFor, wasStopped, type RemoteConfig, type TagSources } from "./tag-sources";
+import { readLocalTagRefs, tagSourcesFor, wasStopped, type RemoteConfig, type TagSources } from "./tag-sources";
 
 /** Automatic listings at once across all repositories: a bulk sync of 100
  *  repositories queues its checks rather than opening 100 connections. */
@@ -16,9 +16,10 @@ export const TAG_CHECK_TIMEOUT_MS = 20_000;
 export const TAG_CHECK_RETRY_MS = 2 * 60_000;
 
 type RepoRow = { path: string; profileId: string };
+type ListingConfig = { path: string; remotes: readonly RemoteConfig[] };
 type ListingResult =
-  | { listed: true }
-  | { listed: false; config?: { path: string; remotes: readonly RemoteConfig[] } };
+  | { listed: true; config?: ListingConfig }
+  | { listed: false; config?: ListingConfig };
 
 export type TagAutoCheckOptions = {
   /** The sync menu's "Check tags after sync" (`general.tagCheckAfterSync`). */
@@ -95,7 +96,20 @@ export class TagAutoChecks {
 
   /** The Tags tab opened. True when it listed. Not behind the sync switch. */
   async view(repoId: string): Promise<boolean> {
-    return (await this.list(repoId, TAG_SOURCE_VIEW_TTL_MS, "view")).listed;
+    const result = await this.list(repoId, TAG_SOURCE_VIEW_TTL_MS, "view");
+    const hidden = await this.listHidden(repoId, result.config, TAG_SOURCE_VIEW_TTL_MS, "view");
+    return result.listed || hidden;
+  }
+
+  /**
+   * A remote's tags were just hidden: list it now if it was never listed or
+   * the view's TTL passed, so the tags it brought leave the lists without
+   * waiting for the next Fetch. Never awaited by the caller.
+   */
+  hiddenChanged(repoId: string, config: ListingConfig): void {
+    void this.listHidden(repoId, config, TAG_SOURCE_VIEW_TTL_MS, "view").catch((cause) =>
+      logMain("warn", "tag", `hidden remote tag check failed: ${sanitizeGitLogDetail(cause)}`)
+    );
   }
 
   /**
@@ -115,6 +129,9 @@ export class TagAutoChecks {
     // Read again: the switch may have gone off while this waited for a slot.
     if (!this.enabledAfterSync()) return;
     const result = await this.list(repoId, TAG_SOURCE_SYNC_TTL_MS, "after sync");
+    // A hidden remote may have brought a tag with this fetch: its listing is
+    // what says the tag is that remote's.
+    await this.listHidden(repoId, result.config, TAG_SOURCE_SYNC_TTL_MS, "after sync");
     if (result.listed) return;
     const repo = this.repoOf(repoId);
     if (repo === null) return;
@@ -170,17 +187,69 @@ export class TagAutoChecks {
         }
         logMain("debug", "tag", `automatic tag check (${reason}) of ${state.primary} unavailable for ${repo.path}: ${sanitizeGitLogDetail(refreshed.error.message)}`);
         // A failed listing may have waited on the network. Re-read the
-        // publisher before comparing against a stored snapshot.
+        // publisher before comparing against a stored snapshot. (Hidden
+        // remotes are not tried either: the network is likely the cause.)
         return { listed: false };
       }
       this.failedAt.delete(failedKey);
       logMain("info", "tag", `listed ${state.primary}'s tags for ${repo.path} (${reason}, ${((this.now() - startedAt) / 1000).toFixed(1)}s)`);
       this.announce(repoId, repo, refreshed.value);
-      return { listed: true };
+      return { listed: true, config: { path: repo.path, remotes } };
     } finally {
       aborts.delete(controller);
       if (aborts.size === 0) this.aborts.delete(repoId);
     }
+  }
+
+  /**
+   * List the hidden remotes whose listing is due (`hiddenListingsDue`), one
+   * after another, under the same pause, back-off, timeout and yield as the
+   * publisher's check. True when any listing landed.
+   */
+  private async listHidden(
+    repoId: string,
+    config: ListingConfig | undefined,
+    ttlMs: number,
+    reason: "view" | "after sync"
+  ): Promise<boolean> {
+    const repo = this.repoOf(repoId);
+    // The remotes as the publisher's check just read them, for this path.
+    if (repo === null || config?.path !== repo.path) return false;
+    const names = config.remotes.map((remote) => remote.name);
+    if (this.sources.store.hidingRemotes(repoId, names).length === 0) return false;
+    const local = await readLocalTagRefs(this.git, repo.path);
+    if (!local.ok) return false;
+    const due = this.sources.store.hiddenListingsDue(repoId, names, local.value.tags, this.now(), ttlMs);
+    let listed = false;
+    for (const remote of due) {
+      if (this.paused(repoId)) break;
+      const failedKey = `${repoId}\0${remote}`;
+      if ((this.failedAt.get(failedKey) ?? 0) > this.now() - TAG_CHECK_RETRY_MS) continue;
+      const controller = new AbortController();
+      const aborts = this.aborts.get(repoId) ?? new Set();
+      aborts.add(controller);
+      this.aborts.set(repoId, aborts);
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(this.timeoutMs)]);
+      try {
+        const refreshed = await this.sources.refresh(
+          controlledGit(this.git, { signal }), repoId, repo.path, remote, config.remotes
+        );
+        if (!refreshed.ok) {
+          if (!controller.signal.aborted) this.failedAt.set(failedKey, this.now());
+          logMain("debug", "tag", `hidden remote tag check (${reason}) of ${remote} unavailable for ${repo.path}: ${sanitizeGitLogDetail(refreshed.error.message)}`);
+          continue;
+        }
+        this.failedAt.delete(failedKey);
+        listed = true;
+      } finally {
+        aborts.delete(controller);
+        if (aborts.size === 0) this.aborts.delete(repoId);
+      }
+    }
+    // Which tags are hidden may have moved: the sidebar, the Tags tab and the
+    // lineage all read it.
+    if (listed) this.announce(repoId, repo, true);
+    return listed;
   }
 
   private repoOf(repoId: string): RepoRow | null {

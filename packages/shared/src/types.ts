@@ -595,6 +595,34 @@ export type RemoteSummary = {
   forkSyncEligible?: boolean;
   /** Whether fork sync pushes to this remote (default true when eligible). */
   forkSyncEnabled?: boolean;
+  /** This remote's tag setting; absent means Show. */
+  tagVisibility?: RemoteTagVisibility;
+  /** `remote.<name>.tagOpt` as configured, whoever set it. */
+  tagOpt?: "no-tags" | "all";
+};
+
+/**
+ * What PwrGit does with the tags a remote brings in. Git keeps one
+ * `refs/tags/*` for every remote, so "this remote's tags" are the local tags
+ * the published remote's last listing lacks and this remote lists at the same
+ * object (`hiddenRemoteTags`).
+ * - `show`: every tag, as Git has them.
+ * - `hide`: this remote's tags leave the sidebar, the lineage and the Tags
+ *   tab's All; the Tags tab lists them under their own filter.
+ * - `skip`: as `hide`, and `remote.<name>.tagOpt --no-tags`, so a fetch of
+ *   this remote brings no tags, in PwrGit or a terminal.
+ * Design: `design/Upstream Tags After Moving On - UX Review.dc.html`.
+ */
+export type RemoteTagMode = "show" | "hide" | "skip";
+
+export type RemoteTagVisibility = {
+  mode: RemoteTagMode;
+  /** Set by the fork's moved-on answer rather than picked on the remote; it
+   *  ends when that answer does. */
+  auto: boolean;
+  /** PwrGit wrote `tagOpt --no-tags` for `skip`, so leaving `skip` unsets it.
+   *  A `tagOpt` that was already there is never touched. */
+  tagOptSetByPwrGit: boolean;
 };
 
 /** One page of `repo:remoteBranches`, newest commit first. */
@@ -697,7 +725,7 @@ export type TagSyncStatus =
   | "remote_only"
   | "unchecked";
 
-export type TagStatusFilter = "all" | "differs" | "remoteOnly" | "localOnly";
+export type TagStatusFilter = "all" | "differs" | "remoteOnly" | "localOnly" | "hidden";
 
 export type TagStatusRow = {
   name: string;
@@ -706,6 +734,9 @@ export type TagStatusRow = {
   local: TagSummary | null;
   /** The published remote's value; null when it lacks the name or was never checked. */
   published: RemoteTagValue | null;
+  /** The remote whose hidden tag this is. Hidden rows appear only under the
+   *  `hidden` filter. */
+  hiddenBy?: string;
 };
 
 export type TagStatusCounts = {
@@ -715,6 +746,9 @@ export type TagStatusCounts = {
   keptLocal: number;
   remoteOnly: number;
   localOnly: number;
+  /** Local tags hidden because their remote's tags are hidden; counted in no
+   *  other bucket, `all` included. */
+  hidden?: number;
 };
 
 /** The repository's published tag source and how fresh PwrGit's view of it is. */
@@ -737,6 +771,8 @@ export type TagSourceState = {
   error: string | null;
   /** Old enough (or the URL changed) that opening the tab should re-check. */
   stale: boolean;
+  /** Remotes whose tags are hidden, with their setting. */
+  hidden?: { remote: string; mode: "hide" | "skip"; auto: boolean }[];
 };
 
 /** One page of the Tags tab: local and published tags, compared. */
@@ -882,6 +918,12 @@ export type RepoRefs = {
    *  read from the database (no Git, no network). Absent when there are none or
    *  nothing was checked. */
   tagAttention?: { remote: string; differs: number };
+  /** The remote whose tags count as published (chosen, else origin); its
+   *  tags are never hidden. Absent when there is none. */
+  tagPublisher?: string;
+  /** Local tags left out of `previewTags` and `tagCount` because a remote's
+   *  tags are hidden (Hide or Don't fetch). Absent when none are. */
+  hiddenTags?: { count: number; remotes: string[] };
   /** Preview tags whose published value differs from the local one, by name:
    *  the published remote's value. From the same stored comparison as
    *  `tagAttention` (no Git, no network); "Keep local" tags are left out. */

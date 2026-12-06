@@ -27,7 +27,7 @@ import {
   topoMergeCommits,
   unappliedUpstreams
 } from "./git-service";
-import { readGraphTagIndex, type GraphLocalTag } from "./graph-tags";
+import { readGraphTagIndex, withoutHiddenTags, type GraphLocalTag } from "./graph-tags";
 import { readRemoteConfig, tagSourcesFor } from "./tag-sources";
 import { readShallowState } from "./shallow-history";
 import type { WorktreeStateService } from "./worktree-state";
@@ -565,6 +565,11 @@ export function registerGraphHandlers(
       const tag = out.tags[commit.hash];
       if (tag !== undefined) tags[commit.hash] = tag;
     }
+    // A hidden remote's tags are not drawn: the commit shows its next visible
+    // tag, or none. Read per request, like the moved tags, from the stored
+    // listings: hiding never rebuilds the lanes.
+    const hiddenTags = tagSourcesFor(db).store.hidden(wt.repo_id, out.remotes, out.localTags.values());
+    const drawnTags = hiddenTags.size > 0 ? withoutHiddenTags(tags, out.localTags.values(), hiddenTags) : tags;
     const movedTags = drawnMovedTags(db, wt.repo_id, out, commits);
     const shallowState = await shallowRead;
     const shallow =
@@ -579,7 +584,7 @@ export function registerGraphHandlers(
         : undefined;
     return ok({
       commits,
-      tags,
+      tags: drawnTags,
       ...(movedTags.length === 0 ? {} : { movedTags }),
       tips: out.tips,
       remoteTips: out.remoteTips,
