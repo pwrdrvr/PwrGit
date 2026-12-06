@@ -244,7 +244,7 @@ export async function probeManagedRuntime(
   env["PATH"] = `${join(root, "bin")}:/usr/bin:/bin:/usr/sbin:/sbin`;
   const git = join(root, "bin", "git");
   const answer = async (args: string[]): Promise<string> => {
-    if (options.run === undefined) {
+    if (run === defaultRun) {
       gitLaunchCircuitBreaker.admit({
         cwd: tmpdir(),
         args,

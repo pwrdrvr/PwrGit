@@ -451,23 +451,97 @@ describe("Git spawn storm & cache-bypass regression oracles", () => {
       expect(resDefault).toEqual(ok(cachedSnapshot));
       expect(refreshWorktree).toHaveBeenCalledTimes(1);
 
-      // Overlapping createWorktreeRefresher.refreshRepoWorktrees calls coalesce to one refreshMany.
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
+      // Overlapping createWorktreeRefresher.refreshRepoWorktrees calls collapse N concurrent
+      // late callers into one trailing pass while guaranteeing mid-flight mutations (including
+      // newly added worktree rows) are observed before late callers resolve.
+      let releaseFirstPass!: () => void;
+      const firstPassGate = new Promise<void>((resolve) => {
+        releaseFirstPass = resolve;
       });
-      const refreshMany = vi.fn(async () => gate);
+      const seenRowIdsPerPass: string[][] = [];
+      let latestHead = "abc1234";
+      const refreshMany = vi.fn(async (rows: Array<{ id: string; branch: string }>) => {
+        seenRowIdsPerPass.push(rows.map((r) => r.id));
+        if (seenRowIdsPerPass.length === 1) {
+          await firstPassGate;
+        }
+      });
       const coalescingRefresher = createWorktreeRefresher(
-        { getCached: () => cachedSnapshot, refreshMany } as unknown as WorktreeStateService,
+        {
+          getCached: (id: string) => ({ ...cachedSnapshot, worktreeId: id, head: latestHead }),
+          refreshMany
+        } as unknown as WorktreeStateService,
         db
       );
       const first = coalescingRefresher.refreshRepoWorktrees("r1");
-      const second = coalescingRefresher.refreshRepoWorktrees("r1");
-      release();
-      await Promise.all([first, second]);
-      expect(refreshMany).toHaveBeenCalledTimes(1);
+      // Mutation happens mid-flight during pass 1: a new worktree row is added and HEAD moves.
+      db.prepare(
+        "INSERT INTO worktrees (id, repo_id, branch, path, is_primary) VALUES ('wt2', 'r1', 'feat', '/tmp/r1-wt2', 0)"
+      ).run();
+      latestHead = "def5678";
+      // 5 concurrent post-mutation callers all attach to ONE trailing pass.
+      const lateCallers = Array.from({ length: 5 }, () => coalescingRefresher.refreshRepoWorktrees("r1"));
+      releaseFirstPass();
+      await Promise.all([first, ...lateCallers]);
+      expect(refreshMany).toHaveBeenCalledTimes(2);
+      expect(seenRowIdsPerPass[0]).toEqual(["wt1"]);
+      expect(seenRowIdsPerPass[1]).toEqual(["wt1", "wt2"]);
     } finally {
       db.close();
+    }
+  });
+
+  it("checkRemoteTips keeps shared batching when one worktree is deleted and short-circuits on open circuit breaker", async () => {
+    const f = buildFleetFixture(6);
+    const missingPath = join(f.root, "scan-root", "deleted-worktree");
+    const checked = [
+      ...f.worktrees,
+      { id: "wt-deleted", path: missingPath, branch: "gone" }
+    ];
+    f.calls.length = 0;
+
+    const tips = await checkRemoteTips(
+      f.exec,
+      checked,
+      null,
+      (run) => run(),
+      () => undefined
+    );
+    // Healthy 6 siblings still use the shared batch (<= 10 spawns total, not 6*3 + deleted).
+    expect(f.calls.length).toBeLessThanOrEqual(10);
+    for (const wt of f.worktrees) {
+      expect(tips.get(wt.id)?.ok).toBe(true);
+    }
+    expect(tips.get("wt-deleted")?.ok).toBe(false);
+
+    // When the circuit breaker is open, checkRemoteTips aborts cleanly in 1 failed attempt
+    // instead of retrying per worktree across all N worktrees.
+    let openCalls = 0;
+    const openGit: GitExec = async () => {
+      openCalls++;
+      return {
+        ok: false,
+        error: {
+          kind: "git",
+          code: "git_launch_circuit_open",
+          message: "circuit open"
+        }
+      };
+    };
+    const abortedTips = await checkRemoteTips(
+      openGit,
+      f.worktrees,
+      null,
+      (run) => run(),
+      () => undefined
+    );
+    expect(openCalls).toBe(1);
+    for (const wt of f.worktrees) {
+      const answer = abortedTips.get(wt.id);
+      expect(answer?.ok).toBe(false);
+      if (answer !== undefined && !answer.ok) {
+        expect(answer.error.code).toBe("git_launch_circuit_open");
+      }
     }
   });
 

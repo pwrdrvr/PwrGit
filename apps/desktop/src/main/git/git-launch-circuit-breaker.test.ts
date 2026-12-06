@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +16,7 @@ import {
   sanitizeGitArgsForLog,
   type GitLaunchCircuitLogDetails
 } from "./git-launch-circuit-breaker";
+import { verifyManagedRuntime } from "./managed/verify-runtime";
 import { probeGitRuntime } from "./runtime-status";
 
 afterEach(() => {
@@ -139,6 +141,61 @@ describe("GitLaunchCircuitBreaker", () => {
     expect(sanitized).toContain("core.autocrlf=false");
     expect(sanitized).toContain("commit");
     expect(sanitized.at(-1)).toBe("...(+1 more)");
+
+    // Also covers `git config` positional values, `@` inside URL passwords,
+    // bundled `-am`, attached `-F`, `private_token`/`secret`, and `passphrase`.
+    const extraCases = [
+      sanitizeGitArgsForLog(["config", "--local", "http.extraHeader", "X-Api-Key: secret123"]),
+      sanitizeGitArgsForLog(["config", "set", "--local", "credential.https://corp.test.password", "pass456"]),
+      sanitizeGitArgsForLog(["push", "https://user:p@sSw0rd99@github.com/org/repo.git?private_token=gl99&secret=s88"]),
+      sanitizeGitArgsForLog(["commit", "-am", "Bundled secret body", "-F/tmp/secret-msg.txt"]),
+      sanitizeGitArgsForLog(["-c", "ssh.passphrase=phrase777", "fetch"])
+    ];
+    const extraJoined = extraCases.flat().join(" ");
+    for (const secret of [
+      "secret123",
+      "pass456",
+      "p@sSw0rd99",
+      "sSw0rd99",
+      "gl99",
+      "s88",
+      "Bundled secret body",
+      "secret-msg.txt",
+      "phrase777"
+    ]) {
+      expect(extraJoined).not.toContain(secret);
+    }
+    expect(extraCases[0]).toEqual(["config", "--local", "http.extraHeader", "<redacted>"]);
+    expect(extraCases[1]).toEqual(["config", "set", "--local", "credential.https://corp.test.password", "<redacted>"]);
+    expect(extraCases[2]).toEqual([
+      "push",
+      "https://<redacted>@github.com/org/repo.git?private_token=<redacted>&secret=<redacted>"
+    ]);
+    expect(extraCases[3]).toEqual(["commit", "-am", "<redacted>", "-F<redacted>"]);
+  });
+
+  it("never allows a throwing log sink to mask GitLaunchCircuitOpenError or break cooldown recovery", () => {
+    let now = 1_000;
+    const breaker = new GitLaunchCircuitBreaker({
+      maxLaunches: 2,
+      windowMs: 1_000,
+      cooldownMs: 2_000,
+      now: () => now,
+      onLog: () => {
+        throw new Error("logger disk full");
+      }
+    });
+    breaker.admit({ cwd: "/repo/a", args: ["status"] });
+    breaker.admit({ cwd: "/repo/a", args: ["status"] });
+    let caught: unknown;
+    try {
+      breaker.admit({ cwd: "/repo/a", args: ["status"] });
+    } catch (cause) {
+      caught = cause;
+    }
+    expect(isGitLaunchCircuitOpenError(caught)).toBe(true);
+    now += 2_000;
+    expect(() => breaker.admit({ cwd: "/repo/a", args: ["status"] })).not.toThrow();
   });
 
   it("keeps formatted structured log payload well under logger field compaction limits", () => {
@@ -227,6 +284,40 @@ describe("GitLaunchCircuitBreaker", () => {
       // Use process.execPath so the executable check succeeds on POSIX and Windows.
       const candidate = await probeGitRuntime(process.execPath, "custom");
       expect(candidate.problem).toBe("no_version");
+
+      // verifyManagedRuntime (with options.run omitted) rejects via the open circuit
+      // breaker before spawning bin/git.
+      const managedDir = join(temp, "managed-git");
+      mkdirSync(join(managedDir, "bin"), { recursive: true });
+      const buildMeta = JSON.stringify({
+        version: "2.49.0",
+        source_revision: "deadbeef",
+        primary_sha1: "SHA1_DC",
+        architecture: "x64",
+        lfs_version: "3.6.0"
+      });
+      const buildPath = join(managedDir, "pwrgit-build.json");
+      writeFileSync(buildPath, buildMeta);
+      const buildStat = statSync(buildPath);
+      const inventory = JSON.stringify({
+        "pwrgit-build.json": {
+          sha256: createHash("sha256").update(buildMeta).digest("hex"),
+          mode: buildStat.mode & 0o7777
+        }
+      });
+      writeFileSync(join(managedDir, "runtime-files.json"), inventory);
+      await expect(
+        verifyManagedRuntime(managedDir, {
+          key: "linux-x64",
+          version: "2.49.0",
+          sourceRevision: "deadbeef",
+          asset: {
+            url: "https://example.test/git.tar.gz",
+            sha256: "0".repeat(64),
+            inventory_sha256: createHash("sha256").update(inventory).digest("hex")
+          }
+        })
+      ).rejects.toMatchObject({ code: "GIT_LAUNCH_CIRCUIT_OPEN" });
     } finally {
       rmSync(temp, { recursive: true, force: true });
     }

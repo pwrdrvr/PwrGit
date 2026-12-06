@@ -456,9 +456,7 @@ export class WorktreeStateService {
           const current = await this.git(["symbolic-ref", "--quiet", "HEAD"], repoPath);
           if (!current.ok) return { value: cached.value, oid: null };
           const stillSameUnborn =
-            cached.verifyRef === "HEAD"
-              ? current.value.exitCode !== 0
-              : current.value.exitCode === 0 && current.value.stdout.trim() === cached.verifyRef;
+            current.value.exitCode === 0 && current.value.stdout.trim() === cached.verifyRef;
           if (stillSameUnborn) return { value: cached.value, oid: null };
         }
         this.defaultBranch.delete(repoId);

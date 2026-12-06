@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
+import { ok, type Result } from "@pwrgit/shared";
 import { NO_OPTIONAL_LOCKS, type GitExec } from "./dugite";
 
 export type ScopedConfigEntry = {
@@ -52,17 +53,26 @@ export function parseScopedConfiguration(stdout: string): ScopedConfiguration | 
   return { values, entries };
 }
 
-export async function readScopedConfiguration(
+export async function readScopedConfigurationResult(
   git: GitExec,
   cwd: string
-): Promise<ScopedConfiguration | null> {
+): Promise<Result<ScopedConfiguration | null>> {
   const raw = await git(
     ["config", "--show-scope", "--show-origin", "--null", "--list", "--includes"],
     cwd,
     NO_OPTIONAL_LOCKS
   );
-  if (!raw.ok || raw.value.exitCode !== 0) return null;
-  return parseScopedConfiguration(raw.value.stdout);
+  if (!raw.ok) return raw;
+  if (raw.value.exitCode !== 0) return ok(null);
+  return ok(parseScopedConfiguration(raw.value.stdout));
+}
+
+export async function readScopedConfiguration(
+  git: GitExec,
+  cwd: string
+): Promise<ScopedConfiguration | null> {
+  const res = await readScopedConfigurationResult(git, cwd);
+  return res.ok ? res.value : null;
 }
 
 /**
@@ -256,19 +266,43 @@ export function parseGitConfigFile(content: string): ParsedFileEntry[] | null {
   return entries;
 }
 
-function resolveIncludeTarget(
+function resolveHomeCandidates(homeDirOverride?: string): string[] {
+  if (homeDirOverride !== undefined) {
+    return homeDirOverride === "" ? [] : [homeDirOverride];
+  }
+  const envHome = process.env["HOME"];
+  if (envHome !== undefined && envHome !== "") return [envHome];
+  const candidates: string[] = [];
+  if (process.platform === "win32") {
+    // Git for Windows resolves `~/` using HOME, then HOMEDRIVE+HOMEPATH, then
+    // USERPROFILE. Inspect both HOMEDRIVE+HOMEPATH and os.homedir() when they
+    // differ so a domain-joined checkout cannot miss an included config file.
+    const drive = process.env["HOMEDRIVE"];
+    const homePath = process.env["HOMEPATH"];
+    if (drive !== undefined && drive !== "" && homePath !== undefined && homePath !== "") {
+      candidates.push(`${drive}${homePath}`);
+    }
+  }
+  const fallback = homedir();
+  if (fallback !== "" && !candidates.includes(fallback)) {
+    candidates.push(fallback);
+  }
+  return candidates;
+}
+
+function resolveIncludeTargets(
   declaringFile: string,
   targetPath: string,
-  home: string
-): string | null {
+  homeDirs: readonly string[]
+): string[] | null {
   if (targetPath === "") return null;
   if (targetPath.startsWith("~/") || targetPath.startsWith("~\\")) {
-    if (home === "") return null;
-    return resolve(home, targetPath.slice(2));
+    if (homeDirs.length === 0) return null;
+    return homeDirs.map((home) => resolve(home, targetPath.slice(2)));
   }
   // `~user/...` and `%(prefix)/...` depend on OS/install lookup — fail closed.
   if (targetPath.startsWith("~") || targetPath.startsWith("%(")) return null;
-  return resolve(dirname(declaringFile), targetPath);
+  return [resolve(dirname(declaringFile), targetPath)];
 }
 
 /**
@@ -293,8 +327,7 @@ export async function canConfigVaryAcrossWorktrees(
   } = {}
 ): Promise<boolean> {
   const isRelevantKey = options.isRelevantKey ?? isTrackingOrLayoutConfigKey;
-  const envHome = process.env["HOME"];
-  const home = options.homeDir ?? (envHome !== undefined && envHome !== "" ? envHome : homedir());
+  const homeDirs = resolveHomeCandidates(options.homeDir);
 
   const worktreeConfig = config.values.get("extensions.worktreeconfig")?.at(-1);
   if (worktreeConfig !== undefined && parseGitBoolean(worktreeConfig) !== false) {
@@ -313,11 +346,13 @@ export async function canConfigVaryAcrossWorktrees(
     if (entry.value === "") continue;
     if (!entry.origin.startsWith("file:")) return true;
     const declaringFile = resolve(cwd, entry.origin.slice("file:".length));
-    const resolved = resolveIncludeTarget(declaringFile, entry.value, home);
-    if (resolved === null) return true;
-    if (!visited.has(resolved)) {
-      visited.add(resolved);
-      queue.push(resolved);
+    const resolvedTargets = resolveIncludeTargets(declaringFile, entry.value, homeDirs);
+    if (resolvedTargets === null) return true;
+    for (const resolved of resolvedTargets) {
+      if (!visited.has(resolved)) {
+        visited.add(resolved);
+        queue.push(resolved);
+      }
     }
   }
 
@@ -338,11 +373,13 @@ export async function canConfigVaryAcrossWorktrees(
       if ((item.section === "include" || item.section === "includeif") && item.key === "path") {
         if (item.value === null) return true;
         if (item.value === "") continue;
-        const nested = resolveIncludeTarget(filePath, item.value, home);
-        if (nested === null) return true;
-        if (!visited.has(nested)) {
-          visited.add(nested);
-          queue.push(nested);
+        const nestedTargets = resolveIncludeTargets(filePath, item.value, homeDirs);
+        if (nestedTargets === null) return true;
+        for (const nested of nestedTargets) {
+          if (!visited.has(nested)) {
+            visited.add(nested);
+            queue.push(nested);
+          }
         }
         continue;
       }

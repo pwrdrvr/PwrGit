@@ -94,12 +94,25 @@ const MAX_STACK_FRAMES = 20;
 const MAX_STACK_FRAME_CHARS = 240;
 
 const SENSITIVE_CONFIG_KEY =
-  /(?:extraheader|token|secret|password|passwd|credential|auth|cookie|apikey|api[_-]key|private)/i;
+  /(?:extraheader|token|secret|password|passwd|passphrase|credential|auth|cookie|apikey|api[_-]key|private)/i;
 const SENSITIVE_VALUE_TOKEN =
   /(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|glpat-[A-Za-z0-9_-]+|x-access-token:|authorization:|proxy-authorization:|bearer\s+\S+|basic\s+\S+)/i;
-const URL_USERINFO = /([a-z][a-z0-9+.-]*:\/\/)([^/\s@]+)@/gi;
-const URL_QUERY_SECRET = /([?&](?:access_token|auth|password|passwd|token|api_key|apikey)=)[^&\s]+/gi;
+const URL_USERINFO = /([a-z][a-z0-9+.-]*:\/\/)([^/\s]+)@/gi;
+const URL_QUERY_SECRET =
+  /([?&](?:access_token|private_token|auth|password|passwd|secret|token|api_key|apikey)=)[^&\s]+/gi;
 const REDACTED_NEXT_ARG_FLAGS = new Set(["-m", "--message", "-F", "--file", "--notes"]);
+const BUNDLED_REDACTED_NEXT_ARG = /^-[A-Za-z]+[mF]$/;
+const GLOBAL_VALUE_FLAGS = new Set(["-C", "--git-dir", "--work-tree", "--namespace"]);
+const CONFIG_VALUE_FLAGS = new Set(["-f", "--blob", "--type", "--default"]);
+const CONFIG_SUBCOMMANDS = new Set([
+  "set",
+  "get",
+  "unset",
+  "list",
+  "rename-section",
+  "remove-section",
+  "edit"
+]);
 
 function cleanSingleLine(value: string, maxChars: number): string {
   let out = "";
@@ -148,6 +161,12 @@ function sanitizeConfigAssignment(value: string): string {
 export function sanitizeGitArgsForLog(args: readonly string[]): string[] {
   const result: string[] = [];
   let redactNext: "value" | "config" | undefined;
+  let skipGlobalValue = false;
+  let subcommand: string | undefined;
+  let configAfterDoubleDash = false;
+  let skipConfigFlagValue = false;
+  let configPositionalCount = 0;
+  let configKeySensitive = false;
   const limit = Math.min(args.length, MAX_LOGGED_ARGS);
   for (let i = 0; i < limit; i++) {
     const raw = args[i] ?? "";
@@ -159,6 +178,16 @@ export function sanitizeGitArgsForLog(args: readonly string[]): string[] {
     if (redactNext === "config") {
       result.push(cleanSingleLine(sanitizeConfigAssignment(raw), MAX_LOGGED_ARG_CHARS));
       redactNext = undefined;
+      continue;
+    }
+    if (skipGlobalValue) {
+      skipGlobalValue = false;
+      result.push(cleanSingleLine(redactInlineValue(raw), MAX_LOGGED_ARG_CHARS));
+      continue;
+    }
+    if (skipConfigFlagValue) {
+      skipConfigFlagValue = false;
+      result.push(cleanSingleLine(redactInlineValue(raw), MAX_LOGGED_ARG_CHARS));
       continue;
     }
     if (raw === "-c" || raw === "--config-env") {
@@ -179,7 +208,12 @@ export function sanitizeGitArgsForLog(args: readonly string[]): string[] {
       );
       continue;
     }
-    if (REDACTED_NEXT_ARG_FLAGS.has(raw)) {
+    if (subcommand === undefined && GLOBAL_VALUE_FLAGS.has(raw)) {
+      skipGlobalValue = true;
+      result.push(raw);
+      continue;
+    }
+    if (REDACTED_NEXT_ARG_FLAGS.has(raw) || BUNDLED_REDACTED_NEXT_ARG.test(raw)) {
       result.push(raw);
       redactNext = "value";
       continue;
@@ -192,6 +226,50 @@ export function sanitizeGitArgsForLog(args: readonly string[]): string[] {
     if (raw.startsWith("-m") && raw.length > 2) {
       result.push("-m<redacted>");
       continue;
+    }
+    if (raw.startsWith("-F") && raw.length > 2) {
+      result.push("-F<redacted>");
+      continue;
+    }
+    if (subcommand === undefined) {
+      if (raw !== "" && !raw.startsWith("-")) {
+        subcommand = raw;
+      }
+      result.push(cleanSingleLine(redactInlineValue(raw), MAX_LOGGED_ARG_CHARS));
+      continue;
+    }
+    if (subcommand === "config") {
+      if (!configAfterDoubleDash) {
+        if (raw === "--") {
+          configAfterDoubleDash = true;
+          result.push(raw);
+          continue;
+        }
+        if (CONFIG_VALUE_FLAGS.has(raw)) {
+          skipConfigFlagValue = true;
+          result.push(raw);
+          continue;
+        }
+        if (raw.startsWith("-")) {
+          result.push(cleanSingleLine(redactInlineValue(raw), MAX_LOGGED_ARG_CHARS));
+          continue;
+        }
+      }
+      if (configPositionalCount === 0 && !configAfterDoubleDash && CONFIG_SUBCOMMANDS.has(raw)) {
+        result.push(raw);
+        continue;
+      }
+      if (configPositionalCount === 0) {
+        configKeySensitive = SENSITIVE_CONFIG_KEY.test(raw);
+        configPositionalCount++;
+        result.push(cleanSingleLine(redactInlineValue(raw), MAX_LOGGED_ARG_CHARS));
+        continue;
+      }
+      configPositionalCount++;
+      if (configKeySensitive) {
+        result.push("<redacted>");
+        continue;
+      }
     }
     result.push(cleanSingleLine(redactInlineValue(raw), MAX_LOGGED_ARG_CHARS));
   }
@@ -224,7 +302,7 @@ export function extractGitSubcommand(args: readonly string[]): string {
 }
 
 const INTERNAL_BREAKER_FRAME =
-  /(?:git-launch-circuit-breaker\.[cm]?[jt]s(?::|\)|$)|GitLaunchCircuitBreaker\.(?:admit|throwIfOpen|rejectOpen)|captureCallerStack)/;
+  /(?:git-launch-circuit-breaker\.[cm]?[jt]s(?::|\)|$)|GitLaunchCircuitBreaker\.(?:admit|rejectOpen)|captureCallerStack)/;
 
 function captureCallerStack(): string[] {
   const raw = new Error("Git launch circuit breaker").stack;
@@ -369,6 +447,14 @@ export class GitLaunchCircuitBreaker {
     return this.launches.length - this.head;
   }
 
+  private emitLog(details: GitLaunchCircuitLogDetails): void {
+    try {
+      this.onLog(details);
+    } catch {
+      // Never allow a log sink failure to mask circuit rejection or break recovery.
+    }
+  }
+
   private maybeCloseExpired(now: number): void {
     if (this.openUntil <= 0 || now < this.openUntil) return;
     const suppressed = this.suppressedSinceOpen;
@@ -380,7 +466,7 @@ export class GitLaunchCircuitBreaker {
     this.launches = [];
     this.head = 0;
     if (suppressed > 0) {
-      this.onLog({
+      this.emitLog({
         event: "closed",
         windowLaunches,
         maxLaunches: this.maxLaunches,
@@ -438,7 +524,7 @@ export class GitLaunchCircuitBreaker {
     if (shouldLog) {
       this.lastLogAt = now;
       const summary = this.summarizeWindow();
-      this.onLog({
+      this.emitLog({
         event,
         windowLaunches,
         maxLaunches: this.maxLaunches,
@@ -459,19 +545,6 @@ export class GitLaunchCircuitBreaker {
       maxLaunches: this.maxLaunches,
       windowMs: this.windowMs
     });
-  }
-
-  /**
-   * Fast synchronous check before async setup (executable resolution, gates).
-   * Does not count as a launch; throws immediately with a synchronous caller
-   * stack if the breaker is already open.
-   */
-  throwIfOpen(site: GitLaunchSite): void {
-    const now = this.now();
-    this.maybeCloseExpired(now);
-    if (this.openUntil > now) {
-      this.rejectOpen(now, site, "still-open");
-    }
   }
 
   /**

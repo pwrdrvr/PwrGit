@@ -20,7 +20,13 @@ export function createWorktreeRefresher(
   state: WorktreeStateService,
   db: DB
 ): WorktreeRefresher {
-  const pendingRepoRefreshes = new Map<string, Promise<void>>();
+  type TrailingRepoRefresh = {
+    promise: Promise<void>;
+    resolve: () => void;
+    reject: (cause: unknown) => void;
+  };
+  const activeRepoRefreshes = new Set<string>();
+  const trailingRepoRefreshes = new Map<string, TrailingRepoRefresh>();
 
   const refreshWorktree = async (worktreeId: string): Promise<void> => {
     const before = state.getCached(worktreeId);
@@ -50,56 +56,91 @@ export function createWorktreeRefresher(
     }
   };
 
-  const refreshRepoWorktrees = async (repoId: string): Promise<void> => {
-    const existing = pendingRepoRefreshes.get(repoId);
-    if (existing !== undefined) return existing;
-    const run = (async (): Promise<void> => {
-      const rows = db
-        .prepare("SELECT id, branch FROM worktrees WHERE repo_id = ?")
-        .all(repoId) as { id: string; branch: string }[];
-      const ids = rows.map((r) => r.id);
-      if (ids.length === 0) return;
-      const before = new Map(ids.map((id) => [id, state.getCached(id)]));
-      await state.refreshMany(rows);
-      // A repo refresh is also the user's explicit escape hatch when a watcher
-      // misses an external filesystem change. The repo event repaints sidebar
-      // badges, but the header, graph, and Changes rail subscribe to the focused
-      // worktree event. Publish that event for every snapshot that really moved
-      // so all visible surfaces converge on the same refresh.
-      for (const id of ids) {
-        const fresh = state.getCached(id);
-        const previous = before.get(id) ?? null;
-        if (
-          fresh !== null &&
-          (previous === null || stateChanged(previous, fresh))
-        ) {
-          emitEvent("worktree:changed", { worktreeId: id });
-        }
-      }
-      // Lane data is cached per repo, not per worktree. A sibling HEAD/ref can
-      // change the focused graph even when that focused worktree's own snapshot
-      // is identical. Invalidate the repo once after every explicit family
-      // refresh; this also covers newly discovered refs that do not alter any
-      // coarse worktree state.
-      emitEvent("graph:changed", { repoId });
-      const repo = db
-        .prepare("SELECT profile_id FROM repos WHERE id = ?")
-        .get(repoId) as { profile_id: string } | undefined;
-      if (repo !== undefined) {
-        emitEvent("repo:changed", {
-          profileId: repo.profile_id,
-          repoIds: [repoId]
-        });
-      }
-    })();
-    pendingRepoRefreshes.set(repoId, run);
-    try {
-      await run;
-    } finally {
-      if (pendingRepoRefreshes.get(repoId) === run) {
-        pendingRepoRefreshes.delete(repoId);
+  const runRepoRefreshOnce = async (repoId: string): Promise<void> => {
+    const rows = db
+      .prepare("SELECT id, branch FROM worktrees WHERE repo_id = ?")
+      .all(repoId) as { id: string; branch: string }[];
+    const ids = rows.map((r) => r.id);
+    if (ids.length === 0) return;
+    const before = new Map(ids.map((id) => [id, state.getCached(id)]));
+    await state.refreshMany(rows);
+    // A repo refresh is also the user's explicit escape hatch when a watcher
+    // misses an external filesystem change. The repo event repaints sidebar
+    // badges, but the header, graph, and Changes rail subscribe to the focused
+    // worktree event. Publish that event for every snapshot that really moved
+    // so all visible surfaces converge on the same refresh.
+    for (const id of ids) {
+      const fresh = state.getCached(id);
+      const previous = before.get(id) ?? null;
+      if (
+        fresh !== null &&
+        (previous === null || stateChanged(previous, fresh))
+      ) {
+        emitEvent("worktree:changed", { worktreeId: id });
       }
     }
+    // Lane data is cached per repo, not per worktree. A sibling HEAD/ref can
+    // change the focused graph even when that focused worktree's own snapshot
+    // is identical. Invalidate the repo once after every explicit family
+    // refresh; this also covers newly discovered refs that do not alter any
+    // coarse worktree state.
+    emitEvent("graph:changed", { repoId });
+    const repo = db
+      .prepare("SELECT profile_id FROM repos WHERE id = ?")
+      .get(repoId) as { profile_id: string } | undefined;
+    if (repo !== undefined) {
+      emitEvent("repo:changed", {
+        profileId: repo.profile_id,
+        repoIds: [repoId]
+      });
+    }
+  };
+
+  // Single-flight with one coalesced trailing pass: N overlapping callers
+  // arriving while a pass is in flight collapse into at most one follow-up
+  // pass, while any mutation that happened mid-pass is guaranteed to be
+  // observed before late callers resolve.
+  const refreshRepoWorktrees = (repoId: string): Promise<void> => {
+    if (activeRepoRefreshes.has(repoId)) {
+      let trailing = trailingRepoRefreshes.get(repoId);
+      if (trailing === undefined) {
+        let resolve!: () => void;
+        let reject!: (cause: unknown) => void;
+        const promise = new Promise<void>((res, rej) => {
+          resolve = res;
+          reject = rej;
+        });
+        trailing = { promise, resolve, reject };
+        trailingRepoRefreshes.set(repoId, trailing);
+      }
+      return trailing.promise;
+    }
+
+    activeRepoRefreshes.add(repoId);
+    const firstRun = runRepoRefreshOnce(repoId);
+    const drainTrailing = async (): Promise<void> => {
+      try {
+        while (true) {
+          const trailing = trailingRepoRefreshes.get(repoId);
+          if (trailing === undefined) {
+            activeRepoRefreshes.delete(repoId);
+            return;
+          }
+          trailingRepoRefreshes.delete(repoId);
+          try {
+            await runRepoRefreshOnce(repoId);
+            trailing.resolve();
+          } catch (cause) {
+            trailing.reject(cause);
+          }
+        }
+      } catch (cause) {
+        activeRepoRefreshes.delete(repoId);
+        throw cause;
+      }
+    };
+    void firstRun.then(drainTrailing, drainTrailing);
+    return firstRun;
   };
 
   return { refreshWorktree, refreshRepoWorktrees };

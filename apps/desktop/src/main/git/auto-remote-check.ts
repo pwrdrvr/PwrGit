@@ -1,8 +1,15 @@
-import { err, ok, type ForgeHostMap, type RemoteEndpoint, type Result } from "@pwrgit/shared";
+import {
+  err,
+  ok,
+  type ForgeHostMap,
+  type PwrGitError,
+  type RemoteEndpoint,
+  type Result
+} from "@pwrgit/shared";
 import { checkoutCommonGitDir } from "@pwrgit/mcp-server/nested-worktrees";
 import {
   canConfigVaryAcrossWorktrees,
-  readScopedConfiguration,
+  readScopedConfigurationResult,
   type ScopedConfiguration
 } from "./checkout-config-variance";
 import { sanitizeGitLogDetail, type GitExec } from "./dugite";
@@ -43,34 +50,62 @@ type TipAnswer = Result<"checked" | "untracked" | "unavailable">;
 
 type SharedTrackingBatch = {
   seedCwd: string;
+  matchingIds: Set<string>;
   endpoints: RemoteEndpoint[];
   upstreamsByRef: Map<string, string | null>;
   config: ScopedConfiguration;
 };
 
+type SharedTrackingBatchResult =
+  | { kind: "shared"; batch: SharedTrackingBatch }
+  | { kind: "fallback" }
+  | { kind: "abort"; error: PwrGitError };
+
+function isBatchStopError(error: PwrGitError): boolean {
+  return error.code === "git_launch_circuit_open" || error.code === "aborted";
+}
+
 async function readSharedTrackingBatch(
   git: GitExec,
   worktrees: CheckedWorktree[]
-): Promise<SharedTrackingBatch | null> {
-  if (worktrees.length <= 1) return null;
-  // Confirm every worktree in the batch belongs to the same repository on disk
-  // before sharing repo-level tracking configuration across them.
+): Promise<SharedTrackingBatchResult> {
+  if (worktrees.length <= 1) return { kind: "fallback" };
+  // Group worktrees by their resolved common git dir so a single missing or
+  // deleted worktree does not disable shared batching for the remaining
+  // healthy siblings of the same repository.
   const commonDirs = await Promise.all(worktrees.map((w) => checkoutCommonGitDir(w.path)));
-  const firstCommon = commonDirs[0];
-  if (firstCommon === null || firstCommon === undefined || commonDirs.some((dir) => dir !== firstCommon)) {
-    return null;
+  const groups = new Map<string, CheckedWorktree[]>();
+  for (let i = 0; i < worktrees.length; i++) {
+    const dir = commonDirs[i];
+    if (dir === null || dir === undefined) continue;
+    const list = groups.get(dir) ?? [];
+    list.push(worktrees[i]!);
+    groups.set(dir, list);
   }
-  const seedCwd = worktrees[0]!.path;
-  const config = await readScopedConfiguration(git, seedCwd);
-  if (config === null) return null;
-  if (await canConfigVaryAcrossWorktrees(config, seedCwd)) return null;
+  let sharedWorktrees: CheckedWorktree[] | null = null;
+  for (const list of groups.values()) {
+    if (list.length >= 2 && (sharedWorktrees === null || list.length > sharedWorktrees.length)) {
+      sharedWorktrees = list;
+    }
+  }
+  if (sharedWorktrees === null) return { kind: "fallback" };
+
+  const seedCwd = sharedWorktrees[0]!.path;
+  const configRes = await readScopedConfigurationResult(git, seedCwd);
+  if (!configRes.ok) {
+    return isBatchStopError(configRes.error) ? { kind: "abort", error: configRes.error } : { kind: "fallback" };
+  }
+  if (configRes.value === null) return { kind: "fallback" };
+  if (await canConfigVaryAcrossWorktrees(configRes.value, seedCwd)) return { kind: "fallback" };
 
   const endpoints = await listRemoteEndpoints(git, seedCwd);
-  if (!endpoints.ok) return null;
+  if (!endpoints.ok) {
+    return isBatchStopError(endpoints.error) ? { kind: "abort", error: endpoints.error } : { kind: "fallback" };
+  }
 
   const uniqueRefs = [
     ...new Set(
-      worktrees
+      sharedWorktrees
         .filter((w) => w.branch !== "" && !w.branch.startsWith("detached@"))
         .map((w) => `refs/heads/${w.branch}`)
     )
@@ -84,7 +119,10 @@ async function readSharedTrackingBatch(
       seedCwd,
       { input: `${uniqueRefs.join("\n")}\n` }
     );
-    if (!tracking.ok || tracking.value.exitCode !== 0) return null;
+    if (!tracking.ok) {
+      return isBatchStopError(tracking.error) ? { kind: "abort", error: tracking.error } : { kind: "fallback" };
+    }
+    if (tracking.value.exitCode !== 0) return { kind: "fallback" };
     for (const line of tracking.value.stdout.split("\n")) {
       const sep = line.indexOf("\0");
       if (sep <= 0) continue;
@@ -93,7 +131,16 @@ async function readSharedTrackingBatch(
       upstreamsByRef.set(refName, upstream === "" ? null : upstream);
     }
   }
-  return { seedCwd, endpoints: endpoints.value, upstreamsByRef, config };
+  return {
+    kind: "shared",
+    batch: {
+      seedCwd,
+      matchingIds: new Set(sharedWorktrees.map((w) => w.id)),
+      endpoints: endpoints.value,
+      upstreamsByRef,
+      config: configRes.value
+    }
+  };
 }
 
 /** Resolve every requested checkout before networking. One advertisement per
@@ -111,7 +158,14 @@ export async function checkRemoteTips(
     remote: string; cwd: string;
     targets: Map<string, { target: Target; cwd: string; owners: Map<string, boolean> }>
   }>();
-  const shared = await readSharedTrackingBatch(git, worktrees);
+  const sharedResult = await readSharedTrackingBatch(git, worktrees);
+  if (sharedResult.kind === "abort") {
+    for (const worktree of worktrees) {
+      answers.set(worktree.id, err(sharedResult.error));
+    }
+    return answers;
+  }
+  const shared = sharedResult.kind === "shared" ? sharedResult.batch : null;
   for (const worktree of worktrees) {
     let endpoints: RemoteEndpoint[];
     let upstreamRef: string | null;
@@ -119,7 +173,7 @@ export async function checkRemoteTips(
     let fetchMappings: (remote: string) => ReturnType<GitExec>;
     let symbolicScopeCwd: string;
 
-    if (shared !== null) {
+    if (shared !== null && shared.matchingIds.has(worktree.id)) {
       endpoints = shared.endpoints;
       upstreamRef = shared.upstreamsByRef.get(`refs/heads/${worktree.branch}`) ?? null;
       const rawMerge = shared.config.values.get(`branch.${worktree.branch}.merge`)?.at(-1);
@@ -138,7 +192,16 @@ export async function checkRemoteTips(
       // Tracking, conditional includes, and remote URLs are effective checkout
       // configuration, even though these worktrees share the same ref storage.
       const config = await readTrackingConfiguration(git, worktree.path, worktree.branch);
-      if (!config.ok) { answers.set(worktree.id, config); continue; }
+      if (!config.ok) {
+        answers.set(worktree.id, config);
+        if (isBatchStopError(config.error)) {
+          for (const rest of worktrees) {
+            if (!answers.has(rest.id)) answers.set(rest.id, config);
+          }
+          return answers;
+        }
+        continue;
+      }
       ({ endpoints, upstreamRef, mergeRef } = config.value);
       symbolicScopeCwd = worktree.path;
       fetchMappings = (remote) => git(["config", "--get-all", `remote.${remote}.fetch`], worktree.path);
