@@ -132,6 +132,26 @@ describe("the name gate", () => {
     expect(confirmNameMatches("pwragent", "PwrAgent")).toBe(true);
   });
 
+  it("matches a name stored decomposed (as macOS can) against the composed text a keyboard types", () => {
+    const decomposed = "Cafe\u0301-api";
+    expect(confirmNameMatches("caf\u00e9-api", decomposed)).toBe(true);
+    expect(confirmNameMatches("CAFE\u0301-API", "Caf\u00e9-api")).toBe(true);
+  });
+
+  it("does not fold by the host locale", () => {
+    // Under a Turkish locale toLocaleLowerCase turns "I" into a dotless i;
+    // the gate must not, or typing "inbox" for "Inbox" would never pass.
+    const original = String.prototype.toLocaleLowerCase;
+    String.prototype.toLocaleLowerCase = function (this: string) {
+      return original.call(this, "tr");
+    };
+    try {
+      expect(confirmNameMatches("inbox", "Inbox")).toBe(true);
+    } finally {
+      String.prototype.toLocaleLowerCase = original;
+    }
+  });
+
   it("refuses anything that is not the name, and an empty or missing answer", () => {
     fc.assert(
       fc.property(fc.string({ maxLength: 12 }), (typed) => {
@@ -243,6 +263,9 @@ describe("the discard totals", () => {
           expect(t.stashes).toBe(
             status.removePrimary && decisions.stashes === "discard" ? review.stashes.count : 0
           );
+          // Losses no count can show are still named.
+          expect(t.uninspected).toBe(present.filter((c) => c.inspectError !== null).length);
+          expect(t.records).toBe(discarded.filter((c) => c.missing && c.unpushed === 0).length);
         }
       )
     );

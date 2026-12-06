@@ -253,7 +253,9 @@ async function commitDates(
     const chunk = unique.slice(start, start + COMMIT_DATE_CHUNK);
     const out = await run(
       git,
-      ["log", "--no-walk=unsorted", "--format=%H%x00%cI", ...chunk, "--"],
+      // No signature checks: with log.showSignature set, each signed head
+      // would run gpg and print its verdict into the output.
+      ["log", "--no-walk=unsorted", "--no-show-signature", "--format=%H%x00%cI", ...chunk, "--"],
       repoPath
     );
     if (!out.ok) continue;

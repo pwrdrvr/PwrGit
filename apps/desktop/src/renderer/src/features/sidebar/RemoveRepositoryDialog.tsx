@@ -517,7 +517,7 @@ export function RemoveRepositoryDialog({
             {status.needsName && (
               <div className="remove-repo__discards">
                 <p>{discardSummary(status.discardTotals)}</p>
-                {status.discards.length > 1 && (
+                {status.discards.length > 0 && (
                   <details className="remove-repo__discards-detail">
                     <summary>Show each ({status.discards.length})</summary>
                     <ul>

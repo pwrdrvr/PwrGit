@@ -91,7 +91,7 @@ export function commitAge(iso: string | null, now: number = Date.now()): string 
   const days = Math.floor(hours / 24);
   if (days < 7) return days === 1 ? "yesterday" : `${days} days ago`;
   if (days < 30) return `${plural(Math.floor(days / 7), "week")} ago`;
-  if (days < 365) return `${plural(Math.max(1, Math.floor(days / 30)), "month")} ago`;
+  if (days < 365) return `${plural(Math.min(11, Math.max(1, Math.floor(days / 30))), "month")} ago`;
   return `${plural(Math.floor(days / 365), "year")} ago`;
 }
 
@@ -132,7 +132,13 @@ export function discardSummary(totals: DiscardTotals): string {
   if (totals.conflicted > 0) parts.push(plural(totals.conflicted, "conflicted file"));
   if (totals.commits > 0) parts.push(plural(totals.commits, "commit"));
   if (totals.stashes > 0) parts.push(plural(totals.stashes, "stash", "stashes"));
-  if (parts.length === 0) parts.push("the records of missing worktrees");
+  if (totals.uninspected > 0) {
+    parts.push(`everything in ${plural(totals.uninspected, "checkout")} Git could not inspect`);
+  }
+  if (totals.records > 0) {
+    parts.push(`the ${totals.records === 1 ? "record" : "records"} of ${plural(totals.records, "missing worktree")}`);
+  }
+  if (parts.length === 0) parts.push("work on no remote");
   const places: string[] = [];
   if (totals.checkouts > 0) places.push(plural(totals.checkouts, "checkout"));
   if (totals.branches > 0) places.push(plural(totals.branches, "branch", "branches"));

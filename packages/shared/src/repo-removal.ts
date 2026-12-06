@@ -200,6 +200,10 @@ export type DiscardTotals = {
   stashes: number;
   checkouts: number;
   branches: number;
+  /** Discarded checkouts Git could not inspect: what they hold is unknown. */
+  uninspected: number;
+  /** Missing worktrees with nothing on their branch: only a record goes. */
+  records: number;
 };
 
 const plural = (n: number, one: string, many = `${one}s`): string =>
@@ -213,8 +217,12 @@ const plural = (n: number, one: string, many = `${one}s`): string =>
  */
 export function confirmNameMatches(typed: string | undefined, name: string): boolean {
   if (typed === undefined) return false;
-  const want = name.trim().toLocaleLowerCase();
-  return want !== "" && typed.trim().toLocaleLowerCase() === want;
+  // NFC: macOS can store a folder name decomposed, while a keyboard types it
+  // composed. toLowerCase, not toLocaleLowerCase: a Turkish locale folds "I"
+  // to a dotless i that the user's typed "i" never matches.
+  const fold = (value: string): string => value.normalize("NFC").trim().toLowerCase();
+  const want = fold(name);
+  return want !== "" && fold(typed) === want;
 }
 
 /**
@@ -245,7 +253,11 @@ function addLoss(totals: DiscardTotals, checkout: RemovalCheckout): void {
   totals.checkouts += 1;
   totals.commits += checkout.unpushed;
   // A missing folder's files are out of reach: only its commits count.
-  if (checkout.missing) return;
+  if (checkout.missing) {
+    if (checkout.unpushed === 0) totals.records += 1;
+    return;
+  }
+  if (checkout.inspectError !== null) totals.uninspected += 1;
   totals.uncommitted += checkout.uncommitted;
   totals.untracked += checkout.untracked;
   totals.conflicted += checkout.conflicted;
@@ -301,7 +313,9 @@ export function removalStatus(
     commits: 0,
     stashes: 0,
     checkouts: 0,
-    branches: 0
+    branches: 0,
+    uninspected: 0,
+    records: 0
   };
   let keptLinked = 0;
 

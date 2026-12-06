@@ -141,6 +141,7 @@ describe("commit ages", () => {
     expect(commitAge(ago(15 * DAY), now)).toBe("2 weeks ago");
     expect(commitAge(ago(95 * DAY), now)).toBe("3 months ago");
     expect(commitAge(ago(800 * DAY), now)).toBe("2 years ago");
+    expect(commitAge(ago(362 * DAY), now)).toBe("11 months ago");
   });
 
   it("says nothing for an unknown or unreadable date, and never a future one", () => {
@@ -161,7 +162,17 @@ describe("commit ages", () => {
 });
 
 describe("discardSummary", () => {
-  const zero = { uncommitted: 0, untracked: 0, conflicted: 0, commits: 0, stashes: 0, checkouts: 0, branches: 0 };
+  const zero = {
+    uncommitted: 0,
+    untracked: 0,
+    conflicted: 0,
+    commits: 0,
+    stashes: 0,
+    checkouts: 0,
+    branches: 0,
+    uninspected: 0,
+    records: 0
+  };
 
   it("says what goes in one sentence, however many branches it comes from", () => {
     expect(
@@ -174,6 +185,14 @@ describe("discardSummary", () => {
     );
     expect(discardSummary({ ...zero, stashes: 1 })).toBe(
       "This discards 1 stash. None of it is on a remote."
+    );
+  });
+
+  it("names a checkout Git could not inspect and a missing worktree's record, beside other losses", () => {
+    expect(
+      discardSummary({ ...zero, commits: 3, branches: 1, checkouts: 2, uninspected: 1, records: 1 })
+    ).toBe(
+      "This discards 3 commits, everything in 1 checkout Git could not inspect and the record of 1 missing worktree across 2 checkouts and 1 branch. None of it is on a remote."
     );
   });
 });
