@@ -19288,10 +19288,17 @@ button.agent-auth-node:focus-visible,
 /* ---- Remove repository (RemoveRepositoryDialog.tsx) ----
    design/Remove and Hide Repository - UX Review.dc.html, turn 2. The list
    scrolls inside the dialog so the footer — status line and the one danger
-   button — never leaves view. */
+   button — never leaves view. Center with symmetric vertical padding instead
+   of inheriting `.overlay-backdrop`'s `padding-top: 12vh`, which left zero
+   bottom clearance against an `88vh` dialog and let `pg-fade`'s 4px entry
+   translate push the dialog below the viewport on short windows. */
+.remove-repo-backdrop {
+  align-items: center;
+  padding: 16px 0;
+}
 .modal--remove-repo {
   width: min(680px, 94vw);
-  max-height: min(88vh, 860px);
+  max-height: min(calc(100vh - 32px), 860px);
   display: flex;
   flex-direction: column;
 }
@@ -19364,10 +19371,12 @@ button.agent-auth-node:focus-visible,
 }
 /* The list always keeps room to read and answer rows: whatever sits below it
    (the discard warning, the name gate) is bounded instead, so a review of
-   dozens of branches cannot squeeze the list to nothing. */
+   dozens of branches cannot squeeze the list to nothing. The high flex-shrink
+   makes the list yield all available space down to its min-height before the
+   discard warning ever shrinks on short viewports (e.g. with "Show each" open). */
 .remove-repo__list {
-  flex: 1 1 auto;
-  min-height: clamp(120px, 24vh, 220px);
+  flex: 1 10000 auto;
+  min-height: clamp(120px, 22vh, 220px);
   overflow: auto;
   margin: 0 -4px;
   padding: 0 4px;
@@ -19496,13 +19505,33 @@ button.agent-auth-node:focus-visible,
   color: var(--danger-text);
   font: 500 12.5px/1.5 var(--font-sans);
 }
+/* When "Show each" is expanded on a short window, let the inner list yield
+   before the footer or Remove button can be pushed out of the dialog. */
+.remove-repo__discards:has(.remove-repo__discards-detail[open]) {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .remove-repo__discards p {
+  flex: 0 0 auto;
   margin: 0;
 }
 .remove-repo__discards-detail {
   margin: 4px 0 0;
 }
+.remove-repo__discards-detail[open] {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.remove-repo__discards-detail[open]::details-content {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .remove-repo__discards-detail summary {
+  flex: 0 0 auto;
   cursor: pointer;
   font-weight: 600;
 }
@@ -19511,6 +19540,8 @@ button.agent-auth-node:focus-visible,
   outline-offset: 2px;
 }
 .remove-repo__discards-detail ul {
+  flex: 0 1 auto;
+  min-height: 0;
   max-height: 96px;
   overflow: auto;
   margin: 4px 0 0;

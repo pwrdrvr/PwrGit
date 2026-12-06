@@ -439,7 +439,7 @@ export function RemoveRepositoryDialog({
 
   return (
     <div
-      className="overlay-backdrop"
+      className="overlay-backdrop remove-repo-backdrop"
       onClick={() => {
         if (!busy) onClose();
       }}

@@ -51,13 +51,16 @@ const checkout = (over: Partial<RemovalCheckout>): RemovalCheckout => ({
   ...over
 });
 
-function review(branches: number): RepoRemovalReview {
+function review(branches: number, remotes = 0): RepoRemovalReview {
   return {
     repoId: "repo-harbor",
     profileId: "demo",
     name: "HarborAPI",
     path: "/Users/demo/src/HarborAPI",
-    remotes: [],
+    remotes: Array.from({ length: remotes }, (_, i) => ({
+      name: i === 0 ? "origin" : `mirror-${i}`,
+      url: `git@example.com:acme/harbor-api${i === 0 ? "" : `-${i}`}.git`
+    })),
     checkouts: [
       checkout({
         worktreeId: "wt-ledger",
@@ -124,14 +127,19 @@ let root: Root | null = null;
 const harness = {
   ready: (async () => {
     await Promise.all(
-      ['500 12.5px "Geist Sans"', '600 13px "Geist Sans"', '600 11px "Geist Sans"', '600 13px "Geist Mono"'].map((font) =>
-        document.fonts.load(font)
-      )
+      [
+        '500 12.5px "Geist Sans"',
+        '600 13px "Geist Sans"',
+        '600 11px "Geist Sans"',
+        '700 13px "Geist Sans"',
+        '500 11.5px "Geist Mono"',
+        '600 13px "Geist Mono"'
+      ].map((font) => document.fonts.load(font))
     );
     await document.fonts.ready;
   })(),
-  mount(options: { branches: number; theme?: "light" | "dark" }): void {
-    current = review(options.branches);
+  mount(options: { branches: number; remotes?: number; theme?: "light" | "dark" }): void {
+    current = review(options.branches, options.remotes ?? 0);
     if ((options.theme ?? "light") === "light") document.documentElement.dataset["theme"] = "light";
     else delete document.documentElement.dataset["theme"];
     root?.unmount();
@@ -140,17 +148,37 @@ const harness = {
       <RemoveRepositoryDialog repo={repo} platform="darwin" onClose={() => undefined} onOpenWorktree={() => undefined} />
     );
   },
+  /** Pin the backdrop/modal entrance animations to t = 0 so tests can verify
+   *  the dialog never overflows even on the first animation frame. */
+  pinEntranceStart(): void {
+    for (const anim of document.getAnimations()) {
+      anim.pause();
+      anim.currentTime = 0;
+    }
+  },
+  /** Finish running animations so settled measurements and screenshots do not
+   *  race the backdrop fade-in. */
+  finishAnimations(): void {
+    for (const anim of document.getAnimations()) {
+      anim.finish();
+    }
+  },
   /** The frame as the reader sees it. */
   measure() {
     const dialog = document.querySelector(".modal--remove-repo");
     const list = document.querySelector(".remove-repo__list");
     const button = document.querySelector(".modal__create--danger");
+    const discards = document.querySelector(".remove-repo__discards");
+    const discardsList = document.querySelector(".remove-repo__discards-detail ul");
     return {
       viewportHeight: window.innerHeight,
       dialog: rect(dialog),
+      dialogOverflow: dialog === null ? 0 : Math.max(0, dialog.scrollHeight - dialog.clientHeight),
       list: rect(list),
       listClientHeight: list?.clientHeight ?? 0,
-      discards: rect(document.querySelector(".remove-repo__discards")),
+      discards: rect(discards),
+      discardsOverflow: discards === null ? 0 : Math.max(0, discards.scrollHeight - discards.clientHeight),
+      discardsList: rect(discardsList),
       gate: rect(document.querySelector(".remove-repo__gate input")),
       button: rect(button),
       undecided: /need(s)? a choice/.test(document.querySelector(".remove-repo__status")?.textContent ?? "")
