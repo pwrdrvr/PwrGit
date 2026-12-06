@@ -33,3 +33,21 @@ export {
   installedKeychainHelper,
   userSystemConfig
 } from "./git-runtime.js";
+export {
+  DEFAULT_GIT_LAUNCH_COOLDOWN_MS,
+  DEFAULT_GIT_LAUNCH_LOG_INTERVAL_MS,
+  DEFAULT_GIT_LAUNCH_MAX_LAUNCHES,
+  DEFAULT_GIT_LAUNCH_WINDOW_MS,
+  extractGitSubcommand,
+  formatGitLaunchCircuitLogPayload,
+  GitLaunchCircuitBreaker,
+  GitLaunchCircuitOpenError,
+  gitLaunchCircuitBreaker,
+  isGitLaunchCircuitOpenError,
+  sanitizeGitArgsForLog,
+  type GitLaunchCircuitBreakerOptions,
+  type GitLaunchCircuitLogDetails,
+  type GitLaunchCircuitLogger,
+  type GitLaunchPurpose,
+  type GitLaunchSite
+} from "./git-launch-circuit-breaker.js";

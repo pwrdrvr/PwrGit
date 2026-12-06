@@ -621,4 +621,30 @@ describe("executeRepoRemoval", () => {
     expect(removed).toEqual([f.wt("big")]);
     expect(trashed).toEqual([f.repo]);
   });
+
+  it("drains lockRepoForRemoval before touching any folder and releases it in finally", async () => {
+    const f = await fixture(({ repo, root }) => pushedWorktree(repo, root, "clean"));
+    const order: string[] = [];
+    const { deps } = executeDeps(f, {
+      lockRepoForRemoval: async (repoId) => {
+        order.push(`lock:${repoId}`);
+        return () => {
+          order.push(`release:${repoId}`);
+        };
+      }
+    });
+    const baseTrash = deps.trash;
+    deps.trash = async (path) => {
+      order.push(`trash:${path}`);
+      await baseTrash(path);
+    };
+    const result = await executeRepoRemoval(deps, {
+      repoId: f.repoId,
+      decisions: { checkouts: {}, branches: {} }
+    });
+    expect(result.ok && result.value.outcome).toBe("removed");
+    expect(order[0]).toBe(`lock:${f.repoId}`);
+    expect(order.at(-1)).toBe(`release:${f.repoId}`);
+    expect(order.slice(1, -1)).toEqual([`trash:${f.wt("clean")}`, `trash:${f.repo}`]);
+  });
 });

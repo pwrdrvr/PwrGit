@@ -1,6 +1,7 @@
 import dugite from "dugite";
 import { tmpdir } from "node:os";
 import { bundledGitEnvironment } from "./git-runtime.js";
+import { gitLaunchCircuitBreaker } from "./git-launch-circuit-breaker.js";
 import { execFile } from "node:child_process";
 
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
@@ -23,6 +24,11 @@ export type CommandRunner = (
  * services and a malformed response must not consume the MCP process. */
 export const runCommand: CommandRunner = async (command, args, options) => {
   if (command === "git") {
+    gitLaunchCircuitBreaker.admit({
+      cwd: options.cwd,
+      args,
+      purpose: "mcp-standalone"
+    });
     return dugite.exec(["-C", options.cwd, ...args], tmpdir(), {
       env: {
         ...bundledGitEnvironment(undefined, options.env),

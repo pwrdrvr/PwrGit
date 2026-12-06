@@ -46,7 +46,8 @@ export function createDesktopMcpRunner(
     try {
       const result = await execGit([...args], options.cwd, {
         signal: controller.signal,
-        env: { GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" }
+        env: { GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" },
+        purpose: "mcp"
       });
       if (!result.ok) throw new Error(result.error.message);
       return result.value;

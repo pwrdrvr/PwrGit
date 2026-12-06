@@ -32,6 +32,7 @@ type Dependencies = {
   now?: () => number;
   keyFor?: (id: string) => string;
   repositoryFor?: (id: string) => string;
+  onLockForRemoval?: (repository: string) => void;
   check: (ids: string[], request: RemoteCheckRequest) => Promise<Map<string, RemoteCheckAnswer>>;
 };
 
@@ -49,6 +50,7 @@ export class RemoteTipChecker {
   private readonly lastFinished = new Map<string, number>();
   private readonly answers = new Map<string, { at: number; repository: string; answer: Answer }>();
   private readonly running = new Map<string, Promise<void>>();
+  private readonly removalLocks = new Map<string, number>();
   private readonly generations = new Map<string, number>();
   private readonly backgroundQueue: IterableQueueMapperSimple<Batch>;
   private readonly directQueue: IterableQueueMapperSimple<Batch>;
@@ -96,7 +98,7 @@ export class RemoteTipChecker {
         resolve(ok({ status: "superseded" }));
       }
     };
-    if (this.stopped) { entry.cancel(); return entry; }
+    if (this.stopped || this.removalLocks.has(repository)) { entry.cancel(); return entry; }
     owners.set(key, entry);
     const batches = immediate ? this.directBatches : this.backgroundBatches;
     let batch = batches.get(repository);
@@ -137,6 +139,36 @@ export class RemoteTipChecker {
     }
   }
 
+  /**
+   * Lock a repository for removal: cancel queued checks, notify the caller to
+   * abort any in-flight Git subprocesses, block new checks until released, and
+   * wait until any already-running check for this repository has settled.
+   */
+  async lockForRemoval(repository: string): Promise<() => void> {
+    const decrement = (): void => {
+      const count = this.removalLocks.get(repository) ?? 0;
+      if (count <= 1) this.removalLocks.delete(repository);
+      else this.removalLocks.set(repository, count - 1);
+    };
+    this.removalLocks.set(repository, (this.removalLocks.get(repository) ?? 0) + 1);
+    try {
+      this.invalidateRepository(repository);
+      this.deps.onLockForRemoval?.(repository);
+      while (this.running.has(repository)) {
+        await this.running.get(repository);
+      }
+    } catch (cause) {
+      decrement();
+      throw cause;
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      decrement();
+    };
+  }
+
   stop(): void {
     this.stopped = true;
     for (const entry of [...this.background.values(), ...this.direct.values()]) entry.cancel();
@@ -168,7 +200,7 @@ export class RemoteTipChecker {
     const immediate = batch.reason === "selected" || batch.reason === "hover";
     const valid = (entry: Entry): boolean => {
       if (entry.canceled) return false;
-      if (this.stopped || this.key(entry.id) !== entry.key || this.repository(entry.id) !== batch.repository ||
+      if (this.stopped || this.removalLocks.has(batch.repository) || this.key(entry.id) !== entry.key || this.repository(entry.id) !== batch.repository ||
           (!immediate && !this.deps.isFocused())) {
         entry.cancel();
         return false;

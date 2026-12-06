@@ -256,6 +256,55 @@ describe("parseRepoRefRows", () => {
       }
     ]);
   });
+
+  it("parses symref-prefixed rows including symbolic refs and tabbed subjects", () => {
+    const rows = parseRepoRefRows(
+      [
+        [
+          "refs/remotes/origin/main",
+          "refs/remotes/origin/HEAD",
+          "origin",
+          "b".repeat(40),
+          "",
+          "",
+          "2026-08-03T12:00:00-04:00",
+          "head\tsubject"
+        ].join("\t"),
+        [
+          "",
+          "refs/heads/main",
+          "main",
+          "a".repeat(40),
+          "origin/main",
+          "[ahead 1]",
+          "2026-08-03T12:01:00-04:00",
+          "branch\twith\ttabs"
+        ].join("\t")
+      ].join("\n"),
+      { withSymref: true }
+    );
+    expect(rows).toEqual([
+      {
+        fullName: "refs/remotes/origin/HEAD",
+        shortName: "origin",
+        head: "b".repeat(40),
+        upstream: "",
+        track: "",
+        lastCommitAt: "2026-08-03T12:00:00-04:00",
+        subject: "head\tsubject",
+        symref: "refs/remotes/origin/main"
+      },
+      {
+        fullName: "refs/heads/main",
+        shortName: "main",
+        head: "a".repeat(40),
+        upstream: "origin/main",
+        track: "[ahead 1]",
+        lastCommitAt: "2026-08-03T12:01:00-04:00",
+        subject: "branch\twith\ttabs"
+      }
+    ]);
+  });
 });
 
 describe("parseWorktreeList", () => {

@@ -1727,7 +1727,11 @@ export interface Commands {
 
   // Worktree state (U8)
   "worktree:getState": {
-    req: { worktreeId: string };
+    req: {
+      worktreeId: string;
+      /** Set false when reading back a snapshot already refreshed by `worktree:changed` or `worktree:activate`. */
+      refresh?: boolean;
+    };
     res: WorktreeState | null;
   };
   /** Live checkout-safety probe, including dirty initialized submodules. */

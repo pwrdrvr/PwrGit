@@ -7,7 +7,12 @@ const source = new AsyncLocalStorage<ResourceSource>();
 
 /** Async work retains its origin through queues and completion callbacks. */
 export function withResourceSource<T>(name: ResourceSource, work: () => T): T {
-  return recording ? source.run(name, work) : work();
+  return source.run(name, work);
+}
+
+/** Current async resource origin, if any (for launch attribution and diagnostics). */
+export function currentResourceSource(): ResourceSource | undefined {
+  return source.getStore();
 }
 
 // Bounded labels only: no arguments, repository paths, ref names or URLs.

@@ -1383,6 +1383,7 @@ if (!gotSingleInstanceLock) {
       git: execGit,
       indexer,
       state: stateService,
+      lockRepoForRemoval: (repoId) => remoteTipChecker.lockForRemoval(repoId),
       operations: worktreeOperations,
       sizeWorkerModule: pruneSizeWorker,
       trash:

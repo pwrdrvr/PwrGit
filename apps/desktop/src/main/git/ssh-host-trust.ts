@@ -11,7 +11,10 @@ import { createForgeSshHostKeyProviders, parseSshPublicKey, type ForgeSshHostKey
 type Run = (binary: string, args: string[]) => Promise<{ stdout: string; code: number }>;
 const runTool: Run = async (binary, args) => {
   if (binary === "git") {
-    const result = await execGit(args, homedir(), { signal: AbortSignal.timeout(15_000) });
+    const result = await execGit(args, homedir(), {
+      signal: AbortSignal.timeout(15_000),
+      purpose: "ssh-host-trust"
+    });
     if (!result.ok) throw new Error(result.error.message);
     return { stdout: result.value.stdout, code: result.value.exitCode };
   }

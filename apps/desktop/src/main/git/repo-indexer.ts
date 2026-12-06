@@ -6,8 +6,9 @@ import {
   prSummarySelect
 } from "../forge/pr-row";
 import { type Dirent, readdirSync } from "node:fs";
-import { readdir } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { readdir, realpath } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
+import { checkoutGitDirs } from "@pwrgit/mcp-server/nested-worktrees";
 import {
   changeRequestLocalBranch,
   claimWorktreeOwnership,
@@ -391,32 +392,95 @@ export class RepoIndexer {
     // Folders Git could not read this pass: recorded as unseen, so the next
     // look asks again instead of treating a clone caught mid-write as known.
     const unread = new Set<string>();
-    await mapLimit([...found], GIT_CONCURRENCY, async (dir) => {
-      const [listed, listedBranches] = await Promise.all([
-        listWorktrees(this.git, dir),
-        this.listIndexedBranches(dir)
-      ]);
-      if (!listed.ok) unread.add(dir);
-      if (!listed.ok || listed.value.length === 0) return;
+
+    // Deduplicate discovered checkouts by common Git directory on disk before
+    // spawning Git. A scan root containing a primary checkout plus N linked
+    // worktrees otherwise spawns `listWorktrees` + `listIndexedBranches` N+1
+    // times for the same repository and discards N of the results.
+    const groupsByCommon = new Map<string, { primary: string | null; dirs: string[] }>();
+    const ungroupedDirs: string[] = [];
+    await mapLimit([...found], DISCOVERY_CONCURRENCY, async (dir) => {
+      const gitDirs = await checkoutGitDirs(dir);
+      if (gitDirs === null) {
+        ungroupedDirs.push(dir);
+        return;
+      }
+      const existing = groupsByCommon.get(gitDirs.commonDir);
+      const isPrimary = gitDirs.gitDir === gitDirs.commonDir;
+      if (existing === undefined) {
+        groupsByCommon.set(gitDirs.commonDir, {
+          primary: isPrimary ? dir : null,
+          dirs: [dir]
+        });
+      } else {
+        if (isPrimary && existing.primary === null) existing.primary = dir;
+        existing.dirs.push(dir);
+      }
+    });
+    signal?.throwIfAborted();
+
+    const dirGroups: string[][] = [
+      ...[...groupsByCommon.values()].map(({ primary, dirs }) =>
+        primary === null ? dirs : [primary, ...dirs.filter((d) => d !== primary)]
+      ),
+      ...ungroupedDirs.map((dir) => [dir])
+    ];
+
+    const resolveComparablePath = async (dir: string): Promise<string> => {
+      const normalized = await realpath(dir).catch(() => resolve(dir));
+      return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+    };
+
+    const probeDir = async (dir: string): Promise<WorktreeInfo[] | null> => {
+      const listed = await listWorktrees(this.git, dir);
+      if (!listed.ok) {
+        unread.add(dir);
+        return null;
+      }
+      if (listed.value.length === 0) return listed.value;
       const primary = listed.value[0];
-      if (primary === undefined || primary.bare) return;
-      if (canonical.has(primary.path)) return;
+      if (primary === undefined || primary.bare) return listed.value;
+      if (canonical.has(primary.path)) return listed.value;
       // Claim the repo before awaiting, so a second directory of the same
-      // repo cannot also run its removals.
+      // repo cannot also run its removals or branch listing.
       const entry = {
         path: primary.path,
         worktrees: [] as Worktree[],
-        indexedBranches: listedBranches.ok ? listedBranches.value : null
+        indexedBranches: null as IndexedBranches | null
       };
       canonical.set(primary.path, entry);
-      const kept = await forgetVanishedWorktrees(
-        this.git,
-        primary.path,
-        listed.value
-      );
+      const [listedBranches, kept] = await Promise.all([
+        this.listIndexedBranches(primary.path),
+        forgetVanishedWorktrees(this.git, primary.path, listed.value)
+      ]);
+      entry.indexedBranches = listedBranches.ok ? listedBranches.value : null;
       entry.worktrees = kept
         .filter((w) => !w.bare)
         .map((w, i) => worktreeShape(w, i === 0));
+      return listed.value;
+    };
+
+    await mapLimit(dirGroups, GIT_CONCURRENCY, async (group) => {
+      const remaining = [...group];
+      while (remaining.length > 0) {
+        const dir = remaining.shift()!;
+        const listed = await probeDir(dir);
+        if (listed === null || remaining.length === 0) continue;
+        // Any sibling in this commonDir group that Git's own worktree listing
+        // already includes needs no redundant Git probe; keep probing any dir
+        // that wasn't covered (e.g., a stale or unrelated `.git` link).
+        const covered = new Set(
+          await Promise.all(listed.map((w) => resolveComparablePath(w.path)))
+        );
+        const uncovered: string[] = [];
+        for (const sibling of remaining) {
+          if (!covered.has(await resolveComparablePath(sibling))) {
+            uncovered.push(sibling);
+          }
+        }
+        remaining.length = 0;
+        remaining.push(...uncovered);
+      }
     });
     signal?.throwIfAborted();
 
@@ -575,9 +639,19 @@ export class RepoIndexer {
       .all(profileId, ...(only ?? [])) as RepoRow[];
     // Ownership filter: a fossil DB (older builds) can hold the same worktree
     // under two repos, which renders as two "selected" rows at once.
+    if (repoRows.length === 0) return [];
     const identities = this.identityRows(profileId, only);
+    const worktreesByRepo = this.worktreeRowsByRepo(profileId, only);
+    const pinnedByRepo = this.pinnedBranchesByRepo(profileId, only);
     return claimWorktreeOwnership(
-      repoRows.map((r) => this.repoFromRow(r, identities.get(r.id) ?? null))
+      repoRows.map((r) =>
+        this.repoFromRow(
+          r,
+          identities.get(r.id) ?? null,
+          worktreesByRepo.get(r.id) ?? [],
+          pinnedByRepo.get(r.id) ?? []
+        )
+      )
     );
   }
 
@@ -1427,40 +1501,44 @@ export class RepoIndexer {
     // `undefined` means nothing looked yet. Collapsing the two made every
     // repository without an identity cost its own query, which is the N+1
     // the batch read exists to remove.
-    identity?: RepoIdentityRow | null
+    identity?: RepoIdentityRow | null,
+    batchedWorktrees?: WorktreeRow[],
+    batchedPinnedBranches?: string[]
   ): Repo {
-    const worktrees = (
-      this.db
-        .prepare(
-          `SELECT w.id, w.repo_id, w.branch, w.path, w.is_primary,
-                  ${PINNED_WORKTREE_SQL} AS pinned,
-                  w.missing, w.locked, w.custom_order AS custom_order,
-                  s.dirty AS dirty, s.ahead AS ahead, s.behind AS behind,
-                  s.has_upstream AS has_upstream,
-                  s.behind_default AS behind_default,
-                  s.default_branch AS default_branch,
-                  s.merged_into_default AS merged_into_default,
-                  s.diverged_from_default AS diverged_from_default,
-                  s.is_default_branch AS is_default_branch,
-                  s.last_activity_at AS last_activity_at,
-                  s.last_authored_at AS last_authored_at,
-                  s.head AS head,
-                  s.upstream_gone AS upstream_gone,
-                  s.source_remote AS source_remote,
-                  s.source_label AS source_label,
-                  s.source_parent AS source_parent,
-                  s.source_ahead AS source_ahead,
-                  s.source_behind AS source_behind,
-                  ${prSummarySelect("p")}
-           FROM worktrees w
-           LEFT JOIN worktree_state s ON s.worktree_id = w.id
-           LEFT JOIN branch_pr p ON p.repo_id = w.repo_id AND p.branch = w.branch
-           WHERE w.repo_id = ?
-           ORDER BY (w.custom_order IS NULL), w.custom_order, w.is_primary DESC,
-                    w.branch COLLATE NOCASE, w.branch`
-        )
-        .all(r.id) as WorktreeRow[]
-    ).map((w): Worktree => {
+    const rawWorktrees =
+      batchedWorktrees !== undefined
+        ? batchedWorktrees
+        : (this.db
+            .prepare(
+              `SELECT w.id, w.repo_id, w.branch, w.path, w.is_primary,
+                      ${PINNED_WORKTREE_SQL} AS pinned,
+                      w.missing, w.locked, w.custom_order AS custom_order,
+                      s.dirty AS dirty, s.ahead AS ahead, s.behind AS behind,
+                      s.has_upstream AS has_upstream,
+                      s.behind_default AS behind_default,
+                      s.default_branch AS default_branch,
+                      s.merged_into_default AS merged_into_default,
+                      s.diverged_from_default AS diverged_from_default,
+                      s.is_default_branch AS is_default_branch,
+                      s.last_activity_at AS last_activity_at,
+                      s.last_authored_at AS last_authored_at,
+                      s.head AS head,
+                      s.upstream_gone AS upstream_gone,
+                      s.source_remote AS source_remote,
+                      s.source_label AS source_label,
+                      s.source_parent AS source_parent,
+                      s.source_ahead AS source_ahead,
+                      s.source_behind AS source_behind,
+                      ${prSummarySelect("p")}
+               FROM worktrees w
+               LEFT JOIN worktree_state s ON s.worktree_id = w.id
+               LEFT JOIN branch_pr p ON p.repo_id = w.repo_id AND p.branch = w.branch
+               WHERE w.repo_id = ?
+               ORDER BY (w.custom_order IS NULL), w.custom_order, w.is_primary DESC,
+                        w.branch COLLATE NOCASE, w.branch`
+            )
+            .all(r.id) as WorktreeRow[]);
+    const worktrees = rawWorktrees.map((w): Worktree => {
       // A gone checkout has nothing dirty, ahead, behind or merged — the
       // cached counts are what was true before it went, and reading them as
       // live is exactly the stale green badge this flag exists to retire.
@@ -1513,15 +1591,17 @@ export class RepoIndexer {
     // Pinned branches nothing has checked out. A held one is already
     // represented by its worktree, which reads as pinned.
     const held = new Set(worktrees.map((wt) => wt.branch));
-    const pinnedBranches = (
-      this.db
-        .prepare(
-          "SELECT branch FROM pinned_branches WHERE repo_id = ? ORDER BY branch COLLATE NOCASE, branch"
-        )
-        .all(r.id) as { branch: string }[]
-    )
-      .map((row) => row.branch)
-      .filter((branch) => !held.has(branch));
+    const rawPinned =
+      batchedPinnedBranches !== undefined
+        ? batchedPinnedBranches
+        : (
+            this.db
+              .prepare(
+                "SELECT branch FROM pinned_branches WHERE repo_id = ? ORDER BY branch COLLATE NOCASE, branch"
+              )
+              .all(r.id) as { branch: string }[]
+          ).map((row) => row.branch);
+    const pinnedBranches = rawPinned.filter((branch) => !held.has(branch));
     if (pinnedBranches.length > 0) repo.pinnedBranches = pinnedBranches;
     // Attached here rather than fetched by the renderer: the identity marks
     // sit on every repo row, so they have to arrive with the first
@@ -1562,6 +1642,76 @@ export class RepoIndexer {
       )
       .all(profileId, ...(repoIds ?? [])) as RepoIdentityRow[];
     return new Map(rows.map((row) => [row.repo_id, row]));
+  }
+
+  /** Batched worktree+state+PR rows for one profile (avoids N+1 in `listRepos`). */
+  private worktreeRowsByRepo(
+    profileId: ProfileId,
+    repoIds?: readonly string[]
+  ): Map<string, WorktreeRow[]> {
+    const rows = this.db
+      .prepare(
+        `SELECT w.id, w.repo_id, w.branch, w.path, w.is_primary,
+                ${PINNED_WORKTREE_SQL} AS pinned,
+                w.missing, w.locked, w.custom_order AS custom_order,
+                s.dirty AS dirty, s.ahead AS ahead, s.behind AS behind,
+                s.has_upstream AS has_upstream,
+                s.behind_default AS behind_default,
+                s.default_branch AS default_branch,
+                s.merged_into_default AS merged_into_default,
+                s.diverged_from_default AS diverged_from_default,
+                s.is_default_branch AS is_default_branch,
+                s.last_activity_at AS last_activity_at,
+                s.last_authored_at AS last_authored_at,
+                s.head AS head,
+                s.upstream_gone AS upstream_gone,
+                s.source_remote AS source_remote,
+                s.source_label AS source_label,
+                s.source_parent AS source_parent,
+                s.source_ahead AS source_ahead,
+                s.source_behind AS source_behind,
+                ${prSummarySelect("p")}
+         FROM worktrees w
+         JOIN repos r ON r.id = w.repo_id
+         LEFT JOIN worktree_state s ON s.worktree_id = w.id
+         LEFT JOIN branch_pr p ON p.repo_id = w.repo_id AND p.branch = w.branch
+         WHERE r.profile_id = ?
+           ${repoIds === undefined ? "" : `AND r.id IN (${repoIds.map(() => "?").join(", ")})`}
+         ORDER BY w.repo_id, (w.custom_order IS NULL), w.custom_order, w.is_primary DESC,
+                  w.branch COLLATE NOCASE, w.branch`
+      )
+      .all(profileId, ...(repoIds ?? [])) as WorktreeRow[];
+    const byRepo = new Map<string, WorktreeRow[]>();
+    for (const row of rows) {
+      const list = byRepo.get(row.repo_id) ?? [];
+      list.push(row);
+      byRepo.set(row.repo_id, list);
+    }
+    return byRepo;
+  }
+
+  /** Batched pinned branches for one profile (avoids N+1 in `listRepos`). */
+  private pinnedBranchesByRepo(
+    profileId: ProfileId,
+    repoIds?: readonly string[]
+  ): Map<string, string[]> {
+    const rows = this.db
+      .prepare(
+        `SELECT pb.repo_id, pb.branch
+         FROM pinned_branches pb
+         JOIN repos r ON r.id = pb.repo_id
+         WHERE r.profile_id = ?
+           ${repoIds === undefined ? "" : `AND r.id IN (${repoIds.map(() => "?").join(", ")})`}
+         ORDER BY pb.repo_id, pb.branch COLLATE NOCASE, pb.branch`
+      )
+      .all(profileId, ...(repoIds ?? [])) as { repo_id: string; branch: string }[];
+    const byRepo = new Map<string, string[]>();
+    for (const row of rows) {
+      const list = byRepo.get(row.repo_id) ?? [];
+      list.push(row.branch);
+      byRepo.set(row.repo_id, list);
+    }
+    return byRepo;
   }
 
   private upsertRepoRow(

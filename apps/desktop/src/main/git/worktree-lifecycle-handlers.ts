@@ -87,7 +87,12 @@ export function registerWorktreeLifecycleHandlers(
     const dirty: string[] = [];
     const failed: Res<"worktree:removeMany">["failed"] = [];
     const affectedRepos = new Set<string>();
-    const affectedProfiles = new Set<string>();
+    const affectedReposByProfile = new Map<string, Set<string>>();
+    const markAffected = (profileId: string, repoId: string): void => {
+      const repos = affectedReposByProfile.get(profileId) ?? new Set<string>();
+      repos.add(repoId);
+      affectedReposByProfile.set(profileId, repos);
+    };
 
     // Every outcome reaches the log. The renderer may show a failure small, or
     // only as "not removed" — the Logs window must still say which and why.
@@ -175,7 +180,7 @@ export function registerWorktreeLifecycleHandlers(
           );
           removed.push(id);
           affectedRepos.add(wt.repo_id);
-          affectedProfiles.add(wt.profile_id);
+          markAffected(wt.profile_id, wt.repo_id);
           // Stream each removal so the sidebar prunes the row live — a batch of
           // dozens can take a while (each deletes the whole working tree).
           emitEvent("worktree:removed", { worktreeId: id });
@@ -195,7 +200,7 @@ export function registerWorktreeLifecycleHandlers(
           // the directory was kept.
           if (res.error.code === "not_a_worktree") {
             indexer.forgetWorktree(id);
-            affectedProfiles.add(wt.profile_id);
+            markAffected(wt.profile_id, wt.repo_id);
           }
         }
       }
@@ -206,8 +211,8 @@ export function registerWorktreeLifecycleHandlers(
     } finally {
       for (const release of releases) release();
     }
-    for (const profileId of affectedProfiles) {
-      emitEvent("repo:changed", { profileId });
+    for (const [profileId, repoIds] of affectedReposByProfile) {
+      emitEvent("repo:changed", { profileId, repoIds: [...repoIds] });
     }
     logMain(
       failed.length > 0 ? "warn" : "info",

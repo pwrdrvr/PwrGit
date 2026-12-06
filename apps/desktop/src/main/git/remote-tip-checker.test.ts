@@ -467,4 +467,78 @@ describe("RemoteTipChecker", () => {
     expect(await retry.result).toEqual(ok({ status: "checked" }));
     expect(batch).toHaveBeenCalledTimes(2);
   });
+
+  it("lockForRemoval aborts and drains in-flight checks and blocks new ones until released", async () => {
+    let finishCheck!: () => void;
+    const inFlightGate = new Promise<void>((resolve) => { finishCheck = resolve; });
+    const batch = vi.fn(async (ids: string[]) => {
+      if (batch.mock.calls.length === 1) await inFlightGate;
+      return new Map(ids.map((id) => [id, ok({ status: "checked" as const })]));
+    });
+    const onLockForRemoval = vi.fn();
+    checker = new RemoteTipChecker({
+      check: batch,
+      isFocused: () => focused,
+      repositoryFor: () => "repo",
+      onLockForRemoval
+    });
+
+    const running = checker.request("main", "selected");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(batch).toHaveBeenCalledTimes(1);
+
+    let lockAcquired = false;
+    const lockPromise = checker.lockForRemoval("repo").then((release) => {
+      lockAcquired = true;
+      return release;
+    });
+    expect(onLockForRemoval).toHaveBeenCalledWith("repo");
+    await Promise.resolve();
+    expect(lockAcquired).toBe(false);
+
+    // Requests arriving while locked for removal are immediately superseded without starting a check.
+    const blocked = checker.request("topic", "selected");
+    expect(await blocked.result).toEqual(ok({ status: "superseded" }));
+
+    finishCheck();
+    const release = await lockPromise;
+    expect(lockAcquired).toBe(true);
+    expect(await running.result).toEqual(ok({ status: "superseded" }));
+    expect(batch).toHaveBeenCalledTimes(1);
+
+    // Still blocked until released; after release, checks resume normally.
+    const stillBlocked = checker.request("topic", "selected");
+    expect(await stillBlocked.result).toEqual(ok({ status: "superseded" }));
+    release();
+
+    const afterRelease = checker.request("topic", "selected");
+    await settle();
+    expect(await afterRelease.result).toEqual(ok({ status: "checked" }));
+    expect(batch).toHaveBeenCalledTimes(2);
+  });
+
+  it("lockForRemoval rolls back its lock count if onLockForRemoval throws", async () => {
+    const batch = vi.fn(async (ids: string[]) =>
+      new Map(ids.map((id) => [id, ok({ status: "checked" as const })]))
+    );
+    let shouldThrow = true;
+    checker = new RemoteTipChecker({
+      check: batch,
+      isFocused: () => focused,
+      repositoryFor: () => "repo",
+      onLockForRemoval: () => {
+        if (shouldThrow) {
+          shouldThrow = false;
+          throw new Error("boom");
+        }
+      }
+    });
+
+    await expect(checker.lockForRemoval("repo")).rejects.toThrow("boom");
+
+    const afterError = checker.request("main", "selected");
+    await settle();
+    expect(await afterError.result).toEqual(ok({ status: "checked" }));
+    expect(batch).toHaveBeenCalledTimes(1);
+  });
 });

@@ -596,6 +596,8 @@ export type RemovalExecuteDeps = RemovalReviewDeps & {
   remove?: (path: string) => Promise<void>;
   /** Drain state probes for a checkout; resolves to its release. */
   lockForRemoval: (worktreeId: string) => Promise<() => void>;
+  /** Drain background repository checks (e.g., remote tip checks) before removal. */
+  lockRepoForRemoval?: (repoId: string) => Promise<() => void>;
   /** Serialize checkout work; when nesting, take runRepository first. */
   runWorktree: <T>(worktreeId: string, op: () => Promise<T>) => Promise<T>;
   runRepository: <T>(repoId: string, op: () => Promise<T>) => Promise<T>;
@@ -705,6 +707,9 @@ export async function executeRepoRemoval(
   let failed = false;
   const releases: (() => void)[] = [];
   try {
+    if (deps.lockRepoForRemoval !== undefined) {
+      releases.push(await deps.lockRepoForRemoval(review.repoId));
+    }
     for (const [index, step] of steps.entries()) {
       if (step.isPrimary) continue;
       update(index, { status: "running" });

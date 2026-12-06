@@ -121,6 +121,8 @@ type CachedDefaultBranch = {
   value: ResolvedDefaultBranch;
   /** Exact ref used to avoid Git's shorthand revision DWIM during validation. */
   verifyRef: string;
+  /** True when the cached branch had no commits yet (unborn HEAD). */
+  unborn?: boolean;
 };
 type DefaultObservation = {
   value: ResolvedDefaultBranch;
@@ -432,20 +434,55 @@ export class WorktreeStateService {
   ): Promise<DefaultObservation> {
     const cached = this.defaultBranch.get(repoId);
     if (cached !== undefined) {
-      const stillExists = await this.git(
-        ["rev-parse", "--verify", "--quiet", `${cached.verifyRef}^{commit}`],
-        repoPath
-      );
-      // `rev-parse --quiet` uses 1 for an unresolved ref. Preserve the last
-      // known answer for operational failures such as an inaccessible cwd,
-      // which start Git successfully but exit 128.
-      if (!stillExists.ok || stillExists.value.exitCode !== 1) {
-        return {
-          value: cached.value,
-          oid: stillExists.ok && stillExists.value.exitCode === 0 ? stillExists.value.stdout.trim() : null
-        };
+      if (cached.unborn === true) {
+        // An unborn branch has no commit yet, so `verifyRef^{commit}` always
+        // exits 1. Check in one ref walk whether origin/HEAD, main, master, or
+        // the cached ref gained a commit; if not, confirm HEAD still points to
+        // the same unborn ref instead of running the full fallback chain every poll.
+        const candidates = [
+          "refs/remotes/origin/HEAD",
+          "refs/heads/main",
+          "refs/heads/master",
+          ...(cached.verifyRef.startsWith("refs/") ? [cached.verifyRef] : [])
+        ];
+        const candidateSet = new Set(candidates);
+        const refs = await this.git(
+          ["for-each-ref", "--format=%(refname)", ...candidateSet],
+          repoPath
+        );
+        if (!refs.ok || refs.value.exitCode !== 0) {
+          return { value: cached.value, oid: null };
+        }
+        // `for-each-ref` treats positional patterns as ref prefixes, so a
+        // descendant branch like `refs/heads/main/v1` matches `refs/heads/main`.
+        // Only exact matches against the candidate set can promote the default.
+        const exactHit = refs.value.stdout
+          .split("\n")
+          .some((line) => candidateSet.has(line.trim()));
+        if (!exactHit) {
+          const current = await this.git(["symbolic-ref", "--quiet", "HEAD"], repoPath);
+          if (!current.ok) return { value: cached.value, oid: null };
+          const stillSameUnborn =
+            current.value.exitCode === 0 && current.value.stdout.trim() === cached.verifyRef;
+          if (stillSameUnborn) return { value: cached.value, oid: null };
+        }
+        this.defaultBranch.delete(repoId);
+      } else {
+        const stillExists = await this.git(
+          ["rev-parse", "--verify", "--quiet", `${cached.verifyRef}^{commit}`],
+          repoPath
+        );
+        // `rev-parse --quiet` uses 1 for an unresolved ref. Preserve the last
+        // known answer for operational failures such as an inaccessible cwd,
+        // which start Git successfully but exit 128.
+        if (!stillExists.ok || stillExists.value.exitCode !== 1) {
+          return {
+            value: cached.value,
+            oid: stillExists.ok && stillExists.value.exitCode === 0 ? stillExists.value.stdout.trim() : null
+          };
+        }
+        this.defaultBranch.delete(repoId);
       }
-      this.defaultBranch.delete(repoId);
     }
 
     let resolved: ResolvedDefaultBranch | null = null;
@@ -493,6 +530,7 @@ export class WorktreeStateService {
         }
       }
     }
+    let unborn = false;
     if (resolved === null) {
       const current = await this.git(
         ["symbolic-ref", "--quiet", "HEAD"],
@@ -507,6 +545,15 @@ export class WorktreeStateService {
         if (name !== "") {
           resolved = { ref: name, name };
           verifyRef = fullRef;
+          const headCommit = await this.git(
+            ["rev-parse", "--verify", "--quiet", `${fullRef}^{commit}`],
+            repoPath
+          );
+          if (headCommit.ok && headCommit.value.exitCode === 0) {
+            oid = headCommit.value.stdout.trim();
+          } else if (headCommit.ok && headCommit.value.exitCode === 1) {
+            unborn = true;
+          }
         }
       }
     }
@@ -514,7 +561,7 @@ export class WorktreeStateService {
       resolved = { ref: "HEAD", name: "HEAD" };
       verifyRef = "HEAD";
     }
-    this.defaultBranch.set(repoId, { value: resolved, verifyRef });
+    this.defaultBranch.set(repoId, { value: resolved, verifyRef, ...(unborn ? { unborn: true } : {}) });
     return { value: resolved, oid };
   }
 

@@ -463,12 +463,14 @@ export function registerRemoteHandlers(
 
   const refreshRemoteBranches = async (
     repoId: string,
-    operation: string
+    operation: string,
+    options: { emitChanged?: boolean } = {}
   ): Promise<void> => {
     if (indexer === undefined) return;
     try {
       const refreshed = await indexer.refreshRepoRemoteBranches(repoId);
       if (refreshed.ok) {
+        if (options.emitChanged === false) return;
         // The refs listing moved even when no checkout's state did (a new
         // branch on a remote), and the worktree refresh announces only state.
         // Name the repository, so the sidebar re-reads its row and its
@@ -526,6 +528,7 @@ export function registerRemoteHandlers(
 
   const tipChecker = new RemoteTipChecker({
     isFocused,
+    onLockForRemoval: (repoId) => yieldAutoChecks(repoId),
     keyFor: (id) => {
       const row = worktreeOf(id);
       return `${id}\0${row.ok ? row.value.branch ?? "" : ""}`;
@@ -613,10 +616,17 @@ export function registerRemoteHandlers(
         aborts.delete(controller);
         if (aborts.size === 0) autoCheckAborts.delete(first.repoId);
         if (fetched) {
-          await refreshRemoteBranches(first.repoId, "automatic check");
-          // Keep each queue slot to one Git-producing probe at a time.
-          for (const w of worktrees) await refresher.refreshWorktree(w.id);
-          emitEvent("graph:changed", { repoId: first.repoId });
+          if (refresher.refreshWorktrees !== undefined) {
+            // Batch the whole visible worktree set once: avoids O(W^2) SQLite/IPC
+            // reloads and W+1 uncoalesced repo:changed / graph:changed events.
+            await refreshRemoteBranches(first.repoId, "automatic check", { emitChanged: false });
+            await refresher.refreshWorktrees(first.repoId, worktrees);
+          } else {
+            await refreshRemoteBranches(first.repoId, "automatic check");
+            // Keep each queue slot to one Git-producing probe at a time.
+            for (const w of worktrees) await refresher.refreshWorktree(w.id);
+            emitEvent("graph:changed", { repoId: first.repoId });
+          }
         }
       }
     }

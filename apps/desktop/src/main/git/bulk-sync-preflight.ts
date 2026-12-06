@@ -2,6 +2,11 @@ import { readFile, stat, access, lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { BulkSyncRemoteResult, BulkSyncWorktreeResult } from "@pwrgit/shared";
 import { NO_OPTIONAL_LOCKS, type GitExec } from "./dugite";
+import {
+  canConfigVaryAcrossWorktrees,
+  parseGitBoolean,
+  readScopedConfiguration
+} from "./checkout-config-variance";
 import { reviewedFetchBlock, standardFetchMapping, type ReviewedRemoteFetch } from "./bulk-fetch-collisions";
 import { parseStatus } from "./worktree-state";
 
@@ -72,40 +77,23 @@ export type BulkSyncSnapshot = {
 
 type Configuration = Map<string, Array<string | null>>;
 
-function boolean(value: string | null): boolean | null {
-  if (value === null || ["true", "yes", "on", "1"].includes(value.toLowerCase())) return true;
-  if (["", "false", "no", "off", "0"].includes(value.toLowerCase())) return false;
-  return null;
-}
-
-async function readConfiguration(git: GitExec, cwd: string): Promise<Configuration | null> {
-  const raw = await git(["config", "--null", "--list", "--includes"], cwd, NO_OPTIONAL_LOCKS);
-  if (!raw.ok || raw.value.exitCode !== 0 || !raw.value.stdout.endsWith("\0")) return null;
-  const config: Configuration = new Map();
-  for (const record of raw.value.stdout.split("\0").slice(0, -1)) {
-    const newline = record.indexOf("\n");
-    const key = newline < 0 ? record : record.slice(0, newline);
-    const values = config.get(key) ?? [];
-    values.push(newline < 0 ? null : record.slice(newline + 1));
-    config.set(key, values);
-  }
-  return config;
-}
-
 /** Identity-only includes need not disable batching. Compare every effective
  * setting that can change branch tracking or which repository Git reads. */
 function trackingConfiguration(config: Configuration): string {
   return JSON.stringify([...config].filter(([key]) =>
-    /^branch\..+\.(remote|merge)$/.test(key) || key.startsWith("remote.") ||
-    key === "core.bare" || key === "core.worktree"
+    /^branch\..+\.(remote|merge|pushremote)$/.test(key) || key.startsWith("remote.") ||
+    /^url\..+\.(insteadof|pushinsteadof)$/.test(key) ||
+    key === "core.bare" || key === "core.worktree" || key === "core.repositoryformatversion" ||
+    key === "fetch.prune" || key === "fetch.prunetags" || key === "checkout.defaultremote"
   ).sort(([a], [b]) => a.localeCompare(b)));
 }
 
 /** Read effective configuration every cycle. Fetch still uses the primary
  * checkout's configuration, as it does on the ordinary bulk-pull path. */
 export async function readBulkSyncSnapshot(git: GitExec, cwd: string): Promise<BulkSyncSnapshot | null> {
-  const config = await readConfiguration(git, cwd);
-  if (config === null) return null;
+  const scoped = await readScopedConfiguration(git, cwd);
+  if (scoped === null) return null;
+  const config = scoped.values;
   const remotes: BulkSyncRemote[] = [];
   const configuredNames = new Set([...config.keys()].flatMap((key) => /^remote\.(.+)\.[^.]+$/.exec(key)?.[1] ?? []));
   if ([...configuredNames].some((name) => !config.has(`remote.${name}.url`))) return null;
@@ -115,7 +103,7 @@ export async function readBulkSyncSnapshot(git: GitExec, cwd: string): Promise<B
     const name = match[1]!;
     if (name.startsWith("-")) return null;
     const skip = config.get(`remote.${name}.skipfetchall`)?.at(-1);
-    const skipFetchAll = skip === undefined ? false : boolean(skip);
+    const skipFetchAll = skip === undefined ? false : parseGitBoolean(skip);
     // Git accepts additional numeric boolean spellings. Let Git interpret
     // those, and report malformed values, through the ordinary path.
     if (skipFetchAll === null) return null;
@@ -131,12 +119,13 @@ export async function readBulkSyncSnapshot(git: GitExec, cwd: string): Promise<B
       pushUrls
     });
   }
-  const refs = await readBulkSyncRefs(git, cwd);
-  const worktreeConfig = config.get("extensions.worktreeconfig")?.at(-1);
+  const [refs, checkoutDependent] = await Promise.all([
+    readBulkSyncRefs(git, cwd),
+    canConfigVaryAcrossWorktrees(scoped, cwd)
+  ]);
   return refs === null ? null : {
     ...refs, remotes, path: resolve(cwd),
-    checkoutDependent: [...config.keys()].some((key) => key.startsWith("includeif.")) ||
-      (worktreeConfig !== undefined && boolean(worktreeConfig) !== false),
+    checkoutDependent,
     configuration: trackingConfiguration(config)
   };
 }
@@ -396,8 +385,8 @@ export async function inspectReadOnlyWorktree(
   const expectedUpstream = ref.upstream.replace(/^refs\/(?:remotes|heads)\//, "");
   if (upstreamName !== expectedUpstream) return null;
   if (snapshot.checkoutDependent && resolvedPath !== snapshot.path) {
-    const config = await readConfiguration(git, path);
-    if (config === null || trackingConfiguration(config) !== snapshot.configuration) return null;
+    const scoped = await readScopedConfiguration(git, path);
+    if (scoped === null || trackingConfiguration(scoped.values) !== snapshot.configuration) return null;
   }
   const blocked = reviewedFetchBlock(partial, ref.upstream);
   if (blocked !== null) return { branch, ...blocked };

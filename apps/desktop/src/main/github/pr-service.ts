@@ -638,11 +638,11 @@ export class PrService {
     if (!this.isCurrent(generation) || this.branchRefreshThrottled(repoId, opts)) {
       return new Map();
     }
-    // If all requested branches are fresh after waiting, filtering out any
-    // absent refs cannot make the remaining branches stale.
+    // If all requested branches are already fresh in the cache, filtering out
+    // any absent refs via `branchesToCheck` cannot make the remaining branches
+    // stale — skip spawning `git for-each-ref` altogether.
     const { branches } = opts;
     if (
-      previous !== undefined &&
       opts.force !== true &&
       branches !== undefined &&
       this.branchesAreFresh(repoId, branches, opts)
@@ -984,14 +984,18 @@ export class PrService {
     prs: Map<string, PrSummary | null>,
     generation: number
   ): Map<string, PrSummary | null> {
-    if (!this.canWrite(repoId, generation)) return new Map();
+    if (!this.canWrite(repoId, generation) || prs.size === 0) return new Map();
+    const branches = [...prs.keys()];
     const prev = new Map<string, CachedPr>(
       (
         this.db
           .prepare(
-            `SELECT branch, number, url, title, state, is_draft, ${PR_DETAIL_COLUMNS_SQL} FROM branch_pr WHERE repo_id = ?`
+            `SELECT branch, number, url, title, state, is_draft, ${PR_DETAIL_COLUMNS_SQL}
+             FROM branch_pr
+             WHERE repo_id = ?
+               AND branch IN (SELECT value FROM json_each(?))`
           )
-          .all(repoId) as (CachedPr & { branch: string })[]
+          .all(repoId, JSON.stringify(branches)) as (CachedPr & { branch: string })[]
       ).map(({ branch, ...pr }) => [branch, pr] as const)
     );
     const stmt = this.db.prepare(

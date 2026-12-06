@@ -68,8 +68,11 @@ export class CommandBus {
       // Every command failure lands in the app log — the renderer may render
       // errors small (or not at all); the Logs window must still have them.
       if (!result.ok) {
+        // The launch circuit breaker already emits rate-limited structured error
+        // logs; keep per-IPC rejections at debug so a storm does not flood main.log.
+        const level = result.error.code === "git_launch_circuit_open" ? "debug" : "error";
         logMain(
-          "error",
+          level,
           "command",
           `${String(name)} failed:`,
           `${result.error.kind}/${result.error.code}`,

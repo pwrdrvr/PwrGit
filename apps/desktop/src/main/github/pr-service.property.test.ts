@@ -94,7 +94,7 @@ async function equivalentIpcBurst(callers: number, warm: boolean, refs: number, 
     expect(prs.cachedBranchPr("other", branch)).toBeUndefined();
     expect(fetch.mock.calls.map(([, , names]) => names)).toEqual(warm && !force ? [] : [[branch]]);
     expect(emitEvent.mock.calls).toEqual(warm ? [] : [["pr:changed", { repoId: "repo", prs: { [branch]: pr } }]]);
-    expect(git.mock.calls.filter(([args]) => args[0] === "for-each-ref")).toHaveLength(1);
+    expect(git.mock.calls.filter(([args]) => args[0] === "for-each-ref")).toHaveLength(warm && !force ? 0 : 1);
     expect(git.mock.calls.filter(([args]) => args[1] === "get-url")).toHaveLength(warm && !force ? 0 : 1);
   } finally {
     close();
