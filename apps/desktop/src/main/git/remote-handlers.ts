@@ -518,6 +518,7 @@ export function registerRemoteHandlers(
 
   const tipChecker = new RemoteTipChecker({
     isFocused,
+    onLockForRemoval: (repoId) => yieldAutoChecks(repoId),
     keyFor: (id) => {
       const row = worktreeOf(id);
       return `${id}\0${row.ok ? row.value.branch ?? "" : ""}`;

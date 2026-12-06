@@ -4,6 +4,7 @@ import { err, ok } from "@pwrgit/shared";
 import type { CommandBus } from "../command-bus";
 import { emitEvent } from "../ipc";
 import type { DB } from "../persistence/db";
+import { delay } from "../util/timing";
 import type { GitExec } from "./dugite";
 import { HiddenRepoStore } from "./hidden-repos";
 import type { RepoIndexer } from "./repo-indexer";
@@ -16,6 +17,8 @@ export type RepoRemovalHandlerDeps = {
   git: GitExec;
   indexer: RepoIndexer;
   state: Pick<WorktreeStateService, "lockForRemoval">;
+  /** Drain background repository checks (e.g., remote tip checks) before removal. */
+  lockRepoForRemoval?: (repoId: string) => Promise<() => void>;
   operations: WorktreeOperationQueue;
   /** `shell.trashItem` in the app; see `trashIntoDirectory` for E2E. */
   trash: (path: string) => Promise<void>;
@@ -27,12 +30,31 @@ export type RepoRemovalHandlerDeps = {
  * folder demonstrably leaves its place and nothing is deleted, without filling
  * the test machine's own Trash. Names are made unique the way a Trash does.
  */
+const TRASH_RENAME_RETRYABLE = new Set(["EBUSY", "EPERM"]);
+const TRASH_RENAME_MAX_ATTEMPTS = 8;
+
 export function trashIntoDirectory(dir: string): (path: string) => Promise<void> {
   let seq = 0;
   return async (path) => {
     await mkdir(dir, { recursive: true });
     seq += 1;
-    await rename(path, join(dir, `${seq}-${basename(path)}`));
+    const dest = join(dir, `${seq}-${basename(path)}`);
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await rename(path, dest);
+        return;
+      } catch (cause) {
+        const code = (cause as NodeJS.ErrnoException).code;
+        if (
+          code === undefined ||
+          !TRASH_RENAME_RETRYABLE.has(code) ||
+          attempt >= TRASH_RENAME_MAX_ATTEMPTS
+        ) {
+          throw cause;
+        }
+        await delay(50 * attempt);
+      }
+    }
   };
 }
 
@@ -81,6 +103,9 @@ export function registerRepoRemovalHandlers(
         git: deps.git,
         trash: deps.trash,
         lockForRemoval: (id) => deps.state.lockForRemoval(id),
+        ...(deps.lockRepoForRemoval === undefined
+          ? {}
+          : { lockRepoForRemoval: deps.lockRepoForRemoval }),
         runWorktree: (id, op) => deps.operations.run(id, op),
         runRepository: (id, op) => deps.operations.runRepository(id, op),
         refreshRepo: async (repoId) => {
