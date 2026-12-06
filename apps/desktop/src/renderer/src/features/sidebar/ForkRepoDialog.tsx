@@ -613,6 +613,13 @@ export function ForkRepoDialog({
       ? forkInPlaceAction(checkoutPreflight)
       : cloneAction;
   const nameProblem = forkNameProblem(forkName, preflight);
+  /** Preflight's answer is not yet about what the dialog shows: one is in
+   *  flight, or the typed name is still inside its debounce and has not been
+   *  asked about. Either way the label, the "name is free" chip and any
+   *  existing-fork or collision answer describe other inputs. */
+  const answering =
+    checking ||
+    (forkNameTouched && forkName.trim() !== debouncedForkName.trim());
   const sourceHost = selectedSource?.host ?? host;
   const forgeStatus = statusFor(forges, sourceHost);
   const cliLabel = cliProtocolLabel(sourceHost);
@@ -769,14 +776,14 @@ export function ForkRepoDialog({
         // `checking` too: a re-check for another account or name keeps the
         // previous answer on screen, and its label ("Switch origin to my
         // fork") can describe a fork the new target does not have.
-        (checking ||
+        (answering ||
           checkoutPreflight === null ||
           nameProblem !== null ||
           targetOwner === null)
       : activeDestination === null ||
-        // Until preflight answers for this source, the button's label and
-        // the name beside it are not yet about it.
-        checking ||
+        // Until preflight answers for this source and name, the button's
+        // label and the chip beside the name are not yet about them.
+        answering ||
         (action.kind !== "reveal_existing" &&
           (nameProblem !== null || targetOwner === null)));
   const emptyHostname =
@@ -1092,8 +1099,8 @@ export function ForkRepoDialog({
                   }}
                 />
                 {nameProblem === null && forkName !== "" && (
-                  <span className={`fork-name-ok${checking ? " is-checking" : ""}`}>
-                    {checking ? "checking…" : "name is free"}
+                  <span className={`fork-name-ok${answering ? " is-checking" : ""}`}>
+                    {answering ? "checking…" : "name is free"}
                   </span>
                 )}
               </div>

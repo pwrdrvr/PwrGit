@@ -115,6 +115,13 @@ keeps what was typed; a lone result used to leave the button disabled until
 clicked. A pasted `owner/name` the search did not return is picked as typed,
 never swapped for another repository.
 
+**A submitted fork is about inputs a preflight answered.** The button, and
+Enter in Check out to, wait while an answer is in flight and while a typed
+name is still inside its 300ms debounce (`answering`): until then the label,
+the "name is free" chip and any existing-fork or collision answer describe
+another name or account. `ForkRepoDialog.submit.property.test.tsx` models
+names, accounts, pastes, time and out-of-order answers, in place and not.
+
 Fork… from a checkout (`inPlace`) forks it **in place** while the source is
 that checkout. It asks `repo:forkCheckoutPreflight`, submits
 `repo:forkCheckout`, and draws `ForkRemotePlan` (shared with
