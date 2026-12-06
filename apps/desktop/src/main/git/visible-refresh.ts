@@ -64,6 +64,7 @@ export class VisibleWorktreeRefresher {
   private readonly reports = new Map<number, Set<string>>();
   private readonly lastRead = new Map<string, number>();
   private readonly fingerprints = new Map<string, string>();
+  private readonly checkoutFingerprints = new Map<string, string>();
   private running: Promise<void> | null = null;
 
   constructor(private readonly deps: VisibleRefreshDeps) {}
@@ -107,7 +108,8 @@ export class VisibleWorktreeRefresher {
         `SELECT w.id, w.repo_id, w.path, r.path AS repo_path,
                 r.profile_id AS profile_id
          FROM worktrees w JOIN repos r ON r.id = w.repo_id
-         WHERE w.id IN (${placeholders})`
+         WHERE w.id IN (${placeholders})
+         ORDER BY w.id`
       )
       .all(...ids) as VisibleRow[];
   }
@@ -123,18 +125,43 @@ export class VisibleWorktreeRefresher {
       list.push(row);
       byRepo.set(row.repo_id, list);
     }
-    const fingerprint = this.deps.fingerprint ?? refsFingerprint;
-    const moved = new Set<string>();
-    for (const [repoId, list] of byRepo) {
-      const first = list[0];
-      if (first === undefined) continue;
-      const stamp = fingerprint(
-        first.repo_path,
-        list.map((row) => row.path)
-      );
-      const previous = this.fingerprints.get(repoId);
-      this.fingerprints.set(repoId, stamp);
-      if (previous !== undefined && previous !== stamp) moved.add(repoId);
+    const movedRepos = new Set<string>();
+    const movedWorktrees = new Set<string>();
+    if (this.deps.fingerprint !== undefined) {
+      const fingerprint = this.deps.fingerprint;
+      for (const [repoId, list] of byRepo) {
+        const first = list[0];
+        if (first === undefined) continue;
+        const stamp = fingerprint(
+          first.repo_path,
+          list.map((row) => row.path)
+        );
+        const previous = this.fingerprints.get(repoId);
+        this.fingerprints.set(repoId, stamp);
+        if (previous !== undefined && previous !== stamp) movedRepos.add(repoId);
+      }
+    } else {
+      // Split repository-wide common refs (FETCH_HEAD, packed-refs) from each
+      // checkout's own stamp (HEAD, logs/HEAD, index) so scrolling rows in or
+      // out of the viewport never falsely marks the whole repository as moved.
+      for (const [repoId, list] of byRepo) {
+        const first = list[0];
+        if (first === undefined) continue;
+        const repoStamp = repoRefsFingerprint(first.repo_path);
+        const prevRepo = this.fingerprints.get(repoId);
+        this.fingerprints.set(repoId, repoStamp);
+        if (prevRepo !== undefined && prevRepo !== repoStamp) {
+          movedRepos.add(repoId);
+        }
+        for (const row of list) {
+          const wtStamp = checkoutFingerprint(row.path);
+          const prevWt = this.checkoutFingerprints.get(row.id);
+          this.checkoutFingerprints.set(row.id, wtStamp);
+          if (prevWt !== undefined && prevWt !== wtStamp) {
+            movedWorktrees.add(row.id);
+          }
+        }
+      }
     }
 
     const staleAfter =
@@ -151,15 +178,17 @@ export class VisibleWorktreeRefresher {
         Number.isNaN(parsed) ? 0 : parsed
       );
     };
+    const isMoved = (row: VisibleRow): boolean =>
+      movedRepos.has(row.repo_id) || movedWorktrees.has(row.id);
     const due = rows
       .filter(
-        (row) => moved.has(row.repo_id) || at - lastOf(row.id) >= staleAfter
+        (row) => isMoved(row) || at - lastOf(row.id) >= staleAfter
       )
-      // A repository whose refs just moved goes first, then oldest first,
+      // A repository or checkout whose refs just moved goes first, then oldest first,
       // so a fleet larger than one batch still converges.
       .sort(
         (a, b) =>
-          Number(moved.has(b.repo_id)) - Number(moved.has(a.repo_id)) ||
+          Number(isMoved(b)) - Number(isMoved(a)) ||
           lastOf(a.id) - lastOf(b.id)
       )
       .slice(0, VISIBLE_BATCH);
@@ -246,6 +275,21 @@ function stamp(path: string): string {
   }
 }
 
+/** Repository-wide ref stamp (`FETCH_HEAD` + `packed-refs`) independent of which worktrees are visible. */
+export function repoRefsFingerprint(repoPath: string): string {
+  const primary = checkoutGitDir(repoPath);
+  if (primary === null) return "missing";
+  const common = commonDirOf(primary);
+  return `${stamp(join(common, "FETCH_HEAD"))}|${stamp(join(common, "packed-refs"))}`;
+}
+
+/** Single-checkout stamp (`HEAD`, `logs/HEAD`, `index`). */
+export function checkoutFingerprint(worktreePath: string): string {
+  const dir = checkoutGitDir(worktreePath);
+  if (dir === null) return "missing";
+  return `${stamp(join(dir, "HEAD"))}|${stamp(join(dir, "logs", "HEAD"))}|${stamp(join(dir, "index"))}`;
+}
+
 /**
  * A change stamp for everything outside work can do to a repository's refs,
  * read with `stat` alone. `FETCH_HEAD` is rewritten by every fetch (even one
@@ -258,24 +302,7 @@ export function refsFingerprint(
   repoPath: string,
   worktreePaths: readonly string[]
 ): string {
-  const primary = checkoutGitDir(repoPath);
-  if (primary === null) return "missing";
-  const common = commonDirOf(primary);
-  const parts = [
-    stamp(join(common, "FETCH_HEAD")),
-    stamp(join(common, "packed-refs"))
-  ];
-  for (const path of worktreePaths) {
-    const dir = checkoutGitDir(path);
-    if (dir === null) {
-      parts.push("missing");
-      continue;
-    }
-    parts.push(
-      stamp(join(dir, "HEAD")),
-      stamp(join(dir, "logs", "HEAD")),
-      stamp(join(dir, "index"))
-    );
-  }
-  return parts.join("|");
+  const repo = repoRefsFingerprint(repoPath);
+  if (repo === "missing") return "missing";
+  return [repo, ...worktreePaths.map(checkoutFingerprint)].join("|");
 }

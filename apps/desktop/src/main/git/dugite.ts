@@ -9,8 +9,14 @@ import dugite from "dugite";
 import { err, ok, type GitReflinkSupport, type PwrGitError, type Result } from "@pwrgit/shared";
 import { cliSearchPath } from "../forge/cli-runner";
 import { logMain } from "../logs";
-import { observeGitResources } from "../diagnostics/resource-usage";
+import { observeGitResources, currentResourceSource } from "../diagnostics/resource-usage";
 import { gitCpuMonitor } from "./git-cpu-monitor";
+import {
+  gitLaunchCircuitBreaker,
+  isGitLaunchCircuitOpenError,
+  type GitLaunchPurpose,
+  type GitLaunchSite
+} from "./git-launch-circuit-breaker";
 
 let bundledDirectory = dugite.resolveEmbeddedGitDir();
 let generatedConfigDirectory: string | null = null;
@@ -174,6 +180,8 @@ export type GitRecordExecOptions = {
   matches: (record: string) => boolean;
   /** Extra environment variables applied to this Git process. */
   env?: Record<string, string | undefined>;
+  /** Optional attribution label for launch diagnostics and circuit breaker logs. */
+  purpose?: GitLaunchPurpose;
 };
 
 /** Streaming counterpart to GitExec for large NUL-delimited metadata walks. */
@@ -206,6 +214,8 @@ export type GitExecOptions = {
   /** Written to Git's stdin, which is then closed — for `--stdin` commands
    *  such as a batched `update-ref`. */
   input?: string;
+  /** Optional attribution label for launch diagnostics and circuit breaker logs. */
+  purpose?: GitLaunchPurpose;
 };
 
 const MAX_LOG_DETAIL_CHARS = 1_200;
@@ -391,6 +401,7 @@ function execFileGit(
   overrides: GitExecOptions["env"],
   args: string[],
   cwd: string,
+  site: GitLaunchSite,
   options: {
     encoding: "utf8" | "buffer";
     signal?: AbortSignal;
@@ -398,6 +409,10 @@ function execFileGit(
     processCallback?: (child: ChildProcessWithoutNullStreams) => void;
   }
 ): Promise<ExecFileResult<string | Buffer>> {
+  // Admit synchronously before crossing `gitReady().then(...)` so a tripping
+  // storm captures the full synchronous caller stack and never spawns or queues
+  // past the ceiling.
+  gitLaunchCircuitBreaker.admit(site);
   // The Git is picked once the gate opens, not when the command was asked
   // for: a command queued behind the launch check runs the build it chose.
   return gitReady().then(() => runExecFileGit(gitLaunch(overrides), args, cwd, options));
@@ -543,14 +558,28 @@ export type GitExec = (
   options?: GitExecOptions
 ) => Promise<Result<GitOutput, PwrGitError>>;
 
+function gitSpawnFailureError(cause: unknown): PwrGitError {
+  return {
+    kind: "git",
+    code: isGitLaunchCircuitOpenError(cause) ? "git_launch_circuit_open" : "spawn_failed",
+    message: cause instanceof Error ? cause.message : String(cause),
+    cause
+  };
+}
+
 /** Production GitExec: dugite's bundled git binary (KTD1), or the installed
  *  Git chosen in Settings. */
 export const execGit: GitExec = async (args, cwd, options) => {
   const alreadyAborted = abortedSignal(options);
   if (alreadyAborted !== null) return err(abortError(alreadyAborted));
+  const site: GitLaunchSite = {
+    cwd,
+    args,
+    purpose: options?.purpose ?? currentResourceSource() ?? "exec-git"
+  };
   try {
     const invocation = gitProcessInvocation(args, cwd);
-    const result = await execFileGit(options?.env, invocation.args, invocation.processCwd, {
+    const result = await execFileGit(options?.env, invocation.args, invocation.processCwd, site, {
       encoding: "utf8",
       ...(options?.signal !== undefined ? { signal: options.signal } : {}),
       ...(options?.killSignal !== undefined
@@ -596,18 +625,16 @@ export const execGit: GitExec = async (args, cwd, options) => {
   } catch (cause) {
     const aborted = abortedSignal(options);
     if (aborted !== null) return err(abortError(aborted));
-    logMain(
-      "error",
-      "git",
-      `${gitCommandLogLabel(args, cwd)} failed to spawn:`,
-      sanitizeGitLogDetail(cause)
-    );
-    return err({
-      kind: "git",
-      code: "spawn_failed",
-      message: cause instanceof Error ? cause.message : String(cause),
-      cause
-    });
+    // The circuit breaker already emits rate-limited structured error logs.
+    if (!isGitLaunchCircuitOpenError(cause)) {
+      logMain(
+        "error",
+        "git",
+        `${gitCommandLogLabel(args, cwd)} failed to spawn:`,
+        sanitizeGitLogDetail(cause)
+      );
+    }
+    return err(gitSpawnFailureError(cause));
   }
 };
 
@@ -621,17 +648,22 @@ const MAX_STREAM_STDERR_CHARS = 32_768;
  * once either the record or retained-character limit would be exceeded, Git
  * is stopped and the bounded result is marked truncated.
  */
-export const execGitRecords: GitRecordExec = (args, cwd, options) =>
-  gitReady().then(
+export const execGitRecords: GitRecordExec = (args, cwd, options) => {
+  const site: GitLaunchSite = {
+    cwd,
+    args,
+    purpose: options.purpose ?? currentResourceSource() ?? "exec-git-records"
+  };
+  try {
+    gitLaunchCircuitBreaker.admit(site);
+  } catch (cause) {
+    return Promise.resolve(err(gitSpawnFailureError(cause)));
+  }
+  return gitReady().then(
     () => runGitRecords(args, cwd, options),
-    (cause: unknown) =>
-      err({
-        kind: "git",
-        code: "spawn_failed",
-        message: cause instanceof Error ? cause.message : String(cause),
-        cause
-      })
+    (cause: unknown) => err(gitSpawnFailureError(cause))
   );
+};
 
 const runGitRecords: GitRecordExec = (args, cwd, options) =>
   new Promise((resolveResult) => {
@@ -646,14 +678,7 @@ const runGitRecords: GitRecordExec = (args, cwd, options) =>
       observeGitResources(child, invocation.args);
       gitCpuMonitor.observe(child, invocation.args);
     } catch (cause) {
-      resolveResult(
-        err({
-          kind: "git",
-          code: "spawn_failed",
-          message: cause instanceof Error ? cause.message : String(cause),
-          cause
-        })
-      );
+      resolveResult(err(gitSpawnFailureError(cause)));
       return;
     }
 
@@ -748,9 +773,14 @@ export type GitExecBinary = (
 
 /** Production GitExecBinary: the same runtime as `execGit`. */
 export const execGitBinary: GitExecBinary = async (args, cwd) => {
+  const site: GitLaunchSite = {
+    cwd,
+    args,
+    purpose: currentResourceSource() ?? "exec-git-binary"
+  };
   try {
     const invocation = gitProcessInvocation(args, cwd);
-    const result = await execFileGit(NO_OPTIONAL_LOCKS.env, invocation.args, invocation.processCwd, {
+    const result = await execFileGit(NO_OPTIONAL_LOCKS.env, invocation.args, invocation.processCwd, site, {
       encoding: "buffer"
     });
     return ok({
@@ -759,18 +789,15 @@ export const execGitBinary: GitExecBinary = async (args, cwd) => {
       exitCode: result.exitCode
     });
   } catch (cause) {
-    logMain(
-      "error",
-      "git",
-      `${gitCommandLogLabel(args, cwd)} failed to spawn:`,
-      sanitizeGitLogDetail(cause)
-    );
-    return err({
-      kind: "git",
-      code: "spawn_failed",
-      message: cause instanceof Error ? cause.message : String(cause),
-      cause
-    });
+    if (!isGitLaunchCircuitOpenError(cause)) {
+      logMain(
+        "error",
+        "git",
+        `${gitCommandLogLabel(args, cwd)} failed to spawn:`,
+        sanitizeGitLogDetail(cause)
+      );
+    }
+    return err(gitSpawnFailureError(cause));
   }
 };
 

@@ -1,4 +1,4 @@
-import { lstat, readFile } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { checkoutCommonGitDir, checkoutGitDirs } from "@pwrgit/mcp-server/nested-worktrees";
 import { NO_OPTIONAL_LOCKS, type GitExec } from "./dugite";
@@ -90,7 +90,14 @@ export async function stillColdAuthoredTip(path: string, snapshot: ColdTips | nu
     }
     // A replacement changes the history behind an unchanged OID. Check
     // loose refs first so a concurrent pack cannot hide one between reads.
-    if (await looseRefEntry(join(dirs.commonDir, "refs", "replace")) !== null) return false;
+    // An empty `refs/replace` directory contains no replacements and must not
+    // disable cold-tip batching.
+    const replaceEntry = await looseRefEntry(join(dirs.commonDir, "refs", "replace"));
+    if (replaceEntry !== null) {
+      if (!replaceEntry.isDirectory()) return false;
+      const entries = await readdir(join(dirs.commonDir, "refs", "replace"));
+      if (entries.length > 0) return false;
+    }
     return await packedRefsVersion(dirs.commonDir) === snapshot.packedRefs;
   } catch {
     return false;

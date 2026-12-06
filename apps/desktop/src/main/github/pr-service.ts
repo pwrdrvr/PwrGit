@@ -638,11 +638,11 @@ export class PrService {
     if (!this.isCurrent(generation) || this.branchRefreshThrottled(repoId, opts)) {
       return new Map();
     }
-    // If all requested branches are fresh after waiting, filtering out any
-    // absent refs cannot make the remaining branches stale.
+    // If all requested branches are already fresh in the cache, filtering out
+    // any absent refs via `branchesToCheck` cannot make the remaining branches
+    // stale — skip spawning `git for-each-ref` altogether.
     const { branches } = opts;
     if (
-      previous !== undefined &&
       opts.force !== true &&
       branches !== undefined &&
       this.branchesAreFresh(repoId, branches, opts)

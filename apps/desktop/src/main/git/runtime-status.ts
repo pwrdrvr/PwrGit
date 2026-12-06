@@ -37,6 +37,10 @@ import {
   useManagedGit,
   type GitLaunch
 } from "./dugite";
+import {
+  gitLaunchCircuitBreaker,
+  isGitLaunchCircuitOpenError
+} from "./git-launch-circuit-breaker";
 import type { ManagedGitService } from "./managed/managed-git-service";
 
 type ProbeResult = { ok: boolean; stdout: string };
@@ -84,7 +88,21 @@ const machine: GitDiscoveryDeps = {
     const answer = await run("/usr/bin/xcode-select", ["-p"]);
     return answer.ok && answer.stdout !== "" ? answer.stdout : null;
   },
-  probe: (launch, args) => run(launch.binary, args, launch.env)
+  probe: (launch, args) => {
+    try {
+      gitLaunchCircuitBreaker.admit({
+        cwd: tmpdir(),
+        args,
+        purpose: "runtime-probe"
+      });
+    } catch (cause) {
+      if (isGitLaunchCircuitOpenError(cause)) {
+        return Promise.resolve({ ok: false, stdout: "" });
+      }
+      throw cause;
+    }
+    return run(launch.binary, args, launch.env);
+  }
 };
 
 const APPLE_GIT_SHIM = "/usr/bin/git";

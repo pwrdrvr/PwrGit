@@ -6,8 +6,9 @@ import {
   prSummarySelect
 } from "../forge/pr-row";
 import { type Dirent, readdirSync } from "node:fs";
-import { readdir } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { readdir, realpath } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
+import { checkoutGitDirs } from "@pwrgit/mcp-server/nested-worktrees";
 import {
   changeRequestLocalBranch,
   claimWorktreeOwnership,
@@ -391,32 +392,95 @@ export class RepoIndexer {
     // Folders Git could not read this pass: recorded as unseen, so the next
     // look asks again instead of treating a clone caught mid-write as known.
     const unread = new Set<string>();
-    await mapLimit([...found], GIT_CONCURRENCY, async (dir) => {
-      const [listed, listedBranches] = await Promise.all([
-        listWorktrees(this.git, dir),
-        this.listIndexedBranches(dir)
-      ]);
-      if (!listed.ok) unread.add(dir);
-      if (!listed.ok || listed.value.length === 0) return;
+
+    // Deduplicate discovered checkouts by common Git directory on disk before
+    // spawning Git. A scan root containing a primary checkout plus N linked
+    // worktrees otherwise spawns `listWorktrees` + `listIndexedBranches` N+1
+    // times for the same repository and discards N of the results.
+    const groupsByCommon = new Map<string, { primary: string | null; dirs: string[] }>();
+    const ungroupedDirs: string[] = [];
+    await mapLimit([...found], DISCOVERY_CONCURRENCY, async (dir) => {
+      const gitDirs = await checkoutGitDirs(dir);
+      if (gitDirs === null) {
+        ungroupedDirs.push(dir);
+        return;
+      }
+      const existing = groupsByCommon.get(gitDirs.commonDir);
+      const isPrimary = gitDirs.gitDir === gitDirs.commonDir;
+      if (existing === undefined) {
+        groupsByCommon.set(gitDirs.commonDir, {
+          primary: isPrimary ? dir : null,
+          dirs: [dir]
+        });
+      } else {
+        if (isPrimary && existing.primary === null) existing.primary = dir;
+        existing.dirs.push(dir);
+      }
+    });
+    signal?.throwIfAborted();
+
+    const dirGroups: string[][] = [
+      ...[...groupsByCommon.values()].map(({ primary, dirs }) =>
+        primary === null ? dirs : [primary, ...dirs.filter((d) => d !== primary)]
+      ),
+      ...ungroupedDirs.map((dir) => [dir])
+    ];
+
+    const resolveComparablePath = async (dir: string): Promise<string> => {
+      const normalized = await realpath(dir).catch(() => resolve(dir));
+      return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+    };
+
+    const probeDir = async (dir: string): Promise<WorktreeInfo[] | null> => {
+      const listed = await listWorktrees(this.git, dir);
+      if (!listed.ok) {
+        unread.add(dir);
+        return null;
+      }
+      if (listed.value.length === 0) return listed.value;
       const primary = listed.value[0];
-      if (primary === undefined || primary.bare) return;
-      if (canonical.has(primary.path)) return;
+      if (primary === undefined || primary.bare) return listed.value;
+      if (canonical.has(primary.path)) return listed.value;
       // Claim the repo before awaiting, so a second directory of the same
-      // repo cannot also run its removals.
+      // repo cannot also run its removals or branch listing.
       const entry = {
         path: primary.path,
         worktrees: [] as Worktree[],
-        indexedBranches: listedBranches.ok ? listedBranches.value : null
+        indexedBranches: null as IndexedBranches | null
       };
       canonical.set(primary.path, entry);
-      const kept = await forgetVanishedWorktrees(
-        this.git,
-        primary.path,
-        listed.value
-      );
+      const [listedBranches, kept] = await Promise.all([
+        this.listIndexedBranches(primary.path),
+        forgetVanishedWorktrees(this.git, primary.path, listed.value)
+      ]);
+      entry.indexedBranches = listedBranches.ok ? listedBranches.value : null;
       entry.worktrees = kept
         .filter((w) => !w.bare)
         .map((w, i) => worktreeShape(w, i === 0));
+      return listed.value;
+    };
+
+    await mapLimit(dirGroups, GIT_CONCURRENCY, async (group) => {
+      const remaining = [...group];
+      while (remaining.length > 0) {
+        const dir = remaining.shift()!;
+        const listed = await probeDir(dir);
+        if (listed === null || remaining.length === 0) continue;
+        // Any sibling in this commonDir group that Git's own worktree listing
+        // already includes needs no redundant Git probe; keep probing any dir
+        // that wasn't covered (e.g., a stale or unrelated `.git` link).
+        const covered = new Set(
+          await Promise.all(listed.map((w) => resolveComparablePath(w.path)))
+        );
+        const uncovered: string[] = [];
+        for (const sibling of remaining) {
+          if (!covered.has(await resolveComparablePath(sibling))) {
+            uncovered.push(sibling);
+          }
+        }
+        remaining.length = 0;
+        remaining.push(...uncovered);
+      }
     });
     signal?.throwIfAborted();
 

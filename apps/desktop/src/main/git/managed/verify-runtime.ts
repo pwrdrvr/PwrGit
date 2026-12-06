@@ -11,7 +11,9 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, open, readdir, readFile, readlink, realpath } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
+import { gitLaunchCircuitBreaker } from "../git-launch-circuit-breaker";
 
 export const PWRDRVR_TEAM_ID = "T44CNHC4UH";
 export const PWRDRVR_SIGNING = `Developer ID Application: PwrDrvr LLC (${PWRDRVR_TEAM_ID})`;
@@ -242,6 +244,13 @@ export async function probeManagedRuntime(
   env["PATH"] = `${join(root, "bin")}:/usr/bin:/bin:/usr/sbin:/sbin`;
   const git = join(root, "bin", "git");
   const answer = async (args: string[]): Promise<string> => {
+    if (options.run === undefined) {
+      gitLaunchCircuitBreaker.admit({
+        cwd: tmpdir(),
+        args,
+        purpose: "managed-runtime-probe"
+      });
+    }
     const result = await run(git, args, { env });
     if (!result.ok) throw new RuntimeVerificationError(`git ${args.join(" ")} failed: ${result.stderr}`, "probe");
     return result.stdout;

@@ -20,6 +20,8 @@ export function createWorktreeRefresher(
   state: WorktreeStateService,
   db: DB
 ): WorktreeRefresher {
+  const pendingRepoRefreshes = new Map<string, Promise<void>>();
+
   const refreshWorktree = async (worktreeId: string): Promise<void> => {
     const before = state.getCached(worktreeId);
     const fresh = await state.compute(worktreeId);
@@ -49,42 +51,54 @@ export function createWorktreeRefresher(
   };
 
   const refreshRepoWorktrees = async (repoId: string): Promise<void> => {
-    const rows = db
-      .prepare("SELECT id, branch FROM worktrees WHERE repo_id = ?")
-      .all(repoId) as { id: string; branch: string }[];
-    const ids = rows.map((r) => r.id);
-    if (ids.length === 0) return;
-    const before = new Map(ids.map((id) => [id, state.getCached(id)]));
-    await state.refreshMany(rows);
-    // A repo refresh is also the user's explicit escape hatch when a watcher
-    // misses an external filesystem change. The repo event repaints sidebar
-    // badges, but the header, graph, and Changes rail subscribe to the focused
-    // worktree event. Publish that event for every snapshot that really moved
-    // so all visible surfaces converge on the same refresh.
-    for (const id of ids) {
-      const fresh = state.getCached(id);
-      const previous = before.get(id) ?? null;
-      if (
-        fresh !== null &&
-        (previous === null || stateChanged(previous, fresh))
-      ) {
-        emitEvent("worktree:changed", { worktreeId: id });
+    const existing = pendingRepoRefreshes.get(repoId);
+    if (existing !== undefined) return existing;
+    const run = (async (): Promise<void> => {
+      const rows = db
+        .prepare("SELECT id, branch FROM worktrees WHERE repo_id = ?")
+        .all(repoId) as { id: string; branch: string }[];
+      const ids = rows.map((r) => r.id);
+      if (ids.length === 0) return;
+      const before = new Map(ids.map((id) => [id, state.getCached(id)]));
+      await state.refreshMany(rows);
+      // A repo refresh is also the user's explicit escape hatch when a watcher
+      // misses an external filesystem change. The repo event repaints sidebar
+      // badges, but the header, graph, and Changes rail subscribe to the focused
+      // worktree event. Publish that event for every snapshot that really moved
+      // so all visible surfaces converge on the same refresh.
+      for (const id of ids) {
+        const fresh = state.getCached(id);
+        const previous = before.get(id) ?? null;
+        if (
+          fresh !== null &&
+          (previous === null || stateChanged(previous, fresh))
+        ) {
+          emitEvent("worktree:changed", { worktreeId: id });
+        }
       }
-    }
-    // Lane data is cached per repo, not per worktree. A sibling HEAD/ref can
-    // change the focused graph even when that focused worktree's own snapshot
-    // is identical. Invalidate the repo once after every explicit family
-    // refresh; this also covers newly discovered refs that do not alter any
-    // coarse worktree state.
-    emitEvent("graph:changed", { repoId });
-    const repo = db
-      .prepare("SELECT profile_id FROM repos WHERE id = ?")
-      .get(repoId) as { profile_id: string } | undefined;
-    if (repo !== undefined) {
-      emitEvent("repo:changed", {
-        profileId: repo.profile_id,
-        repoIds: [repoId]
-      });
+      // Lane data is cached per repo, not per worktree. A sibling HEAD/ref can
+      // change the focused graph even when that focused worktree's own snapshot
+      // is identical. Invalidate the repo once after every explicit family
+      // refresh; this also covers newly discovered refs that do not alter any
+      // coarse worktree state.
+      emitEvent("graph:changed", { repoId });
+      const repo = db
+        .prepare("SELECT profile_id FROM repos WHERE id = ?")
+        .get(repoId) as { profile_id: string } | undefined;
+      if (repo !== undefined) {
+        emitEvent("repo:changed", {
+          profileId: repo.profile_id,
+          repoIds: [repoId]
+        });
+      }
+    })();
+    pendingRepoRefreshes.set(repoId, run);
+    try {
+      await run;
+    } finally {
+      if (pendingRepoRefreshes.get(repoId) === run) {
+        pendingRepoRefreshes.delete(repoId);
+      }
     }
   };
 
@@ -101,7 +115,9 @@ export function registerWorktreeHandlers(
 ): void {
   bus.register("worktree:getState", (req) => {
     const cached = state.getCached(req.worktreeId);
-    refresher.refreshWorktree(req.worktreeId);
+    if (req.refresh !== false) {
+      refresher.refreshWorktree(req.worktreeId);
+    }
     return ok(cached);
   });
 

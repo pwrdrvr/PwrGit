@@ -27,7 +27,10 @@ export function useWorktreeState(
     let request = 0;
     const load = (): void => {
       const mine = ++request;
-      void dispatch("worktree:getState", { worktreeId }).then((r) => {
+      // `worktree:activate` on mount and the publisher of `worktree:changed`
+      // already ran the refresh — read the updated SQLite snapshot without
+      // kicking off a duplicate compute loop.
+      void dispatch("worktree:getState", { worktreeId, refresh: false }).then((r) => {
         if (!active || mine !== request || !r.ok) return;
         if (samePayload(stateRef.current, r.value)) return;
         stateRef.current = r.value;
