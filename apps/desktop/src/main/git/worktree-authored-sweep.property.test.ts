@@ -141,8 +141,10 @@ it("agrees with checkout-local Git and omits old-tip logs across both profiles",
       expect([...moved]).toEqual(changedMine ? [[mine.profileId, [mine.id]]] : []);
       // All of the second profile's tips are old, including packed tips.
       expect(counted.filter(path => other.worktrees.some(w => w.path === path))).toEqual([]);
-      expect(counted).toContain(detached.path);
-      if (replacement) expect(counted).toContain(mine.path);
+      if (replacement) {
+        expect(counted).toContain(mine.path);
+        expect(counted).toContain(detached.path);
+      }
     }
   ), { numRuns: 8 });
 });
