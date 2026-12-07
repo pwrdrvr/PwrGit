@@ -890,7 +890,7 @@ export class WorktreeStateService {
                      WHERE w.id = worktree_state.worktree_id AND w.path = ? AND w.missing = 0)`
     );
     await mapLimit(rows, concurrency, async (row) => {
-      const inspected = await this.authoredFacts.inspectCheckout(row.path);
+      const inspected = await this.authoredFacts.inspectCheckout(row.path, sweepCtx);
       if (inspected.status === "missing") return;
       let next: string | null;
       if (inspected.status === "unborn") {
@@ -934,9 +934,9 @@ export class WorktreeStateService {
           if (cold) {
             next = null;
           } else if (ranColdBatch) {
-            // Re-inspect after awaiting the shared batch: a ref move, symlink,
-            // or replacement installed during `for-each-ref` invalidates the
-            // pre-batch head snapshot.
+            // Re-inspect without sweepCtx memoization after awaiting the shared
+            // batch: a ref move, symlink, or replacement installed during
+            // `for-each-ref` invalidates the pre-batch snapshot.
             const fresh = await this.authoredFacts.inspectCheckout(row.path);
             if (fresh.status === "missing") return;
             if (fresh.status === "unborn") {
@@ -947,7 +947,14 @@ export class WorktreeStateService {
               next = (await this.authoredFacts.readFallback(this.git, row.path, sinceMs)) ?? null;
             }
           } else {
-            next = (await this.authoredFacts.resolveCommit(this.git, row.path, inspected, sinceMs, sweepCtx)) ?? null;
+            next = (await this.authoredFacts.resolveCommit(
+              this.git,
+              row.path,
+              inspected,
+              sinceMs,
+              sweepCtx,
+              cached
+            )) ?? null;
           }
         }
       } else {

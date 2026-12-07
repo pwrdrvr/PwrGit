@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import fc from "fast-check";
@@ -649,6 +649,118 @@ describe("sweepAuthored recurring work & real-Git oracle", () => {
           isRelevantKey: (section, key) => section === "user" && key === "email"
         })
       ).toBeNull();
+
+      // 5. LogFact miss when an older commit ages off `minCommitterSec` with an uncacheable
+      //    email override (`-c user.email=...`) must not invoke `git config` redundantly (<= 1 spawn).
+      const missRepo = join(f.root, "log-miss-email-once");
+      f.runGit(f.root, ["init", "-q", "-b", "main", missRepo]);
+      // Older commit inside window at BASE_NOW, ages off after +20m; newer commit by me + other on top.
+      const agingIso = new Date(BASE_NOW - RECENT_MS + 10 * 60_000).toISOString();
+      const midMineIso = new Date(BASE_NOW - 2 * 3_600_000).toISOString();
+      const topOtherIso = new Date(BASE_NOW - 60_000).toISOString();
+      f.commit(missRepo, "aging base", agingIso, agingIso, OTHER_EMAIL);
+      f.commit(missRepo, "my work", midMineIso, midMineIso, MY_EMAIL);
+      f.commit(missRepo, "top other", topOtherIso, topOtherIso, OTHER_EMAIL);
+      const missDb = openDatabase(":memory:");
+      try {
+        const p = new ProfileService(missDb).create({ name: "Miss", email: MY_EMAIL });
+        const idx = await new RepoIndexer(missDb, f.baseGit).indexRepoAt(p.id, missRepo);
+        if (!idx.ok) throw new Error(idx.error.message);
+        for (const w of idx.value.worktrees) {
+          missDb.prepare(
+            `INSERT INTO worktree_state (
+              worktree_id, branch, head, has_upstream, ahead, behind, dirty, behind_default,
+              default_branch, merged_into_default, is_default_branch, updated_at
+            ) VALUES (?, ?, '', 0, 0, 0, 0, 0, 'main', 0, 0, 'startup')`
+          ).run(w.id, w.branch);
+        }
+        const uncacheableBase: GitExec = (args, cwd, options) =>
+          f.baseGit(["-c", `user.email=${MY_EMAIL}`, ...args], cwd, options);
+        const { git: missGit, counts: missCounts, reset: resetMiss } = countingGit(uncacheableBase);
+        const missState = new WorktreeStateService(missDb, missGit);
+        nowMs = BASE_NOW;
+        await missState.sweepAuthored();
+        expect(missState.getCached(idx.value.worktrees[0]!.id)?.lastAuthoredAt).toBeDefined();
+
+        // Advance +20m: aging base crosses minCommitterSec (non-HEAD match misses LogFact).
+        nowMs = BASE_NOW + 20 * 60_000;
+        resetMiss();
+        await missState.sweepAuthored();
+        expect(missCounts.log).toBe(1);
+        expect(missCounts.config).toBe(1);
+        expect(missState.getCached(idx.value.worktrees[0]!.id)?.lastAuthoredAt).toBe(
+          await f.oracle(missRepo, nowMs - RECENT_MS)
+        );
+      } finally {
+        missDb.close();
+      }
+
+      // 6. Cached empty `refs/replace`, `.git/shallow`, `hasconfig:remote.*.url`, and symlinked include retargeting.
+      const edgeRepo = join(f.root, "edge-invalidation");
+      f.runGit(f.root, ["init", "-q", "-b", "main", edgeRepo]);
+      const eOld = f.commit(edgeRepo, "old", oldIso, oldIso, MY_EMAIL);
+      const eMid = f.commit(edgeRepo, "fresh mine", freshIso, freshIso, MY_EMAIL);
+      const eTop = f.commit(edgeRepo, "fresh other", freshIso, freshIso, OTHER_EMAIL);
+      mkdirSync(join(edgeRepo, ".git", "refs", "replace"), { recursive: true });
+      const hasCfgInc = join(f.root, "hascfg.gitconfig");
+      writeFileSync(hasCfgInc, `[user]\n\temail = ${OTHER_EMAIL}\n`);
+      f.runGit(edgeRepo, ["config", "includeIf.hasconfig:remote.*.url:https://corp.test/**.path", hasCfgInc]);
+      const edgeIndexed = await f.seedRepo(profile.id, edgeRepo);
+      const edgeRow = edgeIndexed.worktrees[0]!;
+      const edgeState = new WorktreeStateService(f.db, f.baseGit);
+
+      await edgeState.sweepAuthored();
+      expect(edgeState.getCached(edgeRow.id)?.lastAuthoredAt).toBe(
+        await f.oracle(edgeRepo, nowMs - RECENT_MS)
+      );
+
+      // Adding a shallow boundary hides eMid behind eTop -> lastAuthoredAt becomes undefined.
+      writeFileSync(join(edgeRepo, ".git", "shallow"), `${eTop}\n`);
+      await edgeState.sweepAuthored();
+      expect(edgeState.getCached(edgeRow.id)?.lastAuthoredAt).toBeUndefined();
+      // Removing shallow restores visibility of eMid.
+      rmSync(join(edgeRepo, ".git", "shallow"));
+      await edgeState.sweepAuthored();
+      expect(edgeState.getCached(edgeRow.id)?.lastAuthoredAt).toBe(
+        await f.oracle(edgeRepo, nowMs - RECENT_MS)
+      );
+
+      // Adding a replacement ref into a previously-empty `refs/replace` directory invalidates immediately.
+      f.runGit(edgeRepo, ["reset", "-q", "--hard", eOld]);
+      await edgeState.sweepAuthored();
+      expect(edgeState.getCached(edgeRow.id)?.lastAuthoredAt).toBeUndefined();
+      f.runGit(edgeRepo, ["replace", "-f", eOld, eMid]);
+      await edgeState.sweepAuthored();
+      expect(edgeState.getCached(edgeRow.id)?.lastAuthoredAt).toBe(
+        await f.oracle(edgeRepo, nowMs - RECENT_MS)
+      );
+      f.runGit(edgeRepo, ["replace", "-d", eOld]);
+      f.runGit(edgeRepo, ["reset", "-q", "--hard", eMid]);
+
+      // Adding a remote matching `includeIf.hasconfig:remote.*.url` updates identity.
+      f.runGit(edgeRepo, ["remote", "add", "origin", "https://corp.test/org/repo.git"]);
+      await edgeState.sweepAuthored();
+      expect(edgeState.getCached(edgeRow.id)?.lastAuthoredAt).toBeUndefined();
+      f.runGit(edgeRepo, ["remote", "remove", "origin"]);
+      await edgeState.sweepAuthored();
+      expect(edgeState.getCached(edgeRow.id)?.lastAuthoredAt).toBeDefined();
+
+      // Symlinked include file retargeting (POSIX).
+      if (process.platform !== "win32") {
+        const t1 = join(f.root, "sym-inc-1.cfg");
+        const t2 = join(f.root, "sym-inc-2.cfg");
+        const sym = join(f.root, "sym-inc.cfg");
+        writeFileSync(t1, `[user]\n\temail = ${MY_EMAIL}\n`);
+        writeFileSync(t2, `[user]\n\temail = ${OTHER_EMAIL}\n`);
+        symlinkSync(t1, sym);
+        f.runGit(edgeRepo, ["config", "include.path", sym]);
+        await edgeState.sweepAuthored();
+        expect(edgeState.getCached(edgeRow.id)?.lastAuthoredAt).toBeDefined();
+        unlinkSync(sym);
+        symlinkSync(t2, sym);
+        await edgeState.sweepAuthored();
+        expect(edgeState.getCached(edgeRow.id)?.lastAuthoredAt).toBeUndefined();
+      }
     } finally {
       f.cleanup();
     }

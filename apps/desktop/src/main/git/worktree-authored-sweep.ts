@@ -207,6 +207,18 @@ type ParsedPackedRefs = {
   heads: Map<string, string>;
 };
 
+type CachedShallowFile = {
+  version: string;
+  observedAtWallMs: number;
+  content: string;
+};
+
+type CachedEmptyReplaceDir = {
+  version: string;
+  observedAtWallMs: number;
+  empty: boolean;
+};
+
 type AuthoredCandidate = {
   emailLower: string;
   authoredAt: string;
@@ -253,6 +265,10 @@ type AuthoredSweepContext = {
   pendingRepoEmails: Map<string, Promise<RepoEmailResolution>>;
   verifiedRepoEmails: Map<string, Promise<{ valid: boolean; emailLower: string | undefined }>>;
   pendingCheckoutEmails: Map<string, Promise<string | undefined>>;
+  resolvedRealpaths: Map<string, Promise<string>>;
+  packedRefsReads: Map<string, Promise<ParsedPackedRefs | null | undefined>>;
+  shallowReads: Map<string, Promise<string | null | undefined>>;
+  replaceDirChecks: Map<string, Promise<boolean>>;
 };
 
 export function createAuthoredSweepContext(): AuthoredSweepContext {
@@ -260,7 +276,11 @@ export function createAuthoredSweepContext(): AuthoredSweepContext {
     pendingLogs: new Map(),
     pendingRepoEmails: new Map(),
     verifiedRepoEmails: new Map(),
-    pendingCheckoutEmails: new Map()
+    pendingCheckoutEmails: new Map(),
+    resolvedRealpaths: new Map(),
+    packedRefsReads: new Map(),
+    shallowReads: new Map(),
+    replaceDirChecks: new Map()
   };
 }
 
@@ -345,6 +365,8 @@ type ObservedWatchedFile = {
   snap: WatchedFileSnapshot;
   /** Latest mtime/ctime (ns) across the link and target, or null when ENOENT. */
   latestChangeNs: bigint | null;
+  /** Underlying `dev:ino` identity when available (deduplicates symlinked repo paths). */
+  fileId: string | null;
 };
 
 function maxBigInt(a: bigint, b: bigint): bigint {
@@ -381,7 +403,8 @@ async function snapshotWatchedFile(
     if (code === "ENOENT" || code === "ENOTDIR") {
       return {
         snap: { path: filePath, statVersion: null, lstatVersion: null, contentHash: null },
-        latestChangeNs: null
+        latestChangeNs: null,
+        fileId: null
       };
     }
     return null;
@@ -400,7 +423,8 @@ async function snapshotWatchedFile(
       if (code === "ENOENT" || code === "ENOTDIR") {
         return {
           snap: { path: filePath, statVersion: null, lstatVersion, contentHash: null },
-          latestChangeNs
+          latestChangeNs,
+          fileId: null
         };
       }
       return null;
@@ -409,6 +433,7 @@ async function snapshotWatchedFile(
   if (!info.isFile()) return null;
 
   const statVer = formatStatVersion(info);
+  const fileId = info.ino !== 0n ? `${info.dev}:${info.ino}` : null;
   let contentHash: string | null = null;
   if (isRacyMtime(info.mtimeNs, observedAtWallMs)) {
     if (info.size > BigInt(MAX_RACY_CONFIG_BYTES)) return null;
@@ -421,7 +446,8 @@ async function snapshotWatchedFile(
   }
   return {
     snap: { path: filePath, statVersion: statVer, lstatVersion, contentHash },
-    latestChangeNs
+    latestChangeNs,
+    fileId
   };
 }
 
@@ -577,6 +603,8 @@ async function readRawUserEmail(git: GitExec, path: string): Promise<string | un
  */
 export class AuthoredFactCache {
   private readonly packedRefs = new Map<string, ParsedPackedRefs>();
+  private readonly shallowFiles = new Map<string, CachedShallowFile>();
+  private readonly emptyReplaceDirs = new Map<string, CachedEmptyReplaceDir>();
   private readonly logFacts = new Map<string, AuthoredLogFact>();
   private readonly repoEmailFacts = new Map<string, EmailFact>();
   private readonly checkoutEmailFacts = new Map<string, EmailFact>();
@@ -589,11 +617,24 @@ export class AuthoredFactCache {
     return JSON.stringify([resolve(path), head.gitDir, head.commonDir, head.headRef]);
   }
 
+  private resolveRealpath(rawPath: string, sweepCtx?: AuthoredSweepContext): Promise<string> {
+    if (sweepCtx === undefined) return realpath(rawPath);
+    let pending = sweepCtx.resolvedRealpaths.get(rawPath);
+    if (pending === undefined) {
+      pending = realpath(rawPath);
+      sweepCtx.resolvedRealpaths.set(rawPath, pending);
+    }
+    return pending;
+  }
+
   /**
    * Inspect a checkout purely on the filesystem to verify whether its HEAD,
    * refs, shallow boundary, and replacement/graft state allow verified-fact reuse.
    */
-  async inspectCheckout(path: string): Promise<CheckoutAuthoredInspection> {
+  async inspectCheckout(
+    path: string,
+    sweepCtx?: AuthoredSweepContext
+  ): Promise<CheckoutAuthoredInspection> {
     const dotGit = join(path, ".git");
     let dotGitInfo;
     try {
@@ -611,7 +652,7 @@ export class AuthoredFactCache {
     let commonDir: string;
     try {
       if (dotGitInfo.isDirectory()) {
-        const dir = await realpath(dotGit);
+        const dir = await this.resolveRealpath(dotGit, sweepCtx);
         gitDir = dir;
         commonDir = dir;
       } else {
@@ -620,7 +661,7 @@ export class AuthoredFactCache {
         const admin = resolve(path, link[1] as string);
         const pointer = (await readFile(join(admin, "commondir"), "utf8")).trim();
         gitDir = admin;
-        commonDir = await realpath(resolve(admin, pointer));
+        commonDir = await this.resolveRealpath(resolve(admin, pointer), sweepCtx);
       }
     } catch {
       return { status: "fallback" };
@@ -653,27 +694,17 @@ export class AuthoredFactCache {
       }
 
       // Check loose replacement refs, grafts, reftable, and shallow BEFORE packed-refs.
-      const [replaceEntry, graftsEntry, reftableEntry, shallowEntry] = await Promise.all([
-        looseRefEntry(join(commonDir, "refs", "replace")),
+      const [replaceClean, graftsEntry, reftableEntry, shallowVersion] = await Promise.all([
+        this.isReplaceDirClean(commonDir, sweepCtx),
         looseRefEntry(join(commonDir, "info", "grafts")),
         looseRefEntry(join(commonDir, "reftable")),
-        looseRefEntry(join(commonDir, "shallow"))
+        this.readVerifiedShallow(commonDir, sweepCtx)
       ]);
-      if (graftsEntry !== null || reftableEntry !== null) return { status: "fallback" };
-      if (replaceEntry !== null) {
-        if (!replaceEntry.isDirectory()) return { status: "fallback" };
-        const entries = await readdir(join(commonDir, "refs", "replace"));
-        if (entries.length > 0) return { status: "fallback" };
-      }
-      let shallowVersion: string | null = null;
-      if (shallowEntry !== null) {
-        if (!shallowEntry.isFile() || shallowEntry.size > MAX_SHALLOW_BYTES) {
-          return { status: "fallback" };
-        }
-        shallowVersion = await readFile(join(commonDir, "shallow"), "utf8");
+      if (!replaceClean || graftsEntry !== null || reftableEntry !== null || shallowVersion === undefined) {
+        return { status: "fallback" };
       }
 
-      const packed = await this.readVerifiedPackedRefs(commonDir);
+      const packed = await this.readVerifiedPackedRefs(commonDir, sweepCtx);
       if (packed === undefined) return { status: "fallback" };
       if (packed !== null && packed.hasReplace) return { status: "fallback" };
 
@@ -691,7 +722,81 @@ export class AuthoredFactCache {
     }
   }
 
-  private async readVerifiedPackedRefs(commonDir: string): Promise<ParsedPackedRefs | null | undefined> {
+  private async isReplaceDirClean(
+    commonDir: string,
+    sweepCtx?: AuthoredSweepContext
+  ): Promise<boolean> {
+    const replaceDir = join(commonDir, "refs", "replace");
+    let info;
+    try {
+      info = await lstat(replaceDir, { bigint: true });
+    } catch (cause) {
+      return (cause as NodeJS.ErrnoException).code === "ENOENT";
+    }
+    if (!info.isDirectory()) return false;
+    const version = formatStatVersion(info);
+    const cached = lruGet(this.emptyReplaceDirs, commonDir);
+    if (cached !== undefined && cached.version === version && !isRacyMtime(info.mtimeNs, cached.observedAtWallMs)) {
+      return cached.empty;
+    }
+    const sweepKey = `${commonDir}\0${version}`;
+    const inflight = sweepCtx?.replaceDirChecks.get(sweepKey);
+    if (inflight !== undefined) return inflight;
+
+    const check = (async (): Promise<boolean> => {
+      try {
+        const observedAtWallMs = wallClockMs();
+        const entries = await readdir(replaceDir);
+        const empty = entries.length === 0;
+        lruSet(this.emptyReplaceDirs, commonDir, { version, observedAtWallMs, empty }, MAX_PACKED_REFS_CACHE);
+        return empty;
+      } catch {
+        return false;
+      }
+    })();
+    sweepCtx?.replaceDirChecks.set(sweepKey, check);
+    return check;
+  }
+
+  private async readVerifiedShallow(
+    commonDir: string,
+    sweepCtx?: AuthoredSweepContext
+  ): Promise<string | null | undefined> {
+    const shallowPath = join(commonDir, "shallow");
+    let info;
+    try {
+      info = await lstat(shallowPath, { bigint: true });
+    } catch (cause) {
+      return (cause as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined;
+    }
+    if (!info.isFile() || info.size > BigInt(MAX_SHALLOW_BYTES)) return undefined;
+    const version = formatStatVersion(info);
+    const cached = lruGet(this.shallowFiles, commonDir);
+    if (cached !== undefined && cached.version === version && !isRacyMtime(info.mtimeNs, cached.observedAtWallMs)) {
+      return cached.content;
+    }
+    const sweepKey = `${commonDir}\0${version}`;
+    const inflight = sweepCtx?.shallowReads.get(sweepKey);
+    if (inflight !== undefined) return inflight;
+
+    const read = (async (): Promise<string | null | undefined> => {
+      try {
+        const observedAtWallMs = wallClockMs();
+        const content = await readFile(shallowPath, "utf8");
+        lruSet(this.shallowFiles, commonDir, { version, observedAtWallMs, content }, MAX_PACKED_REFS_CACHE);
+        return content;
+      } catch {
+        return undefined;
+      }
+    })();
+    sweepCtx?.shallowReads.set(sweepKey, read);
+    return read;
+  }
+
+  private async readVerifiedPackedRefs(
+    commonDir: string,
+    sweepCtx?: AuthoredSweepContext
+  ): Promise<ParsedPackedRefs | null | undefined> {
     let info;
     try {
       info = await lstat(join(commonDir, "packed-refs"), { bigint: true });
@@ -704,18 +809,30 @@ export class AuthoredFactCache {
     if (cached !== undefined && cached.version === version && !isRacyMtime(info.mtimeNs, cached.observedAtWallMs)) {
       return cached;
     }
-    const observedAtWallMs = wallClockMs();
-    const content = await readFile(join(commonDir, "packed-refs"), "utf8");
-    const parsed = parsePackedRefsContent(content);
-    if (parsed === null) return undefined;
-    const entry: ParsedPackedRefs = {
-      version,
-      observedAtWallMs,
-      hasReplace: parsed.hasReplace,
-      heads: parsed.heads
-    };
-    lruSet(this.packedRefs, commonDir, entry, MAX_PACKED_REFS_CACHE);
-    return entry;
+    const sweepKey = `${commonDir}\0${version}`;
+    const inflight = sweepCtx?.packedRefsReads.get(sweepKey);
+    if (inflight !== undefined) return inflight;
+
+    const read = (async (): Promise<ParsedPackedRefs | null | undefined> => {
+      try {
+        const observedAtWallMs = wallClockMs();
+        const content = await readFile(join(commonDir, "packed-refs"), "utf8");
+        const parsed = parsePackedRefsContent(content);
+        if (parsed === null) return undefined;
+        const entry: ParsedPackedRefs = {
+          version,
+          observedAtWallMs,
+          hasReplace: parsed.hasReplace,
+          heads: parsed.heads
+        };
+        lruSet(this.packedRefs, commonDir, entry, MAX_PACKED_REFS_CACHE);
+        return entry;
+      } catch {
+        return undefined;
+      }
+    })();
+    sweepCtx?.packedRefsReads.set(sweepKey, read);
+    return read;
   }
 
   recordColdTip(
@@ -742,7 +859,10 @@ export class AuthoredFactCache {
     head: VerifiedCommitHead,
     sinceMs: number,
     sweepCtx?: AuthoredSweepContext
-  ): Promise<{ hit: true; value: string | undefined } | { hit: false }> {
+  ): Promise<
+    | { hit: true; value: string | undefined }
+    | { hit: false; resolvedEmail?: { value: string | undefined } }
+  > {
     const key = this.logKey(head.commonDir, head.headOid, head.shallowVersion);
     const fact = lruGet(this.logFacts, key);
     if (fact === undefined) return { hit: false };
@@ -753,7 +873,9 @@ export class AuthoredFactCache {
     }
     if (sinceMs < fact.verifiedSinceMs) return { hit: false };
     const emailLower = await this.resolveUserEmail(git, path, head, sweepCtx);
-    return evaluateCachedLogFact(fact, emailLower, sinceMs);
+    const evaluated = evaluateCachedLogFact(fact, emailLower, sinceMs);
+    if (evaluated.hit) return evaluated;
+    return { hit: false, resolvedEmail: { value: emailLower } };
   }
 
   /**
@@ -766,10 +888,15 @@ export class AuthoredFactCache {
     path: string,
     head: VerifiedCommitHead,
     sinceMs: number,
-    sweepCtx?: AuthoredSweepContext
+    sweepCtx?: AuthoredSweepContext,
+    alreadyMissed?: { resolvedEmail?: { value: string | undefined } }
   ): Promise<string | undefined> {
-    const cached = await this.tryResolveCachedCommit(git, path, head, sinceMs, sweepCtx);
-    if (cached.hit) return cached.value;
+    let resolvedEmail = alreadyMissed?.resolvedEmail;
+    if (alreadyMissed === undefined) {
+      const cached = await this.tryResolveCachedCommit(git, path, head, sinceMs, sweepCtx);
+      if (cached.hit) return cached.value;
+      resolvedEmail = cached.resolvedEmail;
+    }
 
     const pendingKey = `${this.logKey(head.commonDir, head.headOid, head.shallowVersion)}\0${Math.floor(sinceMs / 1000)}`;
     let pending = sweepCtx?.pendingLogs.get(pendingKey);
@@ -781,7 +908,10 @@ export class AuthoredFactCache {
     if (fact === null) return this.readFallback(git, path, sinceMs);
     if (fact.kind === "empty") return undefined;
 
-    const emailLower = await this.resolveUserEmail(git, path, head, sweepCtx);
+    const emailLower =
+      resolvedEmail !== undefined
+        ? resolvedEmail.value
+        : await this.resolveUserEmail(git, path, head, sweepCtx);
     return evaluateFreshLogFact(fact, emailLower, sinceMs);
   }
 
@@ -929,7 +1059,12 @@ export class AuthoredFactCache {
     if (preBaseObserved.some((obs) => obs === null)) {
       return { shared: false, emailLower };
     }
-    const validPreSnaps = (preBaseObserved as ObservedWatchedFile[]).map((obs) => obs.snap);
+    const validPreObserved = preBaseObserved as ObservedWatchedFile[];
+    const validPreSnaps = validPreObserved.map((obs) => obs.snap);
+    const preFileIds = new Set<string>();
+    for (const obs of validPreObserved) {
+      if (obs.fileId !== null) preFileIds.add(obs.fileId);
+    }
     if (!(await allWatchedFilesMatch(validPreSnaps))) {
       return { shared: false, emailLower };
     }
@@ -966,9 +1101,14 @@ export class AuthoredFactCache {
     // `preCandidateSet`: refuse to cache if a file that contributed config
     // vanished or if a newly-discovered file was modified/created at or after
     // `readScopedConfiguration` started (within coarse-FS timestamp slack).
+    // Recognize symlinked repo-path aliases by underlying `dev:ino`, while
+    // retaining every watched path so symlinked-directory retargets invalidate.
     const mutationCutoffNs = preStartNs - COARSE_FS_CLOCK_SLACK_NS;
     for (const obs of validWatched) {
-      if (preCandidateSet.has(obs.snap.path)) continue;
+      const wasPreSnapshotted =
+        preCandidateSet.has(obs.snap.path) ||
+        (obs.fileId !== null && preFileIds.has(obs.fileId));
+      if (wasPreSnapshotted) continue;
       if (obs.snap.statVersion === null && observedFileOrigins.has(obs.snap.path)) {
         return { shared: false, emailLower };
       }
