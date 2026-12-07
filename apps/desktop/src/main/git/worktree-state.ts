@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import {
   RECENT_MS,
   type WorktreeForkSource,
@@ -15,7 +16,13 @@ import { checkoutExists } from "./worktree-liveness";
 import { checkoutCommonGitDir, nestedWorktreePathspec } from "@pwrgit/mcp-server/nested-worktrees";
 import { WorktreeOperationQueue } from "./worktree-operation-queue";
 import { defaultComparisonApplies, readDefaultComparisons, type DefaultComparisons } from "./worktree-default-comparison";
-import { readColdAuthoredTips, stillColdAuthoredTip } from "./worktree-authored-sweep";
+import {
+  AuthoredFactCache,
+  checkoutPresent,
+  createAuthoredSweepContext,
+  readColdAuthoredTips,
+  stillColdAuthoredTip
+} from "./worktree-authored-sweep";
 
 /** A probe found `branch`'s configured upstream deleted. */
 export type UpstreamGoneChange = {
@@ -247,6 +254,8 @@ export class WorktreeStateService {
   private readonly removalLocks = new Map<string, number>();
   /** Wall execution time inside the concurrency permit, keyed by call options. */
   private readonly callDurations = new WeakMap<GitExecOptions, number>();
+  /** Verified unchanged-fact cache for authored commit timestamps and raw user.email. */
+  private readonly authoredFacts = new AuthoredFactCache();
   private readonly git: GitExec;
 
   constructor(
@@ -827,39 +836,21 @@ export class WorktreeStateService {
    * bounded by the window, and the identity is read only when it has rows.
    */
   private async readLastAuthoredAt(path: string, sinceMs = Date.now() - RECENT_MS): Promise<string | undefined> {
-    const since = new Date(sinceMs).toISOString();
-    const log = await this.git(
-      // %ae, not the mailmapped %aE: it is compared with the raw user.email.
-      ["log", `--since=${since}`, "--max-count=2000", "--format=%ae%x09%aI", "HEAD"],
-      path,
-      NO_OPTIONAL_LOCKS
-    );
-    if (!log.ok || log.value.exitCode !== 0) return undefined;
-    const rows = log.value.stdout.split("\n").filter((row) => row !== "");
-    if (rows.length === 0) return undefined;
-    const email = await this.git(["config", "--get", "user.email"], path, NO_OPTIONAL_LOCKS);
-    if (!email.ok || email.value.exitCode !== 0) return undefined;
-    const me = email.value.stdout.trim().toLowerCase();
-    if (me === "") return undefined;
-    for (const row of rows) {
-      const [author, at] = row.split("\t");
-      // `--since` filters by commit date; a rebased or amended old commit can
-      // carry an author date outside the window, which is not recent work.
-      if (author?.trim().toLowerCase() !== me || at === undefined) continue;
-      const authoredAt = Date.parse(at.trim());
-      // Newest first by commit date, so the first of yours in the window wins.
-      if (Number.isFinite(authoredAt) && authoredAt >= sinceMs) return at.trim();
+    const inspected = await this.authoredFacts.inspectCheckout(path);
+    if (inspected.status === "missing" || inspected.status === "unborn") return undefined;
+    if (inspected.status === "commit") {
+      return this.authoredFacts.resolveCommit(this.git, path, inspected, sinceMs);
     }
-    return undefined;
+    return this.authoredFacts.readFallback(this.git, path, sinceMs);
   }
 
   /**
    * Re-read `lastAuthoredAt` for every indexed worktree, on screen or not.
    * `compute` runs for visible rows, and the Focused list decides what is
    * visible, so without this a repo you committed in from a terminal never
-   * became Focused (nor joined Fetch/Pull recent). Batch the check for old
-   * tips in large checkout families. Returns the repos whose value moved, by
-   * profile, for `repo:changed`.
+   * became Focused (nor joined Fetch/Pull recent). Reuses verified unchanged
+   * commit/config facts across sweeps and batches cold tips in large families.
+   * Returns the repos whose value moved, by profile, for `repo:changed`.
    */
   async sweepAuthored(concurrency = 4): Promise<Map<string, string[]>> {
     const rows = this.db
@@ -889,6 +880,7 @@ export class WorktreeStateService {
       refsByRepo.set(repo_path, refs);
     }
     const coldTips = new Map<string, ReturnType<typeof readColdAuthoredTips>>();
+    const sweepCtx = createAuthoredSweepContext();
     const sinceMs = Date.now() - RECENT_MS;
     const moved = new Map<string, Set<string>>();
     const update = this.db.prepare(
@@ -898,24 +890,83 @@ export class WorktreeStateService {
                      WHERE w.id = worktree_state.worktree_id AND w.path = ? AND w.missing = 0)`
     );
     await mapLimit(rows, concurrency, async (row) => {
-      if (!checkoutExists(row.path)) return;
-      const refs = refsByRepo.get(row.repo_path);
-      let cold = false;
-      // Amortize the batch over linked checkouts. Unknown refs and unusual
-      // repository layouts fall back to the ordinary probe.
-      if (refs !== undefined && refs.size >= 4 && refs.size <= 256) {
-        let pending = coldTips.get(row.repo_path);
-        if (pending === undefined) {
-          pending = readColdAuthoredTips(this.git, row.repo_path, refs, sinceMs);
-          coldTips.set(row.repo_path, pending);
+      const inspected = await this.authoredFacts.inspectCheckout(row.path);
+      if (inspected.status === "missing") return;
+      let next: string | null;
+      if (inspected.status === "unborn") {
+        next = null;
+      } else if (inspected.status === "commit") {
+        const cached = await this.authoredFacts.tryResolveCachedCommit(
+          this.git,
+          row.path,
+          inspected,
+          sinceMs,
+          sweepCtx
+        );
+        if (cached.hit) {
+          next = cached.value ?? null;
+        } else {
+          const refs = refsByRepo.get(row.repo_path);
+          let cold = false;
+          let ranColdBatch = false;
+          // Amortize the cold-tip batch over linked checkouts on a cache miss.
+          if (refs !== undefined && refs.size >= 4 && refs.size <= 256) {
+            ranColdBatch = true;
+            let pending = coldTips.get(row.repo_path);
+            if (pending === undefined) {
+              pending = readColdAuthoredTips(this.git, row.repo_path, refs, sinceMs);
+              coldTips.set(row.repo_path, pending);
+            }
+            const snapshot = await pending;
+            cold = await stillColdAuthoredTip(row.path, snapshot);
+            if (cold && snapshot !== null) {
+              const tip = snapshot.tips.get(resolve(row.path));
+              if (tip !== undefined && tip.oid === inspected.headOid && snapshot.commonDir === inspected.commonDir) {
+                this.authoredFacts.recordColdTip(
+                  inspected.commonDir,
+                  inspected.headOid,
+                  inspected.shallowVersion,
+                  sinceMs
+                );
+              }
+            }
+          }
+          if (cold) {
+            next = null;
+          } else if (ranColdBatch) {
+            // Re-inspect after awaiting the shared batch: a ref move, symlink,
+            // or replacement installed during `for-each-ref` invalidates the
+            // pre-batch head snapshot.
+            const fresh = await this.authoredFacts.inspectCheckout(row.path);
+            if (fresh.status === "missing") return;
+            if (fresh.status === "unborn") {
+              next = null;
+            } else if (fresh.status === "commit") {
+              next = (await this.authoredFacts.resolveCommit(this.git, row.path, fresh, sinceMs, sweepCtx)) ?? null;
+            } else {
+              next = (await this.authoredFacts.readFallback(this.git, row.path, sinceMs)) ?? null;
+            }
+          } else {
+            next = (await this.authoredFacts.resolveCommit(this.git, row.path, inspected, sinceMs, sweepCtx)) ?? null;
+          }
         }
-        cold = await stillColdAuthoredTip(row.path, await pending);
+      } else {
+        const refs = refsByRepo.get(row.repo_path);
+        let cold = false;
+        if (refs !== undefined && refs.size >= 4 && refs.size <= 256) {
+          let pending = coldTips.get(row.repo_path);
+          if (pending === undefined) {
+            pending = readColdAuthoredTips(this.git, row.repo_path, refs, sinceMs);
+            coldTips.set(row.repo_path, pending);
+          }
+          cold = await stillColdAuthoredTip(row.path, await pending);
+        }
+        next = cold ? null : (await this.authoredFacts.readFallback(this.git, row.path, sinceMs)) ?? null;
       }
-      const next = cold ? null : (await this.readLastAuthoredAt(row.path, sinceMs)) ?? null;
       if (next === row.last_authored_at) return;
       // A visible refresh or reindex can publish newer state during Git I/O.
       // Announce only rows this sweep actually changed.
-      if (!checkoutExists(row.path)) return;
+      if (!(await checkoutPresent(row.path))) return;
       if (update.run(next, row.id, row.updated_at, row.last_authored_at, row.path).changes === 0) return;
       const repos = moved.get(row.profile_id) ?? new Set<string>();
       repos.add(row.repo_id);

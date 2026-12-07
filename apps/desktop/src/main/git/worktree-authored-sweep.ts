@@ -1,6 +1,13 @@
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { access, lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { checkoutCommonGitDir, checkoutGitDirs } from "@pwrgit/mcp-server/nested-worktrees";
+import {
+  canConfigVaryAcrossWorktrees,
+  collectWatchedConfigFiles,
+  readScopedConfiguration,
+  resolveHomeCandidates
+} from "./checkout-config-variance";
 import { NO_OPTIONAL_LOCKS, type GitExec } from "./dugite";
 
 type ColdTips = {
@@ -9,10 +16,67 @@ type ColdTips = {
   tips: ReadonlyMap<string, { ref: string; oid: string; packed: boolean }>;
 };
 
+const OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+const MAX_PACKED_REFS_BYTES = 2 * 1024 * 1024;
+const MAX_SHALLOW_BYTES = 64 * 1024;
+const MAX_RACY_CONFIG_BYTES = 64 * 1024;
+const RACY_WINDOW_MS = 2_000;
+const MAX_PACKED_REFS_CACHE = 512;
+const MAX_LOG_FACTS = 4_096;
+const MAX_REPO_EMAIL_FACTS = 512;
+const MAX_CHECKOUT_EMAIL_FACTS = 2_048;
+
+const COLD_TIP_ENV_KEYS = [
+  "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_NAMESPACE",
+  "GIT_REPLACE_REF_BASE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"
+] as const;
+
+const CHECKOUT_INSPECT_ENV_KEYS = [
+  ...COLD_TIP_ENV_KEYS,
+  "GIT_NO_REPLACE_OBJECTS", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE"
+] as const;
+
+function wallClockMs(): number {
+  return performance.timeOrigin + performance.now();
+}
+
+function formatStatVersion(info: {
+  dev: bigint;
+  ino: bigint;
+  size: bigint;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+}): string {
+  return `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+}
+
+function isRacyMtime(mtimeNs: bigint, observedAtWallMs: number): boolean {
+  return Number(mtimeNs / 1_000_000n) >= observedAtWallMs - RACY_WINDOW_MS;
+}
+
+function lruGet<K, V>(map: Map<K, V>, key: K): V | undefined {
+  const value = map.get(key);
+  if (value !== undefined) {
+    map.delete(key);
+    map.set(key, value);
+  }
+  return value;
+}
+
+function lruSet<K, V>(map: Map<K, V>, key: K, value: V, maxEntries: number): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > maxEntries) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
 async function packedRefsVersion(commonDir: string): Promise<string | null | undefined> {
   try {
     const file = await lstat(join(commonDir, "packed-refs"), { bigint: true });
-    return file.isFile() ? `${file.dev}:${file.ino}:${file.size}:${file.mtimeNs}:${file.ctimeNs}` : undefined;
+    return file.isFile() ? formatStatVersion(file) : undefined;
   } catch (cause) {
     return (cause as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined;
   }
@@ -28,6 +92,16 @@ async function looseRefEntry(path: string) {
   }
 }
 
+/** Asynchronous counterpart to `checkoutExists` for background sweeps. */
+export async function checkoutPresent(worktreePath: string): Promise<boolean> {
+  try {
+    await access(join(worktreePath, ".git"));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * `git log --since` prunes an old tip before walking any of its parents.
  * Get that negative answer from one ref query for the attached worktrees
@@ -37,10 +111,7 @@ async function looseRefEntry(path: string) {
 export async function readColdAuthoredTips(
   git: GitExec, repoPath: string, branches: ReadonlySet<string>, sinceMs: number
 ): Promise<ColdTips | null> {
-  if ([
-    "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_NAMESPACE",
-    "GIT_REPLACE_REF_BASE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"
-  ].some((key) => process.env[key] !== undefined)) return null;
+  if (COLD_TIP_ENV_KEYS.some((key) => process.env[key] !== undefined)) return null;
   const commonDir = await checkoutCommonGitDir(repoPath);
   if (commonDir === null) return null;
   const packedRefs = await packedRefsVersion(commonDir);
@@ -101,5 +172,775 @@ export async function stillColdAuthoredTip(path: string, snapshot: ColdTips | nu
     return await packedRefsVersion(dirs.commonDir) === snapshot.packedRefs;
   } catch {
     return false;
+  }
+}
+
+type VerifiedCommitHead = {
+  status: "commit";
+  gitDir: string;
+  commonDir: string;
+  /** Exact `refs/heads/...` when attached, or `null` when detached. */
+  headRef: string | null;
+  headOid: string;
+  /** Exact shallow boundary content when `.git/shallow` exists, or `null`. */
+  shallowVersion: string | null;
+};
+
+type CheckoutAuthoredInspection =
+  | { status: "missing" }
+  | { status: "fallback" }
+  | {
+      status: "unborn";
+      gitDir: string;
+      commonDir: string;
+      headRef: string;
+      shallowVersion: string | null;
+    }
+  | VerifiedCommitHead;
+
+type ParsedPackedRefs = {
+  version: string;
+  observedAtWallMs: number;
+  hasReplace: boolean;
+  heads: Map<string, string>;
+};
+
+type AuthoredCandidate = {
+  emailLower: string;
+  authoredAt: string;
+  authoredAtMs: number;
+  committerSec: number;
+  isHead: boolean;
+};
+
+type AuthoredLogFact =
+  | {
+      kind: "empty";
+      verifiedSinceMs: number;
+    }
+  | {
+      kind: "rows";
+      verifiedSinceMs: number;
+      truncated: boolean;
+      minCommitterSec: number;
+      candidates: readonly AuthoredCandidate[];
+    };
+
+type WatchedFileSnapshot = {
+  path: string;
+  /** `null` when ENOENT/ENOTDIR at observation time. */
+  statVersion: string | null;
+  /** Non-null when `path` itself was a symlink (catches symlink retargeting). */
+  lstatVersion: string | null;
+  /** Content digest captured when mtime fell inside the racy window. */
+  contentHash: string | null;
+};
+
+type EmailFact = {
+  emailLower: string | undefined;
+  envFingerprint: string;
+  watchedFiles: readonly WatchedFileSnapshot[];
+};
+
+type RepoEmailResolution =
+  | { shared: true; emailLower: string | undefined }
+  | { shared: false };
+
+type AuthoredSweepContext = {
+  pendingLogs: Map<string, Promise<AuthoredLogFact | null>>;
+  pendingRepoEmails: Map<string, Promise<RepoEmailResolution>>;
+  verifiedRepoEmails: Map<string, Promise<{ valid: boolean; emailLower: string | undefined }>>;
+  pendingCheckoutEmails: Map<string, Promise<string | undefined>>;
+};
+
+export function createAuthoredSweepContext(): AuthoredSweepContext {
+  return {
+    pendingLogs: new Map(),
+    pendingRepoEmails: new Map(),
+    verifiedRepoEmails: new Map(),
+    pendingCheckoutEmails: new Map()
+  };
+}
+
+function isIdentityConfigKey(section: string, key: string): boolean {
+  return section === "user" && key === "email";
+}
+
+function isSafeBranchRef(ref: string): boolean {
+  if (!ref.startsWith("refs/heads/") || ref === "refs/heads/.invalid") return false;
+  if (/[\0\r\n\\]/.test(ref)) return false;
+  const parts = ref.split("/");
+  return parts.every((part) => part !== "" && part !== "." && part !== "..");
+}
+
+function parsePackedRefsContent(content: string): { hasReplace: boolean; heads: Map<string, string> } | null {
+  let hasReplace = false;
+  const heads = new Map<string, string>();
+  for (const rawLine of content.split(/\r?\n/)) {
+    if (rawLine === "" || rawLine.startsWith("#") || rawLine.startsWith("^")) continue;
+    const space = rawLine.indexOf(" ");
+    if (space <= 0) return null;
+    const oid = rawLine.slice(0, space);
+    const refName = rawLine.slice(space + 1);
+    if (!OID_RE.test(oid) || refName === "") return null;
+    if (refName.startsWith("refs/replace/")) {
+      hasReplace = true;
+    } else if (refName.startsWith("refs/heads/")) {
+      heads.set(refName, oid);
+    }
+  }
+  return { hasReplace, heads };
+}
+
+function configEnvFingerprint(): string | null {
+  // Command-line or override-env config cannot be stat-verified on disk.
+  if (
+    (process.env["GIT_CONFIG"] !== undefined && process.env["GIT_CONFIG"] !== "") ||
+    (process.env["GIT_CONFIG_PARAMETERS"] !== undefined && process.env["GIT_CONFIG_PARAMETERS"] !== "") ||
+    (process.env["GIT_CONFIG_COUNT"] !== undefined && process.env["GIT_CONFIG_COUNT"] !== "")
+  ) {
+    return null;
+  }
+  const keys = [
+    "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM",
+    "HOME", "XDG_CONFIG_HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH"
+  ];
+  return keys.map((key) => {
+    const val = process.env[key];
+    return val === undefined ? "0" : `1:${val}`;
+  }).join("\0");
+}
+
+function standardConfigCandidates(commonDir: string, gitDir: string | null): string[] {
+  const paths = new Set<string>();
+  paths.add(join(commonDir, "config"));
+  if (gitDir !== null) {
+    paths.add(join(gitDir, "config.worktree"));
+  }
+  const envGlobal = process.env["GIT_CONFIG_GLOBAL"];
+  if (envGlobal !== undefined && envGlobal !== "") {
+    paths.add(resolve(envGlobal));
+  } else {
+    const xdg = process.env["XDG_CONFIG_HOME"];
+    if (xdg !== undefined && xdg !== "") {
+      paths.add(join(xdg, "git", "config"));
+    }
+    for (const home of resolveHomeCandidates()) {
+      paths.add(join(home, ".gitconfig"));
+      if (xdg === undefined || xdg === "") {
+        paths.add(join(home, ".config", "git", "config"));
+      }
+    }
+  }
+  const envSystem = process.env["GIT_CONFIG_SYSTEM"];
+  if (envSystem !== undefined && envSystem !== "") {
+    paths.add(resolve(envSystem));
+  }
+  return [...paths];
+}
+
+async function snapshotWatchedFile(
+  filePath: string,
+  observedAtWallMs: number
+): Promise<WatchedFileSnapshot | null> {
+  let linfo;
+  try {
+    linfo = await lstat(filePath, { bigint: true });
+  } catch (cause) {
+    const code = (cause as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      return { path: filePath, statVersion: null, lstatVersion: null, contentHash: null };
+    }
+    return null;
+  }
+
+  let lstatVersion: string | null = null;
+  let info = linfo;
+  if (linfo.isSymbolicLink()) {
+    lstatVersion = formatStatVersion(linfo);
+    try {
+      info = await stat(filePath, { bigint: true });
+    } catch (cause) {
+      const code = (cause as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") {
+        return { path: filePath, statVersion: null, lstatVersion, contentHash: null };
+      }
+      return null;
+    }
+  }
+  if (!info.isFile()) return null;
+
+  const statVer = formatStatVersion(info);
+  let contentHash: string | null = null;
+  if (isRacyMtime(info.mtimeNs, observedAtWallMs)) {
+    if (info.size > BigInt(MAX_RACY_CONFIG_BYTES)) return null;
+    try {
+      const bytes = await readFile(filePath);
+      contentHash = createHash("sha256").update(bytes).digest("hex");
+    } catch {
+      return null;
+    }
+  }
+  return { path: filePath, statVersion: statVer, lstatVersion, contentHash };
+}
+
+async function watchedFileMatches(snap: WatchedFileSnapshot): Promise<boolean> {
+  let linfo;
+  try {
+    linfo = await lstat(snap.path, { bigint: true });
+  } catch (cause) {
+    const code = (cause as NodeJS.ErrnoException).code;
+    return (code === "ENOENT" || code === "ENOTDIR") && snap.statVersion === null && snap.lstatVersion === null;
+  }
+
+  let info = linfo;
+  if (linfo.isSymbolicLink()) {
+    if (snap.lstatVersion === null || formatStatVersion(linfo) !== snap.lstatVersion) return false;
+    try {
+      info = await stat(snap.path, { bigint: true });
+    } catch (cause) {
+      const code = (cause as NodeJS.ErrnoException).code;
+      return (code === "ENOENT" || code === "ENOTDIR") && snap.statVersion === null;
+    }
+  } else {
+    if (snap.lstatVersion !== null || !linfo.isFile()) return false;
+  }
+  if (!info.isFile()) return false;
+  if (formatStatVersion(info) !== snap.statVersion) return false;
+  if (snap.contentHash !== null) {
+    try {
+      const bytes = await readFile(snap.path);
+      return createHash("sha256").update(bytes).digest("hex") === snap.contentHash;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function allWatchedFilesMatch(watchedFiles: readonly WatchedFileSnapshot[]): Promise<boolean> {
+  const results = await Promise.all(watchedFiles.map(watchedFileMatches));
+  return results.every(Boolean);
+}
+
+function parseAuthoredLogFact(
+  stdout: string,
+  headOid: string,
+  sinceMs: number
+): AuthoredLogFact | null {
+  const lines = stdout.split("\n").filter((row) => row !== "");
+  if (lines.length === 0) {
+    return { kind: "empty", verifiedSinceMs: sinceMs };
+  }
+  const truncated = lines.length >= 2000;
+  let minCommitterSec = Number.POSITIVE_INFINITY;
+  const maxAuthoredByEmail = new Map<string, number>();
+  const candidates: AuthoredCandidate[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const parts = lines[i]!.split("\t");
+    if (parts.length !== 4) return null;
+    const [oid, committerSecStr, author, at] = parts;
+    if (oid === undefined || committerSecStr === undefined || !/^\d+$/.test(committerSecStr)) {
+      return null;
+    }
+    const committerSec = Number(committerSecStr);
+    if (!Number.isSafeInteger(committerSec)) return null;
+    if (committerSec < minCommitterSec) minCommitterSec = committerSec;
+    if (author === undefined || at === undefined) continue;
+    const emailLower = author.trim().toLowerCase();
+    const trimmedAt = at.trim();
+    const authoredAtMs = Date.parse(trimmedAt);
+    if (emailLower === "" || !Number.isFinite(authoredAtMs) || authoredAtMs < sinceMs) continue;
+    const prevMax = maxAuthoredByEmail.get(emailLower);
+    if (prevMax !== undefined && authoredAtMs <= prevMax) continue;
+    maxAuthoredByEmail.set(emailLower, authoredAtMs);
+    candidates.push({
+      emailLower,
+      authoredAt: trimmedAt,
+      authoredAtMs,
+      committerSec,
+      isHead: i === 0 && oid === headOid
+    });
+  }
+
+  return {
+    kind: "rows",
+    verifiedSinceMs: sinceMs,
+    truncated,
+    minCommitterSec,
+    candidates
+  };
+}
+
+function evaluateCachedLogFact(
+  fact: AuthoredLogFact,
+  emailLower: string | undefined,
+  sinceMs: number
+): { hit: true; value: string | undefined } | { hit: false } {
+  if (sinceMs < fact.verifiedSinceMs) return { hit: false };
+  if (fact.kind === "empty") return { hit: true, value: undefined };
+  if (emailLower === undefined || emailLower === "") return { hit: true, value: undefined };
+
+  const match = fact.candidates.find(
+    (c) => c.emailLower === emailLower && c.authoredAtMs >= sinceMs
+  );
+  if (match !== undefined) {
+    // HEAD itself needs no parent traversal; it stays the first matching commit
+    // until either its author date or committer date crosses the cutoff.
+    if (match.isHead && match.committerSec * 1000 - 1000 >= sinceMs) {
+      return { hit: true, value: match.authoredAt };
+    }
+    // When the log was not truncated and every emitted commit is still inside
+    // `--since`, Git emits the exact same sequence of commits in the same order.
+    if (!fact.truncated && fact.minCommitterSec * 1000 - 1000 >= sinceMs) {
+      return { hit: true, value: match.authoredAt };
+    }
+    return { hit: false };
+  }
+
+  // When not truncated and sinceMs >= verifiedSinceMs, commits(sinceMs) is a
+  // subset of commits(verifiedSinceMs); no matching commit can appear.
+  if (!fact.truncated) {
+    return { hit: true, value: undefined };
+  }
+  return { hit: false };
+}
+
+function evaluateFreshLogFact(
+  fact: AuthoredLogFact,
+  emailLower: string | undefined,
+  sinceMs: number
+): string | undefined {
+  if (fact.kind === "empty" || emailLower === undefined || emailLower === "") return undefined;
+  return fact.candidates.find(
+    (c) => c.emailLower === emailLower && c.authoredAtMs >= sinceMs
+  )?.authoredAt;
+}
+
+async function readRawUserEmail(git: GitExec, path: string): Promise<string | undefined> {
+  const email = await git(["config", "--get", "user.email"], path, NO_OPTIONAL_LOCKS);
+  if (!email.ok || email.value.exitCode !== 0) return undefined;
+  const me = email.value.stdout.trim().toLowerCase();
+  return me === "" ? undefined : me;
+}
+
+/**
+ * Instance-scoped verified fact cache for `readLastAuthoredAt` / `sweepAuthored`.
+ *
+ * Never uses a blind TTL or a cache keyed only on HEAD: every reuse verifies
+ * live `.git` layout, loose/packed ref resolution, absence of replacement refs,
+ * grafts, reftable, shallow boundary identity, monotonic `--since` cutoff bounds,
+ * and watched config file fingerprints (including `includeIf`, `onbranch`, and
+ * `worktreeConfig`). Any unverified or exotic layout fails closed to real Git.
+ */
+export class AuthoredFactCache {
+  private readonly packedRefs = new Map<string, ParsedPackedRefs>();
+  private readonly logFacts = new Map<string, AuthoredLogFact>();
+  private readonly repoEmailFacts = new Map<string, EmailFact>();
+  private readonly checkoutEmailFacts = new Map<string, EmailFact>();
+
+  private logKey(commonDir: string, headOid: string, shallowVersion: string | null): string {
+    return `${commonDir}\0${headOid}\0${shallowVersion ?? ""}`;
+  }
+
+  private checkoutEmailKey(path: string, head: VerifiedCommitHead): string {
+    return JSON.stringify([resolve(path), head.gitDir, head.commonDir, head.headRef]);
+  }
+
+  /**
+   * Inspect a checkout purely on the filesystem to verify whether its HEAD,
+   * refs, shallow boundary, and replacement/graft state allow verified-fact reuse.
+   */
+  async inspectCheckout(path: string): Promise<CheckoutAuthoredInspection> {
+    const dotGit = join(path, ".git");
+    let dotGitInfo;
+    try {
+      dotGitInfo = await stat(dotGit);
+    } catch (cause) {
+      const code = (cause as NodeJS.ErrnoException).code;
+      return code === "ENOENT" || code === "ENOTDIR" ? { status: "missing" } : { status: "fallback" };
+    }
+
+    if (CHECKOUT_INSPECT_ENV_KEYS.some((key) => process.env[key] !== undefined)) {
+      return { status: "fallback" };
+    }
+
+    let gitDir: string;
+    let commonDir: string;
+    try {
+      if (dotGitInfo.isDirectory()) {
+        const dir = await realpath(dotGit);
+        gitDir = dir;
+        commonDir = dir;
+      } else {
+        const link = /^gitdir:\s*(.+?)\s*$/m.exec(await readFile(dotGit, "utf8"));
+        if (link === null) return { status: "fallback" };
+        const admin = resolve(path, link[1] as string);
+        const pointer = (await readFile(join(admin, "commondir"), "utf8")).trim();
+        gitDir = admin;
+        commonDir = await realpath(resolve(admin, pointer));
+      }
+    } catch {
+      return { status: "fallback" };
+    }
+
+    try {
+      const headEntry = await looseRefEntry(join(gitDir, "HEAD"));
+      if (headEntry === null || !headEntry.isFile()) return { status: "fallback" };
+      const headRaw = (await readFile(join(gitDir, "HEAD"), "utf8")).trimEnd();
+
+      let headRef: string | null = null;
+      let looseOid: string | null = null;
+      if (OID_RE.test(headRaw)) {
+        looseOid = headRaw;
+      } else if (headRaw.startsWith("ref: ")) {
+        const refName = headRaw.slice("ref: ".length);
+        if (!isSafeBranchRef(refName)) return { status: "fallback" };
+        headRef = refName;
+        // Read loose ref BEFORE packed-refs so a concurrent `git pack-refs`
+        // cannot hide an update by writing packed-refs then deleting the loose ref.
+        const loose = await looseRefEntry(join(commonDir, refName));
+        if (loose !== null) {
+          if (!loose.isFile()) return { status: "fallback" };
+          const rawOid = (await readFile(join(commonDir, refName), "utf8")).trimEnd();
+          if (!OID_RE.test(rawOid)) return { status: "fallback" };
+          looseOid = rawOid;
+        }
+      } else {
+        return { status: "fallback" };
+      }
+
+      // Check loose replacement refs, grafts, reftable, and shallow BEFORE packed-refs.
+      const [replaceEntry, graftsEntry, reftableEntry, shallowEntry] = await Promise.all([
+        looseRefEntry(join(commonDir, "refs", "replace")),
+        looseRefEntry(join(commonDir, "info", "grafts")),
+        looseRefEntry(join(commonDir, "reftable")),
+        looseRefEntry(join(commonDir, "shallow"))
+      ]);
+      if (graftsEntry !== null || reftableEntry !== null) return { status: "fallback" };
+      if (replaceEntry !== null) {
+        if (!replaceEntry.isDirectory()) return { status: "fallback" };
+        const entries = await readdir(join(commonDir, "refs", "replace"));
+        if (entries.length > 0) return { status: "fallback" };
+      }
+      let shallowVersion: string | null = null;
+      if (shallowEntry !== null) {
+        if (!shallowEntry.isFile() || shallowEntry.size > MAX_SHALLOW_BYTES) {
+          return { status: "fallback" };
+        }
+        shallowVersion = await readFile(join(commonDir, "shallow"), "utf8");
+      }
+
+      const packed = await this.readVerifiedPackedRefs(commonDir);
+      if (packed === undefined) return { status: "fallback" };
+      if (packed !== null && packed.hasReplace) return { status: "fallback" };
+
+      if (headRef !== null && looseOid === null) {
+        const packedOid = packed?.heads.get(headRef);
+        if (packedOid === undefined) {
+          return { status: "unborn", gitDir, commonDir, headRef, shallowVersion };
+        }
+        return { status: "commit", gitDir, commonDir, headRef, headOid: packedOid, shallowVersion };
+      }
+
+      return { status: "commit", gitDir, commonDir, headRef, headOid: looseOid!, shallowVersion };
+    } catch {
+      return { status: "fallback" };
+    }
+  }
+
+  private async readVerifiedPackedRefs(commonDir: string): Promise<ParsedPackedRefs | null | undefined> {
+    let info;
+    try {
+      info = await lstat(join(commonDir, "packed-refs"), { bigint: true });
+    } catch (cause) {
+      return (cause as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined;
+    }
+    if (!info.isFile() || info.size > BigInt(MAX_PACKED_REFS_BYTES)) return undefined;
+    const version = formatStatVersion(info);
+    const cached = lruGet(this.packedRefs, commonDir);
+    if (cached !== undefined && cached.version === version && !isRacyMtime(info.mtimeNs, cached.observedAtWallMs)) {
+      return cached;
+    }
+    const observedAtWallMs = wallClockMs();
+    const content = await readFile(join(commonDir, "packed-refs"), "utf8");
+    const parsed = parsePackedRefsContent(content);
+    if (parsed === null) return undefined;
+    const entry: ParsedPackedRefs = {
+      version,
+      observedAtWallMs,
+      hasReplace: parsed.hasReplace,
+      heads: parsed.heads
+    };
+    lruSet(this.packedRefs, commonDir, entry, MAX_PACKED_REFS_CACHE);
+    return entry;
+  }
+
+  recordColdTip(
+    commonDir: string,
+    headOid: string,
+    shallowVersion: string | null,
+    verifiedSinceMs: number
+  ): void {
+    const key = this.logKey(commonDir, headOid, shallowVersion);
+    const existing = this.logFacts.get(key);
+    if (existing !== undefined && existing.kind === "empty" && existing.verifiedSinceMs <= verifiedSinceMs) {
+      return;
+    }
+    lruSet(this.logFacts, key, { kind: "empty", verifiedSinceMs }, MAX_LOG_FACTS);
+  }
+
+  /**
+   * Attempt to answer `readLastAuthoredAt` solely from verified cached facts.
+   * Returns `{ hit: false }` when the commit's log has not been verified for `sinceMs`.
+   */
+  async tryResolveCachedCommit(
+    git: GitExec,
+    path: string,
+    head: VerifiedCommitHead,
+    sinceMs: number,
+    sweepCtx?: AuthoredSweepContext
+  ): Promise<{ hit: true; value: string | undefined } | { hit: false }> {
+    const key = this.logKey(head.commonDir, head.headOid, head.shallowVersion);
+    const fact = lruGet(this.logFacts, key);
+    if (fact === undefined) return { hit: false };
+    if (fact.kind === "empty") {
+      return sinceMs >= fact.verifiedSinceMs
+        ? { hit: true, value: undefined }
+        : { hit: false };
+    }
+    if (sinceMs < fact.verifiedSinceMs) return { hit: false };
+    const emailLower = await this.resolveUserEmail(git, path, head, sweepCtx);
+    return evaluateCachedLogFact(fact, emailLower, sinceMs);
+  }
+
+  /**
+   * Resolve `lastAuthoredAt` for a verified commit checkout, sharing in-flight
+   * commit-log and repo-config reads across sibling worktrees and caching
+   * verified facts for future sweeps.
+   */
+  async resolveCommit(
+    git: GitExec,
+    path: string,
+    head: VerifiedCommitHead,
+    sinceMs: number,
+    sweepCtx?: AuthoredSweepContext
+  ): Promise<string | undefined> {
+    const cached = await this.tryResolveCachedCommit(git, path, head, sinceMs, sweepCtx);
+    if (cached.hit) return cached.value;
+
+    const pendingKey = `${this.logKey(head.commonDir, head.headOid, head.shallowVersion)}\0${Math.floor(sinceMs / 1000)}`;
+    let pending = sweepCtx?.pendingLogs.get(pendingKey);
+    if (pending === undefined) {
+      pending = this.fetchAndCacheLogFact(git, path, head, sinceMs);
+      sweepCtx?.pendingLogs.set(pendingKey, pending);
+    }
+    const fact = await pending;
+    if (fact === null) return this.readFallback(git, path, sinceMs);
+    if (fact.kind === "empty") return undefined;
+
+    const emailLower = await this.resolveUserEmail(git, path, head, sweepCtx);
+    return evaluateFreshLogFact(fact, emailLower, sinceMs);
+  }
+
+  private async fetchAndCacheLogFact(
+    git: GitExec,
+    path: string,
+    head: VerifiedCommitHead,
+    sinceMs: number
+  ): Promise<AuthoredLogFact | null> {
+    const since = new Date(sinceMs).toISOString();
+    const log = await git(
+      ["log", `--since=${since}`, "--max-count=2000", "--format=%H%x09%ct%x09%ae%x09%aI", "HEAD"],
+      path,
+      NO_OPTIONAL_LOCKS
+    );
+    if (!log.ok || log.value.exitCode !== 0) return null;
+    const fact = parseAuthoredLogFact(log.value.stdout, head.headOid, sinceMs);
+    if (fact === null) return null;
+
+    // Re-verify checkout state after `git log` so a concurrent HEAD move,
+    // replacement ref, graft, or shallow change cannot poison the OID cache.
+    const after = await this.inspectCheckout(path);
+    if (
+      after.status === "commit" &&
+      after.commonDir === head.commonDir &&
+      after.headOid === head.headOid &&
+      after.shallowVersion === head.shallowVersion
+    ) {
+      lruSet(this.logFacts, this.logKey(head.commonDir, head.headOid, head.shallowVersion), fact, MAX_LOG_FACTS);
+    }
+    return fact;
+  }
+
+  private async resolveUserEmail(
+    git: GitExec,
+    path: string,
+    head: VerifiedCommitHead,
+    sweepCtx?: AuthoredSweepContext
+  ): Promise<string | undefined> {
+    const envFp = configEnvFingerprint();
+    if (envFp === null) {
+      return readRawUserEmail(git, path);
+    }
+
+    // 1. Check verified repo-wide EmailFact (memoized per commonDir within a sweep).
+    const repoFact = lruGet(this.repoEmailFacts, head.commonDir);
+    if (repoFact !== undefined && repoFact.envFingerprint === envFp) {
+      let check = sweepCtx?.verifiedRepoEmails.get(head.commonDir);
+      if (check === undefined) {
+        check = allWatchedFilesMatch(repoFact.watchedFiles).then((valid) => ({
+          valid,
+          emailLower: repoFact.emailLower
+        }));
+        sweepCtx?.verifiedRepoEmails.set(head.commonDir, check);
+      }
+      const verified = await check;
+      if (verified.valid) return verified.emailLower;
+      this.repoEmailFacts.delete(head.commonDir);
+      sweepCtx?.verifiedRepoEmails.delete(head.commonDir);
+    }
+
+    // 2. Check verified checkout-local EmailFact.
+    const checkoutKey = this.checkoutEmailKey(path, head);
+    const checkoutFact = lruGet(this.checkoutEmailFacts, checkoutKey);
+    if (checkoutFact !== undefined && checkoutFact.envFingerprint === envFp) {
+      if (await allWatchedFilesMatch(checkoutFact.watchedFiles)) {
+        return checkoutFact.emailLower;
+      }
+      this.checkoutEmailFacts.delete(checkoutKey);
+    }
+
+    // 3. Deduplicate concurrent repo-wide config discovery within a sweep.
+    if (sweepCtx !== undefined) {
+      const inflightRepo = sweepCtx.pendingRepoEmails.get(head.commonDir);
+      if (inflightRepo !== undefined) {
+        const res = await inflightRepo;
+        if (res.shared) return res.emailLower;
+      } else {
+        const probe = this.fetchAndCacheUserEmail(git, path, head, envFp);
+        const repoPromise = probe.then((res): RepoEmailResolution =>
+          res.shared ? { shared: true, emailLower: res.emailLower } : { shared: false }
+        );
+        sweepCtx.pendingRepoEmails.set(head.commonDir, repoPromise);
+        return (await probe).emailLower;
+      }
+
+      // Repo varies across worktrees: deduplicate identical checkout keys only.
+      let inflightCheckout = sweepCtx.pendingCheckoutEmails.get(checkoutKey);
+      if (inflightCheckout === undefined) {
+        inflightCheckout = this.fetchAndCacheUserEmail(git, path, head, envFp).then((r) => r.emailLower);
+        sweepCtx.pendingCheckoutEmails.set(checkoutKey, inflightCheckout);
+      }
+      return inflightCheckout;
+    }
+
+    return (await this.fetchAndCacheUserEmail(git, path, head, envFp)).emailLower;
+  }
+
+  private async fetchAndCacheUserEmail(
+    git: GitExec,
+    path: string,
+    head: VerifiedCommitHead,
+    envFp: string
+  ): Promise<{ shared: boolean; emailLower: string | undefined }> {
+    const preWallMs = wallClockMs();
+    const baseCandidates = standardConfigCandidates(head.commonDir, head.gitDir);
+    const preBaseSnaps = await Promise.all(
+      baseCandidates.map((filePath) => snapshotWatchedFile(filePath, preWallMs))
+    );
+
+    const config = await readScopedConfiguration(git, path);
+    if (config === null) {
+      return { shared: false, emailLower: await readRawUserEmail(git, path) };
+    }
+
+    const raw = config.values.get("user.email")?.at(-1);
+    const trimmed = raw === undefined || raw === null ? "" : raw.trim().toLowerCase();
+    const emailLower = trimmed === "" ? undefined : trimmed;
+
+    // Require either an observed global config origin or a repo/worktree-scoped
+    // user.email (which outranks global), so creating a missing global config
+    // under an opaque GitExec env cannot silently supersede a cached answer.
+    const hasGlobalOrigin = config.entries.some((entry) => entry.scope === "global");
+    const lastEmailEntry = config.entries.filter((entry) => entry.key === "user.email").at(-1);
+    const emailOutranksGlobal =
+      lastEmailEntry !== undefined &&
+      (lastEmailEntry.scope === "local" || lastEmailEntry.scope === "worktree");
+    if (!hasGlobalOrigin && !emailOutranksGlobal) {
+      return { shared: false, emailLower };
+    }
+
+    // Confirm base config files did not change concurrently while `git config` ran.
+    if (preBaseSnaps.some((snap) => snap === null)) {
+      return { shared: false, emailLower };
+    }
+    const validPreSnaps = preBaseSnaps as WatchedFileSnapshot[];
+    if (!(await allWatchedFilesMatch(validPreSnaps))) {
+      return { shared: false, emailLower };
+    }
+
+    const [variesAcrossWorktrees, collectedFiles] = await Promise.all([
+      canConfigVaryAcrossWorktrees(config, path, { isRelevantKey: isIdentityConfigKey }),
+      collectWatchedConfigFiles(config, path)
+    ]);
+    if (collectedFiles === null) {
+      return { shared: false, emailLower };
+    }
+
+    const watchedPathSet = new Set<string>([
+      ...collectedFiles,
+      ...standardConfigCandidates(head.commonDir, variesAcrossWorktrees ? head.gitDir : null)
+    ]);
+    const postWallMs = wallClockMs();
+    const watchedSnaps = await Promise.all(
+      [...watchedPathSet].map((filePath) => snapshotWatchedFile(filePath, postWallMs))
+    );
+    if (watchedSnaps.some((snap) => snap === null)) {
+      return { shared: false, emailLower };
+    }
+    // Re-check pre-snapshots after collecting includes so a late mutation is never cached.
+    if (!(await allWatchedFilesMatch(validPreSnaps))) {
+      return { shared: false, emailLower };
+    }
+
+    const fact: EmailFact = {
+      emailLower,
+      envFingerprint: envFp,
+      watchedFiles: watchedSnaps as WatchedFileSnapshot[]
+    };
+    if (!variesAcrossWorktrees) {
+      lruSet(this.repoEmailFacts, head.commonDir, fact, MAX_REPO_EMAIL_FACTS);
+      return { shared: true, emailLower };
+    }
+    lruSet(this.checkoutEmailFacts, this.checkoutEmailKey(path, head), fact, MAX_CHECKOUT_EMAIL_FACTS);
+    return { shared: false, emailLower };
+  }
+
+  /** Uncached checkout-local Git query used when FS verification fails closed. */
+  async readFallback(git: GitExec, path: string, sinceMs: number): Promise<string | undefined> {
+    const since = new Date(sinceMs).toISOString();
+    const log = await git(
+      // %ae, not the mailmapped %aE: it is compared with the raw user.email.
+      ["log", `--since=${since}`, "--max-count=2000", "--format=%ae%x09%aI", "HEAD"],
+      path,
+      NO_OPTIONAL_LOCKS
+    );
+    if (!log.ok || log.value.exitCode !== 0) return undefined;
+    const rows = log.value.stdout.split("\n").filter((row) => row !== "");
+    if (rows.length === 0) return undefined;
+    const me = await readRawUserEmail(git, path);
+    if (me === undefined) return undefined;
+    for (const row of rows) {
+      const [author, at] = row.split("\t");
+      // `--since` filters by commit date; a rebased or amended old commit can
+      // carry an author date outside the window, which is not recent work.
+      if (author?.trim().toLowerCase() !== me || at === undefined) continue;
+      const authoredAt = Date.parse(at.trim());
+      // Newest first by commit date, so the first of yours in the window wins.
+      if (Number.isFinite(authoredAt) && authoredAt >= sinceMs) return at.trim();
+    }
+    return undefined;
   }
 }

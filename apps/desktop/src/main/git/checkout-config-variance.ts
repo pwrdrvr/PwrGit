@@ -266,7 +266,7 @@ export function parseGitConfigFile(content: string): ParsedFileEntry[] | null {
   return entries;
 }
 
-function resolveHomeCandidates(homeDirOverride?: string): string[] {
+export function resolveHomeCandidates(homeDirOverride?: string): string[] {
   if (homeDirOverride !== undefined) {
     return homeDirOverride === "" ? [] : [homeDirOverride];
   }
@@ -401,4 +401,76 @@ export async function canConfigVaryAcrossWorktrees(
   }
 
   return false;
+}
+
+/**
+ * Collect every config file path that could affect the effective configuration
+ * at `cwd`: every `file:` origin observed in `config`, plus every declared
+ * `[include]` and `[includeIf ...]` target path (recursively, including paths
+ * that currently return `ENOENT` so creating them later invalidates a cache).
+ *
+ * Returns `null` (fail closed) on non-`file:` origins (command/stdin/blob),
+ * unresolvable include targets, or unreadable/malformed include files.
+ */
+export async function collectWatchedConfigFiles(
+  config: ScopedConfiguration,
+  cwd: string,
+  options: { homeDir?: string } = {}
+): Promise<string[] | null> {
+  const homeDirs = resolveHomeCandidates(options.homeDir);
+  const watched = new Set<string>();
+  const visitedIncludes = new Set<string>();
+  const queue: string[] = [];
+
+  for (const entry of config.entries) {
+    if (!entry.origin.startsWith("file:")) return null;
+    const declaringFile = resolve(cwd, entry.origin.slice("file:".length));
+    watched.add(declaringFile);
+    const isIncludePath =
+      entry.key === "include.path" ||
+      (entry.key.startsWith("includeif.") && entry.key.endsWith(".path"));
+    if (!isIncludePath) continue;
+    if (entry.value === null) return null;
+    if (entry.value === "") continue;
+    const targets = resolveIncludeTargets(declaringFile, entry.value, homeDirs);
+    if (targets === null) return null;
+    for (const target of targets) {
+      watched.add(target);
+      if (!visitedIncludes.has(target)) {
+        visitedIncludes.add(target);
+        queue.push(target);
+      }
+    }
+  }
+
+  while (queue.length > 0) {
+    const filePath = queue.pop()!;
+    let content: string;
+    try {
+      content = await readFile(filePath, "utf8");
+    } catch (cause) {
+      const code = (cause as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") continue;
+      return null;
+    }
+    const parsed = parseGitConfigFile(content);
+    if (parsed === null) return null;
+    for (const item of parsed) {
+      if ((item.section === "include" || item.section === "includeif") && item.key === "path") {
+        if (item.value === null) return null;
+        if (item.value === "") continue;
+        const nestedTargets = resolveIncludeTargets(filePath, item.value, homeDirs);
+        if (nestedTargets === null) return null;
+        for (const nested of nestedTargets) {
+          watched.add(nested);
+          if (!visitedIncludes.has(nested)) {
+            visitedIncludes.add(nested);
+            queue.push(nested);
+          }
+        }
+      }
+    }
+  }
+
+  return [...watched];
 }
