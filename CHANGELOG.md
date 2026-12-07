@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.72.1 - 2026-12-07
+
+- Authored work - Reduced repeated Git and filesystem reads by reusing verified commit and author information when it hasn’t changed.
+- Security - Updated tar, glob, and minimatch to address dependency security alerts.
+
 ## v0.72.0 - 2026-12-06
 
 - Tags - Choose whether to show, hide, or skip fetching each remote’s tags. After choosing Pull from origin only, tags unique to the old upstream are hidden by default and remain accessible in the Tags tab.
