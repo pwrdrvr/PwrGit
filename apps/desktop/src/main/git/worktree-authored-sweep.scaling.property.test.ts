@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { openDatabase } from "../persistence/db";
 import { ProfileService } from "../profiles/profile-service";
 import type { GitExec } from "./dugite";
+import { collectWatchedConfigFiles, readScopedConfiguration } from "./checkout-config-variance";
 import { RepoIndexer } from "./repo-indexer";
 import { createSystemGit } from "./test-support/system-git";
 import { WorktreeStateService } from "./worktree-state";
@@ -503,6 +504,151 @@ describe("sweepAuthored recurring work & real-Git oracle", () => {
         }),
         { numRuns: 6 }
       );
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  it("does not leak moved-HEAD log across pendingLogs siblings, concurrent onbranch switch, post-config include edit, or -c checkout.reflink=true", async () => {
+    const f = createFixture("pwrgit-sweep-review-regressions-");
+    let nowMs = BASE_NOW;
+    vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+    const oldIso = new Date(BASE_NOW - RECENT_MS - 86_400_000).toISOString();
+    const freshIso = new Date(BASE_NOW - 60_000).toISOString();
+
+    try {
+      const profile = f.profiles.create({ name: "Regressions", email: MY_EMAIL });
+
+      // 1. Sibling pendingLogs isolation when initiating worktree HEAD moves during `git log`.
+      const sibRepoPath = join(f.root, "sib-repo");
+      f.runGit(f.root, ["init", "-q", "-b", "main", sibRepoPath]);
+      const oldTip = f.commit(sibRepoPath, "old", oldIso);
+      const sibWtPath = join(f.root, "sib-wt");
+      f.runGit(sibRepoPath, ["worktree", "add", "-q", "-b", "sibling", sibWtPath, oldTip]);
+      const sibIndexed = await f.seedRepo(profile.id, sibRepoPath);
+      const sibMain = sibIndexed.worktrees.find((w) => w.branch === "main")!;
+      const sibOther = sibIndexed.worktrees.find((w) => w.branch === "sibling")!;
+
+      let movedOnce = false;
+      const sibState = new WorktreeStateService(f.db, async (args, cwd, options) => {
+        if (!movedOnce && args[0] === "log") {
+          movedOnce = true;
+          // Pause briefly so the sibling worktree joins `pendingLogs`, then move
+          // the initiating worktree's HEAD before executing `git log`.
+          await new Promise((r) => setTimeout(r, 25));
+          f.commit(cwd, "concurrent fresh commit", freshIso);
+        }
+        return f.baseGit(args, cwd, options);
+      });
+      await sibState.sweepAuthored();
+      expect(sibState.getCached(sibMain.id)?.lastAuthoredAt).toBe(
+        await f.oracle(sibMain.path, nowMs - RECENT_MS)
+      );
+      expect(sibState.getCached(sibOther.id)?.lastAuthoredAt).toBe(
+        await f.oracle(sibOther.path, nowMs - RECENT_MS)
+      );
+
+      // 2. Concurrent branch switch before/during `git config` must not poison `checkoutEmailFacts`.
+      const onBranchRepo = join(f.root, "onbranch-race");
+      f.runGit(f.root, ["init", "-q", "-b", "main", onBranchRepo]);
+      const freshTip = f.commit(onBranchRepo, "fresh mine", freshIso);
+      f.runGit(onBranchRepo, ["branch", "special", freshTip]);
+      const onBranchCfg = join(f.root, "special.gitconfig");
+      writeFileSync(onBranchCfg, `[user]\n\temail = ${OTHER_EMAIL}\n`);
+      f.runGit(onBranchRepo, ["config", "includeIf.onbranch:special.path", onBranchCfg]);
+      const onBranchIndexed = await f.seedRepo(profile.id, onBranchRepo);
+      const onBranchRow = onBranchIndexed.worktrees[0]!;
+
+      let switchedDuringConfig = false;
+      const onBranchState = new WorktreeStateService(f.db, async (args, cwd, options) => {
+        if (!switchedDuringConfig && resolve(cwd) === resolve(onBranchRepo) && args[0] === "config") {
+          switchedDuringConfig = true;
+          // Switch to `special` (same OID) right before `git config` executes.
+          f.runGit(onBranchRepo, ["checkout", "-q", "special"]);
+        }
+        return f.baseGit(args, cwd, options);
+      });
+      await onBranchState.sweepAuthored();
+      expect(switchedDuringConfig).toBe(true);
+      // Switch back to `main`: must NOT reuse `special`'s OTHER_EMAIL cached under refs/heads/main.
+      f.runGit(onBranchRepo, ["checkout", "-q", "main"]);
+      await onBranchState.sweepAuthored();
+      expect(onBranchState.getCached(onBranchRow.id)?.lastAuthoredAt).toBe(
+        await f.oracle(onBranchRepo, nowMs - RECENT_MS)
+      );
+      expect(onBranchState.getCached(onBranchRow.id)?.lastAuthoredAt).toBeDefined();
+
+      // 3. Post-config TOCTOU edit to an included file must not poison `EmailFact` cache.
+      const incRepo = join(f.root, "inc-toctou");
+      f.runGit(f.root, ["init", "-q", "-b", "main", incRepo]);
+      f.commit(incRepo, "fresh mine", freshIso);
+      const incFile = join(f.root, "included.gitconfig");
+      writeFileSync(incFile, `[user]\n\temail = ${MY_EMAIL}\n`);
+      f.runGit(incRepo, ["config", "include.path", incFile]);
+      const incIndexed = await f.seedRepo(profile.id, incRepo);
+      const incRow = incIndexed.worktrees[0]!;
+
+      let mutatedAfterConfig = false;
+      const incState = new WorktreeStateService(f.db, async (args, cwd, options) => {
+        const res = await f.baseGit(args, cwd, options);
+        if (!mutatedAfterConfig && resolve(cwd) === resolve(incRepo) && args[0] === "config") {
+          mutatedAfterConfig = true;
+          writeFileSync(incFile, `[user]\n\temail = ${OTHER_EMAIL}\n`);
+        }
+        return res;
+      });
+      await incState.sweepAuthored();
+      expect(mutatedAfterConfig).toBe(true);
+      await incState.sweepAuthored();
+      expect(incState.getCached(incRow.id)?.lastAuthoredAt).toBeUndefined();
+
+      // 4. Unrelated `-c checkout.reflink=true` (dugite's installed-Git flag) must not disable EmailFact caching,
+      //    while `-c user.email=...` still fails closed.
+      const reflinkRepo = join(f.root, "reflink-repo");
+      f.runGit(f.root, ["init", "-q", "-b", "main", reflinkRepo]);
+      f.commit(reflinkRepo, "fresh mine", freshIso);
+      const reflinkIndexed = await f.seedRepo(profile.id, reflinkRepo);
+      const reflinkRow = reflinkIndexed.worktrees[0]!;
+
+      const reflinkBaseGit: GitExec = (args, cwd, options) =>
+        f.baseGit(["-c", "checkout.reflink=true", ...args], cwd, options);
+      const { git: countedReflinkGit, counts, reset } = countingGit(reflinkBaseGit);
+      const reflinkDb = openDatabase(":memory:");
+      try {
+        const p = new ProfileService(reflinkDb).create({ name: "Reflink", email: MY_EMAIL });
+        const idx = await new RepoIndexer(reflinkDb, reflinkBaseGit).indexRepoAt(p.id, reflinkRepo);
+        if (!idx.ok) throw new Error(idx.error.message);
+        for (const w of idx.value.worktrees) {
+          reflinkDb.prepare(
+            `INSERT INTO worktree_state (
+              worktree_id, branch, head, has_upstream, ahead, behind, dirty, behind_default,
+              default_branch, merged_into_default, is_default_branch, updated_at
+            ) VALUES (?, ?, '', 0, 0, 0, 0, 0, 'main', 0, 0, 'startup')`
+          ).run(w.id, w.branch);
+        }
+        const reflinkState = new WorktreeStateService(reflinkDb, countedReflinkGit);
+        await reflinkState.sweepAuthored();
+        expect(reflinkState.getCached(idx.value.worktrees[0]!.id)?.lastAuthoredAt).toBeDefined();
+
+        nowMs += INTERVAL_MS;
+        reset();
+        await reflinkState.sweepAuthored();
+        expect(counts.total).toBe(0);
+      } finally {
+        reflinkDb.close();
+      }
+
+      // Direct unit check on collectWatchedConfigFiles: `-c user.email=...` still fails closed.
+      const overrideCfg = await readScopedConfiguration(
+        (args, cwd, options) => f.baseGit(["-c", `user.email=${OTHER_EMAIL}`, ...args], cwd, options),
+        reflinkRow.path
+      );
+      expect(overrideCfg).not.toBeNull();
+      expect(
+        await collectWatchedConfigFiles(overrideCfg!, reflinkRow.path, {
+          isRelevantKey: (section, key) => section === "user" && key === "email"
+        })
+      ).toBeNull();
     } finally {
       f.cleanup();
     }

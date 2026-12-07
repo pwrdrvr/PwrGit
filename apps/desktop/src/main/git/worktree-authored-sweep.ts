@@ -21,6 +21,8 @@ const MAX_PACKED_REFS_BYTES = 2 * 1024 * 1024;
 const MAX_SHALLOW_BYTES = 64 * 1024;
 const MAX_RACY_CONFIG_BYTES = 64 * 1024;
 const RACY_WINDOW_MS = 2_000;
+/** Covers coarse filesystem timestamp ticks (Windows ~15.6 ms, Linux ~4 ms). */
+const COARSE_FS_CLOCK_SLACK_NS = 20_000_000n;
 const MAX_PACKED_REFS_CACHE = 512;
 const MAX_LOG_FACTS = 4_096;
 const MAX_REPO_EMAIL_FACTS = 512;
@@ -339,31 +341,67 @@ function standardConfigCandidates(commonDir: string, gitDir: string | null): str
   return [...paths];
 }
 
+type ObservedWatchedFile = {
+  snap: WatchedFileSnapshot;
+  /** Latest mtime/ctime (ns) across the link and target, or null when ENOENT. */
+  latestChangeNs: bigint | null;
+};
+
+function maxBigInt(a: bigint, b: bigint): bigint {
+  return a >= b ? a : b;
+}
+
+async function readLiveHeadRef(
+  gitDir: string
+): Promise<{ ok: true; headRef: string | null } | { ok: false }> {
+  try {
+    const entry = await looseRefEntry(join(gitDir, "HEAD"));
+    if (entry === null || !entry.isFile()) return { ok: false };
+    const headRaw = (await readFile(join(gitDir, "HEAD"), "utf8")).trimEnd();
+    if (OID_RE.test(headRaw)) return { ok: true, headRef: null };
+    if (headRaw.startsWith("ref: ")) {
+      const refName = headRaw.slice("ref: ".length);
+      return isSafeBranchRef(refName) ? { ok: true, headRef: refName } : { ok: false };
+    }
+    return { ok: false };
+  } catch {
+    return { ok: false };
+  }
+}
+
 async function snapshotWatchedFile(
   filePath: string,
   observedAtWallMs: number
-): Promise<WatchedFileSnapshot | null> {
+): Promise<ObservedWatchedFile | null> {
   let linfo;
   try {
     linfo = await lstat(filePath, { bigint: true });
   } catch (cause) {
     const code = (cause as NodeJS.ErrnoException).code;
     if (code === "ENOENT" || code === "ENOTDIR") {
-      return { path: filePath, statVersion: null, lstatVersion: null, contentHash: null };
+      return {
+        snap: { path: filePath, statVersion: null, lstatVersion: null, contentHash: null },
+        latestChangeNs: null
+      };
     }
     return null;
   }
 
   let lstatVersion: string | null = null;
   let info = linfo;
+  let latestChangeNs = maxBigInt(linfo.mtimeNs, linfo.ctimeNs);
   if (linfo.isSymbolicLink()) {
     lstatVersion = formatStatVersion(linfo);
     try {
       info = await stat(filePath, { bigint: true });
+      latestChangeNs = maxBigInt(latestChangeNs, maxBigInt(info.mtimeNs, info.ctimeNs));
     } catch (cause) {
       const code = (cause as NodeJS.ErrnoException).code;
       if (code === "ENOENT" || code === "ENOTDIR") {
-        return { path: filePath, statVersion: null, lstatVersion, contentHash: null };
+        return {
+          snap: { path: filePath, statVersion: null, lstatVersion, contentHash: null },
+          latestChangeNs
+        };
       }
       return null;
     }
@@ -381,7 +419,10 @@ async function snapshotWatchedFile(
       return null;
     }
   }
-  return { path: filePath, statVersion: statVer, lstatVersion, contentHash };
+  return {
+    snap: { path: filePath, statVersion: statVer, lstatVersion, contentHash },
+    latestChangeNs
+  };
 }
 
 async function watchedFileMatches(snap: WatchedFileSnapshot): Promise<boolean> {
@@ -761,16 +802,18 @@ export class AuthoredFactCache {
     if (fact === null) return null;
 
     // Re-verify checkout state after `git log` so a concurrent HEAD move,
-    // replacement ref, graft, or shallow change cannot poison the OID cache.
+    // replacement ref, graft, or shallow change cannot poison the OID cache
+    // or leak an unverified moved-HEAD log to sibling worktrees awaiting pendingLogs.
     const after = await this.inspectCheckout(path);
     if (
-      after.status === "commit" &&
-      after.commonDir === head.commonDir &&
-      after.headOid === head.headOid &&
-      after.shallowVersion === head.shallowVersion
+      after.status !== "commit" ||
+      after.commonDir !== head.commonDir ||
+      after.headOid !== head.headOid ||
+      after.shallowVersion !== head.shallowVersion
     ) {
-      lruSet(this.logFacts, this.logKey(head.commonDir, head.headOid, head.shallowVersion), fact, MAX_LOG_FACTS);
+      return null;
     }
+    lruSet(this.logFacts, this.logKey(head.commonDir, head.headOid, head.shallowVersion), fact, MAX_LOG_FACTS);
     return fact;
   }
 
@@ -785,6 +828,8 @@ export class AuthoredFactCache {
       return readRawUserEmail(git, path);
     }
 
+    const priorWatchedPaths = new Set<string>();
+
     // 1. Check verified repo-wide EmailFact (memoized per commonDir within a sweep).
     const repoFact = lruGet(this.repoEmailFacts, head.commonDir);
     if (repoFact !== undefined && repoFact.envFingerprint === envFp) {
@@ -798,6 +843,7 @@ export class AuthoredFactCache {
       }
       const verified = await check;
       if (verified.valid) return verified.emailLower;
+      for (const f of repoFact.watchedFiles) priorWatchedPaths.add(f.path);
       this.repoEmailFacts.delete(head.commonDir);
       sweepCtx?.verifiedRepoEmails.delete(head.commonDir);
     }
@@ -809,6 +855,7 @@ export class AuthoredFactCache {
       if (await allWatchedFilesMatch(checkoutFact.watchedFiles)) {
         return checkoutFact.emailLower;
       }
+      for (const f of checkoutFact.watchedFiles) priorWatchedPaths.add(f.path);
       this.checkoutEmailFacts.delete(checkoutKey);
     }
 
@@ -819,7 +866,7 @@ export class AuthoredFactCache {
         const res = await inflightRepo;
         if (res.shared) return res.emailLower;
       } else {
-        const probe = this.fetchAndCacheUserEmail(git, path, head, envFp);
+        const probe = this.fetchAndCacheUserEmail(git, path, head, envFp, priorWatchedPaths);
         const repoPromise = probe.then((res): RepoEmailResolution =>
           res.shared ? { shared: true, emailLower: res.emailLower } : { shared: false }
         );
@@ -830,26 +877,32 @@ export class AuthoredFactCache {
       // Repo varies across worktrees: deduplicate identical checkout keys only.
       let inflightCheckout = sweepCtx.pendingCheckoutEmails.get(checkoutKey);
       if (inflightCheckout === undefined) {
-        inflightCheckout = this.fetchAndCacheUserEmail(git, path, head, envFp).then((r) => r.emailLower);
+        inflightCheckout = this.fetchAndCacheUserEmail(git, path, head, envFp, priorWatchedPaths).then((r) => r.emailLower);
         sweepCtx.pendingCheckoutEmails.set(checkoutKey, inflightCheckout);
       }
       return inflightCheckout;
     }
 
-    return (await this.fetchAndCacheUserEmail(git, path, head, envFp)).emailLower;
+    return (await this.fetchAndCacheUserEmail(git, path, head, envFp, priorWatchedPaths)).emailLower;
   }
 
   private async fetchAndCacheUserEmail(
     git: GitExec,
     path: string,
     head: VerifiedCommitHead,
-    envFp: string
+    envFp: string,
+    priorWatchedPaths: ReadonlySet<string>
   ): Promise<{ shared: boolean; emailLower: string | undefined }> {
     const preWallMs = wallClockMs();
-    const baseCandidates = standardConfigCandidates(head.commonDir, head.gitDir);
-    const preBaseSnaps = await Promise.all(
-      baseCandidates.map((filePath) => snapshotWatchedFile(filePath, preWallMs))
-    );
+    const preStartNs = BigInt(Math.floor(preWallMs * 1_000_000));
+    const preCandidateSet = new Set<string>([
+      ...standardConfigCandidates(head.commonDir, head.gitDir),
+      ...priorWatchedPaths
+    ]);
+    const [preBaseObserved, preHead] = await Promise.all([
+      Promise.all([...preCandidateSet].map((filePath) => snapshotWatchedFile(filePath, preWallMs))),
+      readLiveHeadRef(head.gitDir)
+    ]);
 
     const config = await readScopedConfiguration(git, path);
     if (config === null) {
@@ -872,21 +925,28 @@ export class AuthoredFactCache {
       return { shared: false, emailLower };
     }
 
-    // Confirm base config files did not change concurrently while `git config` ran.
-    if (preBaseSnaps.some((snap) => snap === null)) {
+    // Confirm pre-snapshotted config files did not change concurrently while `git config` ran.
+    if (preBaseObserved.some((obs) => obs === null)) {
       return { shared: false, emailLower };
     }
-    const validPreSnaps = preBaseSnaps as WatchedFileSnapshot[];
+    const validPreSnaps = (preBaseObserved as ObservedWatchedFile[]).map((obs) => obs.snap);
     if (!(await allWatchedFilesMatch(validPreSnaps))) {
       return { shared: false, emailLower };
     }
 
     const [variesAcrossWorktrees, collectedFiles] = await Promise.all([
       canConfigVaryAcrossWorktrees(config, path, { isRelevantKey: isIdentityConfigKey }),
-      collectWatchedConfigFiles(config, path)
+      collectWatchedConfigFiles(config, path, { isRelevantKey: isIdentityConfigKey })
     ]);
     if (collectedFiles === null) {
       return { shared: false, emailLower };
+    }
+
+    const observedFileOrigins = new Set<string>();
+    for (const entry of config.entries) {
+      if (entry.origin.startsWith("file:")) {
+        observedFileOrigins.add(resolve(path, entry.origin.slice("file:".length)));
+      }
     }
 
     const watchedPathSet = new Set<string>([
@@ -894,12 +954,29 @@ export class AuthoredFactCache {
       ...standardConfigCandidates(head.commonDir, variesAcrossWorktrees ? head.gitDir : null)
     ]);
     const postWallMs = wallClockMs();
-    const watchedSnaps = await Promise.all(
+    const watchedObserved = await Promise.all(
       [...watchedPathSet].map((filePath) => snapshotWatchedFile(filePath, postWallMs))
     );
-    if (watchedSnaps.some((snap) => snap === null)) {
+    if (watchedObserved.some((obs) => obs === null)) {
       return { shared: false, emailLower };
     }
+    const validWatched = watchedObserved as ObservedWatchedFile[];
+
+    // Close the TOCTOU window for newly-discovered files that were not in
+    // `preCandidateSet`: refuse to cache if a file that contributed config
+    // vanished or if a newly-discovered file was modified/created at or after
+    // `readScopedConfiguration` started (within coarse-FS timestamp slack).
+    const mutationCutoffNs = preStartNs - COARSE_FS_CLOCK_SLACK_NS;
+    for (const obs of validWatched) {
+      if (preCandidateSet.has(obs.snap.path)) continue;
+      if (obs.snap.statVersion === null && observedFileOrigins.has(obs.snap.path)) {
+        return { shared: false, emailLower };
+      }
+      if (obs.latestChangeNs !== null && obs.latestChangeNs >= mutationCutoffNs) {
+        return { shared: false, emailLower };
+      }
+    }
+
     // Re-check pre-snapshots after collecting includes so a late mutation is never cached.
     if (!(await allWatchedFilesMatch(validPreSnaps))) {
       return { shared: false, emailLower };
@@ -908,11 +985,21 @@ export class AuthoredFactCache {
     const fact: EmailFact = {
       emailLower,
       envFingerprint: envFp,
-      watchedFiles: watchedSnaps as WatchedFileSnapshot[]
+      watchedFiles: validWatched.map((obs) => obs.snap)
     };
     if (!variesAcrossWorktrees) {
       lruSet(this.repoEmailFacts, head.commonDir, fact, MAX_REPO_EMAIL_FACTS);
       return { shared: true, emailLower };
+    }
+
+    // Checkout-local identity can depend on `includeIf.onbranch:`; refuse to
+    // cache under `head.headRef` if HEAD switched branches before or during `git config`.
+    if (!preHead.ok || preHead.headRef !== head.headRef) {
+      return { shared: false, emailLower };
+    }
+    const postHead = await readLiveHeadRef(head.gitDir);
+    if (!postHead.ok || postHead.headRef !== head.headRef) {
+      return { shared: false, emailLower };
     }
     lruSet(this.checkoutEmailFacts, this.checkoutEmailKey(path, head), fact, MAX_CHECKOUT_EMAIL_FACTS);
     return { shared: false, emailLower };

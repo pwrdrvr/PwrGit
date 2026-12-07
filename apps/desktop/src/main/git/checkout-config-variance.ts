@@ -403,19 +403,30 @@ export async function canConfigVaryAcrossWorktrees(
   return false;
 }
 
+function splitConfigKey(normalizedKey: string): { section: string; key: string } | null {
+  const firstDot = normalizedKey.indexOf(".");
+  const lastDot = normalizedKey.lastIndexOf(".");
+  if (firstDot <= 0 || lastDot >= normalizedKey.length - 1) return null;
+  return { section: normalizedKey.slice(0, firstDot), key: normalizedKey.slice(lastDot + 1) };
+}
+
 /**
  * Collect every config file path that could affect the effective configuration
  * at `cwd`: every `file:` origin observed in `config`, plus every declared
  * `[include]` and `[includeIf ...]` target path (recursively, including paths
  * that currently return `ENOENT` so creating them later invalidates a cache).
  *
- * Returns `null` (fail closed) on non-`file:` origins (command/stdin/blob),
- * unresolvable include targets, or unreadable/malformed include files.
+ * Returns `null` (fail closed) on non-`file:` origins (except unrelated
+ * `command line:` flags such as `-c checkout.reflink=true` when `isRelevantKey`
+ * is provided), unresolvable include targets, or unreadable/malformed include files.
  */
 export async function collectWatchedConfigFiles(
   config: ScopedConfiguration,
   cwd: string,
-  options: { homeDir?: string } = {}
+  options: {
+    homeDir?: string;
+    isRelevantKey?: (section: string, key: string) => boolean;
+  } = {}
 ): Promise<string[] | null> {
   const homeDirs = resolveHomeCandidates(options.homeDir);
   const watched = new Set<string>();
@@ -423,12 +434,35 @@ export async function collectWatchedConfigFiles(
   const queue: string[] = [];
 
   for (const entry of config.entries) {
-    if (!entry.origin.startsWith("file:")) return null;
-    const declaringFile = resolve(cwd, entry.origin.slice("file:".length));
-    watched.add(declaringFile);
     const isIncludePath =
       entry.key === "include.path" ||
       (entry.key.startsWith("includeif.") && entry.key.endsWith(".path"));
+    if (!entry.origin.startsWith("file:")) {
+      // Allow unrelated command-line flags injected by the Git launcher (such
+      // as dugite's `-c checkout.reflink=true`) when a key filter is supplied,
+      // while still failing closed on relevant keys, includes, worktreeConfig,
+      // remote URLs (which can affect `includeIf.hasconfig`), and non-command origins.
+      if (
+        options.isRelevantKey === undefined ||
+        entry.scope !== "command" ||
+        entry.origin !== "command line:" ||
+        isIncludePath ||
+        entry.key === "extensions.worktreeconfig"
+      ) {
+        return null;
+      }
+      const parts = splitConfigKey(entry.key);
+      if (
+        parts === null ||
+        options.isRelevantKey(parts.section, parts.key) ||
+        (parts.section === "remote" && parts.key === "url")
+      ) {
+        return null;
+      }
+      continue;
+    }
+    const declaringFile = resolve(cwd, entry.origin.slice("file:".length));
+    watched.add(declaringFile);
     if (!isIncludePath) continue;
     if (entry.value === null) return null;
     if (entry.value === "") continue;
