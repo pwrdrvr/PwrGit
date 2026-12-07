@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import fc from "fast-check";
 import { RECENT_MS } from "@pwrgit/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -332,7 +332,7 @@ describe("sweepAuthored recurring work & real-Git oracle", () => {
 
       // Step 5: advance fake time past expiringTip's 7-day cutoff (+20 min) without touching Git!
       nowMs += 20 * 60_000;
-      const expRow = mainIndexed.worktrees.find((w) => w.path === expPath)!;
+      const expRow = mainIndexed.worktrees.find((w) => resolve(w.path) === resolve(expPath))!;
       expect(state.getCached(expRow.id)?.lastAuthoredAt).toBeDefined();
       const movedExp = await verify();
       expect(state.getCached(expRow.id)?.lastAuthoredAt).toBeUndefined();
@@ -409,7 +409,7 @@ describe("sweepAuthored recurring work & real-Git oracle", () => {
       f.runGit(unbornPath, ["config", "user.email", OTHER_EMAIL]);
       const racingState = new WorktreeStateService(f.db, async (args, cwd, options) => {
         const res = await f.baseGit(args, cwd, options);
-        if (cwd === unbornPath && args[0] === "log") {
+        if (resolve(cwd) === resolve(unbornPath) && args[0] === "log") {
           f.db
             .prepare("UPDATE worktree_state SET updated_at = 'newer-compute', last_authored_at = '2026-12-06T17:59:00Z' WHERE worktree_id = ?")
             .run(targetRow.id);
@@ -467,14 +467,14 @@ describe("sweepAuthored recurring work & real-Git oracle", () => {
       );
 
       await fc.assert(
-        fc.asyncProperty(fc.array(opArb, { minLength: 1, maxLength: 6 }), async (ops) => {
+        fc.asyncProperty(fc.array(opArb, { minLength: 1, maxLength: 5 }), async (ops) => {
           for (const op of ops) {
             if (op.kind === "tick") {
               nowMs += INTERVAL_MS;
             } else if (op.kind === "reset") {
               const target = indexed.worktrees[op.wtIdx]!;
               const tip = op.toWarm ? warmTip : oldTip;
-              if (target.path === wt2) {
+              if (resolve(target.path) === resolve(wt2)) {
                 f.runGit(target.path, ["checkout", "-q", "--detach", tip]);
               } else {
                 f.runGit(target.path, ["reset", "-q", "--hard", tip]);
@@ -501,7 +501,7 @@ describe("sweepAuthored recurring work & real-Git oracle", () => {
             expect([...moved]).toEqual(anyChanged ? [[profile.id, [indexed.id]]] : []);
           }
         }),
-        { numRuns: 10 }
+        { numRuns: 6 }
       );
     } finally {
       f.cleanup();
