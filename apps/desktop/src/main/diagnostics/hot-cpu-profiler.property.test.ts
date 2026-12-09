@@ -69,8 +69,8 @@ function config(root: string) {
   return { ...config, profileDurationMs: 500, maxProfiles: 1 };
 }
 
-async function session(root: string) {
-  const result = await createHotCpuProfileSession({ config: config(root), versions });
+async function session(root: string, profileConfig = config(root)) {
+  const result = await createHotCpuProfileSession({ config: profileConfig, versions });
   if (!result.ok) throw new Error(result.message);
   return result.session;
 }
@@ -579,15 +579,15 @@ it("records both matches in one profile, keeps its duration after reconfiguratio
 });
 
 describe("hot CPU recorder invariants", () => {
-  it("stops polling and writing samples once the final profile is captured", async () => {
+  async function assertPollingFollowsQuota(maxProfiles: number) {
     const root = await mkdtemp(join(tmpdir(), "pwrgit-cpu-cap-"));
+    const profileConfig = { ...config(root), maxProfiles, cooldownMs: 100 };
     const appendSample = vi.fn(async () => {});
     const appendEvent = vi.fn(async () => {});
-    const capture = { ...await session(root), appendSample, appendEvent };
+    const capture = { ...await session(root, profileConfig), appendSample, appendEvent };
     const target = recorder();
-    let reportProfileWritten!: () => void;
-    const profileWritten = new Promise<void>((resolve) => { reportProfileWritten = resolve; });
-    const profileConfig = config(root);
+    const onProfileWritten = vi.fn();
+    let reportProfileFinished: () => void;
     let cpu = 0;
     const getAppMetrics = vi.fn(() => [{
       pid: 42,
@@ -597,26 +597,85 @@ describe("hot CPU recorder invariants", () => {
     const profiler = new HotCpuProfiler({
       config: profileConfig, session: capture, logger, getAppMetrics,
       target: { debugger: target.debugger, getOSProcessId: () => 42 },
-      onProfileWritten: reportProfileWritten,
+      onProfileWritten,
+      onProfileFinished: () => reportProfileFinished(),
     });
 
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
     try {
       await profiler.start();
       await vi.advanceTimersByTimeAsync(0);
-      cpu = 80;
+      for (let index = 1; index <= maxProfiles; index++) {
+        const profileFinished = new Promise<void>((resolve) => { reportProfileFinished = resolve; });
+        cpu = 80;
+        await vi.advanceTimersByTimeAsync(profileConfig.intervalMs);
+        expect(appendEvent).toHaveBeenCalledWith(expect.objectContaining({
+          type: "profile-started", detail: expect.objectContaining({ index }),
+        }));
+        await vi.advanceTimersByTimeAsync(profileConfig.profileDurationMs);
+        await profileFinished;
+        expect(onProfileWritten).toHaveBeenCalledTimes(index);
+
+        const canResume = index < maxProfiles;
+        const sampleCount = appendSample.mock.calls.length;
+        const pollCount = getAppMetrics.mock.calls.length;
+        expect(profiler.canCaptureAnotherProfile()).toBe(canResume);
+        cpu = 0;
+        await vi.advanceTimersByTimeAsync((canResume ? 1 : 5) * profileConfig.intervalMs);
+        expect(appendSample).toHaveBeenCalledTimes(sampleCount + Number(canResume));
+        expect(getAppMetrics).toHaveBeenCalledTimes(pollCount + Number(canResume));
+      }
+    } finally {
+      await profiler.stop();
+      vi.useRealTimers();
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+
+  it("stops polling and writing samples once the final profile is captured", async () => {
+    await assertPollingFollowsQuota(1);
+  });
+
+  it("resumes polling only while the profile quota has slots remaining", async () => {
+    await fc.assert(fc.asyncProperty(fc.integer({ min: 2, max: 6 }), assertPollingFollowsQuota), {
+      examples: [[5]], numRuns: 10,
+    });
+  });
+
+  it("releases the recorder when both event writes for the final profile start fail", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pwrgit-cpu-start-failure-"));
+    const capture = await session(root);
+    const appendEvent = vi.spyOn(capture, "appendEvent").mockImplementation(async ({ type }) => {
+      if (type === "profile-started" || type === "profile-start-failed") {
+        throw new Error("fixture event write failure");
+      }
+    });
+    const target = recorder();
+    const finishCompanion = vi.fn(async (_profileWritten: boolean) => {});
+    const profileConfig = config(root);
+    const profiler = new HotCpuProfiler({
+      config: profileConfig, session: { ...capture, appendSample: async () => {} }, logger,
+      getAppMetrics: () => [{
+        pid: 42,
+        cpu: { percentCPUUsage: 80, idleWakeupsPerSecond: 0 },
+        memory: { workingSetSize: 1, peakWorkingSetSize: 1 },
+      }] as ProcessMetric[],
+      target: { debugger: target.debugger, getOSProcessId: () => 42 },
+      onProfileTriggered: () => finishCompanion,
+    });
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    try {
+      await profiler.start();
+      expect(target.debugger.isAttached()).toBe(true);
+      await vi.advanceTimersByTimeAsync(0);
       await vi.advanceTimersByTimeAsync(profileConfig.intervalMs);
       expect(appendEvent).toHaveBeenCalledWith(expect.objectContaining({ type: "profile-started" }));
-      await vi.advanceTimersByTimeAsync(profileConfig.profileDurationMs);
-      await profileWritten;
-      const sampleCount = appendSample.mock.calls.length;
-      const pollCount = getAppMetrics.mock.calls.length;
-      expect(sampleCount).toBeGreaterThan(0);
+      expect(appendEvent).toHaveBeenCalledWith(expect.objectContaining({ type: "profile-start-failed" }));
+      expect(finishCompanion).toHaveBeenCalledExactlyOnceWith(false);
       expect(profiler.canCaptureAnotherProfile()).toBe(false);
-
-      await vi.advanceTimersByTimeAsync(5 * profileConfig.intervalMs);
-      expect(appendSample).toHaveBeenCalledTimes(sampleCount);
-      expect(getAppMetrics).toHaveBeenCalledTimes(pollCount);
+      expect(target.debugger.isAttached()).toBe(false);
+      expect(target.commands).toContain("Profiler.stop");
     } finally {
       await profiler.stop();
       vi.useRealTimers();

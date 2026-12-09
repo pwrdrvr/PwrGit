@@ -604,16 +604,19 @@ export class HotCpuProfiler {
     } catch (error) {
       this.activeProfileTrigger = null;
       this.profiling = false;
-      await this.finishProfileCompanion(false);
-      this.onProfileFinished?.();
-      await this.session.appendEvent({
-        capturedAt: this.now().toISOString(),
-        type: "profile-start-failed",
-        detail: { error: serializeError(error) },
-      });
-      this.logger.error("CPU profile failed to start", error);
-      await this.discardRecording();
-      this.detachDebugger();
+      try {
+        await this.finishProfileCompanion(false);
+        this.onProfileFinished?.();
+        await this.session.appendEvent({
+          capturedAt: this.now().toISOString(),
+          type: "profile-start-failed",
+          detail: { error: serializeError(error) },
+        });
+        this.logger.error("CPU profile failed to start", error);
+      } finally {
+        await this.discardRecording();
+        this.detachDebugger();
+      }
     }
   }
 
