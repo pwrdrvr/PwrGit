@@ -528,16 +528,9 @@ test.describe("Clone dialog layout", () => {
       h.repository("paper/kite", host as string)
     ]), ENTERPRISE_HOST);
     await page.keyboard.press("ArrowDown");
-    await page.waitForFunction(
-      (host) =>
-        (window as unknown as { __harness: Harness }).__harness
-          .pending()
-          .some((p) => p.name === "repo:forkTargets" && (p.request as { hostname?: string }).hostname === host),
-      ENTERPRISE_HOST,
-      { timeout: 5_000, polling: POLL_MS }
-    );
+    expect(await waitForPending(page, "repo:forkTargets", true)).toBe(true);
     expect((await harness(page, (h) => h.pending())).filter((p) => p.name === "repo:forkTargets"))
-      .toContainEqual({ name: "repo:forkTargets", request: { host: "github", hostname: ENTERPRISE_HOST } });
+      .toEqual([{ name: "repo:forkTargets", request: { host: "github", hostname: ENTERPRISE_HOST } }]);
     await harness(page, (h) => h.settle("repo:forkTargets", undefined));
     await frames(page);
     const before = await harness(page, (h) => h.measure());

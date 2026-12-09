@@ -355,6 +355,12 @@ export function CloneRepoDialog({
     repository: CloneRepository | null;
     error: string | null;
   } | null>(null);
+  /** Exact-check answer for what is typed in the box, kept independent of any
+   *  follow-up check triggered by stepping across `selectedRepository` rows. */
+  const [inputCheckedAnswer, setInputCheckedAnswer] = useState<{
+    target: string;
+    repository: CloneRepository | null;
+  } | null>(null);
   /** The row the user steered the highlight to (arrows, hover, a pick), by
    *  identity rather than index: rows are held while the next answer comes
    *  and are reordered or dropped when it does, and an index then pointed at
@@ -405,6 +411,13 @@ export function CloneRepoDialog({
   const [hostVerification, setHostVerification] = useState<SshHostVerification | null>(null);
   const [commandCopied, setCommandCopied] = useState(false);
   const activeCloneIdRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const sourceInputRef = useRef<HTMLInputElement>(null);
   const destinationInputRef = useRef<HTMLInputElement>(null);
   const submitRef = useRef<HTMLButtonElement>(null);
@@ -538,6 +551,10 @@ export function CloneRepoDialog({
       : inputExactRepo !== null
         ? `forge|${inputExactRepo.host}|${inputExactRepo.hostname}|${inputExactRepo.nameWithOwner}`
         : null;
+  const inputCheckedRepository =
+    inputCheckTarget !== null && inputCheckedAnswer?.target === inputCheckTarget
+      ? inputCheckedAnswer.repository
+      : null;
   const checkedRepository =
     checkTarget !== null && checkedAnswer?.target === checkTarget
       ? checkedAnswer.repository
@@ -546,6 +563,9 @@ export function CloneRepoDialog({
     checkTarget !== null && checkedAnswer?.target === checkTarget
       ? checkedAnswer.error
       : null;
+  useEffect(() => {
+    setInputCheckedAnswer(null);
+  }, [inputCheckTarget]);
 
   const localSelected = selectedRepository?.localPath !== undefined;
   const activeHost = localSelected ? host : (selectedRepository?.host ?? exactHost ?? host);
@@ -621,32 +641,48 @@ export function CloneRepoDialog({
 
   // Keyed on strings, for the reason ForkRepoDialog's preflight is: the
   // source object is replaced by every pick, the slug it names is not.
+  const userPicked = pickedBy === "user";
   const forkSourceKey = forgeSource === null ? null : forgeRepoKey(forgeSource);
   const forkTargetLogin = forkTarget?.login ?? null;
   const forkOwnersLoaded = forkOwners !== null;
+  const preflightKey =
+    forgeSource === null || !forkOwnersLoaded || forkTargetLogin === null
+      ? null
+      : `${forkSourceKey}|${forkTargetLogin}`;
+  const preflightDispatchedKeyRef = useRef<string | null>(null);
   useEffect(() => {
+    preflightDispatchedKeyRef.current = null;
     setForkPreflight(null);
     setForkCheckError(null);
-    // No account to fork into is answered without asking the forge.
-    if (forgeSource === null || !forkOwnersLoaded || forkTargetLogin === null) {
+  }, [preflightKey, profile.id]);
+  useEffect(() => {
+    if (
+      preflightKey === null ||
+      forgeSource === null ||
+      forkTargetLogin === null ||
+      preflightDispatchedKeyRef.current === preflightKey
+    ) {
       return undefined;
     }
-    let active = true;
-    void dispatch("repo:forkPreflight", {
-      profileId: profile.id,
-      source: forgeSource.nameWithOwner,
-      host: forgeSource.host,
-      hostname: forgeSource.hostname,
-      targetOwner: forkTargetLogin
-    }).then((result) => {
-      if (!active) return;
-      if (result.ok) setForkPreflight(result.value);
-      else setForkCheckError(result.error.message);
-    });
+    const key = preflightKey;
+    const timeout = window.setTimeout(() => {
+      preflightDispatchedKeyRef.current = key;
+      void dispatch("repo:forkPreflight", {
+        profileId: profile.id,
+        source: forgeSource.nameWithOwner,
+        host: forgeSource.host,
+        hostname: forgeSource.hostname,
+        targetOwner: forkTargetLogin
+      }).then((result) => {
+        if (!mountedRef.current || preflightDispatchedKeyRef.current !== key) return;
+        if (result.ok) setForkPreflight(result.value);
+        else setForkCheckError(result.error.message);
+      });
+    }, userPicked ? 0 : 300);
     return () => {
-      active = false;
+      window.clearTimeout(timeout);
     };
-  }, [forkSourceKey, forkTargetLogin, forkOwnersLoaded, profile.id]);
+  }, [preflightKey, userPicked, profile.id]);
 
   const forkCard = forkCardState({
     preflight: forkPreflight,
@@ -705,6 +741,10 @@ export function CloneRepoDialog({
   const preflightWillAnswer =
     forkOwners === null ||
     (forkTargetLogin !== null && ownersAnswer !== "failed" && forkCheckError === null);
+  const lineageDispatchedKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    lineageDispatchedKeyRef.current = null;
+  }, [forkSourceKey, profile.id]);
   useEffect(() => {
     if (
       forgeSource === null ||
@@ -712,25 +752,29 @@ export function CloneRepoDialog({
       pickNamesParent ||
       pickSaysNotFork ||
       lineageAnswered ||
-      preflightWillAnswer
+      preflightWillAnswer ||
+      lineageDispatchedKeyRef.current === forkSourceKey
     ) {
       return undefined;
     }
     const key = forkSourceKey;
-    let active = true;
-    void dispatch("repo:checkCloneSource", {
-      profileId: profile.id,
-      nameWithOwner: forgeSource.nameWithOwner,
-      host: forgeSource.host,
-      hostname: forgeSource.hostname
-    }).then((result) => {
-      // A failure settles it too: the dialog stops waiting and adds nothing.
-      if (active) setLineageAnswer({ key, repository: result.ok ? result.value : null });
-    });
+    const timeout = window.setTimeout(() => {
+      lineageDispatchedKeyRef.current = key;
+      void dispatch("repo:checkCloneSource", {
+        profileId: profile.id,
+        nameWithOwner: forgeSource.nameWithOwner,
+        host: forgeSource.host,
+        hostname: forgeSource.hostname
+      }).then((result) => {
+        // A failure settles it too: the dialog stops waiting and adds nothing.
+        if (!mountedRef.current || lineageDispatchedKeyRef.current !== key) return;
+        setLineageAnswer({ key, repository: result.ok ? result.value : null });
+      });
+    }, userPicked ? 0 : 300);
     return () => {
-      active = false;
+      window.clearTimeout(timeout);
     };
-  }, [forkSourceKey, pickNamesParent, pickSaysNotFork, lineageAnswered, preflightWillAnswer, profile.id]);
+  }, [forkSourceKey, pickNamesParent, pickSaysNotFork, lineageAnswered, preflightWillAnswer, userPicked, profile.id]);
   const [keepUpstream, setKeepUpstream] = useState(true);
   const [upstreamPick, setUpstreamPick] = useState<string | null>(null);
   const lineageSource = cloneLineageSource(
@@ -814,6 +858,7 @@ export function CloneRepoDialog({
     setChecking(true);
     let active = true;
     const target = checkTarget;
+    const answersInput = target === inputCheckTarget;
     const timeout = window.setTimeout(() => {
       const checked =
         localSourcePath === null
@@ -838,6 +883,7 @@ export function CloneRepoDialog({
         setChecking(false);
         if (result.ok) {
           setCheckedAnswer({ target, repository: result.value, error: null });
+          if (answersInput) setInputCheckedAnswer({ target, repository: result.value });
           // The forge's own read of the repository: whether it is a fork is
           // answered, and the lineage lookup need not ask again.
           if (result.value.localPath === undefined) {
@@ -848,9 +894,12 @@ export function CloneRepoDialog({
           // from the query: `chooseRepository` rewrites `sourceQuery` to the
           // bare slug, and a slug has lost which instance it came from — a
           // re-parse would hand back clone URLs pointing at the SaaS host.
-          setCheckedAnswer({ target, repository: unverifiedCloneRepository(exactRepo), error: null });
+          const unverified = unverifiedCloneRepository(exactRepo);
+          setCheckedAnswer({ target, repository: unverified, error: null });
+          if (answersInput) setInputCheckedAnswer({ target, repository: unverified });
         } else {
           setCheckedAnswer({ target, repository: null, error: result.error.message });
+          if (answersInput) setInputCheckedAnswer({ target, repository: null });
         }
       });
     }, 300);
@@ -873,13 +922,14 @@ export function CloneRepoDialog({
     // next request (and through a pick, which rewrites the box) stay put.
     const ranked = rankCloneRepositories(search.repositories, search.query || sourceQuery);
     const rowKey = sourceRowKey;
-    const first = selectedRepository ?? checkedRepository;
-    // The pick or the confirmed exact name leads only when the search did not
-    // already list it. Moving a listed row to the top on the pick put a
-    // different repository under the pointer that had just chosen.
-    const rows = first !== null && !ranked.some((row) => rowKey(row) === rowKey(first))
-      ? [first, ...ranked]
-      : ranked;
+    // Keep both the typed exact-name row (if confirmed) and any picked row
+    // without reordering `ranked`, so stepping onto a search row never drops
+    // the typed slug from the list.
+    const leading = [inputCheckedRepository, selectedRepository, checkedRepository].filter(
+      (row): row is CloneRepository =>
+        row !== null && !ranked.some((candidate) => rowKey(candidate) === rowKey(row))
+    );
+    const rows = leading.length > 0 ? [...leading, ...ranked] : ranked;
     const seen = new Set<string>();
     return rows.filter((row) => {
       const key = rowKey(row);
@@ -887,7 +937,7 @@ export function CloneRepoDialog({
       seen.add(key);
       return true;
     });
-  }, [search.repositories, search.query, sourceQuery, checkedRepository, selectedRepository]);
+  }, [search.repositories, search.query, sourceQuery, inputCheckedRepository, checkedRepository, selectedRepository]);
   const steeredIndex = highlightKey === null
     ? -1
     : sourceResults.findIndex((row) => sourceRowKey(row) === highlightKey);
@@ -955,8 +1005,10 @@ export function CloneRepoDialog({
   const ownersTargetKnown =
     ownersTarget !== null && ownersByInstance[ownersTarget.key] !== undefined;
   // Keyed on the instance alone, so a lookup the typing started is the one
-  // the pick waits for rather than a second call for the same answer.
-  const ownersTargetPicked = ownersTarget !== null && ownersTarget.key === ownersKey;
+  // the pick waits for rather than a second call for the same answer. Only an
+  // explicit user pick bypasses the 300ms debounce; arrow-stepping automatic
+  // picks waits for navigation to settle.
+  const ownersTargetPicked = userPicked && ownersTarget !== null && ownersTarget.key === ownersKey;
   /** Instances asked and not yet answered. An answer is stored under its own
    *  key, so editing the query away and back keeps it rather than asking the
    *  forge a second time and making the pick wait on that. */
@@ -979,7 +1031,7 @@ export function CloneRepoDialog({
       });
     }, ownersTargetPicked ? 0 : 300);
     return () => window.clearTimeout(timeout);
-  }, [ownersTarget?.key, ownersTargetKnown]);
+  }, [ownersTarget?.key, ownersTargetKnown, ownersTargetPicked]);
 
 
   const searchOwners = [...new Set((catalog?.owners ?? [])
@@ -1105,24 +1157,14 @@ export function CloneRepoDialog({
     window.requestAnimationFrame(() => destinationInputRef.current?.focus());
   };
 
-  // If late forge discovery or sign-out starts a new search while only an
-  // automatic pick is active, drop the stale auto-pick until the fresh search
-  // settles. A manual click/Enter pick is held.
-  useEffect(() => {
-    if (pickedBy !== "auto") return;
-    if (searchEnabled && !searchSettled) {
-      setSelectedRepository(null);
-      setPickedBy(null);
-    }
-  }, [pickedBy, searchEnabled, searchSettled]);
-
   // A settled search or exact-name / local-path check that found something
   // picks the row Enter would take, keeping the typed text and focus intact.
   // Passing null for `picked` while `pickedBy !== "user"` keeps ArrowUp /
-  // ArrowDown stepping declarative and immune to a key arriving between render
-  // and effect commit.
+  // ArrowDown stepping declarative and clears stale auto-picks whenever no
+  // active search or input check backs them (sign-out, scope unavailable, or
+  // late discovery), while never disturbing an active clone or manual pick.
   const inputCheckSettled =
-    inputCheckTarget !== null && !checking && checkedAnswer?.target === inputCheckTarget;
+    inputCheckTarget !== null && inputCheckedAnswer?.target === inputCheckTarget;
   const autoPick = autoPickCloneSource({
     query: sourceQuery,
     rows: sourceResults,
@@ -1132,14 +1174,23 @@ export function CloneRepoDialog({
     searchSettled,
     checkEnabled: inputCheckTarget !== null,
     checkSettled: inputCheckSettled,
-    picked: pickedBy === "user" ? selectedRepository : null
+    picked: userPicked ? selectedRepository : null
   });
   const autoPickKey = autoPick === null ? null : sourceRowKey(autoPick);
   const selectedKey = selectedRepository === null ? null : sourceRowKey(selectedRepository);
   useEffect(() => {
-    if (autoPick === null || busy || autoPickKey === selectedKey) return;
-    selectRepository(autoPick, "auto");
-  }, [autoPickKey, selectedKey, busy]);
+    if (busy || userPicked) return;
+    if (autoPick === null) {
+      if (pickedBy === "auto") {
+        setSelectedRepository(null);
+        setPickedBy(null);
+      }
+      return;
+    }
+    if (autoPickKey !== selectedKey) {
+      selectRepository(autoPick, "auto");
+    }
+  }, [autoPickKey, selectedKey, pickedBy, userPicked, busy]);
 
   const activeDestination = noFolder
     ? noFolderDestination

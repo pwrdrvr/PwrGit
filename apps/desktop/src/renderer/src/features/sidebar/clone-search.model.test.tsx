@@ -198,20 +198,24 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
   ));
   await flush();
 
-  let steered = false;
+  let arrowed = false;
+  let hovered = false;
   let manualPick = false;
   for (const [step, c] of commands.entries()) {
     const label = `${step}: ${JSON.stringify(c)}`;
     const beforeRows = listed();
     const beforeHighlight = highlighted();
     const beforeHighlightKey = beforeHighlight === undefined ? null : keyOf(beforeHighlight);
+    const beforePicked = picked();
+    const beforePickedKey = beforePicked === undefined ? null : keyOf(beforePicked);
     let expectPick: string | null | undefined;
     const typed = input().value.trim();
-    const steeredBefore = steered;
+    const steeredBefore = arrowed || hovered;
     switch (c.kind) {
       case "type":
         await setValue(input(), c.text);
-        steered = false;
+        arrowed = false;
+        hovered = false;
         manualPick = false;
         break;
       case "answer": {
@@ -243,13 +247,13 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
       }
       case "arrow":
         await key(c.dir === 1 ? "ArrowDown" : "ArrowUp");
-        steered = true;
+        arrowed = true;
         break;
       case "hover": {
         const el = rowEls()[c.index];
         if (el === undefined || el.disabled) continue;
         await act(async () => { el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); });
-        steered = true;
+        hovered = true;
         break;
       }
       case "enter":
@@ -276,7 +280,8 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
         const select = scopeSelect();
         if (select.disabled || ![...select.options].some((o) => o.value === c.value && !o.disabled)) continue;
         await setValue(select, c.value);
-        steered = false;
+        arrowed = false;
+        hovered = false;
         manualPick = false;
         break;
       }
@@ -301,14 +306,14 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
       }
     }
 
-    // P1: unpicked rows come from instances the current search asks.
+    // P1: rows not manually picked come from instances the current search asks.
     const asked = askedNow();
     // A pasted URL names its own instance, so its confirmed row is not a
     // search result — exempt while the box still holds that URL.
     const url = /^https:\/\/([^/]+)\/(.+)$/.exec(input().value.trim());
     const urlRow = url === null ? null : `${url[2]}@${url[1]}`;
     for (const el of rowEls()) {
-      if (el.classList.contains("is-picked") || keyOf(el) === urlRow) continue;
+      if ((manualPick && el.classList.contains("is-picked")) || keyOf(el) === urlRow) continue;
       const host = el.querySelector(".clone-source-row__host")?.textContent ?? "";
       expect({ label, row: keyOf(el), asked }, "every row is from an instance this search asks")
         .toEqual({ label, row: keyOf(el), asked: asked.includes(host) ? asked : [...asked, `NOT ${host}`] });
@@ -317,7 +322,7 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
     // P2: replacing rows keeps the highlight on the same repository.
     const afterRows = listed();
     if (
-      c.kind === "answer" && steered && !manualPick && beforeHighlightKey !== null &&
+      c.kind === "answer" && (arrowed || hovered) && !manualPick && beforeHighlightKey !== null &&
       afterRows.includes(beforeHighlightKey) && afterRows.join() !== beforeRows.join()
     ) {
       const h = highlighted();
@@ -327,9 +332,14 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
 
     // P4: settled and not manually picked, the list is the latest answer.
     const latest = world.latest;
+    const scopeValue = scopeSelect().value;
+    const scopeMatches =
+      latest !== null &&
+      (scopeValue === latest.scope || (scopeValue === "" && asked.length === 1 && latest.scope === asked[0]));
     const searchSettled =
       world.pending.length === 0 && !searching() && !manualPick && latest !== null &&
-      input().value.trim() === latest.query && scopeSelect().value === latest.scope;
+      input().value.trim() === latest.query && scopeMatches &&
+      asked.length > 0;
     if (searchSettled && latest !== null) {
       const extra = afterRows.filter((r) => !latest.rows.includes(r));
       expect({ label, missing: latest.rows.filter((r) => !afterRows.includes(r)) }, "every answered row is listed")
@@ -352,14 +362,30 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
       }
     }
 
-    // P7: a settled search or pasted URL with a listed row picks one by itself.
+    // P7: a settled search or pasted URL with a listed row picks one by itself;
+    // an unsettled query or signed-out scope never holds a stale auto-pick;
+    // hover never changes an automatic pick.
     const checkingNow = container.querySelector(".clone-input-status")?.textContent === "checking…";
     const urlSettled = urlRow !== null && !checkingNow && afterRows.includes(urlRow);
+    const currentPicked = picked();
+    const currentPickedKey = currentPicked === undefined ? null : keyOf(currentPicked);
     if ((searchSettled || urlSettled) && afterRows.length > 0 && !checkingNow) {
       expect(
-        { label, rows: afterRows, picked: picked() === undefined ? null : keyOf(picked()!) },
+        { label, rows: afterRows, picked: currentPickedKey },
         "a settled result is picked automatically"
       ).not.toEqual({ label, rows: afterRows, picked: null });
+    }
+    if (!manualPick && !searchSettled && !urlSettled) {
+      expect(
+        { label, rows: afterRows, picked: currentPickedKey },
+        "an unsettled query or unavailable scope never leaves a stale auto-pick"
+      ).toEqual({ label, rows: afterRows, picked: null });
+    }
+    if (c.kind === "hover" && !manualPick) {
+      expect(
+        { label, beforePickedKey, currentPickedKey },
+        "hover never changes an automatic pick"
+      ).toEqual({ label, beforePickedKey, currentPickedKey: beforePickedKey });
     }
   }
 }
@@ -466,4 +492,37 @@ it("a settled search auto-picks the top row and ignores hover", async () => {
   ]);
   expect(picked()).toBeDefined();
   expect(keyOf(picked()!)).toBe(listed()[0]);
+});
+
+// Finding 1: stepping across results for a bare owner/name in a single-instance
+// scope overwrote checkedAnswer.target with the stepped row, freezing
+// inputCheckSettled to false and stalling subsequent ArrowDown/ArrowUp presses.
+it("arrow stepping keeps moving on a bare owner/name in a single-instance scope", async () => {
+  await replay(false, [
+    { kind: "type", text: "paper/kite" },
+    { kind: "wait" },
+    { kind: "answer", which: "latest", mask: 0b1111 },
+    { kind: "arrow", dir: 1 },
+    { kind: "wait" },
+    { kind: "arrow", dir: 1 },
+    { kind: "arrow", dir: -1 },
+    { kind: "arrow", dir: -1 }
+  ]);
+  expect(listed()[0]).toBe(`paper/kite@${GH}`);
+  expect(keyOf(picked()!)).toBe(`paper/kite@${GH}`);
+});
+
+// Finding 2: if the selected scope instance signs out while an auto-pick is
+// active, the stale auto-pick must clear so the unavailable message appears.
+it("signing out the selected scope clears a stale auto-pick", async () => {
+  await replay(true, [
+    { kind: "scope", value: LAB },
+    { kind: "type", text: "kite" },
+    { kind: "wait" },
+    { kind: "answer", which: "latest", mask: 0b111 },
+    { kind: "lab", present: false }
+  ]);
+  expect(picked()).toBeUndefined();
+  expect(rowEls()).toHaveLength(0);
+  expect(container.querySelector(".clone-empty")?.textContent).toContain(`${LAB} is unavailable`);
 });

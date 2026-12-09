@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CloneCatalog, CloneRepository, CloneSearchSkip, ForgeKind, ProfileId } from "@pwrgit/shared";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 
@@ -128,11 +128,13 @@ export function useCloneSearch(input: {
   hold?: boolean;
 }): CloneSearch {
   const { profileId, query, host, hostname, instanceSet, enabled, hold = false } = input;
+  const trimmed = query.trim();
+  const requestKey = cloneSearchKey({ query: trimmed, host, hostname, instanceSet });
+  const scopedKey = `${profileId}|${requestKey}`;
   const [state, setState] = useState<CloneSearch>(IDLE);
+  const answeredScopedKeyRef = useRef("");
 
   useEffect(() => {
-    const trimmed = query.trim();
-    const requestKey = cloneSearchKey({ query: trimmed, host, hostname, instanceSet });
     const asked = hostname !== undefined
       ? new Set([hostname])
       : instanceSet === undefined
@@ -152,7 +154,14 @@ export function useCloneSearch(input: {
       return;
     }
     if (!enabled || trimmed === "") {
+      answeredScopedKeyRef.current = "";
       setState(IDLE);
+      return;
+    }
+    // If `hold` just released back to the exact query/scope/profile already
+    // answered (or only whitespace changed), keep the settled answer instead of
+    // flashing `searching: true` and re-asking the forge.
+    if (answeredScopedKeyRef.current === scopedKey) {
       return;
     }
     setState((current) => ({
@@ -172,6 +181,7 @@ export function useCloneSearch(input: {
         ...(hostname === undefined ? {} : { hostname })
       }).then((result) => {
         if (!active) return;
+        answeredScopedKeyRef.current = scopedKey;
         if (result.ok) {
           setState({
             repositories: result.value.repositories,
@@ -199,7 +209,7 @@ export function useCloneSearch(input: {
       active = false;
       window.clearTimeout(timeout);
     };
-  }, [profileId, query, host, hostname, instanceSet, enabled, hold]);
+  }, [profileId, trimmed, requestKey, scopedKey, host, hostname, instanceSet, enabled, hold]);
 
   return state;
 }
