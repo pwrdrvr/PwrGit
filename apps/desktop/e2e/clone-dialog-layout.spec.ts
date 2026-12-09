@@ -497,9 +497,16 @@ test.describe("Clone dialog layout", () => {
     await expect(rows).toHaveCount(2);
     await expect(rows.nth(1)).toHaveClass(/is-picked/);
     await expect(page.locator(".clone-input-host")).toHaveText(hostname);
-    expect(await waitForPending(page, "repo:checkCloneSource", true)).toBe(true);
-    expect((await harness(page, (h) => h.pending())).find((p) => p.name === "repo:checkCloneSource")?.request)
-      .toMatchObject({ hostname });
+    await page.waitForFunction(
+      (host) =>
+        (window as unknown as { __harness: Harness }).__harness
+          .pending()
+          .some((p) => p.name === "repo:checkCloneSource" && (p.request as { hostname?: string }).hostname === host),
+      hostname,
+      { timeout: 5_000, polling: POLL_MS }
+    );
+    expect((await harness(page, (h) => h.pending())).filter((p) => p.name === "repo:checkCloneSource"))
+      .toContainEqual(expect.objectContaining({ request: expect.objectContaining({ hostname }) }));
     await harness(page, (h) => h.settle("repo:checkCloneSource", { kind: "found", repository: {} }));
     if (shots) {
       await page.mouse.move(0, 0);

@@ -43,6 +43,12 @@ import { CloneRepoDialog } from "./CloneRepoDialog";
  *  P6. Once nothing is in flight, every instance the latest All answer says
  *      failed is named in the box, a lapsed sign-in with its CLI command,
  *      also beside other instances' rows.
+ *  P7. Once nothing is in flight for what is typed and at least one row is
+ *      listed, a row is picked automatically (the primary button is not left
+ *      disabled beside a settled result), never a held row from an earlier
+ *      query or scope and never hijacked by hover.
+ *  P8. After the debounce window elapses with no matching request in flight,
+ *      the results box never stays stuck in `searching`.
  *
  * Every host, account and repository is contrived. `MBT_RUNS` widens it.
  */
@@ -50,13 +56,13 @@ import { CloneRepoDialog } from "./CloneRepoDialog";
 const GH = "github.com";
 const LAB = "github.northwind-labs.net";
 const SLUGS = ["paper/kite", "paper/kite-docs", "glide/kite", "o-dev/kite-sim"];
-const TEXTS = ["kite", "paper/kite", "glide", "", "kite-", "https://github.northwind-labs.net/glide/kite"];
+const TEXTS = ["kite", "kite ", "paper/kite", "glide", "", "kite-", "https://github.northwind-labs.net/glide/kite"];
 
 type Req = { id: number; query: string; host: string; hostname?: string; asked: string[] };
 type World = {
   labPresent: boolean;
   pending: (Req & { resolve: (value: unknown) => void })[];
-  latest: { query: string; scope: string; rows: string[]; skipped: { hostname: string; code: string }[] } | null;
+  latest: { id: number; query: string; scope: string; asked: string[]; rows: string[]; skipped: { hostname: string; code: string }[] } | null;
   nextId: number;
 };
 let world: World;
@@ -194,19 +200,25 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
   ));
   await flush();
 
-  let steered = false;
+  let arrowed = false;
+  let hovered = false;
+  let manualPick = false;
   for (const [step, c] of commands.entries()) {
     const label = `${step}: ${JSON.stringify(c)}`;
     const beforeRows = listed();
     const beforeHighlight = highlighted();
     const beforeHighlightKey = beforeHighlight === undefined ? null : keyOf(beforeHighlight);
+    const beforePicked = picked();
+    const beforePickedKey = beforePicked === undefined ? null : keyOf(beforePicked);
     let expectPick: string | null | undefined;
     const typed = input().value.trim();
-    const steeredBefore = steered;
+    const steeredBefore = arrowed || hovered;
     switch (c.kind) {
       case "type":
         await setValue(input(), c.text);
-        steered = false;
+        arrowed = false;
+        hovered = false;
+        manualPick = false;
         break;
       case "answer": {
         if (world.pending.length === 0) continue;
@@ -226,7 +238,7 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
         const isLatest = world.pending.every((p) => p.id < req.id);
         if (isLatest) {
           world.latest = {
-            query: req.query, scope: req.hostname ?? "", rows: rows.map(([s, h]) => `${s}@${h}`),
+            id: req.id, query: req.query, scope: req.hostname ?? "", asked: req.asked, rows: rows.map(([s, h]) => `${s}@${h}`),
             skipped: c.fail === true ? [] : skipped
           };
         }
@@ -237,24 +249,26 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
       }
       case "arrow":
         await key(c.dir === 1 ? "ArrowDown" : "ArrowUp");
-        steered = true;
+        arrowed = true;
         break;
       case "hover": {
         const el = rowEls()[c.index];
         if (el === undefined || el.disabled) continue;
         await act(async () => { el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); });
-        steered = true;
+        hovered = true;
         break;
       }
       case "enter":
         expectPick = beforeHighlightKey;
         await key("Enter");
+        if (picked() !== undefined) manualPick = true;
         break;
       case "click": {
         const el = rowEls()[c.index];
         if (el === undefined || el.disabled) continue;
         expectPick = keyOf(el);
         await act(async () => el.click());
+        manualPick = true;
         break;
       }
       case "lab":
@@ -268,7 +282,9 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
         const select = scopeSelect();
         if (select.disabled || ![...select.options].some((o) => o.value === c.value && !o.disabled)) continue;
         await setValue(select, c.value);
-        steered = false;
+        arrowed = false;
+        hovered = false;
+        manualPick = false;
         break;
       }
       case "wait":
@@ -292,14 +308,14 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
       }
     }
 
-    // P1: unpicked rows come from instances the current search asks.
+    // P1: rows not manually picked come from instances the current search asks.
     const asked = askedNow();
     // A pasted URL names its own instance, so its confirmed row is not a
     // search result — exempt while the box still holds that URL.
     const url = /^https:\/\/([^/]+)\/(.+)$/.exec(input().value.trim());
     const urlRow = url === null ? null : `${url[2]}@${url[1]}`;
     for (const el of rowEls()) {
-      if (el.classList.contains("is-picked") || keyOf(el) === urlRow) continue;
+      if ((manualPick && el.classList.contains("is-picked")) || keyOf(el) === urlRow) continue;
       const host = el.querySelector(".clone-source-row__host")?.textContent ?? "";
       expect({ label, row: keyOf(el), asked }, "every row is from an instance this search asks")
         .toEqual({ label, row: keyOf(el), asked: asked.includes(host) ? asked : [...asked, `NOT ${host}`] });
@@ -308,7 +324,7 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
     // P2: replacing rows keeps the highlight on the same repository.
     const afterRows = listed();
     if (
-      c.kind === "answer" && steered && picked() === undefined && beforeHighlightKey !== null &&
+      c.kind === "answer" && (arrowed || hovered) && !manualPick && beforeHighlightKey !== null &&
       afterRows.includes(beforeHighlightKey) && afterRows.join() !== beforeRows.join()
     ) {
       const h = highlighted();
@@ -316,30 +332,78 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
         .toEqual({ label, highlight: beforeHighlightKey });
     }
 
-    // P4: settled and unpicked, the list is the latest answer.
-    if (
-      world.pending.length === 0 && !searching() && picked() === undefined && world.latest !== null &&
-      input().value.trim() === world.latest.query && scopeSelect().value === world.latest.scope
-    ) {
-      const extra = afterRows.filter((r) => !world.latest!.rows.includes(r));
-      expect({ label, missing: world.latest.rows.filter((r) => !afterRows.includes(r)) }, "every answered row is listed")
+    // P4: settled and not manually picked, the list is the latest answer.
+    const latest = world.latest;
+    const scopeValue = scopeSelect().value;
+    const typedAfter = input().value.trim();
+
+    // P8 (liveness): after the debounce window has elapsed with no matching
+    // request in flight, the results box cannot remain stuck in `searching`.
+    const askedKey = asked.join(",");
+    const pendingForCurrent = world.pending.some(
+      (req) => req.query === typedAfter && req.asked.join(",") === askedKey
+    );
+    if (c.kind === "wait" && !pendingForCurrent) {
+      expect(
+        { label, searching: searching(), typed: typedAfter, scope: scopeValue, asked },
+        "after the debounce window with no matching request in flight, searching must not stay stuck true"
+      ).toEqual({ label, searching: false, typed: typedAfter, scope: scopeValue, asked });
+    }
+    const scopeMatches =
+      latest !== null &&
+      latest.asked.join(",") === askedKey &&
+      (scopeValue === latest.scope || (scopeValue === "" && asked.length === 1 && latest.scope === asked[0]));
+    const latestPending = latest !== null && world.pending.some((req) => req.id > latest.id);
+    const searchSettled =
+      !latestPending && !searching() && !manualPick && latest !== null &&
+      typedAfter === latest.query && scopeMatches &&
+      asked.length > 0;
+    if (searchSettled && latest !== null) {
+      const extra = afterRows.filter((r) => !latest.rows.includes(r));
+      expect({ label, missing: latest.rows.filter((r) => !afterRows.includes(r)) }, "every answered row is listed")
         .toEqual({ label, missing: [] });
       // At most the confirmed exact name, which leads the list.
-      expect({ label, extra: extra.filter((r) => r !== afterRows[0] || r.split("@")[0] !== world.latest!.query) },
+      expect({ label, extra: extra.filter((r) => r !== afterRows[0] || r.split("@")[0] !== latest.query) },
         "nothing beyond the answer is listed").toEqual({ label, extra: [] });
 
       // P6: every instance that failed is named, a lapsed sign-in with the
       // command that fixes it.
       const notice = container.querySelector(".clone-source-results .clone-skipped")?.textContent ?? "";
-      const unnamed = world.latest.skipped.filter(({ hostname, code }) =>
+      const unnamed = latest.skipped.filter(({ hostname, code }) =>
         !notice.includes(hostname) ||
         (code === "forge_login_required" && !notice.includes(`gh auth login --hostname ${hostname}`)));
       expect({ label, unnamed }, "every instance that failed is named").toEqual({ label, unnamed: [] });
       // ...and an answer with no failures names none: a held line from an
       // earlier answer would say an instance was skipped that was searched.
-      if (world.latest.skipped.length === 0) {
+      if (latest.skipped.length === 0) {
         expect({ label, notice }, "nothing is named when nothing failed").toEqual({ label, notice: "" });
       }
+    }
+
+    // P7: a settled search or pasted URL with a listed row picks one by itself;
+    // an unsettled query or signed-out scope never holds a stale auto-pick;
+    // hover never changes an automatic pick.
+    const checkingNow = container.querySelector(".clone-input-status")?.textContent === "checking…";
+    const urlSettled = urlRow !== null && !checkingNow && afterRows.includes(urlRow);
+    const currentPicked = picked();
+    const currentPickedKey = currentPicked === undefined ? null : keyOf(currentPicked);
+    if ((searchSettled || urlSettled) && afterRows.length > 0 && !checkingNow) {
+      expect(
+        { label, rows: afterRows, picked: currentPickedKey },
+        "a settled result is picked automatically"
+      ).not.toEqual({ label, rows: afterRows, picked: null });
+    }
+    if (!manualPick && !searchSettled && !urlSettled) {
+      expect(
+        { label, rows: afterRows, picked: currentPickedKey },
+        "an unsettled query or unavailable scope never leaves a stale auto-pick"
+      ).toEqual({ label, rows: afterRows, picked: null });
+    }
+    if (c.kind === "hover" && !manualPick) {
+      expect(
+        { label, beforePickedKey, currentPickedKey },
+        "hover never changes an automatic pick"
+      ).toEqual({ label, beforePickedKey, currentPickedKey: beforePickedKey });
     }
   }
 }
@@ -417,4 +481,101 @@ it("an instance that fails beside another's rows is named in the box", async () 
   expect(container.querySelector(".clone-skipped")?.textContent).toBe(
     `Not searched: ${GH} (signed out: run gh auth login --hostname ${GH})`
   );
+});
+
+// Pasting a repository URL resolved the lone row and left it unpicked, so
+// Clone repository stayed disabled until the user clicked the row.
+it("pasting a repository URL auto-picks the confirmed row without rewriting the box", async () => {
+  await replay(true, [
+    { kind: "type", text: `https://${LAB}/glide/kite` },
+    { kind: "wait" }
+  ]);
+  expect(picked()).toBeDefined();
+  expect(keyOf(picked()!)).toBe(`glide/kite@${LAB}`);
+  expect(input().value).toBe(`https://${LAB}/glide/kite`);
+  expect(document.activeElement).toBe(input());
+});
+
+// A settled search picks the top row without needing a click, and a resting
+// hover over another row while the next search is in flight never hijacks it.
+it("a settled search auto-picks the top row and ignores hover", async () => {
+  await replay(false, [
+    { kind: "type", text: "kite" },
+    { kind: "wait" },
+    { kind: "answer", which: "latest", mask: 0b111 },
+    { kind: "type", text: "glide" },
+    { kind: "hover", index: 1 },
+    { kind: "wait" },
+    { kind: "answer", which: "latest", mask: 0b111 }
+  ]);
+  expect(picked()).toBeDefined();
+  expect(keyOf(picked()!)).toBe(listed()[0]);
+});
+
+// Finding 1: stepping across results for a bare owner/name in a single-instance
+// scope overwrote checkedAnswer.target with the stepped row, freezing
+// inputCheckSettled to false and stalling subsequent ArrowDown/ArrowUp presses.
+it("arrow stepping keeps moving on a bare owner/name in a single-instance scope", async () => {
+  await replay(false, [
+    { kind: "type", text: "paper/kite" },
+    { kind: "wait" },
+    { kind: "answer", which: "latest", mask: 0b1111 },
+    { kind: "arrow", dir: 1 },
+    { kind: "wait" },
+    { kind: "arrow", dir: 1 },
+    { kind: "arrow", dir: -1 },
+    { kind: "arrow", dir: -1 }
+  ]);
+  expect(listed()[0]).toBe(`paper/kite@${GH}`);
+  expect(keyOf(picked()!)).toBe(`paper/kite@${GH}`);
+});
+
+// Finding 2: if the selected scope instance signs out while an auto-pick is
+// active, the stale auto-pick must clear so the unavailable message appears.
+it("signing out the selected scope clears a stale auto-pick", async () => {
+  await replay(true, [
+    { kind: "scope", value: LAB },
+    { kind: "type", text: "kite" },
+    { kind: "wait" },
+    { kind: "answer", which: "latest", mask: 0b111 },
+    { kind: "lab", present: false }
+  ]);
+  expect(picked()).toBeUndefined();
+  expect(rowEls()).toHaveLength(0);
+  expect(container.querySelector(".clone-empty")?.textContent).toContain(`${LAB} is unavailable`);
+});
+
+// Deadlock repro: editing away from a settled query and back before the
+// debounce fires used to hit the answeredScopedKey early return and leave
+// `searching: true` forever with no timer or request in flight.
+it("editing away and back to a settled query before debounce settles cleanly", async () => {
+  await replay(false, [
+    { kind: "type", text: "kite" },
+    { kind: "wait" },
+    { kind: "answer", which: "latest", mask: 0b11 },
+    { kind: "type", text: "kite-" },
+    { kind: "type", text: "kite" },
+    { kind: "wait" },
+    { kind: "answer", which: "latest", mask: 0b11 }
+  ]);
+  expect(searching()).toBe(false);
+  expect(picked()).toBeDefined();
+});
+
+// Deadlock + lost-rows repro: an instance signing out drops its rows from
+// state; if it signs back in before the re-search finishes, the hook must
+// re-search instead of short-circuiting on the stale answered key.
+it("an instance signing out and returning before re-search restores its rows", async () => {
+  await replay(true, [
+    { kind: "type", text: "kite" },
+    { kind: "wait" },
+    { kind: "answer", which: "latest", mask: 0b11 },
+    { kind: "lab", present: false },
+    { kind: "lab", present: true },
+    { kind: "wait" },
+    { kind: "answer", which: "latest", mask: 0b11 }
+  ]);
+  expect(searching()).toBe(false);
+  expect(listed().some((r) => r.endsWith(`@${LAB}`))).toBe(true);
+  expect(picked()).toBeDefined();
 });

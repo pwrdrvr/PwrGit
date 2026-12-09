@@ -12,6 +12,7 @@ vi.mock("../../lib/pwrgit", () => ({
   subscribe: subscribeMock
 }));
 import { CloneRepoDialog } from "./CloneRepoDialog";
+import * as cloneDialog from "./clone-dialog";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
@@ -1052,4 +1053,206 @@ it("resolves a bare owner/name to the sole signed-out self-hosted instance inste
     hostname: "gitlab.northwind-labs.net"
   });
   expect(container.querySelector(".clone-source-row__host")?.textContent).toBe("gitlab.northwind-labs.net");
+});
+
+it("auto-selects a pasted repository URL once confirmed so Clone repository is ready without clicking", async () => {
+  mockForge(preflight());
+  await openDialog();
+  const input = container.querySelector<HTMLInputElement>("#clone-source")!;
+  await setValue(input, "https://github.com/octo-labs/sparkline");
+  await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+
+  const rowEl = container.querySelector<HTMLButtonElement>(".clone-source-row")!;
+  expect(rowEl.classList.contains("is-picked")).toBe(true);
+  expect(input.value).toBe("https://github.com/octo-labs/sparkline");
+  expect(submit().disabled).toBe(false);
+
+  await act(async () => submit().click());
+  expect(dispatchMock).toHaveBeenCalledWith("repo:clone", expect.objectContaining({
+    nameWithOwner: "octo-labs/sparkline",
+    host: "github",
+    hostname: "github.com"
+  }));
+});
+
+it("moves an automatic pick with ArrowDown/ArrowUp across settled search results", async () => {
+  const forge = mockTwoInstances();
+  await openDialog();
+  const input = container.querySelector<HTMLInputElement>("#clone-source")!;
+  await setValue(input, "paper/kite");
+  await forge.answer([row("paper/kite", "github.com"), row("paper/kite", LAB_HOST)]);
+
+  const rows = () => [...container.querySelectorAll<HTMLButtonElement>(".clone-source-row")];
+  expect(rows()[0]!.classList.contains("is-picked")).toBe(true);
+  expect(container.querySelector(".clone-protocol small")?.textContent).toBe("git@github.com:paper/kite.git");
+
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+  });
+  expect(rows()[1]!.classList.contains("is-picked")).toBe(true);
+  expect(container.querySelector(".clone-protocol small")?.textContent).toBe(`git@${LAB_HOST}:paper/kite.git`);
+});
+
+it("keeps stepping an automatic pick on a bare owner/name in a single-instance scope", async () => {
+  mockForge(preflight());
+  const base = dispatchMock.getMockImplementation()!;
+  const docs = row("octo-labs/sparkline-docs", "github.com");
+  const cli = row("octo-labs/sparkline-cli", "github.com");
+  dispatchMock.mockImplementation((channel: string, req: unknown) => {
+    if (channel === "repo:searchCloneSources") {
+      return Promise.resolve(ok({ repositories: [docs, cli], skipped: [] }));
+    }
+    if (channel === "repo:checkCloneSource") {
+      const slug = (req as { nameWithOwner: string }).nameWithOwner;
+      if (slug === "octo-labs/sparkline") return Promise.resolve(ok(source));
+      if (slug === docs.nameWithOwner) return Promise.resolve(ok(docs));
+      return Promise.resolve(ok(cli));
+    }
+    return base(channel, req);
+  });
+  await openDialog();
+  const input = container.querySelector<HTMLInputElement>("#clone-source")!;
+  await setValue(input, "octo-labs/sparkline");
+  await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+
+  const press = (key: string) => act(async () => {
+    input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  });
+  const pickedSlug = () =>
+    container.querySelector(".clone-source-row.is-picked .clone-source-row__copy strong")?.textContent;
+
+  expect(pickedSlug()).toBe("octo-labs/sparkline");
+  await press("ArrowDown");
+  expect(pickedSlug()).toBe("octo-labs/sparkline-cli");
+  // Wait past the 300ms follow-up check debounce for sparkline-cli.
+  await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+  await press("ArrowDown");
+  expect(pickedSlug()).toBe("octo-labs/sparkline-docs");
+  await press("ArrowUp");
+  await press("ArrowUp");
+  expect(pickedSlug()).toBe("octo-labs/sparkline");
+});
+
+it("debounces forkPreflight and forkTargets while stepping an automatic pick with arrows", async () => {
+  const forge = mockTwoInstances();
+  await openDialog();
+  const input = container.querySelector<HTMLInputElement>("#clone-source")!;
+  await setValue(input, "kite");
+  await forge.answer([
+    row("paper/kite", "github.com"),
+    row("paper/kite-docs", LAB_HOST),
+    row("glide/kite", "github.com")
+  ]);
+
+  const preflights = () => dispatchMock.mock.calls.filter(([channel]) => channel === "repo:forkPreflight");
+  const targets = () => dispatchMock.mock.calls.filter(([channel]) => channel === "repo:forkTargets");
+  // Stepping rapidly through rows must not fire preflight/targets per keypress.
+  expect(preflights()).toHaveLength(0);
+  expect(targets()).toHaveLength(0);
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+  });
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+  });
+  expect(preflights()).toHaveLength(0);
+  expect(targets()).toHaveLength(0);
+
+  // Settling on the final row (paper/kite-docs on LAB_HOST) asks only for that
+  // row's instance and repository — never for the intermediate rows.
+  await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+  expect(targets()).toEqual([["repo:forkTargets", { host: "github", hostname: LAB_HOST }]]);
+  await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+  expect(preflights()).toHaveLength(1);
+  expect(preflights()[0]?.[1]).toMatchObject({ source: "paper/kite-docs", hostname: LAB_HOST });
+});
+
+it("keeps an active clone's auto-pick intact if forge status changes mid-clone", async () => {
+  mockForge(preflight());
+  let secondHost = false;
+  const base = dispatchMock.getMockImplementation()!;
+  dispatchMock.mockImplementation((channel: string, req: unknown) => {
+    if (channel === "repo:cloneCatalog") {
+      return Promise.resolve(ok({
+        owners: [],
+        forges: [{
+          kind: "github", cli: "gh", installed: true, loggedIn: true,
+          hosts: [
+            { host: "github.com", enabled: true, loggedIn: true },
+            ...(secondHost ? [{ host: LAB_HOST, enabled: true, loggedIn: true }] : [])
+          ]
+        }]
+      }));
+    }
+    if (channel === "repo:searchCloneSources") {
+      return Promise.resolve(ok({ repositories: [{ ...source, isFork: false }], skipped: [] }));
+    }
+    return base(channel, req);
+  });
+  await openDialog();
+  const input = container.querySelector<HTMLInputElement>("#clone-source")!;
+  await setValue(input, "sparkline");
+  await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+  expect(submit().disabled).toBe(false);
+
+  await act(async () => submit().click());
+  expect(submit().textContent).toContain("Cloning");
+
+  secondHost = true;
+  await act(async () => {
+    for (const [channel, listener] of subscribeMock.mock.calls) {
+      if (channel === "forge:statusChanged") listener({});
+    }
+  });
+  expect(container.querySelector(".clone-source-row.is-picked")).not.toBeNull();
+});
+
+it("does not flash or fire a spurious preflight when adding a trailing space after a settled query", async () => {
+  const forge = mockTwoInstances();
+  await openDialog();
+  const input = container.querySelector<HTMLInputElement>("#clone-source")!;
+  await setValue(input, "kite");
+  await forge.answer([row("paper/kite", "github.com")]);
+  // Let the initial auto-pick's forkTargets + forkPreflight settle first.
+  await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+  await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+  const searchesBefore = forge.searches().length;
+  const preflightsBefore = dispatchMock.mock.calls.filter(([c]) => c === "repo:forkPreflight").length;
+  const checksBefore = dispatchMock.mock.calls.filter(([c]) => c === "repo:checkCloneSource").length;
+
+  for (const next of ["kite ", "kite", "kite  ", "kite"]) {
+    await setValue(input, next);
+    expect(container.querySelector(".clone-source-results")!.classList.contains("is-stale")).toBe(false);
+    await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+  }
+  expect(forge.searches().length).toBe(searchesBefore);
+  expect(dispatchMock.mock.calls.filter(([c]) => c === "repo:forkPreflight").length).toBe(preflightsBefore);
+  expect(dispatchMock.mock.calls.filter(([c]) => c === "repo:checkCloneSource").length).toBe(checksBefore);
+});
+
+it("auto-picking and arrow-stepping search rows does not dispatch redundant checkCloneSource calls or re-sort", async () => {
+  const forge = mockTwoInstances();
+  await openDialog();
+  const input = container.querySelector<HTMLInputElement>("#clone-source")!;
+  const rows = [
+    row("paper/kite", "github.com"),
+    row("paper/kite-docs", LAB_HOST),
+    row("glide/kite", "github.com"),
+    row("glide/kite-ui", LAB_HOST)
+  ];
+  await setValue(input, "kite");
+  await forge.answer(rows);
+  await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+  await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+
+  const rankSpy = vi.spyOn(cloneDialog, "rankCloneRepositories");
+  for (let i = 1; i < rows.length; i++) {
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+  }
+  expect(rankSpy).toHaveBeenCalledTimes(0);
+  expect(dispatchMock.mock.calls.filter(([c]) => c === "repo:checkCloneSource")).toHaveLength(0);
+  rankSpy.mockRestore();
 });

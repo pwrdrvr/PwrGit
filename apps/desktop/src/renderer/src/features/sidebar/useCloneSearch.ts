@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CloneCatalog, CloneRepository, CloneSearchSkip, ForgeKind, ProfileId } from "@pwrgit/shared";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 
@@ -65,6 +65,10 @@ export type CloneSearch = {
    *  live box, so a stale list held through the next request keeps its order
    *  instead of reshuffling under the pointer on every keystroke. */
   query: string;
+  /** The exact query + scope key `repositories` (or `error`) answered.
+   *  Compared synchronously on render so a scope or query change is never read
+   *  as settled for a single frame before the search effect runs. */
+  answeredKey: string;
   /** True from the keystroke, not from the request — the gap is the debounce,
    *  and a box that looks idle during it reads as "found nothing". */
   searching: boolean;
@@ -75,7 +79,23 @@ export type CloneSearch = {
   skipped: CloneSearchSkip[];
 };
 
-const IDLE: CloneSearch = { repositories: [], query: "", searching: false, error: null, skipped: [] };
+export function cloneSearchKey(input: {
+  query: string;
+  host: ForgeKind | "all";
+  hostname?: string | undefined;
+  instanceSet?: string | undefined;
+}): string {
+  return `${input.host}|${input.hostname ?? ""}|${input.instanceSet ?? ""}|${input.query.trim()}`;
+}
+
+const IDLE: CloneSearch = {
+  repositories: [],
+  query: "",
+  answeredKey: "",
+  searching: false,
+  error: null,
+  skipped: []
+};
 
 /**
  * Repositories matching what is in the search box, from the forge's own
@@ -108,10 +128,13 @@ export function useCloneSearch(input: {
   hold?: boolean;
 }): CloneSearch {
   const { profileId, query, host, hostname, instanceSet, enabled, hold = false } = input;
+  const trimmed = query.trim();
+  const requestKey = cloneSearchKey({ query: trimmed, host, hostname, instanceSet });
+  const scopedKey = `${profileId}|${requestKey}`;
   const [state, setState] = useState<CloneSearch>(IDLE);
+  const answeredScopedKeyRef = useRef("");
 
   useEffect(() => {
-    const trimmed = query.trim();
     const asked = hostname !== undefined
       ? new Set([hostname])
       : instanceSet === undefined
@@ -120,6 +143,9 @@ export function useCloneSearch(input: {
     const keep = <T extends { hostname: string }>(rows: T[]) =>
       asked === null ? rows : rows.filter((row) => asked.has(row.hostname));
     if (hold && trimmed !== "") {
+      if (answeredScopedKeyRef.current !== scopedKey) {
+        answeredScopedKeyRef.current = "";
+      }
       setState((current) => {
         const rows = keep(current.repositories);
         const skipped = keep(current.skipped);
@@ -131,12 +157,21 @@ export function useCloneSearch(input: {
       return;
     }
     if (!enabled || trimmed === "") {
+      answeredScopedKeyRef.current = "";
       setState(IDLE);
       return;
     }
+    // If `hold` just released back to the exact query/scope/profile already
+    // answered (without dropping rows or starting another search), keep the
+    // settled answer instead of flashing `searching: true` and re-asking.
+    if (answeredScopedKeyRef.current === scopedKey) {
+      return;
+    }
+    answeredScopedKeyRef.current = "";
     setState((current) => ({
       repositories: keep(current.repositories),
       query: current.query,
+      answeredKey: current.answeredKey,
       searching: true,
       error: null,
       skipped: keep(current.skipped)
@@ -150,10 +185,12 @@ export function useCloneSearch(input: {
         ...(hostname === undefined ? {} : { hostname })
       }).then((result) => {
         if (!active) return;
+        answeredScopedKeyRef.current = scopedKey;
         if (result.ok) {
           setState({
             repositories: result.value.repositories,
             query: trimmed,
+            answeredKey: requestKey,
             searching: false,
             error: null,
             skipped: result.value.skipped
@@ -162,6 +199,7 @@ export function useCloneSearch(input: {
           setState({
             repositories: [],
             query: trimmed,
+            answeredKey: requestKey,
             searching: false,
             error: host !== "all" && FORGE_UNASKED_CODES.has(result.error.code)
               ? null
@@ -175,7 +213,7 @@ export function useCloneSearch(input: {
       active = false;
       window.clearTimeout(timeout);
     };
-  }, [profileId, query, host, hostname, instanceSet, enabled, hold]);
+  }, [profileId, trimmed, requestKey, scopedKey, host, hostname, instanceSet, enabled, hold]);
 
   return state;
 }
