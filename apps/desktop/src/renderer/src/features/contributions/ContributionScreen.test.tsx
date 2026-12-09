@@ -250,6 +250,47 @@ describe("live Contributions window", () => {
     );
   });
 
+  it("runs a Backfill asked for during a running pass once that pass ends, and can stop a pass", async () => {
+    await mount();
+    let finish!: (ledger: ContributionLedger) => void;
+    syncResult = () => new Promise((resolve) => (finish = resolve));
+    await click("Refresh");
+    const syncs = () =>
+      mocks.dispatchOrThrow.mock.calls.filter(
+        ([name]) => name === "contribution:ledger-sync"
+      );
+    const before = syncs().length;
+    await click("1 year");
+    await click("Backfill");
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>(
+          '[role="dialog"] .activity-control--primary'
+        )!
+        .click()
+    );
+    // Queued behind the running pass, not dropped and not run concurrently.
+    expect(syncs()).toHaveLength(before);
+    syncResult = async () => fixture;
+    await act(async () => finish(fixture));
+    expect(syncs()).toHaveLength(before + 1);
+    expect(syncs().at(-1)![1]).toMatchObject({ mode: "backfill" });
+
+    syncResult = () => new Promise(() => {});
+    await click("Refresh");
+    await click("Refresh options");
+    const stop = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find(
+      (item) => item.textContent?.includes("Stop this pass")
+    );
+    expect(stop).toBeDefined();
+    mocks.dispatchOrThrow.mockImplementationOnce(async () => null);
+    await act(async () => stop!.click());
+    expect(mocks.dispatchOrThrow).toHaveBeenCalledWith(
+      "contribution:ledger-cancel",
+      expect.objectContaining({ host: "github.com" })
+    );
+  });
+
   it("cycles a namespace from include to exclude to neutral without changing saved data", async () => {
     await mount();
     const first = container.querySelector<HTMLButtonElement>(

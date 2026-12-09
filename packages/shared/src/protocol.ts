@@ -990,6 +990,7 @@ export interface Commands {
     res: ContributionLedger | null;
   };
   "contribution:ledger-clear": { req: ContributionAccountScope; res: null };
+  "contribution:ledger-cancel": { req: ContributionAccountScope; res: null };
   "navigation:record": { req: { profileId: string; selectedWorktreeId: string | null; visits?: Record<string, number> }; res: null };
   /** Liveness probe — proves the command-bus round-trip end to end. */
   ping: { req: void; res: string };

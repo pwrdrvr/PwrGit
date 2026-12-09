@@ -44,6 +44,11 @@ export function useContributionAccounts(profileId: string, timezone: string) {
   const current = useRef<ContributionAccount[]>([]);
   const active = useRef(false);
   const zone = useRef(timezone);
+  // An explicit request (Backfill, Re-check, Rebuild, Retry) that arrives
+  // while a pass is running waits for it instead of being dropped.
+  const queued = useRef(
+    new Map<string, { mode: ContributionSyncMode; requested?: ContributionCoverage }>()
+  );
   useEffect(() => {
     zone.current = timezone;
   }, [timezone]);
@@ -62,6 +67,10 @@ export function useContributionAccounts(profileId: string, timezone: string) {
     requested?: ContributionCoverage
   ) {
     const { identity, row } = account;
+    if (account.busy && mode !== "automatic") {
+      queued.current.set(row.host, { mode, ...(requested ? { requested } : {}) });
+      return;
+    }
     if (
       !identity ||
       !account.verified ||
@@ -78,13 +87,21 @@ export function useContributionAccounts(profileId: string, timezone: string) {
       autoPaused: false
     });
     let running = true;
-    const poll = setInterval(() => {
-      void dispatchOrThrow("contribution:ledger-read", scope)
-        .then((ledger) => {
-          if (running && ledger) patch(row.host, { ledger });
-        })
-        .catch(() => undefined);
-    }, 1_000);
+    // A top-up returns its ledger in a few requests; only a long pass streams
+    // progress, since each read ships the whole ledger across IPC.
+    const long =
+      (mode !== "automatic" && mode !== "refresh") ||
+      !account.ledger?.coveredFrom ||
+      !account.ledger.accessibleComplete;
+    const poll = long
+      ? setInterval(() => {
+          void dispatchOrThrow("contribution:ledger-read", scope)
+            .then((ledger) => {
+              if (running && ledger) patch(row.host, { ledger });
+            })
+            .catch(() => undefined);
+        }, 1_000)
+      : undefined;
     try {
       const ledger = await dispatchOrThrow("contribution:ledger-sync", {
         ...scope,
@@ -106,6 +123,11 @@ export function useContributionAccounts(profileId: string, timezone: string) {
       running = false;
       clearInterval(poll);
       patch(row.host, { busy: false });
+      const next = queued.current.get(row.host);
+      queued.current.delete(row.host);
+      const fresh = current.current.find((item) => item.row.host === row.host);
+      if (next && fresh && active.current)
+        void syncAccount(fresh, next.mode, next.requested);
     }
   }
 
@@ -257,10 +279,28 @@ export function useContributionAccounts(profileId: string, timezone: string) {
       if (account.selected) void syncAccount(account, mode, requested);
   }
 
+  async function cancel() {
+    for (const account of current.current) {
+      if (!account.selected || !account.identity || !account.busy) continue;
+      queued.current.delete(account.row.host);
+      try {
+        await dispatchOrThrow("contribution:ledger-cancel", {
+          profileId,
+          host: account.row.host,
+          viewerId: account.identity.id
+        });
+      } catch (cause) {
+        patch(account.row.host, { error: message(cause) });
+      }
+    }
+  }
+
   async function clear() {
     for (const account of current.current) {
-      if (!account.selected || !account.identity || account.busy) continue;
+      if (!account.selected || !account.identity) continue;
       const { host } = account.row;
+      // Clearing aborts a running pass in main; nothing queued survives it.
+      queued.current.delete(host);
       patch(host, { busy: true, autoPaused: true });
       try {
         await dispatchOrThrow("contribution:ledger-clear", {
@@ -277,5 +317,5 @@ export function useContributionAccounts(profileId: string, timezone: string) {
     }
   }
 
-  return { accounts, loading, error, toggle, sync, clear, verify };
+  return { accounts, loading, error, toggle, sync, cancel, clear, verify };
 }

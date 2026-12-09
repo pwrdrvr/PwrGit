@@ -80,6 +80,14 @@ export function newContributionSnapshot(profileId: string, identity: Contributio
 export class ContributionService {
   private readonly ledger: ContributionLedgerStore;
   private readonly ledgerJobs = new Map<string, { controller: AbortController; done: Promise<ContributionLedger | null> }>();
+  /** Stops the account's running pass, if any. Saved progress stays as a
+   *  checkpoint, so the next sync resumes it. */
+  async cancelLedger(scope: ContributionAccountScope): Promise<void> {
+    this.validateLocalScope(scope.profileId, scope.host);
+    const job = this.ledgerJobs.get(accountKey(scope));
+    job?.controller.abort();
+    await job?.done.catch(() => undefined);
+  }
   private ledgerTail: Promise<unknown> = Promise.resolve();
   constructor(
     private readonly db: DB,
@@ -179,7 +187,7 @@ export class ContributionService {
     const floor = new Date(+now - CONTRIBUTION_RETENTION_MS).toISOString();
     const today = localContributionDate(now, timezone);
     if (saved?.retryAt && Date.parse(saved.retryAt) > +now)
-      throw new Error(`The rate limit resets at ${saved.retryAt}.`);
+      throw new ContributionRateLimitError(saved.retryAt);
     const resume = this.ledger.checkpoint(scope);
     const resumePass = resume && (resume.mode === mode || mode === "automatic" || mode === "refresh");
     let bounds: ContributionCoverage = { start: dayStart(contributionRangeDates("90", timezone, now).startDate, timezone), end };

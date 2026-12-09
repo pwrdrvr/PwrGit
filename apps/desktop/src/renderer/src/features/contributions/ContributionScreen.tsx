@@ -538,7 +538,7 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
   const [showAllOrgs, setShowAllOrgs] = useState(false);
   const [confirm, setConfirm] =
     useState<Parameters<typeof Confirmation>[0]["prompt"]>();
-  const { accounts, loading, error, toggle, sync, clear, verify } =
+  const { accounts, loading, error, toggle, sync, cancel, clear, verify } =
     useContributionAccounts(profileId, timezone);
   useEffect(() => {
     const update = () => setNow(new Date());
@@ -897,9 +897,13 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
   useControlsFit(
     controlsRef,
     [
-      accounts.map((account) => account.row.host).join(),
+      accounts
+        .map((account) => `${account.row.host}/${account.identity?.login ?? ""}`)
+        .join(),
       blocked.length,
-      lostRepoCount
+      lostRepoCount,
+      timezone,
+      statusText
     ].join("|")
   );
 
@@ -1002,12 +1006,12 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                   <button
                     type="button"
                     onClick={() => {
-                      if (!busy && canRefresh) {
+                      if (canRefresh) {
                         close();
                         sync("retry-sso");
                       }
                     }}
-                    aria-disabled={busy || !canRefresh}
+                    aria-disabled={!canRefresh}
                   >
                     Retry these orgs
                   </button>
@@ -1103,8 +1107,15 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                 </button>
                 <ActivityMenu
                   label="Refresh options"
-                  unavailable={busy || !canRefresh}
-                  items={[
+                  unavailable={!busy && !canRefresh}
+                  items={busy ? [
+                    {
+                      type: "item",
+                      label: "Stop this pass",
+                      hint: "Keep what was read; the next sync resumes it",
+                      onSelect: () => void cancel()
+                    }
+                  ] : [
                     {
                       type: "item",
                       label: "Refresh today",
@@ -1199,9 +1210,10 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
           <button
             type="button"
             className="activity-control activity-control--primary"
-            aria-disabled={busy || !canRefresh}
+            aria-disabled={!canRefresh}
             onClick={() => {
-              if (busy || !canRefresh) return;
+              // During a top-up the backfill queues behind it.
+              if (!canRefresh) return;
               setConfirm({
                 title: "Backfill this range?",
                 description: `Collect missing activity for ${formatDay(localFrom, true)} – ${formatDay(localThrough, true)}.`,

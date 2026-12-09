@@ -60,6 +60,14 @@ export function registerContributionHandlers(
       return failure(cause);
     }
   });
+  bus.register("contribution:ledger-cancel", async (req) => {
+    try {
+      await service.cancelLedger(req);
+      return ok(null);
+    } catch (cause) {
+      return failure(cause);
+    }
+  });
   bus.register("contribution:ledger-clear", async (req) => {
     try {
       await service.clearLedger(req);
