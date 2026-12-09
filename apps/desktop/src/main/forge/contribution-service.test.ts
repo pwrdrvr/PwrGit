@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openDatabase, type DB } from "../persistence/db";
 import {
-  ContributionService,
+  LegacyContributionHarness,
   type ContributionScope
-} from "./contribution-service";
+} from "./contribution-legacy.test-support";
 import {
   GitHubContributionProvider,
   ContributionSsoError,
@@ -81,7 +81,7 @@ function setup(
     "Other",
     "other@example.test"
   );
-  const service = new ContributionService(db, hostGate, () => provider, pause);
+  const service = new LegacyContributionHarness(db, hostGate, () => provider, pause);
   return { db, service };
 }
 afterEach(() => {
@@ -170,7 +170,7 @@ describe("local contribution checkpoints", () => {
     expect(partial.records.map((record) => record.id)).toEqual(["A1", "A2"]);
     expect(provider.pulls).not.toHaveBeenCalled();
     authorized = true;
-    const restarted = new ContributionService(
+    const restarted = new LegacyContributionHarness(
       db,
       hosts,
       () => provider,
@@ -255,7 +255,7 @@ describe("local contribution checkpoints", () => {
     ]);
     expect(provider.pulls).toHaveBeenCalledTimes(1);
     authorized = true;
-    const restarted = new ContributionService(
+    const restarted = new LegacyContributionHarness(
       db,
       hosts,
       () => provider,
@@ -536,7 +536,7 @@ describe("local contribution checkpoints", () => {
     expect(partial.prCursor).toBe("NEXT");
     expect(partial.records).toHaveLength(1);
     expect(partial.refreshedAt).toBeNull();
-    const restarted = new ContributionService(
+    const restarted = new LegacyContributionHarness(
       db,
       hosts,
       () => provider,
@@ -589,10 +589,11 @@ describe("local contribution checkpoints", () => {
     expect(service.read(scope)?.inventoryComplete).toBe(false);
     provider.verify = async () => ({ ...identity, id: "U2" });
     await expect(service.start(scope, false)).rejects.toThrow("active account");
-    const off = new ContributionService(
+    const off = new LegacyContributionHarness(
       db,
       { ...hosts, isEnabled: () => ({ enabled: false, source: "config" }) },
-      () => provider
+      () => provider,
+      async () => {}
     );
     await expect(off.start(scope, false)).rejects.toThrow("Enable");
   });
@@ -694,7 +695,7 @@ describe("local contribution checkpoints", () => {
         ).run(JSON.stringify(checkpoint), scope.profileId);
       }
       authorized = true;
-      const restarted = new ContributionService(
+      const restarted = new LegacyContributionHarness(
         db,
         hosts,
         () => provider,
@@ -1031,24 +1032,28 @@ describe("account ledger sync model", () => {
       vi.setSystemTime(new Date("2026-11-01T05:55:00Z"));
       const repos = Array.from({ length: 41 }, (_, index) => ({ ...repo, id: `repo-${index}` }));
       const allMerges = [
-        "2026-11-01T05:21:00Z", "2026-11-01T05:50:00Z", "2026-11-01T06:15:00Z",
+        "2026-11-01T05:21:00Z", "2026-11-01T05:48:00Z", "2026-11-01T05:50:00Z", "2026-11-01T06:15:00Z",
         "2026-11-01T06:45:00Z", "2026-11-02T05:06:00Z"
       ].map((at, index) => ({ ...row(`merge-${index}`, at), repo: repos[index]! }));
+      const observedAt = (merge: ContributionRecord) => merge.id === "merge-2"
+        ? Date.parse("2026-11-01T06:00:00Z") : Date.parse(merge.mergedAt!);
       const pageAt = (target: ContributionRepo) => {
-        const found = allMerges.filter(merge => merge.repo.id === target.id && Date.parse(merge.mergedAt!) < Date.now());
+        const found = allMerges.filter(merge => merge.repo.id === target.id && observedAt(merge) < Date.now());
         return { ...page(found), oldestUpdatedAt: found[0]?.mergedAt ?? null };
       };
       const provider = base();
       provider.repositories = async () => page(repos);
       provider.pulls = vi.fn(async (_identity, target) => pageAt(target));
-      provider.firstMergedPages = vi.fn(async (_identity, batch) => new Map(batch.map(target => [target.id, pageAt(target)])));
+      provider.firstMergedPages = vi.fn<NonNullable<ContributionProvider["firstMergedPages"]>>(
+        async (_identity, batch) => new Map(batch.map(target => [target.id, pageAt(target)]))
+      );
       provider.authored = vi.fn(async () => page([]));
       const { service } = setup(provider);
       const observed = [];
       for (const now of ["2026-11-01T05:55:00Z", "2026-11-01T06:20:00Z", "2026-11-01T06:48:00Z", "2026-11-02T05:10:00Z"]) {
         vi.setSystemTime(new Date(now));
         const ledger = await service.syncLedger(scope, "automatic", "America/New_York");
-        const expected = allMerges.filter(merge => Date.parse(merge.mergedAt!) < Date.now());
+        const expected = allMerges.filter(merge => observedAt(merge) < Date.now());
         expect(ledger?.records.map(merge => merge.id).sort()).toEqual(expected.map(merge => merge.id).sort());
         expect(ledger?.syncedThrough).toBe(new Date(now).toISOString());
         expect(service.readLedger({ ...scope, profileId: "profile2" })).toBeNull();
@@ -1098,4 +1103,38 @@ describe("account ledger sync model", () => {
       vi.useRealTimers();
     }
   });
+});
+
+it("retries known SSO repositories without re-reading unrelated merge connections or advancing the cursor", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date("2026-10-11T16:00:00Z"));
+    const blockedRepo = { ...repo, id: "R2", owner: "blocked-org", ownerId: "O2" };
+    const availableAt = "2026-10-10T12:00:00Z";
+    let authorized = false;
+    const provider = base();
+    provider.repositories = async () => page([repo, blockedRepo]);
+    provider.pulls = vi.fn<ContributionProvider["pulls"]>(async (_viewer, target) => {
+      if (target.id === blockedRepo.id && !authorized)
+        throw new ContributionSsoError([{ id: blockedRepo.ownerId, login: blockedRepo.owner }]);
+      return {
+        ...page([{ ...row(target.id, availableAt), repo: target }]),
+        oldestUpdatedAt: availableAt
+      };
+    });
+    const { service } = setup(provider);
+    const original = await service.syncLedger(scope, "automatic", "America/New_York");
+    expect(original?.records.map(record => record.repo.id)).toEqual([repo.id]);
+    expect(original?.blockedRepoIds).toEqual([blockedRepo.id]);
+    authorized = true;
+    vi.setSystemTime(new Date("2026-10-11T17:00:00Z"));
+    vi.mocked(provider.pulls).mockClear();
+    const retried = await service.syncLedger(scope, "retry-sso", "America/New_York");
+    expect(vi.mocked(provider.pulls).mock.calls.map(call => call[1].id)).toEqual([blockedRepo.id]);
+    expect(retried?.records.map(record => record.repo.id).sort()).toEqual([repo.id, blockedRepo.id]);
+    expect(retried?.blockedRepoIds).toEqual([]);
+    expect(retried?.syncedThrough).toEqual(original?.syncedThrough);
+  } finally {
+    vi.useRealTimers();
+  }
 });

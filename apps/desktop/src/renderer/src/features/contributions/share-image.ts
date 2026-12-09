@@ -19,7 +19,7 @@ import type {
  */
 
 export type ShareTheme = "light" | "dark";
-export type ShareInterval = "day" | "week" | "month";
+export type ShareInterval = "hour" | "day" | "week" | "month";
 
 /** Logical size; the PNG is drawn at `SHARE_IMAGE_SCALE` times this. */
 export const SHARE_IMAGE_WIDTH = 900;
@@ -127,7 +127,7 @@ export function shareImageTitle({
     overlap: login ? `PRs ${login} authored and merged` : "Self-merged PRs",
     created: login ? `PRs created by ${login}` : "PRs created"
   }[metric];
-  const cadence = { day: "", week: "Weekly ", month: "Monthly " }[interval];
+  const cadence = { hour: "Hourly ", day: "", week: "Weekly ", month: "Monthly " }[interval];
   const by = group === "repo" ? " by repository" : "";
   const partial = window.partialDay ? " · today partial" : "";
   return `${cadence}${what}${by} · ${shareRange(window)}${partial} (${window.timezone})`;
@@ -190,9 +190,16 @@ function bucketLabel(date: string, interval: ShareInterval): string {
 function xLabels(
   dates: readonly string[],
   interval: ShareInterval,
-  slot: number
+  slot: number,
+  timezone: string
 ): { index: number; label: string; anchor: "start" | "middle" | "end" }[] {
   if (dates.length === 0) return [];
+  if (interval === "hour") {
+    const format = new Intl.DateTimeFormat("en-US", { timeZone: timezone, hour: "numeric", minute: "2-digit" });
+    return dates.flatMap((date, index) => index % 6 === 0 || index === dates.length - 1
+      ? [{ index, label: format.format(new Date(date)), anchor: index === 0 ? "start" : index === dates.length - 1 ? "end" : "middle" }]
+      : []);
+  }
   if (interval === "month") {
     return dates.map((date, index) => ({
       index,
@@ -231,11 +238,13 @@ export function shareImageSvg(
     title,
     yLabel,
     interval,
+    timezone = "UTC",
     theme
   }: {
     title: string;
     yLabel: string;
     interval: ShareInterval;
+    timezone?: string;
     theme: ShareTheme;
   }
 ): string {
@@ -309,7 +318,8 @@ export function shareImageSvg(
   for (const label of xLabels(
     chart.buckets.map((bucket) => bucket.date),
     interval,
-    slot
+    slot,
+    timezone
   )) {
     const x =
       label.anchor === "end"

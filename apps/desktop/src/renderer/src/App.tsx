@@ -682,7 +682,6 @@ export function App() {
     (repoId: string, remote: string | null) => {
       if (selectedRepoId !== repoId) {
         setPendingReveal({ repoId, worktreeId: null, branch: null });
-      } else {
       }
       requestSidebarReveal(repoId, remote);
     },
@@ -1194,7 +1193,11 @@ export function App() {
     <div className="app">
       <TitleBar
         onOpenSearch={() => setOverlayOpen(true)}
-        {...(activeProfile ? { onOpenContributions: () => { void dispatch("contribution:openWindow", { profileId: activeProfile.id }); } } : {})}
+        {...(activeProfile ? {
+          onOpenContributions: () => {
+            void dispatch("contribution:openWindow", { profileId: activeProfile.id });
+          }
+        } : {})}
         repo={stack && stackRepo ? stackRepo : shownChangeRequest === null ? selectedRepo : changeRequestRepo}
         worktree={stack !== null ? null : selectedWorktree}
         history={historyControls}

@@ -24,7 +24,7 @@ import type { CloneHistoryLimit, DeepenHistoryMode, DeepenHistoryResult } from "
 import { DEFAULT_HOT_CPU_RULES, type HotCpuCaptureRules, type HotCpuRuleOverride } from "./hot-cpu-rules";
 import type { StartupCpuProfileCapturedEvent } from "./startup-cpu-profile";
 import type { ForgeHostMap } from "./forge-remote";
-import type { ContributionAccountScope, ContributionCoverage, ContributionIdentity, ContributionLedger, ContributionSnapshot, ContributionSyncMode } from "./contributions";
+import type { ContributionAccountScope, ContributionCoverage, ContributionIdentity, ContributionLedger, ContributionSyncMode } from "./contributions";
 import type { GhDefaultRepository, HookRun, IgnoreDestination, IgnoreOptions, IgnorePatternChoice, IgnoredSummary, RepositorySetup, SetupIgnoreTest } from "./git-discovery";
 import type { MaintenanceScope, MaintenanceAction, MaintenanceSummary, MaintenanceProgress, MaintenanceCurrent, BranchCleanupKeepDays } from "./maintenance";
 import { DEFAULT_BRANCH_CLEANUP_OPTIONS } from "./maintenance";
@@ -972,6 +972,10 @@ export type AppSettingsPatch = {
 
 export interface Commands {
   "contribution:openWindow": { req: { profileId: string }; res: null };
+  "contribution:ledger-hosts": {
+    req: { profileId: string };
+    res: { host: string; enabled: boolean }[];
+  };
   "contribution:ledger-find": {
     req: { profileId: string; host: string; login?: string };
     res: ContributionLedger | null;
@@ -986,20 +990,6 @@ export interface Commands {
     res: ContributionLedger | null;
   };
   "contribution:ledger-clear": { req: ContributionAccountScope; res: null };
-  "contribution:verify": {
-    req: { profileId: string; host: string; startDate: string; endDate: string; timezone: string };
-    res: { identity: ContributionIdentity; snapshot: ContributionSnapshot | null };
-  };
-  "contribution:read": {
-    req: { profileId: string; host: string; viewerId: string; startDate: string; endDate: string; timezone: string };
-    res: ContributionSnapshot | null;
-  };
-  "contribution:sync": {
-    req: { profileId: string; host: string; viewerId: string; startDate: string; endDate: string; timezone: string; refresh: boolean };
-    res: ContributionSnapshot;
-  };
-  "contribution:cancel": { req: Commands["contribution:read"]["req"]; res: null };
-  "contribution:clear": { req: Commands["contribution:read"]["req"]; res: null };
   "navigation:record": { req: { profileId: string; selectedWorktreeId: string | null; visits?: Record<string, number> }; res: null };
   /** Liveness probe — proves the command-bus round-trip end to end. */
   ping: { req: void; res: string };

@@ -7,6 +7,7 @@ import {
   type ContributionOptions,
   type ContributionShareGroup,
   type ContributionShareNameMode,
+  type ContributionShareIdentity,
   type ContributionSnapshot
 } from "@pwrgit/shared";
 import { CloseGlyph } from "../../lib/CloseGlyph";
@@ -40,7 +41,9 @@ const DEFAULT_PREFS: SharePrefs = {
  * account and not from another. An org the user never touched has no entry,
  * so it falls to `defaultShareNameMode` — masked — on every open.
  */
-const prefsKey = (profileId: string, snapshot: ContributionSnapshot) =>
+type ShareImageInput = Pick<ContributionSnapshot, "records" | "window"> & { identity: ContributionShareIdentity };
+
+const prefsKey = (profileId: string, snapshot: ShareImageInput) =>
   `pwrgit.contributions.share.${profileId}.${snapshot.identity.host}.${snapshot.identity.id}`;
 
 function readPrefs(key: string): SharePrefs {
@@ -117,10 +120,12 @@ export function ShareImageDialog({
   profileId,
   snapshot,
   options,
+  partialCoverage = false,
   onClose
 }: {
   profileId: string;
-  snapshot: ContributionSnapshot;
+  snapshot: ShareImageInput;
+  partialCoverage?: boolean;
   options: ContributionOptions;
   onClose: () => void;
 }) {
@@ -193,16 +198,17 @@ export function ShareImageDialog({
     group,
     interval,
     window: snapshot.window
-  });
+  }) + (partialCoverage ? " · partial coverage" : "");
   const svg = useMemo(
     () =>
       shareImageSvg(chart, {
         title,
         yLabel: shareYAxisLabel(metric),
         interval,
+        timezone: snapshot.window.timezone,
         theme: prefs.theme
       }),
-    [chart, title, metric, interval, prefs.theme]
+    [chart, title, metric, interval, snapshot.window.timezone, prefs.theme]
   );
   const preview = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
   const total = chart.buckets.reduce((sum, bucket) => sum + bucket.total, 0);

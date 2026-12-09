@@ -11,7 +11,9 @@ import { applyWindowSecurityHardening } from "./window-security";
 
 const contributionWindows = new Map<string, BrowserWindow>();
 
-export function contributionWindowProfile(window: BrowserWindow | null): string | null {
+export function contributionWindowProfile(
+  window: BrowserWindow | null
+): string | null {
   for (const [id, candidate] of contributionWindows) {
     if (candidate === window) return id;
   }
@@ -68,7 +70,8 @@ export function openContributionsWindow(
   }
 
   window.on("closed", () => {
-    if (contributionWindows.get(profileId) === window) contributionWindows.delete(profileId);
+    if (contributionWindows.get(profileId) === window)
+      contributionWindows.delete(profileId);
   });
   contributionWindows.set(profileId, window);
   return window;

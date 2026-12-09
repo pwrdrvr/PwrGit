@@ -332,3 +332,25 @@ describe("GitHub contribution read adapter", () => {
     }
   );
 });
+
+it("reads batched merged first pages and the authored update prefix with the same verified viewer", async () => {
+  const second = { ...repo, id: "R2", path: "sample-org/other" };
+  const run = vi.fn<typeof runGh>()
+    .mockResolvedValueOnce(response({
+      r0: { id: repo.id, pullRequests: { nodes: [], pageInfo: info } },
+      r1: { id: second.id, pullRequests: { nodes: [], pageInfo: info } }
+    }))
+    .mockResolvedValueOnce(response({ viewer: {
+      id: identity.id, login: identity.login,
+      pullRequests: { totalCount: 0, nodes: [], pageInfo: info }
+    } }));
+  const provider = new GitHubContributionProvider(identity.host, run);
+  const batch = await provider.firstMergedPages(identity, [repo, second], signal);
+  expect([...batch.keys()]).toEqual([repo.id, second.id]);
+  expect(run.mock.calls[0]?.[0]).toEqual(expect.arrayContaining([
+    "id0=R1", "id1=R2", expect.stringContaining("states:MERGED,orderBy:{field:UPDATED_AT,direction:DESC}")
+  ]));
+  const authored = await provider.authored(identity, null, signal, true);
+  expect(authored.totalCount).toBe(0);
+  expect(run.mock.calls[1]?.[0]).toContainEqual(expect.stringContaining("orderBy:{field:UPDATED_AT,direction:DESC}"));
+});

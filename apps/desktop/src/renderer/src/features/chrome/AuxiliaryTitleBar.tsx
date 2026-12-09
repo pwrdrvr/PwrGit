@@ -27,7 +27,7 @@ export function AuxiliaryTitleBar(props: {
         </span>
       </div>
       <div className="titlebar__spacer" />
-      {props.detail && <span className="auxiliary-titlebar__section">Profile <b>{props.detail}</b></span>}
+      {props.detail && <span className="auxiliary-titlebar__detail">Profile <b>{props.detail}</b></span>}
       {tip.tooltipNode}
     </header>
   );

@@ -1,1387 +1,1555 @@
-import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  aggregateAuthorFlow,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode
+} from "react";
+import { createPortal } from "react-dom";
+import {
+  CONTRIBUTION_RANGES,
   aggregateContributions,
+  contributionCoverageGap,
   contributionCsv,
+  contributionRangeDates,
   contributionRows,
   contributionWindow,
+  dayStart,
   defaultContributionDates,
-  CONTRIBUTION_CAPABILITIES,
   localContributionDate,
-  type ContributionIdentity,
-  type ContributionMetric,
+  type ContributionLedger,
   type ContributionOptions,
-  type ContributionSnapshot,
-  type ForgeHostRow
+  type ContributionRange
 } from "@pwrgit/shared";
-import { dispatchOrThrow } from "../../lib/pwrgit";
+import { ChevronGlyph } from "../../lib/ChevronGlyph";
 import { RefreshGlyph } from "../../lib/RefreshGlyph";
-import { downloadFile } from "./download";
+import { dispatch } from "../../lib/pwrgit";
+import { restoreFocus, useDismissable } from "../../lib/useDismissable";
+import { useModal } from "../../lib/useModal";
+import { hoverTooltip, useViewportTooltip } from "../../lib/useViewportTooltip";
+import { SettingsSegmented } from "../settings/SettingsLayout";
+import {
+  ContextMenu,
+  placeContextMenu,
+  type MenuItem
+} from "../shell/ContextMenu";
 import { ShareImageDialog } from "./ShareImageDialog";
+import { contributionView, type OrgFilter } from "./contribution-view";
+import { downloadFile } from "./download";
+import {
+  accountRetryAt,
+  useContributionAccounts
+} from "./useContributionAccounts";
 import "./contributions.css";
 
-const metricLabels: Record<ContributionMetric, string> = {
-  merged: "PRs merged by me",
-  authored: "My PRs that were merged",
-  overlap: "Authored and merged by me",
-  created: "PRs created by me"
-};
-const color = (index: number) => `var(--lane-${(index % 8) + 1})`;
-export function ContributionChart({
-  data,
+const measures = [
+  { value: "merged", label: "Merged by me" },
+  { value: "authored", label: "My PRs merged" }
+] as const;
+const breakdownModes = [
+  { value: "org", label: "Org" },
+  { value: "repo", label: "Repository" },
+  { value: "day", label: "Day" }
+] as const;
+const systemZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+const zones = () =>
+  [
+    ...new Set([systemZone(), "UTC", ...Intl.supportedValuesOf("timeZone")])
+  ].sort();
+const civilLabels = [
+  new Intl.DateTimeFormat("en-US", {
+    timeZone: "UTC",
+    month: "short",
+    day: "numeric"
+  }),
+  new Intl.DateTimeFormat("en-US", {
+    timeZone: "UTC",
+    month: "short",
+    day: "numeric",
+    year: "numeric"
+  })
+] as const;
+const formatDay = (day: string, year = false) =>
+  civilLabels[year ? 1 : 0].format(new Date(day + "T12:00:00Z"));
+const zoneLabel = (zone: string) =>
+  (zone.split("/").at(-1) ?? zone).replaceAll("_", " ");
+const rangeTitle = (range: ContributionRange) =>
+  range === "today"
+    ? "Today"
+    : range === "custom"
+      ? "Custom range"
+      : `${range === "7" || range === "30" ? range + " days" : CONTRIBUTION_RANGES.find((item) => item.value === range)!.label} + today`;
+
+function CoveragePopover({
   label,
-  onBucket
+  button,
+  children,
+  className
 }: {
-  data: ReturnType<typeof aggregateContributions>;
   label: string;
-  onBucket: (date: string) => void;
+  button: ReactNode;
+  children: (close: () => void) => ReactNode;
+  className?: string;
 }) {
-  const width = 1100,
-    height = 270,
-    left = 42,
-    baseline = 225,
-    plot = width - left - 16;
-  const max = Math.max(1, ...data.buckets.map((b) => b.total));
-  const step = plot / data.buckets.length;
-  return (
-    <svg
-      className="contributions__chart"
-      viewBox={`0 0 ${width} ${height}`}
-      role="img"
-      aria-label={`${label}. ${data.total} pull requests. Exact values in the data table below.`}
-    >
-      <title>{label}</title>
-      <text x={left} y={17} fill="var(--text-primary)" fontSize="13">
-        {label}
-      </text>
-      {[0, 0.5, 1].map((fraction) => (
-        <g key={fraction}>
-          <line
-            x1={left}
-            x2={width - 16}
-            y1={baseline - fraction * 190}
-            y2={baseline - fraction * 190}
-            stroke="var(--border-subtle)"
-          />
-          <text
-            x={left - 8}
-            y={baseline - fraction * 190 + 4}
-            textAnchor="end"
-            fill="var(--text-secondary)"
-            fontSize="12"
-          >
-            {Math.round(max * fraction)}
-          </text>
-        </g>
-      ))}
-      {data.buckets.map((bucket, index) => {
-        let accumulated = 0;
-        return (
-          <g key={bucket.date}>
-            {data.series.map((series, seriesIndex) => {
-              const value = bucket.values[series.key] ?? 0,
-                barHeight = (value / max) * 190;
-              const y = baseline - ((accumulated + value) / max) * 190;
-              accumulated += value;
-              return value ? (
-                <rect
-                  key={series.key}
-                  x={left + index * step + 1}
-                  y={y}
-                  width={Math.max(1, step - 2)}
-                  height={barHeight}
-                  fill={color(seriesIndex)}
-                  onClick={() => onBucket(bucket.date)}
-                >
-                  <title>
-                    {bucket.date}: {series.label}, {value} PRs
-                  </title>
-                </rect>
-              ) : null;
-            })}
-            {index % Math.max(1, Math.ceil(data.buckets.length / 8)) === 0 && (
-              <text
-                x={left + index * step}
-                y={247}
-                fill="var(--text-secondary)"
-                fontSize="12"
-              >
-                {bucket.date.slice(5)}
-              </text>
-            )}
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
-
-function AuthorFlowChart({
-  flow
-}: {
-  flow: ReturnType<typeof aggregateAuthorFlow>;
-}) {
-  let creates = 0,
-    merges = 0;
-  const points = flow.days.map((day) => {
-    creates += day.created;
-    merges += day.merged;
-    return { created: creates, merged: merges };
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const surface = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const close = () => {
+    restoreFocus(trigger, surface);
+    setOpen(false);
+  };
+  useDismissable({
+    open,
+    onDismiss: () => setOpen(false),
+    triggerRef: trigger,
+    surfaceRef: surface
   });
-  const max = Math.max(1, creates, merges),
-    baseline = 190,
-    left = 40,
-    width = 1060;
-  const path = (field: "created" | "merged") =>
-    points
-      .map(
-        (point, index) =>
-          `${index ? "L" : "M"}${left + (index / Math.max(1, points.length - 1)) * (width - left - 20)},${baseline - (point[field] / max) * 165}`
+  useLayoutEffect(() => {
+    const anchor = trigger.current;
+    const panel = surface.current;
+    if (!open || !anchor || !panel) return;
+    const rect = anchor.getBoundingClientRect();
+    const placed = placeContextMenu({
+      x: rect.left,
+      y: rect.bottom + 5,
+      width: panel.offsetWidth,
+      height: panel.offsetHeight,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      anchored: true
+    });
+    panel.style.left = `${placed.left}px`;
+    panel.style.top = `${placed.top}px`;
+    if (placed.maxHeight !== undefined)
+      panel.style.maxHeight = `${placed.maxHeight}px`;
+    (panel.querySelector("button") ?? panel).focus();
+    const outside = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !anchor.contains(event.target) &&
+        !panel.contains(event.target)
       )
-      .join(" ");
+        setOpen(false);
+    };
+    const dismiss = (event: Event) => {
+      if (!(event.target instanceof Node && panel.contains(event.target)))
+        setOpen(false);
+    };
+    window.addEventListener("pointerdown", outside, true);
+    window.addEventListener("scroll", dismiss, true);
+    window.addEventListener("resize", dismiss);
+    return () => {
+      window.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("resize", dismiss);
+    };
+  }, [open]);
   return (
-    <>
-      <svg
-        className="contributions__chart"
-        viewBox={`0 0 ${width} 220`}
-        role="img"
-        aria-label={`Cumulative author flow: ${flow.created} PRs created, ${flow.merged} authored PRs merged by anyone. Exact daily values in author flow table.`}
+    <div className={`activity-popover ${className ?? ""}`}>
+      <button
+        type="button"
+        className="activity-control"
+        aria-label={label}
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        ref={trigger}
+        onClick={() => setOpen((value) => !value)}
       >
-        <title>
-          Cumulative created and authored-merged PR flows; their gap is not open
-          backlog
-        </title>
-        <line
-          x1={left}
-          x2={width - 20}
-          y1={baseline}
-          y2={baseline}
-          stroke="var(--border-subtle)"
-        />
-        <text x={4} y={baseline} fill="var(--text-secondary)" fontSize="12">
-          0
-        </text>
-        <text x={4} y={25} fill="var(--text-secondary)" fontSize="12">
-          {max}
-        </text>
-        <path
-          d={path("created")}
-          fill="none"
-          stroke="var(--lane-1)"
-          strokeWidth="2.5"
-        />
-        <path
-          d={path("merged")}
-          fill="none"
-          stroke="var(--lane-2)"
-          strokeWidth="2.5"
-          strokeDasharray="6 4"
-        />
-        <text x={left} y={212} fill="var(--text-secondary)" fontSize="12">
-          {flow.days[0]?.date}
-        </text>
-        <text
-          x={width - 20}
-          y={212}
-          textAnchor="end"
-          fill="var(--text-secondary)"
-          fontSize="12"
-        >
-          {flow.days.at(-1)?.date}
-        </text>
-      </svg>
-      <ul className="contributions__legend">
-        <li>
-          <span style={{ background: "var(--lane-1)" }} />
-          Created in range · solid line
-        </li>
-        <li>
-          <span style={{ background: "var(--lane-2)" }} />
-          Authored PRs merged in range · dashed line
-        </li>
-      </ul>
-    </>
+        {button}
+      </button>
+      {open &&
+        createPortal(
+          <div
+            ref={surface}
+            id={id}
+            className="activity-popover__surface"
+            role="dialog"
+            aria-label={label}
+            tabIndex={-1}
+          >
+            {children(close)}
+          </div>,
+          document.body
+        )}
+    </div>
   );
 }
 
-export function ContributionScreen({
-  profileId
+function ActivityMenu({
+  label,
+  text,
+  unavailable,
+  items
 }: {
-  profileId: string;
+  label: string;
+  text?: string;
+  unavailable: boolean;
+  items: MenuItem[];
 }) {
-  const [hosts, setHosts] = useState<ForgeHostRow[]>([]);
-  const [host, setHost] = useState("");
-  const [timezone, setTimezone] = useState(
-    () => Intl.DateTimeFormat().resolvedOptions().timeZone
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
+  return (
+    <div className="activity-popover">
+      <button
+        type="button"
+        className="activity-control"
+        ref={trigger}
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={anchor !== null}
+        aria-disabled={unavailable}
+        onClick={(event) => {
+          if (unavailable) return;
+          const rect = event.currentTarget.getBoundingClientRect();
+          setAnchor((value) =>
+            value ? null : { x: rect.right, y: rect.bottom + 5 }
+          );
+        }}
+      >
+        {text}
+        <ChevronGlyph size={11} up={anchor !== null} />
+      </button>
+      {anchor && (
+        <ContextMenu
+          {...anchor}
+          align="end"
+          triggerRef={trigger}
+          focusReturnRef={trigger}
+          label={label}
+          items={items}
+          onClose={() => setAnchor(null)}
+        />
+      )}
+    </div>
   );
-  const [dates, setDates] = useState(() =>
-    defaultContributionDates(Intl.DateTimeFormat().resolvedOptions().timeZone)
-  );
-  const [identity, setIdentity] = useState<ContributionIdentity | null>(null);
-  const [snapshot, setSnapshot] = useState<ContributionSnapshot | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [working, setWorking] = useState(false);
-  const [options, setOptions] = useState<ContributionOptions>({
-    metric: "merged",
-    group: "org",
-    interval: "day",
-    topN: 6
+}
+
+function Confirmation({
+  prompt,
+  onClose
+}: {
+  prompt: {
+    title: string;
+    description: string;
+    label: string;
+    run: () => void;
+  };
+  onClose: () => void;
+}) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  const surface = useModal<HTMLDivElement>({
+    onClose,
+    initialFocusRef: cancel
   });
-  const [drillDate, setDrillDate] = useState<string | null>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
+  const id = useId();
+  return (
+    <div className="overlay-backdrop" onClick={onClose}>
+      <div
+        className="modal activity-confirm"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={id}
+        ref={surface}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <h2 id={id}>{prompt.title}</h2>
+        <p>{prompt.description}</p>
+        <div className="activity-confirm__actions">
+          <button
+            type="button"
+            className="activity-control"
+            ref={cancel}
+            onClick={onClose}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="activity-control activity-control--primary"
+            onClick={() => {
+              onClose();
+              prompt.run();
+            }}
+          >
+            {prompt.label}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type ActivityData = ReturnType<typeof aggregateContributions>;
+const laneColor = (index: number) => `var(--lane-${(index % 8) + 1})`;
+const bareOrg = (name: string) => name.replace(/^(Org|Personal): /, "");
+
+function ContributionChart({
+  data,
+  options,
+  window,
+  accounts,
+  collect,
+  clock,
+  colors
+}: {
+  data: ActivityData;
+  options: ContributionOptions;
+  window: ReturnType<typeof contributionWindow>;
+  accounts: ContributionLedger[];
+  collect: boolean;
+  clock: Intl.DateTimeFormat;
+  colors: ReadonlyMap<string, string>;
+}) {
+  const tip = useViewportTooltip();
+  const hourly = options.interval === "hour";
+  const weekly = options.interval === "week";
+  const max = Math.max(1, ...data.buckets.map((bucket) => bucket.total));
+  const unit = Math.max(1, Math.ceil(max / 4));
+  const plotMax = 4 * unit;
+  const today = window.partialDay ? window.endDate : null;
+  const todayStart = today ? dayStart(today, window.timezone) : null;
+  const observedEnd =
+    accounts
+      .map((account) => account.syncedThrough ?? window.start)
+      .sort()[0] ?? window.start;
+  const acrossYears =
+    window.startDate.slice(0, 4) !== window.endDate.slice(0, 4);
+  const labelCount = hourly ? 5 : 6;
+  const labelIndexes = new Set(
+    Array.from({ length: labelCount }, (_, index) =>
+      Math.round((index * (data.buckets.length - 1)) / (labelCount - 1))
+    )
+  );
+  return (
+    <div className="usage-overview__chart">
+      <div className="usage-overview__chart-heading">
+        <h3>
+          {hourly
+            ? "Hourly activity"
+            : weekly
+              ? "Weekly activity"
+              : "Daily activity"}
+        </h3>
+        <small>
+          {formatDay(window.startDate, acrossYears)}
+          {window.startDate !== window.endDate &&
+            ` – ${formatDay(window.endDate, acrossYears)}`}
+        </small>
+      </div>
+      <div className="usage-overview__plot">
+        <div className="usage-overview__scale" aria-hidden="true">
+          {[4, 3, 2, 1, 0].map((tick) => (
+            <span key={tick}>{tick * unit}</span>
+          ))}
+        </div>
+        <div
+          className="usage-overview__bars"
+          role="group"
+          aria-label="Contribution chart"
+          onKeyDown={(event) => {
+            const step =
+              event.key === "ArrowRight"
+                ? 1
+                : event.key === "ArrowLeft"
+                  ? -1
+                  : 0;
+            if (!step) return;
+            const bars = [
+              ...event.currentTarget.querySelectorAll<HTMLElement>(
+                ".usage-overview__bar"
+              )
+            ];
+            const index = bars.indexOf(event.target as HTMLElement);
+            if (index === -1) return;
+            event.preventDefault();
+            bars[Math.min(bars.length - 1, Math.max(0, index + step))]?.focus();
+          }}
+        >
+          <span className="usage-overview__grid" aria-hidden="true" />
+          {data.buckets.map((bucket, index) => {
+            const current =
+              today !== null &&
+              (hourly
+                ? bucket.date <= window.end &&
+                  (data.buckets[index + 1]?.date ?? "9999") > window.end
+                : index === data.buckets.length - 1);
+            const firstDay =
+              bucket.date < window.startDate ? window.startDate : bucket.date;
+            const first = hourly
+              ? bucket.date
+              : dayStart(firstDay, window.timezone);
+            const nextBucket = data.buckets[index + 1]?.date;
+            const last = hourly
+              ? (nextBucket ?? window.end)
+              : nextBucket
+                ? dayStart(nextBucket, window.timezone)
+                : window.end;
+            const cutoff = hourly ? observedEnd : todayStart;
+            const elapsedEnd = cutoff && cutoff < last ? cutoff : last;
+            const uncovered =
+              first < elapsedEnd &&
+              accounts.some((account) =>
+                Boolean(
+                  contributionCoverageGap(account.coverage, {
+                    start: first,
+                    end: elapsedEnd
+                  })
+                )
+              );
+            const label = hourly
+              ? clock.format(new Date(bucket.date))
+              : formatDay(firstDay);
+            const detail = (
+              <div className="contributions-chart-tip">
+                <strong>
+                  {weekly ? "Week of " : ""}
+                  {label}
+                  {current ? " · so far" : ""} <b>{bucket.total} PRs</b>
+                </strong>
+                {data.series
+                  .filter((series) => bucket.values[series.key])
+                  .map((series) => (
+                    <span key={series.key}>
+                      <i
+                        style={{
+                          background:
+                            colors.get(series.key) ?? "var(--text-muted)"
+                        }}
+                      />
+                      {bareOrg(series.label)} <b>{bucket.values[series.key]}</b>
+                    </span>
+                  ))}
+                {uncovered && (
+                  <small>Part of this period is outside saved coverage</small>
+                )}
+              </div>
+            );
+            return (
+              <div
+                key={bucket.date}
+                className={`usage-overview__bar${current ? " is-current" : ""}${uncovered || collect ? " is-uncovered" : ""}`}
+                tabIndex={index === 0 || current ? 0 : -1}
+                aria-label={`${label}, ${bucket.total} pull requests${current ? " so far" : ""}${uncovered ? ", partial coverage" : ""}`}
+                {...hoverTooltip(tip, detail)}
+              >
+                <div className="usage-overview__stack">
+                  {data.series.map(
+                    (series) =>
+                      (bucket.values[series.key] ?? 0) > 0 && (
+                        <span
+                          key={series.key}
+                          style={{
+                            height: `${(100 * bucket.values[series.key]!) / plotMax}%`,
+                            backgroundColor:
+                              colors.get(series.key) ?? "var(--text-muted)"
+                          }}
+                        />
+                      )
+                  )}
+                </div>
+                {current && (
+                  <span className="usage-overview__sofar">so far</span>
+                )}
+                {labelIndexes.has(index) && (
+                  <span
+                    className={`usage-overview__tick${index === 0 ? " is-first" : ""}${index === data.buckets.length - 1 ? " is-last" : ""}`}
+                  >
+                    {label}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {tip.tooltipNode}
+    </div>
+  );
+}
+
+export function ContributionScreen({ profileId }: { profileId: string }) {
+  const [timezone, setTimezone] = useState(systemZone);
+  const zoneOptions = useMemo(zones, []);
+  const [range, setRange] = useState<ContributionRange>("30");
+  const [custom, setCustom] = useState(() =>
+    defaultContributionDates(timezone)
+  );
+  const [now, setNow] = useState(() => new Date());
+  const [metric, setMetric] =
+    useState<(typeof measures)[number]["value"]>("merged");
+  const [mode, setMode] =
+    useState<(typeof breakdownModes)[number]["value"]>("org");
+  const [filters, setFilters] = useState<ReadonlyMap<string, OrgFilter>>(
+    () => new Map()
+  );
   const [sharing, setSharing] = useState(false);
-  const generation = useRef(0);
-  const scope = useMemo(
-    () =>
-      identity
-        ? {
-            profileId,
-            host: identity.host,
-            viewerId: identity.id,
-            ...dates,
-            timezone
-          }
-        : null,
-    [profileId, identity, dates, timezone]
-  );
-  let windowError: string | null = null;
-  try {
-    contributionWindow(dates.startDate, dates.endDate, timezone);
-  } catch (cause) {
-    windowError =
-      cause instanceof Error
-        ? cause.message
-        : "Choose a valid range and timezone.";
-  }
-  const collecting = snapshot?.status === "collecting";
-  const busy = working || collecting;
-  const current =
-    snapshot &&
-    snapshot.window.startDate === dates.startDate &&
-    snapshot.window.endDate === dates.endDate &&
-    snapshot.window.timezone === timezone
-      ? snapshot
-      : null;
-  const data = useMemo(
-    () =>
-      current
-        ? aggregateContributions(
-            current.records,
-            current.identity.id,
-            current.window,
-            options
-          )
-        : null,
-    [current, options]
-  );
-  const rows = useMemo(
-    () =>
-      current
-        ? contributionRows(
-            current.records,
-            current.identity.id,
-            current.window,
-            options
-          )
-        : [],
-    [current, options]
-  );
-  const orgTotals = useMemo(
-    () =>
-      current
-        ? aggregateContributions(
-            current.records,
-            current.identity.id,
-            current.window,
-            { ...options, group: "org" }
-          ).totals
-        : [],
-    [current, options]
-  );
-  const repoTotals = useMemo(
-    () =>
-      current
-        ? aggregateContributions(
-            current.records,
-            current.identity.id,
-            current.window,
-            { ...options, group: "repo" }
-          ).totals
-        : [],
-    [current, options]
-  );
-  const flow = useMemo(
-    () =>
-      current
-        ? aggregateAuthorFlow(
-            current.records,
-            current.identity.id,
-            current.window,
-            options
-          )
-        : null,
-    [current, options]
-  );
+  const [showAll, setShowAll] = useState(false);
+  const [showAllOrgs, setShowAllOrgs] = useState(false);
+  const [confirm, setConfirm] =
+    useState<Parameters<typeof Confirmation>[0]["prompt"]>();
+  const { accounts, loading, error, toggle, sync, clear, verify } =
+    useContributionAccounts(profileId, timezone);
   useEffect(() => {
-    heading.current?.focus();
-    let alive = true;
-    void dispatchOrThrow("forge:hosts", {})
-      .then((result) => {
-        if (!alive) return;
-        const available = result.hosts.filter(
-          (row) => row.enabled && CONTRIBUTION_CAPABILITIES[row.kind]
-        );
-        setHosts(available);
-        setHost(available[0]?.host ?? "");
-      })
-      .catch((cause) => {
-        if (alive) setError(String(cause.message ?? cause));
-      });
+    const update = () => setNow(new Date());
+    const timer = setInterval(update, 15_000);
+    window.addEventListener("focus", update);
     return () => {
-      alive = false;
-      generation.current++;
+      clearInterval(timer);
+      window.removeEventListener("focus", update);
     };
   }, []);
-  useEffect(() => {
-    if (!scope || windowError) return;
-    const token = ++generation.current;
-    const read = async () => {
-      try {
-        const value = await dispatchOrThrow("contribution:read", scope);
-        if (token !== generation.current) return;
-        setSnapshot(value);
-      } catch (cause) {
-        if (token === generation.current)
-          setError(
-            cause instanceof Error ? cause.message : "Could not read analytics."
-          );
-      }
-    };
-    void read();
-    return () => {
-      generation.current++;
-    };
-  }, [scope, windowError]);
-  // Poll only local checkpoints. No network request occurs on chart/filter renders.
-  useEffect(() => {
-    if (!collecting || !scope) return;
-    let alive = true;
-    const timer = setInterval(() => {
-      void dispatchOrThrow("contribution:read", scope)
-        .then((value) => {
-          if (alive) setSnapshot(value);
-        })
-        .catch((cause) => {
-          if (alive) setError(cause.message);
-        });
-    }, 1000);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
-  }, [collecting, scope]);
-  const action = async (run: () => Promise<void>) => {
-    if (working) return;
-    setWorking(true);
-    setError(null);
+  const selected = useMemo(
+    () => accounts.filter((account) => account.selected),
+    [accounts]
+  );
+  const saved = useMemo(
+    () =>
+      selected.flatMap((account) => (account.ledger ? [account.ledger] : [])),
+    [selected]
+  );
+  const today = localContributionDate(now, timezone);
+  const dates =
+    range === "custom" ? custom : contributionRangeDates(range, timezone, now);
+  const clock = useMemo(
+    () =>
+      new Intl.DateTimeFormat("en-US", {
+        timeZone: timezone,
+        hour: "numeric",
+        minute: "2-digit"
+      }),
+    [timezone]
+  );
+  const bounds = useMemo(() => {
     try {
-      await run();
+      return {
+        window: contributionWindow(
+          dates.startDate,
+          dates.endDate,
+          timezone,
+          now,
+          range === "1y" ? 367 : 366
+        )
+      };
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Analytics request failed."
-      );
-    } finally {
-      setWorking(false);
+      return {
+        error: cause instanceof Error ? cause.message : "Choose a valid range."
+      };
     }
-  };
-  const verify = () =>
-    void action(async () => {
-      const result = await dispatchOrThrow("contribution:verify", {
-        profileId,
-        host,
-        ...dates,
-        timezone
-      });
-      setIdentity(result.identity);
-      setSnapshot(result.snapshot);
-    });
-  // Ask the CLI who is signed in as soon as there is a host: one identity
-  // read, no PR metadata. It is what puts a cached chart on screen at once,
-  // and a screen that waits for a click to say anything reads as broken.
-  // Once per host, so a failure or "Reconnect account" does not loop.
-  const autoVerified = useRef(new Set<string>());
-  useEffect(() => {
-    if (!host || identity || windowError || autoVerified.current.has(host))
-      return;
-    autoVerified.current.add(host);
-    verify();
-    // verify reads the current dates and timezone; host is the trigger.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [host, identity, windowError]);
-  const sync = (refresh: boolean) =>
-    void action(async () => {
-      if (!scope || windowError || collecting) return;
-      setSnapshot(
-        await dispatchOrThrow("contribution:sync", { ...scope, refresh })
-      );
-    });
-  const selectedLabel = metricLabels[options.metric ?? "merged"];
-  const chartLabel = `${selectedLabel}, ${dates.startDate} through ${dates.endDate}, ${timezone}${current?.status !== "complete" && current ? " · incomplete" : ""}${current?.window.partialDay ? " · today partial" : ""}`;
-  const setFilter = (field: "ownerId" | "repoId", value: string) => {
-    setOptions((previous) => {
-      const next = { ...previous };
-      if (value) next[field] = value;
-      else delete next[field];
-      if (field === "ownerId") delete next.repoId;
+  }, [dates.startDate, dates.endDate, timezone, now, range]);
+  const todayWindow = useMemo(
+    () => contributionWindow(today, today, timezone, now),
+    [today, timezone, now]
+  );
+  const interval =
+    range === "today"
+      ? "hour"
+      : range === "6m" ||
+          range === "1y" ||
+          (range === "custom" &&
+            bounds.window &&
+            dates.startDate <=
+              contributionRangeDates(
+                "6m",
+                timezone,
+                new Date(dates.endDate + "T23:00:00Z")
+              ).startDate)
+        ? "week"
+        : "day";
+  const options = useMemo(
+    () => ({ metric, interval, topN: 8 }) satisfies ContributionOptions,
+    [metric, interval]
+  );
+  const viewWindow = bounds.window ?? todayWindow;
+  const view = useMemo(
+    () => contributionView(saved, viewWindow, todayWindow, filters, options),
+    [saved, viewWindow, todayWindow, filters, options]
+  );
+  const colors = useMemo(
+    () => new Map(view.orgs.map((org, index) => [org.id, laneColor(index)])),
+    [view.orgs]
+  );
+  const repos = useMemo(
+    () =>
+      mode === "repo"
+        ? aggregateContributions(view.filtered, view.identity.id, viewWindow, {
+            ...options,
+            group: "repo"
+          }).totals
+        : [],
+    [mode, view, viewWindow, options]
+  );
+  const busy = selected.some((account) => account.busy);
+  const checking = loading || selected.some((account) => account.checking);
+  const connected = selected.some((account) => account.verified);
+  const initialCollection =
+    busy && saved.every((ledger) => !ledger.coveredFrom);
+  const oldestSync =
+    saved.length && saved.every((account) => account.syncedThrough)
+      ? saved.map((account) => account.syncedThrough!).sort()[0]
+      : undefined;
+  const retryAt = selected
+    .map(accountRetryAt)
+    .filter((value): value is string =>
+      Boolean(value && Date.parse(value) > +now)
+    )
+    .sort()
+    .at(-1);
+  const canRefresh = selected.some(
+    (account) =>
+      account.verified && !(Date.parse(accountRetryAt(account) ?? "") > +now)
+  );
+  const problems = selected.flatMap((account) =>
+    account.error
+      ? [account.error]
+      : (account.ledger?.issues.map((issue) => issue.message) ?? [])
+  );
+  const unavailable =
+    !busy &&
+    (Boolean(retryAt) ||
+      problems.length > 0 ||
+      (saved.length > 0 && !connected));
+  const blocked = [
+    ...new Set(
+      saved.flatMap((ledger) =>
+        ledger.blockedOrganizations.map(
+          (org) =>
+            org.login ??
+            (org.id ? `Organization ID ${org.id}` : "Unidentified organization")
+        )
+      )
+    )
+  ];
+  const lostRepoCount = saved.reduce(
+    (total, ledger) => total + (ledger.lostRepoCount ?? 0),
+    0
+  );
+  const blockedRepos = saved.reduce(
+    (sum, ledger) => sum + ledger.blockedRepoIds.length,
+    0
+  );
+  const historicalEnd =
+    viewWindow.end < todayWindow.start ? viewWindow.end : todayWindow.start;
+  const gapBounds = { start: viewWindow.start, end: historicalEnd };
+  const gap = saved
+    .filter((ledger) => ledger.syncedThrough)
+    .map((ledger) =>
+      contributionCoverageGap(ledger.coverage, {
+        start: gapBounds.start,
+        end:
+          ledger.syncedThrough! < gapBounds.end
+            ? ledger.syncedThrough!
+            : gapBounds.end
+      })
+    )
+    .filter((value) => value !== null)
+    .filter((value) => value.start < value.end)
+    .sort((a, b) => a.start.localeCompare(b.start))[0];
+  const showCoverage = Boolean(
+    saved.length < selected.length ||
+      gap ||
+      blocked.length ||
+      blockedRepos ||
+      problems.length ||
+      saved.some((account) => account.status !== "complete")
+  );
+  const idleResume =
+    !busy &&
+    saved.some((account) => !account.accessibleComplete) &&
+    selected.some((account) => account.verified);
+  const syncText = oldestSync ? clock.format(new Date(oldestSync)) : null;
+  const beforeToday = viewWindow.partialDay
+    ? "today excluded"
+    : "complete days";
+  const coverageText =
+    view.stats.completeDays > 0
+      ? `${view.stats.completeDays} ${gap ? "collected days" : "complete days"}${viewWindow.partialDay ? " · today excluded" : ""}`
+      : "No complete days collected";
+  const statusText = checking
+    ? "Checking account"
+    : busy
+      ? initialCollection
+        ? "Collecting…"
+        : "Refreshing…"
+      : unavailable && syncText
+        ? `Saved ${syncText}`
+        : syncText
+          ? `Synced ${syncText}`
+          : "Not synced";
+  const onOrg = (id: string) => {
+    setFilters((previous) => {
+      const next = new Map(previous);
+      const old = next.get(id);
+      if (old === "exclude") next.delete(id);
+      else next.set(id, old === "include" ? "exclude" : "include");
       return next;
     });
-    setDrillDate(null);
   };
-  const exportData = (format: "csv" | "json") => {
-    if (!current || !data) return;
-    const report = {
-      identity: current.identity,
-      window: current.window,
-      coverage: {
-        status: current.status,
-        inventoryComplete: current.inventoryComplete,
-        authoredInventory: current.authoredInventory,
-        blockedOrganizations: current.blockedOrganizations ?? [],
-        blockedRepoIds: current.blockedRepoIds ?? [],
-        accessibleComplete: current.accessibleComplete ?? false,
-        mergerScope:
-          "Affiliated repositories plus own PRs in external projects; other-author external mergers unverified",
-        reposCovered: current.repoIndex - (current.blockedRepoIds?.length ?? 0),
-        reposSkipped: current.blockedRepoIds?.length ?? 0,
-        reposDiscovered: current.repos.length,
-        issues: current.issues,
-        refreshedAt: current.refreshedAt,
-        attribution:
-          "Current owner; direct affiliated and lifetime authored inventories"
-      },
-      options,
-      totals: data.totals,
-      days: data.days,
-      buckets: data.buckets,
-      authorFlow: flow,
-      records: rows
+  const pickRange = (value: ContributionRange) => {
+    setRange(value);
+    setShowAll(false);
+    if (value === "custom" && range !== "custom") setCustom(dates);
+  };
+  const changeZone = (zone: string) => {
+    const localToday = localContributionDate(now, zone);
+    setTimezone(zone);
+    if (range === "custom" && custom.endDate > localToday)
+      setCustom((previous) => ({
+        ...previous,
+        endDate: localToday,
+        startDate:
+          previous.startDate > localToday ? localToday : previous.startDate
+      }));
+  };
+  const exportData = (format: "csv" | "json" | "flow") => {
+    if (!bounds.window) return;
+    const metadata = {
+      timezone,
+      range: dates,
+      measure: metric,
+      interval,
+      coverage: saved.map((ledger) => ({
+        host: ledger.identity.host,
+        syncedThrough: ledger.syncedThrough,
+        ranges: ledger.coverage,
+        blockedOrganizations: ledger.blockedOrganizations,
+        status: ledger.status
+      }))
     };
-    if (format === "json")
+    const name = `contributions-${dates.startDate}-${dates.endDate}`;
+    if (format === "json") {
+      const records = contributionRows(
+        view.filtered,
+        view.identity.id,
+        viewWindow,
+        options
+      );
       downloadFile(
-        "pwrgit-contributions.json",
-        JSON.stringify(report, null, 2),
+        `${name}.json`,
+        JSON.stringify(
+          {
+            ...metadata,
+            ...view.data,
+            records,
+            authoredFlow: view.flowComplete ? view.flow : null
+          },
+          null,
+          2
+        ),
         "application/json"
       );
-    else
+    } else if (format === "flow") {
+      if (!view.flowComplete) return;
       downloadFile(
-        "pwrgit-contributions.csv",
+        `${name}-authored-flow.csv`,
         contributionCsv(
           [
-            "date",
-            "timezone",
-            "metric",
-            "coverage",
-            "total",
-            ...data.series.map((s) => s.label)
+            "Day",
+            "Timezone",
+            "Created",
+            "Merged",
+            "Closed unmerged",
+            "Reopened",
+            "Open at end"
           ],
-          data.buckets.map((bucket) => [
-            bucket.date,
+          view.flow.days.map((day) => [
+            day.date,
             timezone,
-            selectedLabel,
-            current.status,
-            bucket.total,
-            ...data.series.map((series) => bucket.values[series.key] ?? 0)
+            day.created,
+            day.merged,
+            day.closedUnmerged,
+            day.reopened,
+            day.open
           ])
         ),
-        "text/csv;charset=utf-8"
+        "text/csv"
       );
+    } else {
+      const csv = contributionCsv(
+        [
+          "Period",
+          "Timezone",
+          "Measure",
+          "Coverage",
+          "Total",
+          ...view.data.series.map((series) => bareOrg(series.label))
+        ],
+        view.data.buckets.map((bucket) => [
+          bucket.date,
+          timezone,
+          metric,
+          showCoverage ? "partial" : "complete",
+          bucket.total,
+          ...view.data.series.map((series) => bucket.values[series.key] ?? 0)
+        ])
+      );
+      downloadFile(`${name}.csv`, csv, "text/csv");
+    }
   };
-  const drillRows =
-    drillDate && current
-      ? rows.filter((row) => {
-          const day = localContributionDate(
-            new Date(
-              options.metric === "created"
-                ? row.lifecycle!.createdAt
-                : row.mergedAt!
-            ),
-            timezone
-          );
-          const bucket = data?.buckets.find((item) => item.date === drillDate);
-          if (!bucket) return false;
-          if (options.interval === "month") return day.startsWith(drillDate);
-          if (options.interval === "week")
-            return (
-              day >= drillDate &&
-              day <
-                new Date(Date.parse(`${drillDate}T12:00:00Z`) + 7 * 86_400_000)
-                  .toISOString()
-                  .slice(0, 10)
-            );
-          return day === drillDate;
-        })
-      : [];
+  const allTableRows =
+    mode === "day"
+      ? [...view.data.days].reverse().map((day) => ({
+          key: day.date,
+          label: formatDay(day.date, true),
+          total: day.total
+        }))
+      : mode === "repo"
+        ? repos
+        : view.data.totals.map((org) => ({
+            ...org,
+            label: bareOrg(org.label)
+          }));
+  const tableRows = showAll ? allTableRows : allTableRows.slice(0, 8);
+  const orgTotal = view.orgs.reduce((total, row) => total + row.total, 0);
+  const orgRows = showAllOrgs ? view.orgs : view.orgs.slice(0, 6);
+  const flowValues: [string, number | string][] = [
+    ["Created", view.created],
+    ["Merged (by anyone)", view.authoredMerges],
+    [
+      viewWindow.partialDay ? "Open now" : "Open at range end",
+      view.flowComplete ? view.flow.ending : "—"
+    ],
+    ["Closed unmerged", view.flowComplete ? view.flow.closedUnmerged : "—"]
+  ];
+  const completed = saved.reduce(
+    (total, ledger) => total + ledger.repoIndex,
+    0
+  );
+  const toCollect = saved.reduce(
+    (total, ledger) => total + (ledger.repoCount ?? 0),
+    0
+  );
+  const localThrough = gap
+    ? localContributionDate(new Date(Date.parse(gap.end) - 1), timezone)
+    : today;
+  const localFrom = gap
+    ? localContributionDate(new Date(gap.start), timezone)
+    : today;
+
   return (
-    <main
-      className="contributions selectable"
-      aria-labelledby="contributions-heading"
-    >
-      <header className="contributions__header">
-        <div>
-          <span className="contributions__eyebrow">Activity</span>
-          <h1 id="contributions-heading" tabIndex={-1} ref={heading}>
-            Contributions
-          </h1>
-          <p>Merge activity across your connected GitHub repositories.</p>
-        </div>
-      </header>
-      <section
-        className="contributions__controls"
-        aria-label="Account and collection range"
-      >
-        <label>
-          Forge host
-          <select
-            value={host}
-            disabled={busy}
-            onChange={(event) => {
-              setHost(event.target.value);
-              setIdentity(null);
-              setSnapshot(null);
-            }}
-          >
-            {!hosts.length && <option value="">No enabled GitHub hosts</option>}
-            {hosts.map((row) => (
-              <option key={row.host} value={row.host}>
-                {row.label ?? row.host}
-                {row.account ? ` (${row.account})` : ""}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          From
-          <input
-            type="date"
-            value={dates.startDate}
-            disabled={busy}
-            onChange={(event) =>
-              setDates({ ...dates, startDate: event.target.value })
-            }
-          />
-        </label>
-        <label>
-          Through
-          <input
-            type="date"
-            value={dates.endDate}
-            disabled={busy}
-            onChange={(event) =>
-              setDates({ ...dates, endDate: event.target.value })
-            }
-          />
-        </label>
-        <label>
-          Timezone
-          <input
-            value={timezone}
-            disabled={busy}
-            list="contribution-timezones"
-            onChange={(event) => setTimezone(event.target.value)}
-          />
-          <datalist id="contribution-timezones">
-            {[
-              ...new Set([
-                Intl.DateTimeFormat().resolvedOptions().timeZone,
-                "UTC",
-                "America/New_York",
-                "Europe/London",
-                "Asia/Tokyo"
-              ])
-            ].map((zone) => (
-              <option key={zone} value={zone} />
-            ))}
-          </datalist>
-        </label>
-        <button
-          type="button"
-          aria-disabled={busy || !!windowError}
-          onClick={() => {
-            if (!busy && !windowError)
-              setDates(defaultContributionDates(timezone));
-          }}
-        >
-          Last six months
-        </button>
-        <button
-          type="button"
-          aria-disabled={busy || !!windowError}
-          onClick={() => {
-            if (busy || windowError) return;
-            const today = localContributionDate(new Date(), timezone),
-              year =
-                Number(today.slice(0, 4)) -
-                (Number(today.slice(5, 7)) < 8 ? 1 : 0);
-            setDates({ startDate: `${year}-08-01`, endDate: today });
-          }}
-        >
-          Since August 1
-        </button>
-        {!identity ? (
-          <button
-            type="button"
-            className="contributions__primary"
-            disabled={!host || !!windowError}
-            aria-busy={working}
-            aria-disabled={working}
-            onClick={verify}
-          >
-            {working ? "Checking account…" : "Use active account"}
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="contributions__primary"
-            disabled={!!windowError}
-            aria-busy={busy}
-            aria-disabled={busy}
-            onClick={() => {
-              if (!busy) sync(current?.status === "complete");
-            }}
-          >
-            <RefreshGlyph />
-            {collecting
-              ? "Collecting"
-              : current && current.status !== "complete"
-                ? "Resume collection"
-                : current
-                  ? "Refresh"
-                  : "Collect activity"}
-          </button>
-        )}
-        {collecting && scope && (
-          <button
-            type="button"
-            aria-disabled={working}
-            onClick={() =>
-              void action(async () => {
-                await dispatchOrThrow("contribution:cancel", scope);
-                setSnapshot(await dispatchOrThrow("contribution:read", scope));
-              })
-            }
-          >
-            Cancel collection
-          </button>
-        )}
-        {current && current.status !== "complete" && !busy && (
-          <button type="button" onClick={() => sync(true)}>
-            Restart discovery
-          </button>
-        )}
-      </section>
-      {(error || windowError) && (
-        <p role="alert" className="contributions__error">
-          {error ?? windowError}
-        </p>
-      )}
-      {!hosts.length && (
-        <p className="contributions__notice">
-          Enable a signed-in GitHub host in Settings → Forges. GitLab and
-          GitCafe analytics are not available yet.
-        </p>
-      )}
-      {identity && (
-        <p className="contributions__identity">
-          Verified account <strong>{identity.login}</strong> on {identity.host}{" "}
-          <button
-            type="button"
-            aria-disabled={busy}
-            onClick={() => {
-              if (!busy) {
-                setIdentity(null);
-                setSnapshot(null);
+    <main className="contributions" aria-label="Contributions">
+      <div className="activity-controls">
+        <div className="activity-controls__accounts" aria-label="Accounts">
+          {accounts.map((account) => (
+            <button
+              type="button"
+              key={account.row.host}
+              className="activity-control activity-account"
+              title={
+                account.verified
+                  ? `${account.row.host} · ${account.identity?.login}`
+                  : "Connect or verify this account"
               }
-            }}
-          >
-            Reconnect account
-          </button>
-        </p>
-      )}
-      {current && (
-        <section
-          className="contributions__coverage"
-          aria-label="Collection coverage"
-        >
-          <p role="status">
-            <strong>
-              {current.status === "complete"
-                ? "Finished for visible inventory"
-                : current.status === "collecting"
-                  ? "Collection in progress"
-                  : `Incomplete · ${current.status}`}
-            </strong>{" "}
-            · {current.repoIndex - (current.blockedRepoIds?.length ?? 0)} of{" "}
-            {current.repos.length} repositories covered · inventory{" "}
-            {current.inventoryReceived}/{current.inventoryExpected ?? "unknown"}{" "}
-            · {current.pages} pages · {current.organizations.length} visible
-            organization memberships
-            {!current.inventoryComplete
-              ? " · repository discovery incomplete"
-              : ""}
-          </p>
-          {!!current.blockedOrganizations?.length && (
-            <div>
-              <p>
-                {current.accessibleComplete
-                  ? "Accessible activity collected."
-                  : "Continuing to collect accessible activity."}{" "}
-                SSO-blocked organizations are skipped. Totals remain incomplete.
-              </p>
-              <ul aria-label="SSO-blocked organizations">
-                {current.blockedOrganizations.map((org, index) => (
-                  <li key={index}>
-                    {org.login ??
-                      (org.id
-                        ? `Organization ID ${org.id}`
-                        : "Organization not identified by GitHub")}
-                    {" · SAML SSO authorization required"}
-                  </li>
-                ))}
-              </ul>
-              <p>
-                {current.authoredInventory.skipped ?? 0} authored PRs skipped ·{" "}
-                {current.blockedRepoIds?.length ?? 0}{" "}
-                {current.blockedRepoIds?.length === 1
-                  ? "repository"
-                  : "repositories"}{" "}
-                skipped. Sign in through the organization's SSO and reauthorize
-                GitHub CLI, then use Resume collection to retry the skipped
-                activity.
-              </p>
-            </div>
-          )}
-          <p>
-            {current.window.startDate} through {current.window.endDate} ·{" "}
-            {current.window.timezone} · UTC [{current.window.start},{" "}
-            {current.window.end})
-          </p>
-          {current.window.partialDay && (
-            <p>
-              <strong>Today is partial.</strong> Frozen as of{" "}
-              {current.window.end}. Complete-day averages exclude today;
-              inclusive averages count it as one calendar date.
-            </p>
-          )}
-          <p>
-            {
-              current.repos.filter(
-                (repo) => repo.source === "authored_inventory"
-              ).length
-            }{" "}
-            external authored repositories · direct authored inventory{" "}
-            {current.authoredInventory.received}/
-            {current.authoredInventory.expected ?? "unknown"}
-            {current.authoredInventory.complete
-              ? " verified"
-              : " incomplete"} ·{" "}
-            {current.records.filter((row) => row.lifecycle?.complete).length}/
-            {current.records.filter((row) => row.lifecycle).length} authored
-            lifecycle histories read
-          </p>
-          <p>
-            {current.refreshedAt
-              ? `Refreshed ${new Date(current.refreshedAt).toLocaleString()} · `
-              : ""}
-            Snapshot started {new Date(current.startedAt).toLocaleString()}
-            {current.retryAt ? ` · Resume after ${current.retryAt}` : ""}
-          </p>
-          {current.status !== "complete" && (
-            <p>
-              All counts below are observed so far. Unread or inaccessible
-              repositories are unknown, never zero.
-            </p>
-          )}
-          {current.issues.map((issue, i) => (
-            <p key={i} className="contributions__error">
-              {issue.message}
-            </p>
-          ))}
-        </section>
-      )}
-      {!current && (
-        <section className="contributions__empty">
-          <h2>Your merge activity, kept locally</h2>
-          {identity ? (
-            <>
-              <p>
-                Nothing collected yet for {dates.startDate} – {dates.endDate}.
-                Collecting reads PR metadata from {identity.host} as{" "}
-                <strong>{identity.login}</strong>. A busy account takes a few
-                minutes; the chart fills in as it goes, and you can keep
-                working.
-              </p>
-              <button
-                type="button"
-                className="contributions__primary"
-                aria-busy={busy}
-                aria-disabled={busy}
-                onClick={() => {
-                  if (!busy) sync(false);
-                }}
-              >
-                <RefreshGlyph />
-                Collect my activity
-              </button>
-            </>
-          ) : (
-            <p>
-              {working
-                ? "Checking which account the GitHub CLI is signed in to…"
-                : "Choose a signed-in forge account above. Collection starts only when you ask."}
-            </p>
-          )}
-          <p>
-            No PR titles or bodies are collected. Cached metadata stays in this
-            profile for up to 30 days.
-          </p>
-        </section>
-      )}
-      {current && data && (
-        <>
-          <section
-            className="contributions__filters"
-            aria-label="Chart filters"
-          >
-            <label>
-              Measure
-              <select
-                value={options.metric}
-                onChange={(event) => {
-                  setOptions({
-                    ...options,
-                    metric: event.target.value as ContributionMetric
-                  });
-                  setDrillDate(null);
-                }}
-              >
-                {Object.entries(metricLabels).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Interval
-              <select
-                value={options.interval}
-                onChange={(event) => {
-                  setOptions({
-                    ...options,
-                    interval: event.target.value as "day" | "week" | "month"
-                  });
-                  setDrillDate(null);
-                }}
-              >
-                <option value="day">Daily</option>
-                <option value="week">Weekly (Monday)</option>
-                <option value="month">Monthly</option>
-              </select>
-            </label>
-            <label>
-              Stack by
-              <select
-                value={options.group}
-                onChange={(event) =>
-                  setOptions({
-                    ...options,
-                    group: event.target.value as "org" | "repo"
-                  })
+              aria-pressed={account.selected}
+              aria-busy={account.checking || undefined}
+              onClick={() => {
+                if (account.selected && !account.verified) void verify(account);
+                else {
+                  toggle(account);
+                  setFilters(new Map());
                 }
-              >
-                <option value="org">Organization / personal namespace</option>
-                <option value="repo">Repository</option>
-              </select>
-            </label>
-            <label>
-              Top series
-              <select
-                value={options.topN}
-                onChange={(event) =>
-                  setOptions({ ...options, topN: Number(event.target.value) })
-                }
-              >
-                {[3, 6, 10].map((n) => (
-                  <option key={n}>{n}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Namespace
-              <select
-                value={options.ownerId ?? ""}
-                onChange={(event) => setFilter("ownerId", event.target.value)}
-              >
-                <option value="">All namespaces</option>
-                {[
-                  ...new Map(
-                    current.repos.map((repo) => [repo.ownerId, repo])
-                  ).values()
-                ]
-                  .sort((a, b) => a.owner.localeCompare(b.owner))
-                  .map((repo) => (
-                    <option key={repo.ownerId} value={repo.ownerId}>
-                      {repo.ownerKind === "user" ? "Personal" : "Org"}:{" "}
-                      {repo.owner}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <label>
-              Repository
-              <select
-                value={options.repoId ?? ""}
-                onChange={(event) => setFilter("repoId", event.target.value)}
-              >
-                <option value="">All repositories</option>
-                {current.repos
-                  .filter(
-                    (repo) =>
-                      !options.ownerId || repo.ownerId === options.ownerId
-                  )
-                  .map((repo) => (
-                    <option key={repo.id} value={repo.id}>
-                      {repo.path}
-                    </option>
-                  ))}
-              </select>
-            </label>
-          </section>
-          <section
-            className="contributions__stats"
-            aria-label="Activity statistics"
-          >
-            <div>
-              <span>{selectedLabel}</span>
-              <strong>{data.total.toLocaleString()}</strong>
-              <small>
-                {current.status === "complete"
-                  ? "Observed in visible inventory"
-                  : "Partial count"}
-              </small>
-            </div>
-            <div>
-              <span>Per complete day</span>
-              <strong>{data.perCompleteDay.toFixed(2)}</strong>
-              <small>
-                {data.completeTotal} PRs / {data.completeDays} complete days
-              </small>
-            </div>
-            <div>
-              <span>Per calendar date</span>
-              <strong>{data.perCalendarDay.toFixed(2)}</strong>
-              <small>
-                {data.calendarDays} dates
-                {current.window.partialDay
-                  ? ", including partial today"
-                  : ", including zero days"}
-              </small>
-            </div>
-            <div>
-              <span>Per active day</span>
-              <strong>{data.perActiveDay.toFixed(2)}</strong>
-              <small>{data.activeDays} active days</small>
-            </div>
-            <div>
-              <span>Busiest day</span>
-              <strong>{data.busiest.total}</strong>
-              <small>
-                {data.total ? data.busiest.date : "No observed activity"}
-              </small>
-            </div>
-          </section>
-          <section
-            className="contributions__plot"
-            aria-labelledby="contributions-chart-heading"
-          >
-            <div className="contributions__plot-header">
-              <div>
-                <h2 id="contributions-chart-heading">{selectedLabel}</h2>
-                <p>
-                  {dates.startDate} — {dates.endDate} · {timezone} ·{" "}
-                  {options.interval === "week"
-                    ? "Edge weeks include only selected days"
-                    : options.interval === "month"
-                      ? "Edge months include only selected days"
-                      : "Every calendar day"}
-                </p>
-              </div>
-              <div className="contributions__exports">
-                <button type="button" onClick={() => exportData("csv")}>
-                  Export CSV
-                </button>
-                <button type="button" onClick={() => exportData("json")}>
-                  Export JSON
-                </button>
-                <button
-                  type="button"
-                  aria-haspopup="dialog"
-                  onClick={() => setSharing(true)}
-                >
-                  Share image…
-                </button>
-              </div>
-            </div>
-            {!data.total && (
-              <p>
-                No matching PRs observed
-                {current.status === "complete"
-                  ? " in the visible inventory"
-                  : " so far"}
-                .
-              </p>
-            )}
-            <ContributionChart
-              data={data}
-              label={chartLabel}
-              onBucket={setDrillDate}
-            />
-            <ul className="contributions__legend" aria-label="Stacked series">
-              {data.series.map((series, i) => (
-                <li key={series.key}>
-                  <span style={{ background: color(i) }} />
-                  <span>{series.label}</span>
-                  <strong>{series.total}</strong>
-                </li>
-              ))}
-            </ul>
-            <details>
-              <summary>
-                Data table · {data.buckets.length}{" "}
-                {options.interval === "day" ? "days" : "periods"}
-              </summary>
-              <div className="contributions__table-scroll">
-                <table>
-                  <caption>
-                    {selectedLabel} by {options.interval}; exact chart values
-                  </caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Period starting</th>
-                      <th scope="col">Total</th>
-                      {data.series.map((series) => (
-                        <th scope="col" key={series.key}>
-                          {series.label}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.buckets.map((bucket) => (
-                      <tr key={bucket.date}>
-                        <th scope="row">
-                          <button
-                            type="button"
-                            onClick={() => setDrillDate(bucket.date)}
-                          >
-                            {bucket.date}
-                          </button>
-                        </th>
-                        <td>{bucket.total}</td>
-                        {data.series.map((series) => (
-                          <td key={series.key}>
-                            {bucket.values[series.key] ?? 0}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </details>
-          </section>
-          {drillDate && (
-            <section className="contributions__plot">
-              <h2>PRs in period starting {drillDate}</h2>
-              <button type="button" onClick={() => setDrillDate(null)}>
-                Close PR details
-              </button>
-              <div className="contributions__table-scroll">
-                <table>
-                  <caption>{drillRows.length} matching pull requests</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Repository</th>
-                      <th scope="col">PR</th>
-                      <th scope="col">
-                        {options.metric === "created" ? "Created" : "Merged"} at
-                        (UTC)
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {drillRows.map((row) => (
-                      <tr key={`${row.repo.id}:${row.id}`}>
-                        <td>{row.repo.path}</td>
-                        <td>#{row.number}</td>
-                        <td>
-                          {options.metric === "created"
-                            ? row.lifecycle?.createdAt
-                            : row.mergedAt}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          )}
-          {flow && (
-            <section
-              className="contributions__plot"
-              aria-labelledby="contributions-flow-heading"
+              }}
             >
-              <h2 id="contributions-flow-heading">
-                My authored PRs · creation, merge and backlog
-              </h2>
-              <p>
-                Same author population and selected namespace/repository
-                filters. PRs merged by other actors count here. The
-                creation-minus-merge gap is a flow comparison, not open backlog.
-              </p>
-              {current.status !== "complete" || !flow.complete ? (
-                <p>
-                  Lifecycle collection is incomplete. Historical backlog and
-                  cohort statistics are unavailable until all known repositories
-                  and lifecycle histories are read.
-                </p>
-              ) : (
+              <i data-online={account.verified} />
+              {account.row.host}
+              <span className="activity-account__login">
+                {account.identity?.login ?? account.row.account ?? "Connect…"}
+              </span>
+            </button>
+          ))}
+          {!accounts.length && !checking && (
+            <button
+              className="activity-control"
+              type="button"
+              onClick={() => void dispatch("settings:open", { page: "forges" })}
+            >
+              Connect GitHub…
+            </button>
+          )}
+          {lostRepoCount > 0 && (
+            <CoveragePopover
+              label="Changed repository access"
+              className="activity-coverage"
+              button={`${lostRepoCount} no longer visible`}
+            >
+              {() => (
                 <>
-                  <div className="contributions__stats">
-                    <div>
-                      <span>Created in range</span>
-                      <strong>{flow.created}</strong>
-                      <small>{flow.merged} authored PRs merged in range</small>
-                    </div>
-                    <div>
-                      <span>Open backlog</span>
-                      <strong>
-                        {flow.baseline} → {flow.ending}
-                      </strong>
-                      <small>At selected start → pinned cutoff</small>
-                    </div>
-                    <div>
-                      <span>Total not yet merged</span>
-                      <strong>{flow.unmergedEnding}</strong>
-                      <small>
-                        Lifetime visible authored stock; {flow.closedEnding}{" "}
-                        closed unmerged
-                      </small>
-                    </div>
-                    <div>
-                      <span>Creation cohort not merged</span>
-                      <strong>{flow.cohortNotMerged}</strong>
-                      <small>
-                        Created in range; {flow.cohortClosed} closed unmerged
-                      </small>
-                    </div>
-                    <div>
-                      <span>Cohort merged by cutoff</span>
-                      <strong>{flow.cohortMergePercentage.toFixed(1)}%</strong>
-                      <small>
-                        {flow.cohortMerged} / {flow.cohortCreated} created in
-                        range
-                      </small>
-                    </div>
-                    <div>
-                      <span>Lifecycle transitions</span>
-                      <strong>
-                        {flow.closedUnmerged} / {flow.reopened}
-                      </strong>
-                      <small>Closed unmerged / reopened in range</small>
-                    </div>
-                  </div>
+                  <strong>Repository access changed</strong>
                   <p>
-                    Recent creation cohorts have had less time to merge. Compare
-                    cohorts of similar age when interpreting changes in merge
-                    percentage.
+                    Saved activity remains visible for {lostRepoCount}{" "}
+                    {lostRepoCount === 1 ? "repository" : "repositories"}{" "}
+                    outside the current inventory.
                   </p>
-                  <AuthorFlowChart flow={flow} />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      downloadFile(
-                        "pwrgit-author-flow.csv",
-                        contributionCsv(
-                          [
-                            "date",
-                            "timezone",
-                            "coverage",
-                            "created",
-                            "authored_merged",
-                            "closed_unmerged",
-                            "reopened",
-                            "open_at_day_cutoff"
-                          ],
-                          flow.days.map((day) => [
-                            day.date,
-                            timezone,
-                            current.status,
-                            day.created,
-                            day.merged,
-                            day.closedUnmerged,
-                            day.reopened,
-                            day.open
-                          ])
-                        ),
-                        "text/csv;charset=utf-8"
-                      )
-                    }
-                  >
-                    Export author flow CSV
-                  </button>
-                  <details>
-                    <summary>
-                      Author flow table · daily open stock and transitions
-                    </summary>
-                    <div className="contributions__table-scroll">
-                      <table>
-                        <caption>
-                          Authored PR activity; today’s stock uses the pinned
-                          partial-day cutoff when applicable
-                        </caption>
-                        <thead>
-                          <tr>
-                            <th scope="col">Date</th>
-                            <th scope="col">Created</th>
-                            <th scope="col">Merged by anyone</th>
-                            <th scope="col">Closed unmerged</th>
-                            <th scope="col">Reopened</th>
-                            <th scope="col">Open at cutoff</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {flow.days.map((day) => (
-                            <tr key={day.date}>
-                              <th scope="row">{day.date}</th>
-                              <td>{day.created}</td>
-                              <td>{day.merged}</td>
-                              <td>{day.closedUnmerged}</td>
-                              <td>{day.reopened}</td>
-                              <td>{day.open}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </details>
                 </>
               )}
-            </section>
+            </CoveragePopover>
           )}
-          <div className="contributions__totals">
-            {[
-              {
-                label: "By namespace",
-                rows: orgTotals,
-                field: "ownerId" as const
-              },
-              {
-                label: "By repository",
-                rows: repoTotals,
-                field: "repoId" as const
+          {blocked.length > 0 && (
+            <CoveragePopover
+              label="Partial coverage"
+              className="activity-coverage"
+              button={`${blocked.length} ${blocked.length === 1 ? "org" : "orgs"} not covered`}
+            >
+              {(close) => (
+                <>
+                  <strong>Organizations need SSO authorization</strong>
+                  <p>
+                    {blocked.join(", ")}
+                    {blockedRepos
+                      ? ` · ${blockedRepos} ${blockedRepos === 1 ? "repository" : "repositories"} skipped`
+                      : ""}
+                  </p>
+                  <p>
+                    Authorize the GitHub CLI token for these organizations, then
+                    retry coverage.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!busy && canRefresh) {
+                        close();
+                        sync("retry-sso");
+                      }
+                    }}
+                    aria-disabled={busy || !canRefresh}
+                  >
+                    Retry these orgs
+                  </button>
+                </>
+              )}
+            </CoveragePopover>
+          )}
+        </div>
+        <div className="activity-controls__view">
+          <div className="usage-segmented activity-controls__range">
+            <SettingsSegmented
+              aria-label="Range"
+              options={[...CONTRIBUTION_RANGES]}
+              value={range}
+              onChange={pickRange}
+            />
+            <select
+              className="activity-control activity-range-select"
+              aria-label="Range"
+              value={range}
+              onChange={(event) =>
+                pickRange(event.target.value as ContributionRange)
               }
-            ].map((group) => (
-              <section key={group.label}>
-                <h2>{group.label}</h2>
-                <table>
-                  <caption>
-                    {selectedLabel} · {group.label.toLowerCase()}
-                  </caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Name</th>
-                      <th scope="col">PRs</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {group.rows.map((row) => (
-                      <tr key={row.key}>
-                        <th scope="row">
-                          <button
-                            type="button"
-                            onClick={() => setFilter(group.field, row.key)}
-                          >
-                            {row.label}
-                          </button>
-                        </th>
-                        <td>{row.total}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                  <tfoot>
-                    <tr>
-                      <th scope="row">Total</th>
-                      <td>{data.total}</td>
-                    </tr>
-                  </tfoot>
-                </table>
-              </section>
-            ))}
+            >
+              {CONTRIBUTION_RANGES.map((item) => (
+                <option key={item.value} value={item.value}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
           </div>
-        </>
+          <div className="activity-controls__sync">
+            <select
+              className="activity-control activity-zone"
+              aria-label="Time zone"
+              title={timezone}
+              value={timezone}
+              onChange={(event) => changeZone(event.target.value)}
+            >
+              {zoneOptions.map((zone) => (
+                <option key={zone} value={zone}>
+                  {zoneLabel(zone)}
+                </option>
+              ))}
+            </select>
+            <div
+              className="activity-stamp"
+              data-stale={unavailable}
+              role="status"
+            >
+              <span>
+                <i />
+                {statusText}
+              </span>
+              <small>
+                {retryAt
+                  ? `Resets ${clock.format(new Date(retryAt))}`
+                  : initialCollection && toCollect
+                    ? `${completed} of ${toCollect} repos`
+                    : unavailable
+                      ? "Updates paused"
+                      : "Auto-updates while open"}
+              </small>
+            </div>
+            {!connected && !checking && !retryAt ? (
+              <button
+                type="button"
+                className="activity-control"
+                onClick={() => {
+                  if (
+                    selected.length &&
+                    selected.some((account) => account.row.enabled)
+                  )
+                    selected.forEach((account) => void verify(account));
+                  else void dispatch("settings:open", { page: "forges" });
+                }}
+              >
+                {saved.length ? "Reconnect" : "Connect…"}
+              </button>
+            ) : (
+              <div className="activity-split">
+                <button
+                  className="activity-control activity-refresh"
+                  type="button"
+                  aria-busy={busy || undefined}
+                  aria-disabled={busy || !canRefresh}
+                  onClick={() => {
+                    if (!busy && canRefresh) sync("refresh");
+                  }}
+                >
+                  <RefreshGlyph size={13} />
+                  {idleResume ? "Resume" : "Refresh"}
+                </button>
+                <ActivityMenu
+                  label="Refresh options"
+                  unavailable={busy || !canRefresh}
+                  items={[
+                    {
+                      type: "item",
+                      label: "Refresh today",
+                      hint: "Read changes since the last sync",
+                      onSelect: () => sync("refresh")
+                    },
+                    {
+                      type: "item",
+                      label: "Re-check the last 7 days",
+                      hint: "Re-read the recent days for late activity",
+                      onSelect: () => sync("recheck")
+                    },
+                    { type: "sep" },
+                    {
+                      type: "item",
+                      label: "Rebuild everything…",
+                      hint: "Collect the saved range from scratch",
+                      onSelect: () =>
+                        setConfirm({
+                          title: "Rebuild contributions?",
+                          description:
+                            "Collect the saved range again for the selected accounts. This can take several minutes.",
+                          label: "Rebuild",
+                          run: () => sync("rebuild")
+                        })
+                    }
+                  ]}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+        {range === "custom" && (
+          <div className="activity-controls__custom">
+            <label>
+              From
+              <input
+                type="date"
+                className="activity-control"
+                max={today}
+                value={custom.startDate}
+                onChange={(event) =>
+                  setCustom({ ...custom, startDate: event.target.value })
+                }
+              />
+            </label>
+            <label>
+              To
+              <input
+                type="date"
+                className="activity-control"
+                max={today}
+                value={custom.endDate}
+                onChange={(event) =>
+                  setCustom({ ...custom, endDate: event.target.value })
+                }
+              />
+            </label>
+          </div>
+        )}
+      </div>
+
+      {bounds.error && (
+        <div role="alert" className="activity-banner">
+          {bounds.error}
+        </div>
       )}
-      <footer className="contributions__notice">
-        <p>
-          Authored activity uses the complete visible lifetime
-          viewer.pullRequests inventory, with every author ID verified, covering
-          personal namespaces and external organization projects. Merger
-          activity traverses visible affiliated repositories, including forks
-          and archived repositories, and includes your own externally authored
-          PRs merged by you. Other-author merges in external projects are
-          unverified. SSO, token scope, fine-grained permissions and lost access
-          can hide history. Visible organization memberships do not prove access
-          to every repository.
-        </p>
-        <p>
-          Counts use the API’s actual merge actor and merge timestamp. Bots,
-          auto-merge and merge queues reflect the actor GitHub reports; these
-          counts do not imply a manual click. Namespaces use the repository’s
-          current owner, which may differ after a transfer. Historical stocks
-          use lifecycle events or a provably unchanged state before the selected
-          start. Lifetime visible not-yet-merged stock includes terminal closed
-          PRs; the creation cohort is reported separately.
-        </p>
-        <p>
-          Metadata cache: four recent ranges/accounts per profile, 30-day
-          retention, 10,000 repositories, 20,000 authored/matching PRs, and
-          50,000 lifecycle events per range. Collection checkpoints each page;
-          resume keeps the original UTC cutoff. Refresh replaces the selected
-          snapshot. Collection continues if you return to repositories.
-        </p>
-        {scope && (
+      {initialCollection && (
+        <div
+          className="activity-banner activity-banner--collecting"
+          role="status"
+        >
+          <div>
+            <strong>Collecting your last 90 days.</strong> Activity appears as
+            it arrives.
+          </div>
+          {toCollect > 0 && (
+            <progress
+              value={completed}
+              max={toCollect}
+              aria-label="Repositories collected"
+            />
+          )}
+        </div>
+      )}
+      {gap && !initialCollection && (
+        <div className="activity-banner" role="status">
+          <div>
+            <strong>Saved history is incomplete.</strong> Fill in{" "}
+            {formatDay(localFrom, true)} – {formatDay(localThrough, true)}?
+          </div>
           <button
             type="button"
-            aria-disabled={busy}
+            className="activity-control activity-control--primary"
+            aria-disabled={busy || !canRefresh}
             onClick={() => {
-              if (!busy)
-                void action(async () => {
-                  await dispatchOrThrow("contribution:clear", scope);
-                  setSnapshot(null);
-                });
+              if (busy || !canRefresh) return;
+              setConfirm({
+                title: "Backfill this range?",
+                description: `Collect missing activity for ${formatDay(localFrom, true)} – ${formatDay(localThrough, true)}.`,
+                label: "Backfill",
+                run: () => sync("backfill", gapBounds)
+              });
             }}
           >
-            Clear this account’s local analytics cache
+            Backfill
           </button>
+        </div>
+      )}
+      {(error || unavailable) && (
+        <div className="activity-banner" role="status">
+          <div>
+            <strong>
+              {error
+                ? "Accounts unavailable"
+                : retryAt
+                  ? "Rate limited"
+                  : "Sync unavailable"}
+            </strong>
+            {error
+              ? ` · ${error}`
+              : retryAt
+                ? ` · Auto-refresh resumes after ${clock.format(new Date(retryAt))}.`
+                : saved.length
+                  ? " · Showing saved activity."
+                  : " · Check your connection and CLI sign-in."}
+          </div>
+          {problems.length > 0 && (
+            <details>
+              <summary>Details</summary>
+              <p>{problems[0]}</p>
+            </details>
+          )}
+        </div>
+      )}
+
+      {bounds.window && (
+        <section
+          className="activity-section usage-overview"
+          aria-labelledby="contributions-overview"
+        >
+          <div className="activity-section__header">
+            <h2 id="contributions-overview">Overview</h2>
+            <div className="usage-overview__filters">
+              {[...filters].map(([id, filter]) => (
+                <button
+                  type="button"
+                  className="activity-control activity-filter"
+                  key={id}
+                  onClick={() =>
+                    setFilters((previous) => {
+                      const next = new Map(previous);
+                      next.delete(id);
+                      return next;
+                    })
+                  }
+                >
+                  {filter === "include" ? "Include" : "Exclude"}{" "}
+                  {view.orgs.find((org) => org.id === id)?.name ?? "org"}{" "}
+                  <span aria-hidden="true">×</span>
+                </button>
+              ))}
+              {filters.size > 1 && (
+                <button
+                  type="button"
+                  className="activity-link"
+                  onClick={() => setFilters(new Map())}
+                >
+                  Clear filters
+                </button>
+              )}
+            </div>
+            <div className="usage-segmented activity-measures">
+              <SettingsSegmented
+                aria-label="Measure"
+                options={[...measures]}
+                value={metric}
+                onChange={setMetric}
+              />
+            </div>
+          </div>
+          <div className="usage-overview__body">
+            <div className="usage-overview__summary">
+              <div className="usage-overview__figure">
+                <strong>{view.data.total.toLocaleString()}</strong>
+                <span>
+                  {metric === "merged" ? "merged by me" : "my PRs merged"} ·{" "}
+                  {rangeTitle(range)}
+                  {showCoverage && <em> · partial</em>}
+                </span>
+              </div>
+              {orgRows.map((org) => (
+                <button
+                  className="usage-overview__org"
+                  type="button"
+                  key={org.id}
+                  data-filter={filters.get(org.id)}
+                  aria-label={`${org.name}, ${org.total} PRs, ${filters.get(org.id) ?? "unfiltered"}. Click to ${filters.get(org.id) === "include" ? "exclude" : filters.get(org.id) === "exclude" ? "reset" : "include"}.`}
+                  onClick={() => onOrg(org.id)}
+                >
+                  <i style={{ background: colors.get(org.id) }} />
+                  <span className="usage-overview__org-name" title={org.name}>
+                    {org.name} <small>{org.kind}</small>
+                  </span>
+                  <b>{org.total.toLocaleString()}</b>
+                  <span className="usage-overview__org-share">
+                    <span className="activity-track">
+                      <i
+                        style={{
+                          width: `${(org.total / Math.max(1, orgTotal)) * 100}%`,
+                          background: colors.get(org.id)
+                        }}
+                      />
+                    </span>
+                    <small>
+                      {Math.round((org.total / Math.max(1, orgTotal)) * 100)}%
+                    </small>
+                  </span>
+                </button>
+              ))}
+              {view.orgs.length > 6 && (
+                <button
+                  type="button"
+                  className="activity-link"
+                  onClick={() => setShowAllOrgs((value) => !value)}
+                >
+                  {showAllOrgs
+                    ? "Show fewer organizations"
+                    : `Show all ${view.orgs.length} organizations`}
+                </button>
+              )}
+              {!orgRows.length && (
+                <p className="activity-empty">
+                  {initialCollection || checking
+                    ? "Waiting for activity…"
+                    : !selected.length
+                      ? "Select an account to see its activity."
+                      : saved.length
+                        ? "No matching activity in this range."
+                        : "Connect an account to collect activity."}
+                </p>
+              )}
+            </div>
+            <ContributionChart
+              data={view.data}
+              window={viewWindow}
+              accounts={saved}
+              options={options}
+              collect={initialCollection || checking}
+              clock={clock}
+              colors={colors}
+            />
+          </div>
+          <div
+            className="usage-overview__stats"
+            aria-label="Activity statistics"
+          >
+            <button
+              type="button"
+              className="usage-overview__stat usage-overview__stat--today"
+              onClick={() => pickRange("today")}
+            >
+              <span>Today so far</span>
+              <strong>{view.todayRecords.length}</strong>
+              <small>
+                {syncText
+                  ? `${unavailable ? "as of" : "by"} ${syncText} · `
+                  : ""}
+                Typical by now {view.typical?.toFixed(1) ?? "—"}
+              </small>
+            </button>
+            <div className="usage-overview__stat">
+              <span>Avg / day</span>
+              <strong>{view.stats.average?.toFixed(1) ?? "—"}</strong>
+              <small>{coverageText}</small>
+            </div>
+            <div className="usage-overview__stat">
+              <span>Active days</span>
+              <strong>
+                {view.stats.active}
+                <em> / {view.stats.completeDays}</em>
+              </strong>
+              <small>{beforeToday}</small>
+            </div>
+            <div className="usage-overview__stat">
+              <span>Busiest day</span>
+              <strong>{view.stats.busiest?.total ?? "—"}</strong>
+              <small>
+                {view.stats.busiest
+                  ? `${formatDay(view.stats.busiest.date)} · ${beforeToday}`
+                  : "No complete day with activity"}
+              </small>
+            </div>
+            <div className="usage-overview__stat">
+              <span>Best streak</span>
+              <strong>
+                {view.stats.longest}{" "}
+                <em>{view.stats.longest === 1 ? "day" : "days"}</em>
+              </strong>
+              <small>
+                {view.stats.streakEnd
+                  ? `Ended ${formatDay(view.stats.streakEnd)} · ${beforeToday}`
+                  : beforeToday}
+              </small>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {bounds.window && (
+        <section
+          className="activity-section"
+          aria-labelledby="contributions-breakdown"
+        >
+          <div className="activity-section__header">
+            <h2 id="contributions-breakdown">
+              {range === "today" ? "Today’s activity" : "Breakdown"}
+            </h2>
+            <div className="activity-section__actions">
+              {range !== "today" && (
+                <SettingsSegmented
+                  aria-label="Breakdown"
+                  options={[...breakdownModes]}
+                  value={mode}
+                  onChange={(mode) => {
+                    setMode(mode);
+                    setShowAll(false);
+                  }}
+                />
+              )}
+              <ActivityMenu
+                label="Share"
+                text="Share…"
+                unavailable={!saved.length}
+                items={[
+                  {
+                    type: "item",
+                    label: "Share image…",
+                    onSelect: () => setSharing(true)
+                  },
+                  {
+                    type: "item",
+                    label: "Export CSV",
+                    onSelect: () => exportData("csv")
+                  },
+                  {
+                    type: "item",
+                    label: "Export JSON",
+                    onSelect: () => exportData("json")
+                  },
+                  ...(view.flowComplete
+                    ? [
+                        {
+                          type: "item" as const,
+                          label: "Export author flow CSV",
+                          onSelect: () => exportData("flow")
+                        }
+                      ]
+                    : [])
+                ]}
+              />
+            </div>
+          </div>
+          {range === "today" ? (
+            view.todayRecords.length ? (
+              <ol className="activity-feed">
+                {[...view.todayRecords]
+                  .sort(
+                    (a, b) => Date.parse(b.mergedAt!) - Date.parse(a.mergedAt!)
+                  )
+                  .map((record) => (
+                    <li key={`${record.repo.id}/${record.id}`}>
+                      <time dateTime={record.mergedAt!}>
+                        {clock.format(new Date(record.mergedAt!))}
+                      </time>
+                      <i
+                        style={{ background: colors.get(record.repo.ownerId) }}
+                      />
+                      <span>
+                        <b>{record.repo.path}</b>{" "}
+                        <small>#{record.number}</small>
+                      </span>
+                      <small>
+                        {record.author === view.identity.id
+                          ? "My PR merged"
+                          : "Merged by me"}
+                      </small>
+                    </li>
+                  ))}
+              </ol>
+            ) : (
+              <p className="activity-empty">No matching merges today.</p>
+            )
+          ) : (
+            <>
+              <table className="activity-breakdown">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>
+                      {mode === "org"
+                        ? "Namespace"
+                        : mode === "repo"
+                          ? "Repository"
+                          : "Day"}
+                    </th>
+                    <th>PRs</th>
+                    <th>Share</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tableRows.map((row, index) => (
+                    <tr key={row.key}>
+                      <td>{index + 1}</td>
+                      <th scope="row">
+                        {row.label}
+                        <span className="activity-track">
+                          <i
+                            style={{
+                              width: `${(row.total / Math.max(1, view.data.total)) * 100}%`,
+                              background: colors.get(row.key) ?? "var(--accent)"
+                            }}
+                          />
+                        </span>
+                      </th>
+                      <td>{row.total.toLocaleString()}</td>
+                      <td>
+                        {Math.round(
+                          (row.total / Math.max(1, view.data.total)) * 100
+                        )}
+                        %
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {!tableRows.length && (
+                <p className="activity-empty">
+                  No matching activity in this range.
+                </p>
+              )}
+              {allTableRows.length > 8 && (
+                <button
+                  type="button"
+                  className="activity-link"
+                  onClick={() => setShowAll((value) => !value)}
+                >
+                  {showAll ? "Show fewer" : `Show all ${allTableRows.length}`}
+                </button>
+              )}
+            </>
+          )}
+        </section>
+      )}
+
+      <section className="activity-section activity-flow">
+        <div className="activity-section__header">
+          <h2>Authored flow</h2>
+          <small>Your PRs · {rangeTitle(range)}</small>
+        </div>
+        <dl>
+          {flowValues.map(([name, value]) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd>{value.toLocaleString()}</dd>
+            </div>
+          ))}
+        </dl>
+        {!view.flowComplete && (
+          <p className="activity-empty">
+            Open and closed totals need complete PR histories.
+          </p>
         )}
-      </footer>
-      {sharing && current && (
+        <details className="activity-about">
+          <summary>
+            About these numbers{" "}
+            <small>Coverage, attribution, and saved data</small>
+          </summary>
+          <p>
+            Merge activity uses GitHub’s recorded merge actor and time for
+            repositories visible to your account. Authored activity uses the
+            verified author ID, including PRs merged by other people. Days and
+            hourly activity use the selected time zone.
+          </p>
+          <p>
+            Today counts toward the total. Averages, active days, busiest day,
+            and streaks use collected, complete days. Typical by now uses the
+            last 30 complete days with coverage and compares activity up to the
+            same local time.
+          </p>
+          <p>
+            The local ledger keeps 400 days of PR metadata. Author flow also
+            uses older open and closed PRs for its starting balance. Incomplete
+            histories can show observed creations and merges while leaving stock
+            totals unavailable.
+          </p>
+          {saved.map((ledger) => (
+            <p key={ledger.identity.host}>
+              {ledger.identity.host} · {ledger.records.length.toLocaleString()}{" "}
+              saved PRs
+              {ledger.coveredFrom
+                ? ` · coverage from ${formatDay(localContributionDate(new Date(ledger.coveredFrom), timezone), true)}`
+                : ""}
+            </p>
+          ))}
+          <button
+            type="button"
+            className="activity-control"
+            aria-disabled={!saved.length || busy}
+            onClick={() => {
+              if (!saved.length || busy) return;
+              setConfirm({
+                title: "Clear saved contributions?",
+                description:
+                  "Remove the local contribution history for the selected accounts.",
+                label: "Clear saved data",
+                run: () => void clear()
+              });
+            }}
+          >
+            Clear saved data…
+          </button>
+        </details>
+      </section>
+      {sharing && bounds.window && (
         <ShareImageDialog
           profileId={profileId}
-          snapshot={current}
+          snapshot={{
+            identity: view.identity,
+            records: view.filtered,
+            window: bounds.window
+          }}
           options={options}
+          partialCoverage={showCoverage}
           onClose={() => setSharing(false)}
         />
+      )}
+      {confirm && (
+        <Confirmation prompt={confirm} onClose={() => setConfirm(undefined)} />
       )}
     </main>
   );

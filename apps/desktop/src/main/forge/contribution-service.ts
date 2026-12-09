@@ -1,6 +1,6 @@
 import {
   canonicalForgeHostname,
-  contributionWindow,
+  CONTRIBUTION_CAPABILITIES,
   contributionCoverageGap,
   contributionRangeDates,
   dayStart,
@@ -13,12 +13,11 @@ import {
   type ContributionLedger,
   type ContributionBlockedOrganization,
   type ContributionRepo,
-  type ContributionRecord,
   type ContributionSnapshot,
   type ContributionWindow,
   type ForgeKind
 } from "@pwrgit/shared";
-import { CONTRIBUTION_RETENTION_MS, ContributionLedgerStore, decodeLegacyContributionSnapshot } from "./contribution-ledger";
+import { CONTRIBUTION_RETENTION_MS, ContributionLedgerStore, type ContributionRetryTargets } from "./contribution-ledger";
 import type { DB } from "../persistence/db";
 import type { ForgeHosts } from "./hosts";
 import {
@@ -30,18 +29,6 @@ import {
 import { logMain } from "../logs";
 import { delay } from "../util/timing";
 
-export type ContributionScope = {
-  profileId: string;
-  host: string;
-  viewerId: string;
-  startDate: string;
-  endDate: string;
-  timezone: string;
-};
-type Job = { controller: AbortController; done: Promise<void> };
-type StoredSnapshot = Omit<ContributionSnapshot, "records"> & {
-  records: (Omit<ContributionRecord, "repo"> & { repoId: string })[];
-};
 const PROVIDERS: Record<
   ForgeKind,
   ((host: string) => ContributionProvider) | null
@@ -50,28 +37,13 @@ const PROVIDERS: Record<
   gitlab: null,
   gitcafe: null
 };
-const RETENTION_MS = 30 * 86_400_000;
 const REPO_CAP = 10_000,
   RECORD_CAP = 20_000,
   ACTIVATION_PAGE_CAP = 1_000;
-function windowKey(window: ContributionWindow): string {
-  return JSON.stringify([window.startDate, window.endDate, window.timezone]);
-}
-function key(scope: ContributionScope): string {
-  return JSON.stringify([
-    scope.profileId,
-    scope.host,
-    scope.viewerId,
-    scope.startDate,
-    scope.endDate,
-    scope.timezone
-  ]);
-}
-
 const accountKey = ({ profileId, host, viewerId }: ContributionAccountScope) =>
   JSON.stringify([profileId, host, viewerId]);
 
-function newSnapshot(profileId: string, identity: ContributionIdentity, window: ContributionWindow): ContributionSnapshot {
+export function newContributionSnapshot(profileId: string, identity: ContributionIdentity, window: ContributionWindow): ContributionSnapshot {
   return {
       version: 1,
       profileId,
@@ -106,8 +78,6 @@ function newSnapshot(profileId: string, identity: ContributionIdentity, window: 
 }
 
 export class ContributionService {
-  private jobs = new Map<string, Job>();
-  private starting = false;
   private readonly ledger: ContributionLedgerStore;
   private readonly ledgerJobs = new Map<string, { controller: AbortController; done: Promise<ContributionLedger | null> }>();
   private ledgerTail: Promise<unknown> = Promise.resolve();
@@ -124,13 +94,13 @@ export class ContributionService {
   ) {
     this.ledger = new ContributionLedgerStore(db);
   }
-  private validateLocalScope(profileId: string, host: string): void {
+  protected validateLocalScope(profileId: string, host: string): void {
     if (!this.db.prepare("SELECT 1 FROM profiles WHERE id = ?").get(profileId))
       throw new Error("This analytics profile no longer exists.");
     if (canonicalForgeHostname(host) !== host)
       throw new Error("Analytics requires a canonical forge host.");
   }
-  private provider(profileId: string, host: string): ContributionProvider {
+  protected provider(profileId: string, host: string): ContributionProvider {
     this.validateLocalScope(profileId, host);
     if (!this.hosts.isEnabled(host).enabled)
       throw new Error(
@@ -144,54 +114,12 @@ export class ContributionService {
       );
     return provider;
   }
-  private window(
-    scope: Omit<ContributionScope, "viewerId">
-  ): ContributionWindow {
-    return contributionWindow(scope.startDate, scope.endDate, scope.timezone);
-  }
-  async verify(scope: Omit<ContributionScope, "viewerId">): Promise<{
-    identity: ContributionIdentity;
-    snapshot: ContributionSnapshot | null;
-  }> {
-    this.window(scope);
-    const identity = await this.provider(scope.profileId, scope.host).verify(
-      new AbortController().signal
-    );
-    if (identity.host !== scope.host)
-      throw new Error("Forge identity did not match the requested host.");
-    return {
-      identity,
-      snapshot: this.read({ ...scope, viewerId: identity.id })
-    };
-  }
-  read(scope: ContributionScope): ContributionSnapshot | null {
-    this.validateLocalScope(scope.profileId, scope.host);
-    const window = this.window(scope);
-    this.db
-      .prepare("DELETE FROM contribution_snapshots WHERE updated_at_ms < ?")
-      .run(Date.now() - RETENTION_MS);
-    const row = this.db
-      .prepare(
-        `SELECT snapshot FROM contribution_snapshots
-         WHERE profile_id=? AND host=? AND viewer_id=? AND window_key=?`
-      )
-      .get(scope.profileId, scope.host, scope.viewerId, windowKey(window)) as
-      | { snapshot: string }
-      | undefined;
-    if (!row) return null;
-    const snapshot = decodeLegacyContributionSnapshot(row.snapshot);
-    if (
-      snapshot.version !== 1 ||
-      snapshot.profileId !== scope.profileId ||
-      snapshot.identity.host !== scope.host ||
-      snapshot.identity.id !== scope.viewerId
-    )
-      throw new Error(
-        "Analytics cache identity is invalid. Clear the cache and refresh."
-      );
-    if (snapshot.status === "collecting" && !this.jobs.has(key(scope)))
-      snapshot.status = "partial";
-    return snapshot;
+  savedHosts(profileId: string) {
+    return this.ledger.savedHosts(profileId).map(host => {
+      this.validateLocalScope(profileId, host);
+      const { kind } = this.hosts.kindFor(host);
+      return { host, enabled: kind === null ? false : CONTRIBUTION_CAPABILITIES[kind] && this.hosts.isEnabled(host).enabled };
+    });
   }
   readLedger(scope: ContributionAccountScope): ContributionLedger | null {
     this.validateLocalScope(scope.profileId, scope.host);
@@ -207,7 +135,9 @@ export class ContributionService {
   findLedger(profileId: string, host: string, login?: string): ContributionLedger | null {
     this.validateLocalScope(profileId, host);
     const viewerId = this.ledger.latestViewer(profileId, host, login);
-    return viewerId ? this.readLedger({ profileId, host, viewerId }) : null;
+    if (viewerId) return this.readLedger({ profileId, host, viewerId });
+    const legacy = this.ledger.latestLegacyIdentity(profileId, host, login);
+    return legacy ? this.openLedger({ profileId, host, viewerId: legacy.id }, legacy) : null;
   }
   async verifyLedger(profileId: string, host: string) {
     const identity = await this.provider(profileId, host).verify(new AbortController().signal);
@@ -257,17 +187,25 @@ export class ContributionService {
     const settle = !saved?.settledAt ||
       localContributionDate(new Date(saved.settledAt), timezone) !== today;
     const settleStart = dayStart(shiftContributionDate(today, -1), timezone);
+    const blocked = saved?.blockedOrganizations ?? [];
+    const blockedIds = saved?.blockedRepoIds ?? [];
+    const scopedRetry = mode === "retry-sso" && saved?.partialFrom && saved.syncedThrough &&
+      !blocked.some(org => !org.id && !org.login) && Boolean(blockedIds.length || blocked.length);
+    const retryTargets = resumePass ? resume.retryTargets : scopedRetry
+      ? { organizations: blocked, repositories: blockedIds } : undefined;
     const isIncremental = Boolean(saved?.syncedThrough) && mode !== "backfill" && mode !== "rebuild";
     if (isIncremental && saved?.syncedThrough) {
       const overlap = new Date(Date.parse(saved.syncedThrough) - 10 * 60_000).toISOString();
       bounds.start = settle && settleStart < overlap ? settleStart : overlap;
-      if (mode === "recheck") {
+      if (mode === "recheck" || mode === "retry-sso") {
         const week = dayStart(shiftContributionDate(today, -7), timezone);
         if (week < bounds.start) bounds.start = week;
       }
-      if ((settle || mode === "recheck") && saved.partialFrom && saved.partialFrom < bounds.start)
+      if ((settle || mode === "recheck" || mode === "retry-sso") && saved.partialFrom && saved.partialFrom < bounds.start)
         bounds.start = saved.partialFrom;
     }
+    if (retryTargets && saved?.partialFrom && saved.syncedThrough)
+      bounds = { start: saved.partialFrom, end: saved.syncedThrough };
     if (mode === "rebuild") bounds.start = saved?.coverage[0]?.start ?? bounds.start;
     if (mode === "backfill" && !resumePass) {
       if (!requested || !saved?.syncedThrough ||
@@ -292,11 +230,12 @@ export class ContributionService {
       ...bounds, timezone: "UTC",
       startDate: bounds.start.slice(0, 10), endDate: bounds.end.slice(0, 10)
     };
-    const snapshot = resumePass ? resume.snapshot : newSnapshot(scope.profileId, identity, window);
-    const activeMode = resumePass ? resume.mode : mode;
+    const snapshot = resumePass ? resume.snapshot : newContributionSnapshot(scope.profileId, identity, window);
+    const activeMode = resumePass ? resume.mode : mode === "retry-sso" && !retryTargets ? "recheck" : mode;
     // A checkpoint keeps its original ordering, even if it already committed
     // partial records from the first pass. Persist that ordering with it.
-    const recentFirst = resumePass ? resume.recentFirst : isIncremental;
+    const needsFullAuthored = !saved?.authoredComplete && (settle || mode === "recheck" || mode === "retry-sso");
+    const recentFirst = resumePass ? resume.recentFirst : isIncremental && !needsFullAuthored;
     snapshot.identity = identity;
     snapshot.status = "collecting";
     snapshot.accessibleComplete = false;
@@ -306,15 +245,16 @@ export class ContributionService {
     const checkpoint = (snapshot: ContributionSnapshot) => {
       // Persist streamed progress without reserializing an unchanged account
       // after every repository in a burst of batched first pages.
-      if (snapshot.status === "collecting" && Date.now() < nextCheckpoint) return;
-      this.ledger.saveCheckpoint(scope, { mode: activeMode, snapshot, recentFirst });
+      if (signal.aborted || (snapshot.status === "collecting" && Date.now() < nextCheckpoint)) return;
+      this.ledger.saveCheckpoint(scope, { mode: activeMode, snapshot, recentFirst, ...(retryTargets ? { retryTargets } : {}) });
       nextCheckpoint = Date.now() + 750;
     };
     checkpoint(snapshot);
-    await this.collect(scope, snapshot, provider, signal, checkpoint, recentFirst);
+    await this.collect(scope, snapshot, provider, signal, checkpoint, recentFirst, retryTargets);
     if (signal.aborted || !this.db.prepare("SELECT 1 FROM profiles WHERE id=?").get(scope.profileId)) return null;
     this.ledger.commit(scope, snapshot, activeMode,
-      activeMode !== "backfill" && (snapshot.window.start <= settleStart || !saved?.syncedThrough), recentFirst);
+      activeMode !== "backfill" && activeMode !== "retry-sso" &&
+        (snapshot.window.start <= settleStart || !saved?.syncedThrough), recentFirst, retryTargets);
     return this.ledger.read(scope);
   }
 
@@ -325,131 +265,14 @@ export class ContributionService {
     await job?.done.catch(() => undefined);
     this.ledger.clear(scope);
   }
-  private save(snapshot: ContributionSnapshot): void {
-    const stored: StoredSnapshot = {
-      ...snapshot,
-      records: snapshot.records.map(({ repo, ...record }) => ({
-        ...record,
-        repoId: repo.id
-      }))
-    };
-    const json = JSON.stringify(stored);
-    this.db.transaction(() => {
-      this.db
-        .prepare(
-          `INSERT INTO contribution_snapshots VALUES(?,?,?,?,?,?)
-           ON CONFLICT(profile_id,host,viewer_id,window_key) DO UPDATE SET
-             updated_at_ms=excluded.updated_at_ms, snapshot=excluded.snapshot`
-        )
-        .run(
-          snapshot.profileId,
-          snapshot.identity.host,
-          snapshot.identity.id,
-          windowKey(snapshot.window),
-          Date.now(),
-          json
-        );
-      // Four recent windows/accounts per profile; reads/writes also expire at 30 days.
-      this.db
-        .prepare(
-          `DELETE FROM contribution_snapshots
-           WHERE profile_id=? AND rowid NOT IN (
-             SELECT rowid FROM contribution_snapshots
-             WHERE profile_id=? ORDER BY updated_at_ms DESC LIMIT 4)`
-        )
-        .run(snapshot.profileId, snapshot.profileId);
-      this.db
-        .prepare("DELETE FROM contribution_snapshots WHERE updated_at_ms < ?")
-        .run(Date.now() - RETENTION_MS);
-    })();
-  }
-  async start(
-    scope: ContributionScope,
-    refresh: boolean
-  ): Promise<ContributionSnapshot> {
-    if (this.starting)
-      throw new Error(
-        "An analytics account is being verified. Try again after it finishes."
-      );
-    this.starting = true;
-    try {
-      return await this.begin(scope, refresh);
-    } finally {
-      this.starting = false;
-    }
-  }
-  private async begin(
-    scope: ContributionScope,
-    refresh: boolean
-  ): Promise<ContributionSnapshot> {
-    const provider = this.provider(scope.profileId, scope.host),
-      window = this.window(scope);
-    // One collector app-wide avoids duplicate account walks and shared CLI budget bursts.
-    const existing = this.jobs.get(key(scope));
-    if (existing) return this.read(scope)!;
-    if (this.jobs.size)
-      throw new Error(
-        "Another contribution collection is running. Wait or cancel it first."
-      );
-    const controller = new AbortController();
-    const identity = await provider.verify(controller.signal);
-    if (identity.id !== scope.viewerId || identity.host !== scope.host)
-      throw new Error("The active account changed. Reconnect analytics.");
-    const cached = refresh ? null : this.read(scope);
-    if (cached?.status === "complete") return cached;
-    if (cached?.retryAt && Date.parse(cached.retryAt) > Date.now())
-      throw new Error(`Resume after ${cached.retryAt}.`);
-    const snapshot = cached ?? newSnapshot(scope.profileId, identity, window);
-    // Retry skipped work only after the accessible pass finishes. Rewinding
-    // every interrupted activation could starve repositories beyond its budget.
-    if (cached?.accessibleComplete) {
-      const retry = snapshot.authoredInventory.retry;
-      if (retry) {
-        const inventory = snapshot.authoredInventory;
-        inventory.cursor = retry.cursor;
-        inventory.seen = inventory.seen.slice(0, retry.seenCount);
-        inventory.received = retry.seenCount;
-        inventory.skipped = 0;
-        inventory.exhausted = false;
-        inventory.complete = false;
-        delete inventory.retry;
-      }
-      if (snapshot.repoRetry) {
-        snapshot.repoIndex = snapshot.repoRetry.index;
-        snapshot.prCursor = snapshot.repoRetry.cursor;
-        delete snapshot.repoRetry;
-      }
-      snapshot.blockedOrganizations = [];
-      snapshot.blockedRepoIds = [];
-      snapshot.blockedLifecycleIds = [];
-    }
-    snapshot.accessibleComplete = false;
-    snapshot.status = "collecting";
-    snapshot.issues = [];
-    snapshot.retryAt = null;
-    this.save(snapshot);
-    // Counts and dates only: never names, logins or forge payloads.
-    logMain(
-      "info",
-      "contributions",
-      `collection ${cached ? "resumed" : "started"} ${window.startDate}..${window.endDate} ${window.timezone} on ${scope.host}`
-    );
-    const job: Job = { controller, done: Promise.resolve() };
-    this.jobs.set(key(scope), job);
-    job.done = this.collect(scope, snapshot, provider, controller.signal)
-      .catch(() => {
-        // Failed checkpoint writes leave the last stored page incomplete; no payload logging.
-      })
-      .finally(() => this.jobs.delete(key(scope)));
-    return snapshot;
-  }
-  private async collect(
-    scope: Pick<ContributionScope, "profileId" | "host">,
+  protected async collect(
+    scope: Pick<ContributionAccountScope, "profileId" | "host">,
     snapshot: ContributionSnapshot,
     provider: ContributionProvider,
     signal: AbortSignal,
-    save = (snapshot: ContributionSnapshot) => this.save(snapshot),
-    recentFirst = false
+    save: (snapshot: ContributionSnapshot) => void,
+    recentFirst = false,
+    retryTargets?: ContributionRetryTargets
   ): Promise<void> {
     let activationPages = 0;
     let stage = "Repository discovery";
@@ -627,6 +450,106 @@ export class ContributionService {
           row
         ])
       );
+      const retryRepoIds = new Set(retryTargets?.repositories);
+      const retryOwnerIds = new Set(retryTargets?.organizations.map(org => org.id));
+      const retryLogins = new Set(retryTargets?.organizations.map(org => org.login?.toLowerCase()));
+      const inRetry = (repo: ContributionRepo) => !retryTargets || retryRepoIds.has(repo.id) ||
+        retryOwnerIds.has(repo.ownerId) || retryLogins.has(repo.owner.toLowerCase());
+      if (retryTargets && snapshot.inventoryComplete) {
+        const present = new Set(snapshot.inventorySeen);
+        const unresolved = retryTargets.repositories.filter(id => !present.has(id));
+        if (unresolved.length) {
+          snapshot.blockedRepoIds = unresolved;
+          addBlocked(retryTargets.organizations);
+        }
+      }
+      const collectRepoPulls = async () => {
+        stage = "Repository PR collection";
+        let prefetched = new Map<string, Awaited<ReturnType<ContributionProvider["pulls"]>>>();
+        let singlePageThrough = -1;
+        while (snapshot.repoIndex < snapshot.repos.length) {
+          const repo = snapshot.repos[snapshot.repoIndex]!;
+          issueRepoId = repo.id;
+          if (!inRetry(repo)) {
+            snapshot.repoIndex++;
+            continue;
+          }
+          if (blocked(repo)) {
+            skipRepo();
+            continue;
+          }
+          // External authored activity is already complete from viewer.pullRequests.
+          // Do not scan tens of thousands of unrelated PRs in contributed projects.
+          if (repo.source === "authored_inventory") {
+            snapshot.repoIndex++;
+            save(snapshot);
+            continue;
+          }
+          let page: Awaited<ReturnType<ContributionProvider["pulls"]>>;
+          try {
+            if (recentFirst && !snapshot.prCursor && !prefetched.has(repo.id) &&
+                provider.firstMergedPages && snapshot.repoIndex > singlePageThrough) {
+              const end = snapshot.repoIndex + 20;
+              const batch = snapshot.repos.slice(snapshot.repoIndex, end)
+                .filter(candidate => inRetry(candidate) && candidate.source !== "authored_inventory" && !blocked(candidate));
+              if (batch.length > 1) {
+                await request();
+                try {
+                  prefetched = await provider.firstMergedPages(snapshot.identity, batch, signal);
+                } catch (cause) {
+                  if (!(cause instanceof ContributionSsoError) || signal.aborted) throw cause;
+                  // Re-read this batch individually to attribute the SSO refusal.
+                  singlePageThrough = end - 1;
+                }
+              }
+            }
+            const cached = snapshot.prCursor ? undefined : prefetched.get(repo.id);
+            if (cached) {
+              page = cached;
+              prefetched.delete(repo.id);
+            } else {
+              await request();
+              page = await provider.pulls(snapshot.identity, repo, snapshot.prCursor, signal);
+            }
+          } catch (cause) {
+            if (!(cause instanceof ContributionSsoError) || signal.aborted)
+              throw cause;
+            addBlocked(cause.organizations, repo);
+            skipRepo();
+            continue;
+          }
+          // Process the entire page before applying the UPDATED_AT stop boundary.
+          const cursor = nextCursor(snapshot.prCursor, page.cursor, page.more);
+          const additions = page.nodes.filter(
+            (row) =>
+              row.mergedAt &&
+              Date.parse(row.mergedAt) >= Date.parse(snapshot.window.start) &&
+              Date.parse(row.mergedAt) < Date.parse(snapshot.window.end) &&
+              row.mergedBy === snapshot.identity.id
+          );
+          const unseen = new Map(additions.map(row => [JSON.stringify([row.repo.id, row.id]), row]));
+          for (const id of unseen.keys()) if (records.has(id)) unseen.delete(id);
+          if (records.size + unseen.size > RECORD_CAP)
+            throw new Error(
+              "Matching metadata exceeds the 20,000-PR storage limit. Select a shorter range."
+            );
+          for (const [id, row] of unseen) records.set(id, row);
+          if (unseen.size) snapshot.records = [...records.values()];
+          if (
+            !page.more ||
+            (page.oldestUpdatedAt !== null &&
+              Date.parse(page.oldestUpdatedAt) <
+                Date.parse(snapshot.window.start))
+          ) {
+            snapshot.repoIndex++;
+            snapshot.prCursor = null;
+          } else snapshot.prCursor = cursor;
+          snapshot.pages++;
+          save(snapshot);
+        }
+      };
+      if (recentFirst) await collectRepoPulls();
+
       // Direct lifetime author inventory covers personal/external projects without search indexing.
       stage = "Authored PR inventory";
       try {
@@ -743,85 +666,7 @@ export class ContributionService {
       } catch (cause) {
         inventorySso(cause);
       }
-      stage = "Repository PR collection";
-      let prefetched = new Map<string, Awaited<ReturnType<ContributionProvider["pulls"]>>>();
-      let singlePageThrough = -1;
-      while (snapshot.repoIndex < snapshot.repos.length) {
-        const repo = snapshot.repos[snapshot.repoIndex]!;
-        issueRepoId = repo.id;
-        if (blocked(repo)) {
-          skipRepo();
-          continue;
-        }
-        // External authored activity is already complete from viewer.pullRequests.
-        // Do not scan tens of thousands of unrelated PRs in contributed projects.
-        if (repo.source === "authored_inventory") {
-          snapshot.repoIndex++;
-          save(snapshot);
-          continue;
-        }
-        let page: Awaited<ReturnType<ContributionProvider["pulls"]>>;
-        try {
-          if (recentFirst && !snapshot.prCursor && !prefetched.has(repo.id) &&
-              provider.firstMergedPages && snapshot.repoIndex > singlePageThrough) {
-            const end = snapshot.repoIndex + 20;
-            const batch = snapshot.repos.slice(snapshot.repoIndex, end)
-              .filter(candidate => candidate.source !== "authored_inventory" && !blocked(candidate));
-            if (batch.length > 1) {
-              await request();
-              try {
-                prefetched = await provider.firstMergedPages(snapshot.identity, batch, signal);
-              } catch (cause) {
-                if (!(cause instanceof ContributionSsoError) || signal.aborted) throw cause;
-                // Re-read this batch individually to attribute the SSO refusal.
-                singlePageThrough = end - 1;
-              }
-            }
-          }
-          const cached = snapshot.prCursor ? undefined : prefetched.get(repo.id);
-          if (cached) {
-            page = cached;
-            prefetched.delete(repo.id);
-          } else {
-            await request();
-            page = await provider.pulls(snapshot.identity, repo, snapshot.prCursor, signal);
-          }
-        } catch (cause) {
-          if (!(cause instanceof ContributionSsoError) || signal.aborted)
-            throw cause;
-          addBlocked(cause.organizations, repo);
-          skipRepo();
-          continue;
-        }
-        // Process the entire page before applying the UPDATED_AT stop boundary.
-        const cursor = nextCursor(snapshot.prCursor, page.cursor, page.more);
-        const additions = page.nodes.filter(
-          (row) =>
-            row.mergedAt &&
-            Date.parse(row.mergedAt) >= Date.parse(snapshot.window.start) &&
-            Date.parse(row.mergedAt) < Date.parse(snapshot.window.end) &&
-            row.mergedBy === snapshot.identity.id
-        );
-        const unseen = new Map(additions.map(row => [JSON.stringify([row.repo.id, row.id]), row]));
-        for (const id of unseen.keys()) if (records.has(id)) unseen.delete(id);
-        if (records.size + unseen.size > RECORD_CAP)
-          throw new Error(
-            "Matching metadata exceeds the 20,000-PR storage limit. Select a shorter range."
-          );
-        for (const [id, row] of unseen) records.set(id, row);
-        if (unseen.size) snapshot.records = [...records.values()];
-        if (
-          !page.more ||
-          (page.oldestUpdatedAt !== null &&
-            Date.parse(page.oldestUpdatedAt) <
-              Date.parse(snapshot.window.start))
-        ) {
-          snapshot.repoIndex++;
-          snapshot.prCursor = null;
-        } else snapshot.prCursor = cursor;
-        snapshot.pages++;
-        save(snapshot);
-      }
+      if (!recentFirst) await collectRepoPulls();
       stage = "Authored PR lifecycle collection";
       // Lifecycle requests span repositories; a refusal cannot be assigned to one.
       issueRepoId = null;
@@ -1008,34 +853,6 @@ export class ContributionService {
     )
       save(snapshot);
   }
-  async cancel(scope: ContributionScope): Promise<void> {
-    this.validateLocalScope(scope.profileId, scope.host);
-    const job = this.jobs.get(key(scope));
-    if (job) {
-      job.controller.abort();
-      await job.done;
-    }
-  }
-  async clear(scope: ContributionScope): Promise<void> {
-    this.validateLocalScope(scope.profileId, scope.host);
-    const accountJobs = [...this.jobs.entries()]
-      .filter(([jobKey]) => {
-        const [profileId, host, viewerId] = JSON.parse(jobKey) as string[];
-        return (
-          profileId === scope.profileId &&
-          host === scope.host &&
-          viewerId === scope.viewerId
-        );
-      })
-      .map(([, job]) => job);
-    for (const job of accountJobs) job.controller.abort();
-    await Promise.all(accountJobs.map((job) => job.done));
-    this.db
-      .prepare(
-        "DELETE FROM contribution_snapshots WHERE profile_id=? AND host=? AND viewer_id=?"
-      )
-      .run(scope.profileId, scope.host, scope.viewerId);
-  }
   abortProfile(profileId: string): void {
     for (const [key, job] of this.ledgerJobs) {
       if ((JSON.parse(key) as string[])[0] === profileId) job.controller.abort();
@@ -1043,9 +860,8 @@ export class ContributionService {
   }
   stop(): void {
     for (const job of this.ledgerJobs.values()) job.controller.abort();
-    for (const job of this.jobs.values()) job.controller.abort();
   }
   async settled(): Promise<void> {
-    await Promise.allSettled([...this.jobs.values(), ...this.ledgerJobs.values()].map((job) => job.done));
+    await Promise.allSettled([...this.ledgerJobs.values()].map((job) => job.done));
   }
 }

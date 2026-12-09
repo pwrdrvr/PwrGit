@@ -136,3 +136,49 @@ export function contributionFixture(): ContributionSnapshot {
     snapshot.authoredInventory.seen.length;
   return snapshot;
 }
+
+export const contributionFixtureNow = "2026-10-11T16:00:00Z";
+
+export function contributionLedgerFixture(
+  state: "complete" | "partial" | "rate-limited" | "collecting" = "complete"
+): import("@pwrgit/shared").ContributionLedger {
+  const snapshot = contributionFixture();
+  const today = "2026-10-11";
+  const syncedThrough = "2026-10-11T15:52:00.000Z";
+  for (const [index, hour] of [10, 13, 13, 15, 15].entries()) {
+    const repo = snapshot.repos[index % 3]!;
+    const mergedAt = `${today}T${hour}:30:00Z`;
+    snapshot.records.push({
+      id: `DEMO_TODAY${index}`, repo, number: 900 + index,
+      author: index === 0 ? snapshot.identity.id : "DEMO_U2",
+      mergedBy: snapshot.identity.id, mergedAt,
+      ...(index === 0 ? { lifecycle: {
+        createdAt: "2026-10-10T12:00:00Z", closedAt: mergedAt,
+        updatedAt: mergedAt, state: "MERGED", complete: true, cursor: null,
+        events: [{ id: "DEMO_TODAY_MERGE", at: mergedAt, kind: "merged" }]
+      } } : {})
+    });
+  }
+  const pulse = state === "collecting";
+  return {
+    identity: snapshot.identity,
+    records: pulse ? snapshot.records.slice(-5) : snapshot.records,
+    coverage: pulse ? [] : [{ start: snapshot.window.start, end: syncedThrough }],
+    coveredFrom: pulse ? null : snapshot.window.start,
+    syncedThrough: pulse ? null : syncedThrough,
+    settledAt: syncedThrough,
+    status: state === "rate-limited" ? "partial" : state,
+    partialFrom: state === "partial" ? snapshot.window.start : null,
+    blockedOrganizations: state === "partial" ? [
+      { id: "DEMO_SSO1", login: "demo-security" }, { id: "DEMO_SSO2", login: "demo-enterprise" }
+    ] : [],
+    blockedRepoIds: state === "partial" ? ["DEMO_SSO_REPO"] : [],
+    retryAt: state === "rate-limited" ? "2026-10-11T19:05:00Z" : null,
+    issues: [],
+    repoIndex: pulse ? 38 : 8,
+    repoCount: pulse ? 140 : 8,
+    accessibleComplete: !pulse,
+    authoredComplete: !pulse && state !== "partial",
+    lostRepoCount: 0
+  };
+}

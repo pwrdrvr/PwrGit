@@ -100,7 +100,7 @@ export type ContributionMetric = "merged" | "authored" | "overlap" | "created";
 export type ContributionOptions = {
   metric?: ContributionMetric;
   group?: "org" | "repo";
-  interval?: "day" | "week" | "month";
+  interval?: "hour" | "day" | "week" | "month";
   topN?: number;
   ownerId?: string;
   repoId?: string;
@@ -146,8 +146,13 @@ function previousContributionMonths(date: string, months: number): string {
   first.setUTCDate(Math.min(day, lastDay));
   return first.toISOString().slice(0, 10);
 }
+const dayBoundaries = new Map<string, string>();
+
 /** Binary search the first instant of a civil date; DST days need not be 24h. */
 export function dayStart(date: string, timezone: string): string {
+  const key = `${timezone}/${date}`;
+  const cached = dayBoundaries.get(key);
+  if (cached) return cached;
   let low = Date.parse(`${date}T00:00:00Z`) - 36 * 3_600_000;
   let high = low + 72 * 3_600_000;
   while (low < high) {
@@ -155,7 +160,10 @@ export function dayStart(date: string, timezone: string): string {
     if (localContributionDate(new Date(mid), timezone) < date) low = mid + 1;
     else high = mid;
   }
-  return new Date(low).toISOString();
+  const instant = new Date(low).toISOString();
+  if (dayBoundaries.size >= 8192) dayBoundaries.delete(dayBoundaries.keys().next().value!);
+  dayBoundaries.set(key, instant);
+  return instant;
 }
 export function contributionWindow(
   startDate: string,
@@ -289,6 +297,24 @@ export function aggregateContributions(
     for (const [key, value] of Object.entries(day.values))
       bucket.values[key] = (bucket.values[key] ?? 0) + value;
     buckets.set(date, bucket);
+  }
+  if (options.interval === "hour") {
+    buckets.clear();
+    const midnight = Date.parse(dayStart(window.startDate, window.timezone));
+    const nextMidnight = Date.parse(dayStart(shiftContributionDate(window.endDate, 1), window.timezone));
+    for (let time = midnight; time < nextMidnight; time += 3_600_000) {
+      const date = new Date(time).toISOString();
+      buckets.set(date, { date, total: 0, values: {} });
+    }
+    for (const row of rows) {
+      const at = Date.parse(options.metric === "created" ? row.lifecycle!.createdAt : row.mergedAt!);
+      const date = new Date(midnight + Math.floor((at - midnight) / 3_600_000) * 3_600_000).toISOString();
+      const bucket = buckets.get(date);
+      if (!bucket) continue;
+      const key = topKeys.has(groupKey(row)) ? groupKey(row) : "__other";
+      bucket.total++;
+      bucket.values[key] = (bucket.values[key] ?? 0) + 1;
+    }
   }
   const activeDays = days.filter((d) => d.total > 0).length;
   const completeDays = window.partialDay ? days.slice(0, -1) : days;
@@ -537,7 +563,7 @@ export function aggregateAuthorFlow(
 
 export type ContributionAccountScope = { profileId: string; host: string; viewerId: string };
 export type ContributionCoverage = { start: string; end: string };
-export type ContributionSyncMode = "automatic" | "refresh" | "recheck" | "backfill" | "rebuild";
+export type ContributionSyncMode = "automatic" | "refresh" | "recheck" | "retry-sso" | "backfill" | "rebuild";
 export type ContributionLedger = {
   identity: ContributionIdentity;
   records: ContributionRecord[];
@@ -546,6 +572,7 @@ export type ContributionLedger = {
   syncedThrough: string | null;
   /** Instant of the last successful settle, interpreted in the selected zone. */
   settledAt: string | null;
+  partialFrom: string | null;
   status: "collecting" | "complete" | "partial" | "canceled";
   blockedOrganizations: ContributionBlockedOrganization[];
   blockedRepoIds: string[];
@@ -555,6 +582,7 @@ export type ContributionLedger = {
   repoCount: number | null;
   accessibleComplete: boolean;
   authoredComplete: boolean;
+  lostRepoCount: number;
 };
 
 export const CONTRIBUTION_RANGES = [
