@@ -143,6 +143,9 @@ export function useCloneSearch(input: {
     const keep = <T extends { hostname: string }>(rows: T[]) =>
       asked === null ? rows : rows.filter((row) => asked.has(row.hostname));
     if (hold && trimmed !== "") {
+      if (answeredScopedKeyRef.current !== scopedKey) {
+        answeredScopedKeyRef.current = "";
+      }
       setState((current) => {
         const rows = keep(current.repositories);
         const skipped = keep(current.skipped);
@@ -159,11 +162,12 @@ export function useCloneSearch(input: {
       return;
     }
     // If `hold` just released back to the exact query/scope/profile already
-    // answered (or only whitespace changed), keep the settled answer instead of
-    // flashing `searching: true` and re-asking the forge.
+    // answered (without dropping rows or starting another search), keep the
+    // settled answer instead of flashing `searching: true` and re-asking.
     if (answeredScopedKeyRef.current === scopedKey) {
       return;
     }
+    answeredScopedKeyRef.current = "";
     setState((current) => ({
       repositories: keep(current.repositories),
       query: current.query,

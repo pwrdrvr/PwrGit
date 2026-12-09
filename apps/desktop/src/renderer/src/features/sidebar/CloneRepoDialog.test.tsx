@@ -12,6 +12,7 @@ vi.mock("../../lib/pwrgit", () => ({
   subscribe: subscribeMock
 }));
 import { CloneRepoDialog } from "./CloneRepoDialog";
+import * as cloneDialog from "./clone-dialog";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
@@ -1212,11 +1213,46 @@ it("does not flash or fire a spurious preflight when adding a trailing space aft
   const input = container.querySelector<HTMLInputElement>("#clone-source")!;
   await setValue(input, "kite");
   await forge.answer([row("paper/kite", "github.com")]);
+  // Let the initial auto-pick's forkTargets + forkPreflight settle first.
+  await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+  await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
   const searchesBefore = forge.searches().length;
   const preflightsBefore = dispatchMock.mock.calls.filter(([c]) => c === "repo:forkPreflight").length;
+  const checksBefore = dispatchMock.mock.calls.filter(([c]) => c === "repo:checkCloneSource").length;
 
-  await setValue(input, "kite ");
-  expect(container.querySelector(".clone-source-results")!.classList.contains("is-stale")).toBe(false);
+  for (const next of ["kite ", "kite", "kite  ", "kite"]) {
+    await setValue(input, next);
+    expect(container.querySelector(".clone-source-results")!.classList.contains("is-stale")).toBe(false);
+    await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+  }
   expect(forge.searches().length).toBe(searchesBefore);
   expect(dispatchMock.mock.calls.filter(([c]) => c === "repo:forkPreflight").length).toBe(preflightsBefore);
+  expect(dispatchMock.mock.calls.filter(([c]) => c === "repo:checkCloneSource").length).toBe(checksBefore);
+});
+
+it("auto-picking and arrow-stepping search rows does not dispatch redundant checkCloneSource calls or re-sort", async () => {
+  const forge = mockTwoInstances();
+  await openDialog();
+  const input = container.querySelector<HTMLInputElement>("#clone-source")!;
+  const rows = [
+    row("paper/kite", "github.com"),
+    row("paper/kite-docs", LAB_HOST),
+    row("glide/kite", "github.com"),
+    row("glide/kite-ui", LAB_HOST)
+  ];
+  await setValue(input, "kite");
+  await forge.answer(rows);
+  await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+  await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+
+  const rankSpy = vi.spyOn(cloneDialog, "rankCloneRepositories");
+  for (let i = 1; i < rows.length; i++) {
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+  }
+  expect(rankSpy).toHaveBeenCalledTimes(0);
+  expect(dispatchMock.mock.calls.filter(([c]) => c === "repo:checkCloneSource")).toHaveLength(0);
+  rankSpy.mockRestore();
 });

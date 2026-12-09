@@ -47,6 +47,8 @@ import { CloneRepoDialog } from "./CloneRepoDialog";
  *      listed, a row is picked automatically (the primary button is not left
  *      disabled beside a settled result), never a held row from an earlier
  *      query or scope and never hijacked by hover.
+ *  P8. After the debounce window elapses with no matching request in flight,
+ *      the results box never stays stuck in `searching`.
  *
  * Every host, account and repository is contrived. `MBT_RUNS` widens it.
  */
@@ -54,13 +56,13 @@ import { CloneRepoDialog } from "./CloneRepoDialog";
 const GH = "github.com";
 const LAB = "github.northwind-labs.net";
 const SLUGS = ["paper/kite", "paper/kite-docs", "glide/kite", "o-dev/kite-sim"];
-const TEXTS = ["kite", "paper/kite", "glide", "", "kite-", "https://github.northwind-labs.net/glide/kite"];
+const TEXTS = ["kite", "kite ", "paper/kite", "glide", "", "kite-", "https://github.northwind-labs.net/glide/kite"];
 
 type Req = { id: number; query: string; host: string; hostname?: string; asked: string[] };
 type World = {
   labPresent: boolean;
   pending: (Req & { resolve: (value: unknown) => void })[];
-  latest: { query: string; scope: string; rows: string[]; skipped: { hostname: string; code: string }[] } | null;
+  latest: { id: number; query: string; scope: string; asked: string[]; rows: string[]; skipped: { hostname: string; code: string }[] } | null;
   nextId: number;
 };
 let world: World;
@@ -236,7 +238,7 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
         const isLatest = world.pending.every((p) => p.id < req.id);
         if (isLatest) {
           world.latest = {
-            query: req.query, scope: req.hostname ?? "", rows: rows.map(([s, h]) => `${s}@${h}`),
+            id: req.id, query: req.query, scope: req.hostname ?? "", asked: req.asked, rows: rows.map(([s, h]) => `${s}@${h}`),
             skipped: c.fail === true ? [] : skipped
           };
         }
@@ -333,12 +335,28 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
     // P4: settled and not manually picked, the list is the latest answer.
     const latest = world.latest;
     const scopeValue = scopeSelect().value;
+    const typedAfter = input().value.trim();
+
+    // P8 (liveness): after the debounce window has elapsed with no matching
+    // request in flight, the results box cannot remain stuck in `searching`.
+    const askedKey = asked.join(",");
+    const pendingForCurrent = world.pending.some(
+      (req) => req.query === typedAfter && req.asked.join(",") === askedKey
+    );
+    if (c.kind === "wait" && !pendingForCurrent) {
+      expect(
+        { label, searching: searching(), typed: typedAfter, scope: scopeValue, asked },
+        "after the debounce window with no matching request in flight, searching must not stay stuck true"
+      ).toEqual({ label, searching: false, typed: typedAfter, scope: scopeValue, asked });
+    }
     const scopeMatches =
       latest !== null &&
+      latest.asked.join(",") === askedKey &&
       (scopeValue === latest.scope || (scopeValue === "" && asked.length === 1 && latest.scope === asked[0]));
+    const latestPending = latest !== null && world.pending.some((req) => req.id > latest.id);
     const searchSettled =
-      world.pending.length === 0 && !searching() && !manualPick && latest !== null &&
-      input().value.trim() === latest.query && scopeMatches &&
+      !latestPending && !searching() && !manualPick && latest !== null &&
+      typedAfter === latest.query && scopeMatches &&
       asked.length > 0;
     if (searchSettled && latest !== null) {
       const extra = afterRows.filter((r) => !latest.rows.includes(r));
@@ -525,4 +543,39 @@ it("signing out the selected scope clears a stale auto-pick", async () => {
   expect(picked()).toBeUndefined();
   expect(rowEls()).toHaveLength(0);
   expect(container.querySelector(".clone-empty")?.textContent).toContain(`${LAB} is unavailable`);
+});
+
+// Deadlock repro: editing away from a settled query and back before the
+// debounce fires used to hit the answeredScopedKey early return and leave
+// `searching: true` forever with no timer or request in flight.
+it("editing away and back to a settled query before debounce settles cleanly", async () => {
+  await replay(false, [
+    { kind: "type", text: "kite" },
+    { kind: "wait" },
+    { kind: "answer", which: "latest", mask: 0b11 },
+    { kind: "type", text: "kite-" },
+    { kind: "type", text: "kite" },
+    { kind: "wait" },
+    { kind: "answer", which: "latest", mask: 0b11 }
+  ]);
+  expect(searching()).toBe(false);
+  expect(picked()).toBeDefined();
+});
+
+// Deadlock + lost-rows repro: an instance signing out drops its rows from
+// state; if it signs back in before the re-search finishes, the hook must
+// re-search instead of short-circuiting on the stale answered key.
+it("an instance signing out and returning before re-search restores its rows", async () => {
+  await replay(true, [
+    { kind: "type", text: "kite" },
+    { kind: "wait" },
+    { kind: "answer", which: "latest", mask: 0b11 },
+    { kind: "lab", present: false },
+    { kind: "lab", present: true },
+    { kind: "wait" },
+    { kind: "answer", which: "latest", mask: 0b11 }
+  ]);
+  expect(searching()).toBe(false);
+  expect(listed().some((r) => r.endsWith(`@${LAB}`))).toBe(true);
+  expect(picked()).toBeDefined();
 });

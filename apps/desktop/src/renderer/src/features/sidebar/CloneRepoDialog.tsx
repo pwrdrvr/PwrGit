@@ -170,6 +170,38 @@ function sourceRowKey(row: CloneRepository): string {
   return row.localPath ?? forgeRepoKey(row).toLowerCase();
 }
 
+function rankAndDedupeCloneRows(
+  repositories: CloneRepository[],
+  query: string
+): { rows: CloneRepository[]; keys: ReadonlySet<string> } {
+  const ranked = rankCloneRepositories(repositories, query);
+  const keys = new Set<string>();
+  const rows: CloneRepository[] = [];
+  for (const row of ranked) {
+    const key = sourceRowKey(row);
+    if (keys.has(key)) continue;
+    keys.add(key);
+    rows.push(row);
+  }
+  return { rows, keys };
+}
+
+function prependLeadingCloneRows(
+  ranked: { rows: CloneRepository[]; keys: ReadonlySet<string> },
+  ...candidates: (CloneRepository | null)[]
+): CloneRepository[] {
+  const leading: CloneRepository[] = [];
+  const seen = new Set<string>();
+  for (const row of candidates) {
+    if (row === null) continue;
+    const key = sourceRowKey(row);
+    if (ranked.keys.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    leading.push(row);
+  }
+  return leading.length > 0 ? [...leading, ...ranked.rows] : ranked.rows;
+}
+
 function CloneFromSection({
   selectedRepository,
   forking,
@@ -528,9 +560,11 @@ export function CloneRepoDialog({
     return exactRepository(sourceQuery, host, forgeHosts, scope?.hostname ?? inventory[0]?.hostname);
   }, [sourceQuery, host, forgeHosts, explicitRepo, catalog, instances, inventory, profile.forgeHosts, scope, scopeUnavailable]);
   const exactRepo = useMemo(() => {
-    if (selectedRepository !== null && selectedRepository.localPath === undefined) return selectedRepository;
+    if (selectedRepository !== null && pickedBy === "user" && selectedRepository.localPath === undefined) {
+      return selectedRepository;
+    }
     return inputExactRepo;
-  }, [selectedRepository, inputExactRepo]);
+  }, [selectedRepository, pickedBy, inputExactRepo]);
   // Key the debounced check on the instance and slug it will actually read.
   const exactNameWithOwner = exactRepo?.nameWithOwner ?? null;
   const exactHostname = exactRepo?.hostname ?? null;
@@ -579,8 +613,10 @@ export function CloneRepoDialog({
       exactHostname ?? scope?.hostname ??
       (activeHost === "other" ? undefined : defaultHostname(activeHost)));
   const forgeStatus = statusFor(catalog?.forges ?? [], activeHost);
-  const protocolHost = scope === undefined && instances.length > 1 && exactRepo === null
-    ? null : activeHost;
+  const protocolHost =
+    scope === undefined && instances.length > 1 && selectedRepository === null && exactRepo === null
+      ? null
+      : activeHost;
   const cliDisabled =
     protocolHost !== null && catalog !== null && !forgeCanAnswerDialog(forgeStatus, activeHostname);
 
@@ -917,27 +953,15 @@ export function CloneRepoDialog({
     // time the forge toggle moved.
   }, [checkTarget, exactNameWithOwner, exactHost, exactHostname, localSourcePath, profile.id]);
 
-  const sourceResults = useMemo(() => {
-    // Ranked against the query the rows answered, so rows held through the
-    // next request (and through a pick, which rewrites the box) stay put.
-    const ranked = rankCloneRepositories(search.repositories, search.query || sourceQuery);
-    const rowKey = sourceRowKey;
-    // Keep both the typed exact-name row (if confirmed) and any picked row
-    // without reordering `ranked`, so stepping onto a search row never drops
-    // the typed slug from the list.
-    const leading = [inputCheckedRepository, selectedRepository, checkedRepository].filter(
-      (row): row is CloneRepository =>
-        row !== null && !ranked.some((candidate) => rowKey(candidate) === rowKey(row))
-    );
-    const rows = leading.length > 0 ? [...leading, ...ranked] : ranked;
-    const seen = new Set<string>();
-    return rows.filter((row) => {
-      const key = rowKey(row);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  }, [search.repositories, search.query, sourceQuery, inputCheckedRepository, checkedRepository, selectedRepository]);
+  const rankQuery = search.query || sourceQuery;
+  const rankedSearch = useMemo(
+    () => rankAndDedupeCloneRows(search.repositories, rankQuery),
+    [search.repositories, rankQuery]
+  );
+  const sourceResults = useMemo(
+    () => prependLeadingCloneRows(rankedSearch, inputCheckedRepository, selectedRepository, checkedRepository),
+    [rankedSearch, inputCheckedRepository, checkedRepository, selectedRepository]
+  );
   const steeredIndex = highlightKey === null
     ? -1
     : sourceResults.findIndex((row) => sourceRowKey(row) === highlightKey);
@@ -1404,11 +1428,14 @@ export function CloneRepoDialog({
                 spellCheck={false}
                 placeholder="Search, enter owner/name, or paste a local path…"
                 onChange={(event) => {
-                  setSourceQuery(event.target.value);
-                  setSelectedRepository(null);
-                  setPickedBy(null);
-                  setHighlightKey(null);
-                  setArrowedKey(null);
+                  const next = event.target.value;
+                  setSourceQuery(next);
+                  if (pickedBy !== "auto" || next.trim() !== sourceQuery.trim()) {
+                    setSelectedRepository(null);
+                    setPickedBy(null);
+                    setHighlightKey(null);
+                    setArrowedKey(null);
+                  }
                   clearSubmitError();
                 }}
                 onKeyDown={(event) => {
