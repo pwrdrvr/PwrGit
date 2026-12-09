@@ -131,8 +131,22 @@ export function contributionView(
         passesOrgFilter(record.repo.ownerId, filters, hasIncludes)
       )
     : records;
+  // Every pass below except the authored flow reads only rows on or after the
+  // earliest instant this view shows (the range, or the 30 pace days before
+  // today). Narrow once, so a 30-day view of a year-long ledger scans a
+  // month of rows, not the year, on each of its passes.
+  const earliest = Math.min(
+    Date.parse(window.start),
+    Date.parse(dayStart(shiftContributionDate(todayWindow.startDate, -30), timezone))
+  );
+  const inView = (record: ContributionRecord) =>
+    !record.mergedAt ||
+    Date.parse(record.mergedAt) >= earliest ||
+    (record.lifecycle !== undefined && Date.parse(record.lifecycle.createdAt) >= earliest);
+  const recent = filtered.filter(inView);
+  const recentAll = filters.size ? records.filter(inView) : recent;
   const windowAggregate = aggregateContributions(
-    filtered,
+    recent,
     identity.id,
     window,
     options
@@ -142,7 +156,7 @@ export function contributionView(
     { id: string; name: string; kind: string; total: number }
   >();
   for (const { repo } of contributionRows(
-    records,
+    recentAll,
     identity.id,
     window,
     options
@@ -160,7 +174,7 @@ export function contributionView(
     (a, b) => b.total - a.total || a.name.localeCompare(b.name)
   );
   const todayRecords = contributionRows(
-    filtered,
+    recent,
     identity.id,
     todayWindow,
     options
@@ -188,7 +202,7 @@ export function contributionView(
   };
   const statsDays =
     options.interval === "hour"
-      ? aggregateContributions(filtered, identity.id, paceWindow, {
+      ? aggregateContributions(recent, identity.id, paceWindow, {
           ...options,
           interval: "day"
         }).days
@@ -216,7 +230,7 @@ export function contributionView(
   }
   let priorAtThisTime = 0;
   for (const record of contributionRows(
-    filtered,
+    recent,
     identity.id,
     paceWindow,
     options
@@ -237,7 +251,7 @@ export function contributionView(
     stats,
     todayRecords,
     flow,
-    created: contributionRows(filtered, identity.id, window, {
+    created: contributionRows(recent, identity.id, window, {
       metric: "created"
     }).length,
     authoredMerges: windowAggregate.authored,

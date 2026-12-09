@@ -354,3 +354,45 @@ it("reads batched merged first pages and the authored update prefix with the sam
   expect(authored.totalCount).toBe(0);
   expect(run.mock.calls[1]?.[0]).toContainEqual(expect.stringContaining("orderBy:{field:UPDATED_AT,direction:DESC}"));
 });
+
+it("lists only repositories pushed since a top-up's start, newest push first, and stops at an older push", async () => {
+  const node = (id: string, pushedAt: string | null) => ({
+    id,
+    nameWithOwner: `sample-org/${id}`,
+    owner: { id: "O1", login: "sample-org", __typename: "Organization" },
+    isFork: false,
+    isArchived: false,
+    visibility: "PRIVATE",
+    pushedAt
+  });
+  const run = vi.fn<typeof runGh>().mockResolvedValue(
+    response({
+      viewer: {
+        id: identity.id,
+        login: identity.login,
+        repositories: {
+          totalCount: 9,
+          nodes: [
+            node("R1", "2026-10-11T15:59:00Z"),
+            node("R2", "2026-10-11T15:50:00Z"),
+            node("R3", "2026-10-11T15:49:59Z"),
+            node("R4", null)
+          ],
+          pageInfo: { hasNextPage: true, endCursor: "NEXT" }
+        }
+      }
+    })
+  );
+  const provider = new GitHubContributionProvider(identity.host, run);
+  const result = await provider.pushedSince(identity, "2026-10-11T15:50:00.000Z", null, signal);
+  expect(result.nodes.map((repo) => repo.id)).toEqual(["R1", "R2"]);
+  // An older push on this page means no later page can hold a newer one.
+  expect(result.more).toBe(false);
+  expect(run.mock.calls[0]?.[0]).toContainEqual(
+    expect.stringContaining("orderBy:{field:PUSHED_AT,direction:DESC}")
+  );
+  expect(run.mock.calls[0]?.[0]).toContainEqual(expect.stringContaining("pushedAt"));
+  expect(run.mock.calls[0]?.[0]).toContainEqual(
+    expect.stringContaining("ownerAffiliations:[OWNER,ORGANIZATION_MEMBER,COLLABORATOR]")
+  );
+});

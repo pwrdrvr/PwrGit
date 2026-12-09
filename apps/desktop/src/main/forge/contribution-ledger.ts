@@ -437,7 +437,8 @@ export class ContributionLedgerStore {
       if (ledger.accessibleComplete) {
         if (!recentFirst || !snapshot.authoredInventory.complete)
           ledger.authoredComplete = snapshot.authoredInventory.complete;
-        if (snapshot.inventoryComplete) {
+        // A recent-only pass listed a few repositories, not the inventory.
+        if (snapshot.inventoryComplete && !snapshot.recentOnly) {
           const inventory = new Set(snapshot.inventorySeen);
           const missing = new Set(
             saved.records

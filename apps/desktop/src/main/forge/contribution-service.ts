@@ -249,6 +249,12 @@ export class ContributionService {
     snapshot.accessibleComplete = false;
     snapshot.issues = [];
     snapshot.retryAt = null;
+    // Between daily settles, a top-up reads only repositories pushed since its
+    // start. Settle, Re-check, Rebuild and Backfill still sweep everything,
+    // which also catches anything a push-ordered read could ever miss.
+    if (!resumePass && provider.pushedSince && isIncremental && !settle && !retryTargets &&
+        recentFirst && (mode === "automatic" || mode === "refresh"))
+      snapshot.recentOnly = true;
     let nextCheckpoint = 0;
     const checkpoint = (snapshot: ContributionSnapshot) => {
       // Persist streamed progress without reserializing an unchanged account
@@ -263,7 +269,14 @@ export class ContributionService {
     this.ledger.commit(scope, snapshot, activeMode,
       activeMode !== "backfill" && activeMode !== "retry-sso" &&
         (snapshot.window.start <= settleStart || !saved?.syncedThrough), recentFirst, retryTargets);
-    return this.ledger.read(scope);
+    const ledger = this.ledger.read(scope);
+    // A resumed pass keeps its frozen end. Once it lands, carry on to now, so
+    // Refresh after a cancelled pass never stops short of the present.
+    if (resumePass && mode !== "backfill" && mode !== "retry-sso" &&
+        !this.ledger.checkpoint(scope) && ledger?.accessibleComplete &&
+        (!ledger.syncedThrough || ledger.syncedThrough < end))
+      return this.collectLedger(scope, mode === "rebuild" ? "refresh" : mode, timezone, signal);
+    return ledger;
   }
 
   async clearLedger(scope: ContributionAccountScope): Promise<void> {
@@ -355,6 +368,36 @@ export class ContributionService {
       return more ? next : null;
     };
     try {
+      if (snapshot.recentOnly && provider.pushedSince) {
+        stage = "Recently pushed repositories";
+        try {
+          while (!snapshot.inventoryComplete) {
+            await request();
+            const page = await provider.pushedSince(
+              snapshot.identity,
+              snapshot.window.start,
+              snapshot.repoCursor,
+              signal
+            );
+            const repos = new Map(snapshot.repos.map((repo) => [repo.id, repo]));
+            for (const repo of page.nodes)
+              repos.set(repo.id, { ...repo, source: "affiliated" });
+            if (repos.size > REPO_CAP)
+              throw new Error(
+                "Repository inventory exceeds the 10,000-repository storage limit."
+              );
+            snapshot.repos = [...repos.values()];
+            snapshot.repoCursor = nextCursor(snapshot.repoCursor, page.cursor, page.more);
+            snapshot.inventoryComplete = !page.more;
+            snapshot.pages++;
+            save(snapshot);
+          }
+          snapshot.organizationsComplete = true;
+        } catch (cause) {
+          inventorySso(cause);
+        }
+        stage = "Repository discovery";
+      }
       try {
         while (!snapshot.inventoryComplete) {
           await request();

@@ -72,6 +72,9 @@ export type ContributionSnapshot = {
   inventoryReceived: number;
   /** IDs confirmed by repository inventory, independent of authored discoveries. */
   inventorySeen?: string[];
+  /** This pass listed only repositories pushed since its start, not the whole
+   *  inventory, so it says nothing about repositories it did not list. */
+  recentOnly?: boolean;
   repoCursor: string | null;
   orgCursor: string | null;
   organizationsComplete: boolean;
@@ -165,6 +168,34 @@ export function dayStart(date: string, timezone: string): string {
   dayBoundaries.set(key, instant);
   return instant;
 }
+/**
+ * The civil date of an instant inside a window, by binary search over the
+ * window's (cached) midnights, so aggregating N rows costs N comparisons, not
+ * N ICU formats. Agrees with `localContributionDate` for every instant in
+ * `[window.start of startDate, midnight after endDate)` and is null outside.
+ */
+export function contributionDayLookup(
+  window: Pick<ContributionWindow, "startDate" | "endDate" | "timezone">
+): (instant: number) => string | null {
+  const dates: string[] = [];
+  const starts: number[] = [];
+  for (let day = window.startDate; day <= window.endDate; day = shiftContributionDate(day, 1)) {
+    dates.push(day);
+    starts.push(Date.parse(dayStart(day, window.timezone)));
+  }
+  const end = Date.parse(dayStart(shiftContributionDate(window.endDate, 1), window.timezone));
+  return (instant) => {
+    if (!(instant >= starts[0]!) || instant >= end) return null;
+    let low = 0,
+      high = starts.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      if (starts[mid]! <= instant) low = mid;
+      else high = mid - 1;
+    }
+    return dates[low]!;
+  };
+}
 export function contributionWindow(
   startDate: string,
   endDate: string,
@@ -198,6 +229,9 @@ export function contributionWindow(
   };
 }
 
+// Repository and PR node IDs never contain a newline, so this is as unique as
+// JSON.stringify([repo, id]) at a fraction of the cost per row.
+const rowKey = (row: ContributionRecord) => `${row.repo.id}\n${row.id}`;
 export function contributionRows(
   records: ContributionRecord[],
   viewerId: string,
@@ -206,7 +240,7 @@ export function contributionRows(
 ): ContributionRecord[] {
   const seen = new Set<string>();
   return records.filter((row) => {
-    const key = JSON.stringify([row.repo.id, row.id]);
+    const key = rowKey(row);
     if (seen.has(key)) return false;
     seen.add(key);
     const date =
@@ -271,12 +305,12 @@ export function aggregateContributions(
     day = shiftContributionDate(day, 1)
   )
     daily.set(day, { date: day, total: 0, values: {} });
+  const dayOf = contributionDayLookup(window);
   for (const row of rows) {
     const date =
       options.metric === "created" ? row.lifecycle!.createdAt : row.mergedAt!;
-    const day = daily.get(
-      localContributionDate(new Date(date), window.timezone)
-    );
+    const local = dayOf(Date.parse(date));
+    const day = local === null ? undefined : daily.get(local);
     if (!day) continue;
     const key = topKeys.has(groupKey(row)) ? groupKey(row) : "__other";
     day.total++;
@@ -370,7 +404,7 @@ export function aggregateAuthorFlow(
   filters: Pick<ContributionOptions, "ownerId" | "repoId"> = {}
 ) {
   const unique = new Map(
-    records.map((row) => [JSON.stringify([row.repo.id, row.id]), row])
+    records.map((row) => [rowKey(row), row])
   );
   const authored = [...unique.values()].filter(
     (row) =>
@@ -411,7 +445,7 @@ export function aggregateAuthorFlow(
   };
   const states = new Map<string, State>();
   const stateKey = (row: ContributionRecord) =>
-    JSON.stringify([row.repo.id, row.id]);
+    rowKey(row);
   let open = 0;
   const events: {
     row: ContributionRecord;
@@ -470,15 +504,13 @@ export function aggregateAuthorFlow(
       open: 0,
       delta: 0
     });
+  const dayOf = contributionDayLookup(window);
   const ordered = events
-    .filter(
-      (event) => Date.parse(event.at) >= start && Date.parse(event.at) < end
-    )
-    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  for (const event of ordered) {
-    const day = days.get(
-      localContributionDate(new Date(event.at), window.timezone)
-    )!;
+    .map((event) => ({ event, time: Date.parse(event.at) }))
+    .filter(({ time }) => time >= start && time < end)
+    .sort((a, b) => a.time - b.time);
+  for (const { event, time } of ordered) {
+    const day = days.get(dayOf(time)!)!;
     const id = stateKey(event.row),
       state = states.get(id);
     if (event.kind === "created") {

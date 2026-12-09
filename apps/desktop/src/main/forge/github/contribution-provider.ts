@@ -30,6 +30,17 @@ export interface ContributionProvider {
     cursor: string | null,
     signal: AbortSignal
   ): Promise<Page<string>>;
+  /**
+   * Affiliated repositories pushed at or after `since`, newest push first.
+   * `more` is false once a page reaches an older push: a merge always pushes
+   * to its base branch, so nothing older can hold a newer merge.
+   */
+  pushedSince?(
+    identity: ContributionIdentity,
+    since: string,
+    cursor: string | null,
+    signal: AbortSignal
+  ): Promise<Page<ContributionRepo>>;
   pulls(
     identity: ContributionIdentity,
     repo: ContributionRepo,
@@ -86,6 +97,9 @@ export const CONTRIBUTION_REPOS_QUERY = `query($cursor:String) {
       pageInfo { hasNextPage endCursor }
   } } rateLimit { remaining resetAt }
 }`;
+export const CONTRIBUTION_PUSHED_REPOS_QUERY = CONTRIBUTION_REPOS_QUERY
+  .replace("orderBy:{field:NAME,direction:ASC}", "orderBy:{field:PUSHED_AT,direction:DESC}")
+  .replace(`nodes { ${REPO_FIELDS} }`, `nodes { ${REPO_FIELDS} pushedAt }`);
 const MERGED_CONNECTION = `states:MERGED,orderBy:{field:UPDATED_AT,direction:DESC}) {
   nodes { ${PULL_FIELDS} }
   pageInfo { hasNextPage endCursor }
@@ -488,6 +502,35 @@ export class GitHubContributionProvider implements ContributionProvider {
     return {
       ...page(connection, repository),
       totalCount: connection.totalCount
+    };
+  }
+  async pushedSince(
+    identity: ContributionIdentity,
+    since: string,
+    cursor: string | null,
+    signal: AbortSignal
+  ): Promise<Page<ContributionRepo>> {
+    const { data } = await this.query(
+      CONTRIBUTION_PUSHED_REPOS_QUERY,
+      { cursor },
+      signal,
+      identity
+    );
+    const connection = object(object(data.viewer).repositories);
+    const floor = Date.parse(since);
+    let older = false;
+    const result = page(connection, (value) => {
+      const pushedAt = object(value).pushedAt;
+      // A repository never pushed to has no merges to find.
+      const recent =
+        typeof pushedAt === "string" && Date.parse(pushedAt) >= floor;
+      if (!recent) older = true;
+      return recent ? repository(value) : null;
+    });
+    return {
+      ...result,
+      nodes: result.nodes.filter((repo): repo is ContributionRepo => repo !== null),
+      more: result.more && !older
     };
   }
   async organizations(

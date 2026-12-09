@@ -166,13 +166,23 @@ midnight yesterday or the older cursor. The Refresh menu can re-check seven
 days. Backfill covers only missing historical spans and asks first. Rebuild
 keeps the saved ledger visible until its replacement is complete.
 
-GitHub documents `pushedAt` as the last repository push. It gives no freshness
-or ordering guarantee linking that field to a pull request becoming visible as
-merged. The reader enumerates affiliated repositories in name order, batches
-up to 20 first PR pages per request during a top-up, and then follows the
+Between daily settles, an automatic top-up or Refresh lists affiliated
+repositories by `PUSHED_AT` and stops at the first one last pushed before the
+pass's start. A merge always pushes its base branch, so only those repositories
+can hold a new merge. The cost of a top-up follows the repositories that
+changed, not the size of the inventory: 3 requests when nothing changed,
+whether the account has 50 or 800 repositories (it was 7 and 51).
+GitHub documents `pushedAt` as the last repository push and gives no ordering
+guarantee linking it to a pull request becoming visible as merged. So the
+daily settle, Re-check, Rebuild and Backfill still sweep the whole inventory in
+name order. They are the safety net for anything a push-ordered read could
+miss. Every pass batches up to 20 first PR pages per request, then follows the
 connections that need another page. It stops each merged PR walk at the
 `UPDATED_AT` cursor and reads the updated authored prefix. SSO-blocked batches
 fall back to individual repo requests so the refusal can be attributed.
+
+A pass that resumes a cancelled checkpoint keeps that checkpoint's frozen end,
+then carries straight on to a top-up, so a sync never stops short of now.
 
 A bounded checkpoint keeps audit counts and unfinished work across retries.
 Only a completed pass advances its coverage. Missing organization data leaves
