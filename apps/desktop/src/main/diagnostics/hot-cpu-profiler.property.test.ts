@@ -579,6 +579,51 @@ it("records both matches in one profile, keeps its duration after reconfiguratio
 });
 
 describe("hot CPU recorder invariants", () => {
+  it("stops polling and writing samples once the final profile is captured", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pwrgit-cpu-cap-"));
+    const appendSample = vi.fn(async () => {});
+    const appendEvent = vi.fn(async () => {});
+    const capture = { ...await session(root), appendSample, appendEvent };
+    const target = recorder();
+    let reportProfileWritten!: () => void;
+    const profileWritten = new Promise<void>((resolve) => { reportProfileWritten = resolve; });
+    const profileConfig = config(root);
+    let cpu = 0;
+    const getAppMetrics = vi.fn(() => [{
+      pid: 42,
+      cpu: { percentCPUUsage: cpu, idleWakeupsPerSecond: 0 },
+      memory: { workingSetSize: 1, peakWorkingSetSize: 1 },
+    }] as ProcessMetric[]);
+    const profiler = new HotCpuProfiler({
+      config: profileConfig, session: capture, logger, getAppMetrics,
+      target: { debugger: target.debugger, getOSProcessId: () => 42 },
+      onProfileWritten: reportProfileWritten,
+    });
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    try {
+      await profiler.start();
+      await vi.advanceTimersByTimeAsync(0);
+      cpu = 80;
+      await vi.advanceTimersByTimeAsync(profileConfig.intervalMs);
+      expect(appendEvent).toHaveBeenCalledWith(expect.objectContaining({ type: "profile-started" }));
+      await vi.advanceTimersByTimeAsync(profileConfig.profileDurationMs);
+      await profileWritten;
+      const sampleCount = appendSample.mock.calls.length;
+      const pollCount = getAppMetrics.mock.calls.length;
+      expect(sampleCount).toBeGreaterThan(0);
+      expect(profiler.canCaptureAnotherProfile()).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(5 * profileConfig.intervalMs);
+      expect(appendSample).toHaveBeenCalledTimes(sampleCount);
+      expect(getAppMetrics).toHaveBeenCalledTimes(pollCount);
+    } finally {
+      await profiler.stop();
+      vi.useRealTimers();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("retains work from the hot interval before its sampling trigger, including across rotations", async () => {
     await fc.assert(fc.asyncProperty(fc.integer({ min: 10, max: 90 }), fc.integer({ min: 0, max: 3 }), async (offset, rotations) => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });

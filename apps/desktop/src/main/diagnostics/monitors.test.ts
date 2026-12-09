@@ -253,23 +253,27 @@ describe("HotCpuProfiler", () => {
     ] as never;
   }
 
-  it("captures a profile after sustained hot samples, then resumes sampling", async () => {
+  it("captures a profile after sustained hot samples, then resumes sampling if quota remains", async () => {
     const dir = mkdtempSync(join(tmpdir(), "pwrgit-hotcpu-"));
     const { session, samples, events } = fakeHotCpuSession(dir);
     const { target, commands } = fakeDebugger();
     // cold, hot (1 consecutive), hot (2 consecutive → profile)
     const cpuSequence = [10, 60, 60, 20, 20];
     let sampleIndex = 0;
+    let profileFinished = false;
     const captured: HotCpuProfileCapturedEvent[] = [];
 
     const profiler = new HotCpuProfiler({
-      config,
+      config: { ...config, maxProfiles: 2 },
       getAppMetrics: () => metricsFor(cpuSequence[sampleIndex++] ?? 20),
       session,
       target: { debugger: target, getOSProcessId: () => 42 },
       logger: quietLogger,
       onProfileWritten: (event) => {
         captured.push(event);
+      },
+      onProfileFinished: () => {
+        profileFinished = true;
       }
     });
 
@@ -283,7 +287,7 @@ describe("HotCpuProfiler", () => {
     expect(commands).toContain("Profiler.start");
 
     await vi.advanceTimersByTimeAsync(300); // duration elapses → profile stops
-    await waitForRealIo(() => captured.length === 1);
+    await waitForRealIo(() => profileFinished);
     expect(commands).toContain("Profiler.stop");
     expect(captured).toHaveLength(1);
     expect(captured[0]?.triggerCpuPercent).toBe(60);
@@ -291,7 +295,7 @@ describe("HotCpuProfiler", () => {
     const profileJson = readFileSync(captured[0]!.profilePath, "utf8");
     expect(JSON.parse(profileJson)).toEqual({ nodes: ["fake"] });
 
-    // Sampling resumes after the capture (paused-during-profile invariant).
+    // One profile slot remains, so sampling resumes after capture cleanup.
     const samplesAfterCapture = samples.length;
     await vi.advanceTimersByTimeAsync(100);
     await flushAsync();

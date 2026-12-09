@@ -273,7 +273,7 @@ export class HotCpuProfiler {
   }
 
   private scheduleNextSample(delayMs = this.config.intervalMs): void {
-    if (this.stopped) {
+    if (this.stopped || this.profileCount >= this.config.maxProfiles) {
       return;
     }
 
