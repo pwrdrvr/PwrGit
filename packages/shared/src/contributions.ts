@@ -134,24 +134,20 @@ export function defaultContributionDates(
   timezone: string,
   now = new Date()
 ): { startDate: string; endDate: string } {
-  const today = localContributionDate(now, timezone);
-  const [year, month, day] = today.split("-").map(Number) as [
-    number,
-    number,
-    number
-  ];
-  const first = new Date(Date.UTC(year, month - 7, 1));
+  return contributionRangeDates("30", timezone, now);
+}
+
+function previousContributionMonths(date: string, months: number): string {
+  const [year, month, day] = date.split("-").map(Number) as [number, number, number];
+  const first = new Date(Date.UTC(year, month - 1 - months, 1));
   const lastDay = new Date(
     Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)
   ).getUTCDate();
   first.setUTCDate(Math.min(day, lastDay));
-  return {
-    startDate: first.toISOString().slice(0, 10),
-    endDate: shiftContributionDate(today, -1)
-  };
+  return first.toISOString().slice(0, 10);
 }
 /** Binary search the first instant of a civil date; DST days need not be 24h. */
-function dayStart(date: string, timezone: string): string {
+export function dayStart(date: string, timezone: string): string {
   let low = Date.parse(`${date}T00:00:00Z`) - 36 * 3_600_000;
   let high = low + 72 * 3_600_000;
   while (low < high) {
@@ -165,7 +161,8 @@ export function contributionWindow(
   startDate: string,
   endDate: string,
   timezone: string,
-  now = new Date()
+  now = new Date(),
+  maxDays = 366
 ): ContributionWindow {
   for (const date of [startDate, endDate]) {
     if (
@@ -176,8 +173,8 @@ export function contributionWindow(
       throw new Error("Choose valid calendar dates.");
   }
   const count = (Date.parse(endDate) - Date.parse(startDate)) / 86_400_000 + 1;
-  if (count < 1 || count > 366)
-    throw new Error("Choose a range of 1 to 366 calendar days.");
+  if (count < 1 || count > maxDays)
+    throw new Error(`Choose a range of 1 to ${maxDays} calendar days.`);
   const today = localContributionDate(now, timezone);
   if (endDate > today) throw new Error("The range cannot end in the future.");
   return {
@@ -536,4 +533,72 @@ export function aggregateAuthorFlow(
       ? (cohortMerged / cohort.length) * 100
       : 0
   };
+}
+
+export type ContributionAccountScope = { profileId: string; host: string; viewerId: string };
+export type ContributionCoverage = { start: string; end: string };
+export type ContributionSyncMode = "automatic" | "refresh" | "recheck" | "backfill" | "rebuild";
+export type ContributionLedger = {
+  identity: ContributionIdentity;
+  records: ContributionRecord[];
+  coverage: ContributionCoverage[];
+  coveredFrom: string | null;
+  syncedThrough: string | null;
+  /** Instant of the last successful settle, interpreted in the selected zone. */
+  settledAt: string | null;
+  status: "collecting" | "complete" | "partial" | "canceled";
+  blockedOrganizations: ContributionBlockedOrganization[];
+  blockedRepoIds: string[];
+  issues: ContributionSnapshot["issues"];
+  retryAt: string | null;
+  repoIndex: number;
+  repoCount: number | null;
+  accessibleComplete: boolean;
+  authoredComplete: boolean;
+};
+
+export const CONTRIBUTION_RANGES = [
+  { value: "today", label: "Today" },
+  { value: "7", label: "7" },
+  { value: "30", label: "30" },
+  { value: "90", label: "90 days" },
+  { value: "6m", label: "6 months" },
+  { value: "1y", label: "1 year" },
+  { value: "custom", label: "Custom" }
+] as const;
+export type ContributionRange = (typeof CONTRIBUTION_RANGES)[number]["value"];
+export function contributionRangeDates(
+  range: Exclude<ContributionRange, "custom">,
+  timezone: string,
+  now = new Date()
+): { startDate: string; endDate: string } {
+  const today = localContributionDate(now, timezone);
+  if (range === "6m" || range === "1y")
+    return { startDate: previousContributionMonths(today, range === "6m" ? 6 : 12), endDate: today };
+  return { startDate: shiftContributionDate(today, range === "today" ? 0 : -Number(range)), endDate: today };
+}
+
+export function contributionCoverageUnion(ranges: readonly ContributionCoverage[]): ContributionCoverage[] {
+  const merged: ContributionCoverage[] = [];
+  for (const range of [...ranges].sort((a, b) => a.start.localeCompare(b.start))) {
+    if (range.start >= range.end) continue;
+    const previous = merged.at(-1);
+    if (!previous || previous.end < range.start) merged.push({ ...range });
+    else if (range.end > previous.end) previous.end = range.end;
+  }
+  return merged;
+}
+
+export function contributionCoverageGap(
+  coverage: readonly ContributionCoverage[],
+  bounds: ContributionCoverage
+): ContributionCoverage | null {
+  let start = bounds.start;
+  for (const range of coverage) {
+    if (range.end <= start) continue;
+    if (range.start > start) return { start, end: range.start < bounds.end ? range.start : bounds.end };
+    start = range.end;
+    if (start >= bounds.end) return null;
+  }
+  return start < bounds.end ? { start, end: bounds.end } : null;
 }

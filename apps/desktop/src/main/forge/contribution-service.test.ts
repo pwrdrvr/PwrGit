@@ -9,7 +9,7 @@ import {
   ContributionSsoError,
   type ContributionProvider
 } from "./github/contribution-provider";
-import type { ContributionRepo, ContributionRecord } from "@pwrgit/shared";
+import { contributionRows, contributionWindow, type ContributionRepo, type ContributionRecord } from "@pwrgit/shared";
 
 const identity = { id: "U1", login: "sample-user", host: "github.com" };
 const repo: ContributionRepo = {
@@ -1012,4 +1012,14 @@ describe("local contribution checkpoints", () => {
     expect(service.read(scope)).toBeNull();
     expect(service.read(running)).toBeNull();
   });
+});
+
+it.each(["UTC", "Asia/Tokyo"])("retains previously collected events when changing the range and zone to %s", async (timezone) => {
+  const { service } = setup();
+  await service.start(scope, false);
+  await service.settled();
+  expect(service.openLedger(scope, identity)?.records.map(record => record.id)).toEqual(["P1"]);
+  const window = contributionWindow("2026-05-01", "2026-05-31", timezone);
+  expect(contributionRows(service.readLedger(scope)!.records, identity.id, window).map(record => record.id)).toEqual(["P1"]);
+  expect(service.readLedger({ ...scope, profileId: "profile2" })).toBeNull();
 });

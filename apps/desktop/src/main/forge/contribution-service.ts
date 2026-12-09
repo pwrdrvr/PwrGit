@@ -1,7 +1,9 @@
 import {
   canonicalForgeHostname,
   contributionWindow,
+  type ContributionAccountScope,
   type ContributionIdentity,
+  type ContributionLedger,
   type ContributionBlockedOrganization,
   type ContributionRepo,
   type ContributionRecord,
@@ -9,6 +11,7 @@ import {
   type ContributionWindow,
   type ForgeKind
 } from "@pwrgit/shared";
+import { ContributionLedgerStore, decodeLegacyContributionSnapshot } from "./contribution-ledger";
 import type { DB } from "../persistence/db";
 import type { ForgeHosts } from "./hosts";
 import {
@@ -61,6 +64,7 @@ function key(scope: ContributionScope): string {
 export class ContributionService {
   private jobs = new Map<string, Job>();
   private starting = false;
+  private readonly ledger: ContributionLedgerStore;
   constructor(
     private readonly db: DB,
     private readonly hosts: Pick<ForgeHosts, "kindFor" | "isEnabled">,
@@ -71,7 +75,9 @@ export class ContributionService {
       PROVIDERS[kind]?.(host) ?? null,
     private readonly pause: (signal: AbortSignal) => Promise<void> = (signal) =>
       delay(150, { signal })
-  ) {}
+  ) {
+    this.ledger = new ContributionLedgerStore(db);
+  }
   private validateLocalScope(profileId: string, host: string): void {
     if (!this.db.prepare("SELECT 1 FROM profiles WHERE id = ?").get(profileId))
       throw new Error("This analytics profile no longer exists.");
@@ -127,25 +133,7 @@ export class ContributionService {
       | { snapshot: string }
       | undefined;
     if (!row) return null;
-    const stored = JSON.parse(row.snapshot) as StoredSnapshot;
-    const repos = new Map(stored.repos.map((repo) => [repo.id, repo]));
-    const snapshot: ContributionSnapshot = {
-      ...stored,
-      // Older checkpoints distinguish authored discoveries by their source.
-      inventorySeen:
-        stored.inventorySeen ??
-        stored.repos
-          .filter((repo) => repo.source !== "authored_inventory")
-          .map((repo) => repo.id),
-      records: stored.records.map(({ repoId, ...record }) => {
-        const repo = repos.get(repoId);
-        if (!repo)
-          throw new Error(
-            "Analytics cache repository identity is invalid. Clear the cache and refresh."
-          );
-        return { ...record, repo };
-      })
-    };
+    const snapshot = decodeLegacyContributionSnapshot(row.snapshot);
     if (
       snapshot.version !== 1 ||
       snapshot.profileId !== scope.profileId ||
@@ -158,6 +146,17 @@ export class ContributionService {
     if (snapshot.status === "collecting" && !this.jobs.has(key(scope)))
       snapshot.status = "partial";
     return snapshot;
+  }
+  readLedger(scope: ContributionAccountScope): ContributionLedger | null {
+    this.validateLocalScope(scope.profileId, scope.host);
+    return this.ledger.read(scope);
+  }
+  openLedger(scope: ContributionAccountScope, identity: ContributionIdentity): ContributionLedger | null {
+    this.validateLocalScope(scope.profileId, scope.host);
+    if (identity.id !== scope.viewerId || identity.host !== scope.host)
+      throw new Error("Saved contributions account identity did not match.");
+    this.ledger.migrate(scope, identity);
+    return this.readLedger(scope);
   }
   private save(snapshot: ContributionSnapshot): void {
     const stored: StoredSnapshot = {

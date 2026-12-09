@@ -54,13 +54,13 @@ describe("contribution dates and aggregation", () => {
       formatter.mockRestore();
     }
   });
-  it("pins six calendar months at month ends, leap years and the last complete local day", () => {
+  it("includes thirty complete civil days plus today and keeps historical windows closed", () => {
     expect(
       defaultContributionDates(
         "America/New_York",
         new Date("2024-08-31T15:00:00Z")
       )
-    ).toEqual({ startDate: "2024-02-29", endDate: "2024-08-30" });
+    ).toEqual({ startDate: "2024-08-01", endDate: "2024-08-31" });
     const window = contributionWindow(
       "2026-04-11",
       "2026-10-10",
@@ -281,5 +281,17 @@ describe("contribution dates and aggregation", () => {
     expect(next.baseline).toBe(0);
     expect(next.merged).toBe(0);
     expect(next.closedUnmerged).toBe(0);
+  });
+});
+
+describe("live contribution date oracle", () => {
+  it.each(["America/New_York", "UTC", "Asia/Tokyo"])("includes a new event on today's default range in %s", (zone) => {
+    const now = new Date("2026-11-01T16:00:00Z");
+    const dates = defaultContributionDates(zone, now);
+    const window = contributionWindow(dates.startDate, dates.endDate, zone, now);
+    const justMerged = record("today", "2026-11-01T15:59:00Z");
+    const summary = aggregateContributions([justMerged], "U1", window);
+    expect(summary.total).toBe(1);
+    expect(summary.completeTotal).toBe(0);
   });
 });
