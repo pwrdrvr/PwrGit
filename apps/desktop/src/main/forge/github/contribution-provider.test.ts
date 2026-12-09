@@ -332,3 +332,67 @@ describe("GitHub contribution read adapter", () => {
     }
   );
 });
+
+it("reads batched merged first pages and the authored update prefix with the same verified viewer", async () => {
+  const second = { ...repo, id: "R2", path: "sample-org/other" };
+  const run = vi.fn<typeof runGh>()
+    .mockResolvedValueOnce(response({
+      r0: { id: repo.id, pullRequests: { nodes: [], pageInfo: info } },
+      r1: { id: second.id, pullRequests: { nodes: [], pageInfo: info } }
+    }))
+    .mockResolvedValueOnce(response({ viewer: {
+      id: identity.id, login: identity.login,
+      pullRequests: { totalCount: 0, nodes: [], pageInfo: info }
+    } }));
+  const provider = new GitHubContributionProvider(identity.host, run);
+  const batch = await provider.firstMergedPages(identity, [repo, second], signal);
+  expect([...batch.keys()]).toEqual([repo.id, second.id]);
+  expect(run.mock.calls[0]?.[0]).toEqual(expect.arrayContaining([
+    "id0=R1", "id1=R2", expect.stringContaining("states:MERGED,orderBy:{field:UPDATED_AT,direction:DESC}")
+  ]));
+  const authored = await provider.authored(identity, null, signal, true);
+  expect(authored.totalCount).toBe(0);
+  expect(run.mock.calls[1]?.[0]).toContainEqual(expect.stringContaining("orderBy:{field:UPDATED_AT,direction:DESC}"));
+});
+
+it("lists only repositories pushed since a top-up's start, newest push first, and stops at an older push", async () => {
+  const node = (id: string, pushedAt: string | null) => ({
+    id,
+    nameWithOwner: `sample-org/${id}`,
+    owner: { id: "O1", login: "sample-org", __typename: "Organization" },
+    isFork: false,
+    isArchived: false,
+    visibility: "PRIVATE",
+    pushedAt
+  });
+  const run = vi.fn<typeof runGh>().mockResolvedValue(
+    response({
+      viewer: {
+        id: identity.id,
+        login: identity.login,
+        repositories: {
+          totalCount: 9,
+          nodes: [
+            node("R1", "2026-10-11T15:59:00Z"),
+            node("R2", "2026-10-11T15:50:00Z"),
+            node("R3", "2026-10-11T15:49:59Z"),
+            node("R4", null)
+          ],
+          pageInfo: { hasNextPage: true, endCursor: "NEXT" }
+        }
+      }
+    })
+  );
+  const provider = new GitHubContributionProvider(identity.host, run);
+  const result = await provider.pushedSince(identity, "2026-10-11T15:50:00.000Z", null, signal);
+  expect(result.nodes.map((repo) => repo.id)).toEqual(["R1", "R2"]);
+  // An older push on this page means no later page can hold a newer one.
+  expect(result.more).toBe(false);
+  expect(run.mock.calls[0]?.[0]).toContainEqual(
+    expect.stringContaining("orderBy:{field:PUSHED_AT,direction:DESC}")
+  );
+  expect(run.mock.calls[0]?.[0]).toContainEqual(expect.stringContaining("pushedAt"));
+  expect(run.mock.calls[0]?.[0]).toContainEqual(
+    expect.stringContaining("ownerAffiliations:[OWNER,ORGANIZATION_MEMBER,COLLABORATOR]")
+  );
+});

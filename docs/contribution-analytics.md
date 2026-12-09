@@ -1,7 +1,8 @@
 # Contribution analytics
 
-PwrGit’s **Contributions** navigation opens local activity analytics for an
-existing authenticated forge account. GitHub is the first provider, including
+The title-bar chart button and **View → Contributions** open or focus a
+profile’s Contributions window. The repository stays visible in its own
+window. Account chips select one or more connected hosts. GitHub is the first provider, including
 configured Enterprise hosts. No new token, signup, hosted analytics, telemetry
 contents or forge mutations are introduced. GitLab and GitCafe are explicitly
 unavailable until they implement equivalent verified reads.
@@ -16,28 +17,31 @@ every request. Bots, null/deleted actors, auto-merge and merge queues are never
 inferred human actions. REST bot login suffixes differ from GraphQL; stable actor
 IDs avoid that ambiguity.
 
-The default begins six calendar months before today in the selected timezone,
-clamping month ends, and ends yesterday. Editable dates and IANA timezone permit
-up to 366 dates. **Since August 1** selects the most recent August 1 through now.
-UTC `[start,end)` bounds freeze when collection begins; including today freezes
-an actual as-of timestamp and visibly labels the partial day. Complete-day
-averages exclude today’s events and denominator; inclusive calendar-date
-averages include it. Neither denominator is elapsed 24-hour periods. Civil
-midnights and zero-filled days handle 23/25-hour DST days. Date formatters are
-reused per timezone in a bounded 16-zone cache, avoiding ICU initialization for
-every aggregation row.
+The default is 30 complete civil days plus today. Today, 7, 30, 90,
+6 months, 1 year and Custom are local views of saved UTC instants. Custom can
+span up to 366 dates. The zone defaults to the system zone. Changing it
+re-buckets locally. Today always runs to the current instant in that zone.
+Civil midnights handle 23- and 25-hour DST days. The Today chart assigns each
+real hour its own bucket, so repeated clock hours remain distinct.
 
-Daily/weekly/monthly bars stack namespaces or repositories with top-N plus
-Other, filters, totals and an accessible exact table. Weekly buckets start
-Monday; edge buckets include selected dates only. Bars/table periods drill into
-PR numbers, repositories and timestamps. CSV exports exactly the displayed
-buckets, timezone, measure and coverage; JSON also includes matching metadata
-and author flow. Author flow has its own exact table/CSV. Downloads are
-explicit and local; CSV cells guard formula injection.
+Today's events count in totals. Average, active days, busiest day and streak
+use collected complete days. In the Today view those statistics use the prior
+30 complete days. Typical by now compares the event count at the same local
+time across those days. A gap in the ledger breaks a streak and leaves those
+days out of the average.
+
+Hourly, daily or weekly stacks follow the selected range. Weekly buckets start
+Monday, with only selected dates contributing to edge buckets. The table
+shows organization, repository or day totals. Today's feed lists merges and
+their local times. The Share menu exports the displayed buckets as CSV or
+JSON, with range, zone, measure and coverage. The JSON includes the matching
+PR records. Complete author histories also support a separate flow CSV.
+Exports are explicit and local, and CSV cells guard against spreadsheet
+formula injection.
 
 ## Share image
 
-**Share image…** on the chart opens a sheet that previews a picture meant for
+**Share image…** in the Share menu opens a sheet that previews a picture meant for
 pasting into chat or a post, and copies it as a 1800×760 PNG (or saves it).
 The picture stacks by organization, by repository (top 8 + Other), or shows
 the total only, with no names at all. Each namespace is shown or masked on its
@@ -89,14 +93,14 @@ result. Deduplicate immutable repository + PR IDs. Search is not used: GitHub
 has no `merged-by:` qualifier, caps issue search at 1,000, and has demonstrably
 omitted a valid merged PR despite count agreement and `incomplete_results=false`.
 
-Author reads use lifetime `viewer.pullRequests`, all three states, ordered by
-`CREATED_AT`; **every node’s author ID is checked** against viewer ID. Stable
-`totalCount`, received and distinct counts must agree. This includes visible
-personal/external authored projects without scanning their unrelated PRs.
-Old merged-before-start rows can be discarded; older OPEN/CLOSED rows are kept
-for stock baselines. A terminal CLOSED PR last updated before start has a frozen state
-for this interval; all currently OPEN and remaining authored candidates need
-lifecycle history.
+The initial author read uses lifetime `viewer.pullRequests`, all three states,
+ordered by `CREATED_AT`. Top-ups read an `UPDATED_AT` prefix through the cursor.
+Each node’s author ID must match the viewer ID. The full walk checks stable
+`totalCount`, received and distinct counts. A prefix checks duplicate IDs and
+count bounds before applying the stop. Old merged-before-start rows can be
+discarded, and older OPEN/CLOSED rows provide stock baselines. A terminal
+CLOSED PR last updated before start has a frozen state for the interval.
+Other authored candidates need verified lifecycle history.
 
 Lifecycle reads request only CLOSED/REOPENED/MERGED timeline items, IDs and state
 event timestamps, in batches of up to 25 PRs. **First-page `filteredCount`** pins
@@ -146,45 +150,69 @@ Unsupported forges never borrow GitHub semantics.
 
 ## Schema, privacy and limits
 
-Migration `0042_contribution_snapshots.sql` stores versioned JSON checkpoints in
-SQLite under **profile + canonical host + viewer ID + dates/timezone**. Profile
-foreign keys cascade on deletion. Metadata contains frozen UTC bounds, verified
-identity, repo/organization inventory, author inventory counts/IDs/cursor,
-merger repository index/cursor, lifecycle events/first filtered count/cursors,
-pages, retry time, coverage status/issues and collection timestamps. Persisted
-PRs reference repository IDs rather than duplicate repository metadata. API
-error payloads, credentials and content are neither stored nor logged.
+Migration `0056_contribution_ledger.sql` creates an account ledger keyed by
+**profile + canonical host + viewer ID**. Repositories and immutable PR IDs
+store metadata in separate rows. The metadata row holds UTC coverage spans,
+`coveredFrom`, `syncedThrough`, the last successful settle instant, and the
+state of a resumable collection. Profile deletion cascades. On first access,
+the older range snapshots are folded into the ledger and retired together.
+Overlapping PRs are deduplicated. Gaps between older ranges remain explicit.
 
-Successful pages checkpoint atomically. Cancellation, failures and interrupted
-processes remain incomplete. Resume re-verifies identity and preserves original
-bounds/cursors; refresh replaces the selected snapshot with visibly collecting
-data. Charts/filter renders aggregate local rows; polling reads SQLite only.
-Disabling a forge host stops network reads while preserving profile-scoped
-cache reads, cancellation and deletion. Successful repository/commit/file
-navigation leaves Contributions, including incoming reveals of an already
-selected repository.
-One collector runs app-wide, sequentially, with 150ms request spacing, a 45s
-subprocess timeout and up to two transient timeout/5xx retries using existing
-forge backoff. A pass pauses at 1,000 pages and can resume. Quota below 200 stops
-until GitHub’s reset time. Auth, ordinary 403/429 and schema failures stop immediately. Isolated SAML SSO
-refusals skip blocked work and preserve incomplete coverage while collection continues.
+The initial pass walks the last 90 complete days and today. Opening the window,
+focusing it with data older than 60 seconds, or leaving it visible for five
+minutes requests a top-up. Refresh does the same on demand. Top-ups overlap the
+UTC cursor by 10 minutes. The first pass of a civil day also settles from
+midnight yesterday or the older cursor. The Refresh menu can re-check seven
+days. Backfill covers only missing historical spans and asks first. Rebuild
+keeps the saved ledger visible until its replacement is complete.
 
-Bounds: 10,000 repositories, 20,000 lifetime authored IDs and retained PRs,
-2,000 lifecycle events per PR and 50,000 events per snapshot. Limit failures
-remain partial. Four recent range/account snapshots per profile are retained
-for 30 days; lazy expiry runs on read/write, and account cache can be explicitly
-cleared. Profiles, accounts and hosts never share snapshots.
+Between daily settles, an automatic top-up or Refresh lists affiliated
+repositories by `PUSHED_AT` and stops at the first one last pushed before the
+pass's start. A merge always pushes its base branch, so only those repositories
+can hold a new merge. The cost of a top-up follows the repositories that
+changed, not the size of the inventory: 3 requests when nothing changed,
+whether the account has 50 or 800 repositories (it was 7 and 51).
+GitHub documents `pushedAt` as the last repository push and gives no ordering
+guarantee linking it to a pull request becoming visible as merged. So the
+daily settle, Re-check, Rebuild and Backfill still sweep the whole inventory in
+name order. They are the safety net for anything a push-ordered read could
+miss. Every pass batches up to 20 first PR pages per request, then follows the
+connections that need another page. It stops each merged PR walk at the
+`UPDATED_AT` cursor and reads the updated authored prefix. SSO-blocked batches
+fall back to individual repo requests so the refusal can be attributed.
+
+A pass that resumes a cancelled checkpoint keeps that checkpoint's frozen end,
+then carries straight on to a top-up, so a sync never stops short of now.
+
+A bounded checkpoint keeps audit counts and unfinished work across retries.
+Only a completed pass advances its coverage. Missing organization data leaves
+a coverage chip. Retry these orgs scans merged PR connections for known affected
+repositories and re-verifies the authored inventory. When GitHub cannot name
+the blocked organization or repo, the retry re-checks the missing interval.
+Saved rows stay visible during offline and quota-limited periods. A reported
+rate reset schedules a retry while the window is visible. The provider limits
+and actor checks still apply. CLI work is serialized and each activation
+pauses at 1,000 requests.
+
+The ledger trims merged PRs on sync to 400 rolling days. Older unmerged
+authored stock may be retained for lifecycle baselines. Limits are 10,000
+repos, 20,000 retained PRs, 2,000 lifecycle events per PR, and 50,000 lifecycle
+events per account. Clear saved data is available under About these numbers.
+Credentials, titles and bodies are never stored.
 
 ## Validation
 
 Invented fixtures cover >1,000 direct records and a count-consistent search
 omission, author/merger/overlap, bot IDs/null actors, UTC/local midnight and DST,
-leap/month-end defaults, zero filling, partial today, shifted historical
+civil-day presets, zero filling, partial today, shifted historical
 baselines/reopens/closed stock, external lifetime author inventory, both repo
 filters, missing/repeated cursors, changing counts, filtered timeline counts,
-SSO failures, cancellation/resume and profile/account/host isolation. UI tests
-compare chart/table/export totals and exercise explicit sync and cancellation.
-Visual and accessibility checks use only contrived account/repository data.
+SSO failures, checkpoint resume and profile/account/host isolation. Ledger
+cases replay fall DST, late merge visibility, cursor overlap and gapped legacy
+snapshots. UI cases change zones without IPC, check complete-day averages,
+exercise Backfill and quota reset, and inspect the shared image and exports.
+The Chromium harness in `apps/desktop/e2e/harness/contributions` uses only
+contrived account and repository data.
 
 References: [GitHub User](https://docs.github.com/en/graphql/reference/users#user),
 [GitHub Repository](https://docs.github.com/en/graphql/reference/repos#repository),

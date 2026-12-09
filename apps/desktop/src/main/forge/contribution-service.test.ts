@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openDatabase, type DB } from "../persistence/db";
 import {
-  ContributionService,
+  LegacyContributionHarness,
   type ContributionScope
-} from "./contribution-service";
+} from "./contribution-legacy.test-support";
 import {
   GitHubContributionProvider,
   ContributionSsoError,
   type ContributionProvider
 } from "./github/contribution-provider";
-import type { ContributionRepo, ContributionRecord } from "@pwrgit/shared";
+import { contributionRows, contributionWindow, type ContributionRepo, type ContributionRecord } from "@pwrgit/shared";
 
 const identity = { id: "U1", login: "sample-user", host: "github.com" };
 const repo: ContributionRepo = {
@@ -81,7 +81,7 @@ function setup(
     "Other",
     "other@example.test"
   );
-  const service = new ContributionService(db, hostGate, () => provider, pause);
+  const service = new LegacyContributionHarness(db, hostGate, () => provider, pause);
   return { db, service };
 }
 afterEach(() => {
@@ -170,7 +170,7 @@ describe("local contribution checkpoints", () => {
     expect(partial.records.map((record) => record.id)).toEqual(["A1", "A2"]);
     expect(provider.pulls).not.toHaveBeenCalled();
     authorized = true;
-    const restarted = new ContributionService(
+    const restarted = new LegacyContributionHarness(
       db,
       hosts,
       () => provider,
@@ -255,7 +255,7 @@ describe("local contribution checkpoints", () => {
     ]);
     expect(provider.pulls).toHaveBeenCalledTimes(1);
     authorized = true;
-    const restarted = new ContributionService(
+    const restarted = new LegacyContributionHarness(
       db,
       hosts,
       () => provider,
@@ -536,7 +536,7 @@ describe("local contribution checkpoints", () => {
     expect(partial.prCursor).toBe("NEXT");
     expect(partial.records).toHaveLength(1);
     expect(partial.refreshedAt).toBeNull();
-    const restarted = new ContributionService(
+    const restarted = new LegacyContributionHarness(
       db,
       hosts,
       () => provider,
@@ -589,10 +589,11 @@ describe("local contribution checkpoints", () => {
     expect(service.read(scope)?.inventoryComplete).toBe(false);
     provider.verify = async () => ({ ...identity, id: "U2" });
     await expect(service.start(scope, false)).rejects.toThrow("active account");
-    const off = new ContributionService(
+    const off = new LegacyContributionHarness(
       db,
       { ...hosts, isEnabled: () => ({ enabled: false, source: "config" }) },
-      () => provider
+      () => provider,
+      async () => {}
     );
     await expect(off.start(scope, false)).rejects.toThrow("Enable");
   });
@@ -694,7 +695,7 @@ describe("local contribution checkpoints", () => {
         ).run(JSON.stringify(checkpoint), scope.profileId);
       }
       authorized = true;
-      const restarted = new ContributionService(
+      const restarted = new LegacyContributionHarness(
         db,
         hosts,
         () => provider,
@@ -1012,4 +1013,128 @@ describe("local contribution checkpoints", () => {
     expect(service.read(scope)).toBeNull();
     expect(service.read(running)).toBeNull();
   });
+});
+
+it.each(["UTC", "Asia/Tokyo"])("retains previously collected events when changing the range and zone to %s", async (timezone) => {
+  const { service } = setup();
+  await service.start(scope, false);
+  await service.settled();
+  expect(service.openLedger(scope, identity)?.records.map(record => record.id)).toEqual(["P1"]);
+  const window = contributionWindow("2026-05-01", "2026-05-31", timezone);
+  expect(contributionRows(service.readLedger(scope)!.records, identity.id, window).map(record => record.id)).toEqual(["P1"]);
+  expect(service.readLedger({ ...scope, profileId: "profile2" })).toBeNull();
+});
+
+describe("account ledger sync model", () => {
+  it("merges overlapping updates across the fall DST transition, with a bounded repo request count", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-11-01T05:55:00Z"));
+      const repos = Array.from({ length: 41 }, (_, index) => ({ ...repo, id: `repo-${index}` }));
+      const allMerges = [
+        "2026-11-01T05:21:00Z", "2026-11-01T05:48:00Z", "2026-11-01T05:50:00Z", "2026-11-01T06:15:00Z",
+        "2026-11-01T06:45:00Z", "2026-11-02T05:06:00Z"
+      ].map((at, index) => ({ ...row(`merge-${index}`, at), repo: repos[index]! }));
+      const observedAt = (merge: ContributionRecord) => merge.id === "merge-2"
+        ? Date.parse("2026-11-01T06:00:00Z") : Date.parse(merge.mergedAt!);
+      const pageAt = (target: ContributionRepo) => {
+        const found = allMerges.filter(merge => merge.repo.id === target.id && observedAt(merge) < Date.now());
+        return { ...page(found), oldestUpdatedAt: found[0]?.mergedAt ?? null };
+      };
+      const provider = base();
+      provider.repositories = async () => page(repos);
+      provider.pulls = vi.fn(async (_identity, target) => pageAt(target));
+      provider.firstMergedPages = vi.fn<NonNullable<ContributionProvider["firstMergedPages"]>>(
+        async (_identity, batch) => new Map(batch.map(target => [target.id, pageAt(target)]))
+      );
+      provider.authored = vi.fn(async () => page([]));
+      const { service } = setup(provider);
+      const observed = [];
+      for (const now of ["2026-11-01T05:55:00Z", "2026-11-01T06:20:00Z", "2026-11-01T06:48:00Z", "2026-11-02T05:10:00Z"]) {
+        vi.setSystemTime(new Date(now));
+        const ledger = await service.syncLedger(scope, "automatic", "America/New_York");
+        const expected = allMerges.filter(merge => observedAt(merge) < Date.now());
+        expect(ledger?.records.map(merge => merge.id).sort()).toEqual(expected.map(merge => merge.id).sort());
+        expect(ledger?.syncedThrough).toBe(new Date(now).toISOString());
+        expect(service.readLedger({ ...scope, profileId: "profile2" })).toBeNull();
+        observed.push(ledger);
+      }
+      expect(observed[0]?.coveredFrom).toBe(observed[3]?.coveredFrom);
+      expect(observed[2]?.settledAt).toBe(observed[0]?.settledAt);
+      expect(observed[3]?.settledAt).toBe("2026-11-02T05:10:00.000Z");
+      // Initial stock walks all 41; each top-up asks for two batches plus the tail.
+      expect(provider.pulls).toHaveBeenCalledTimes(44);
+      expect(provider.firstMergedPages).toHaveBeenCalledTimes(6);
+      expect(provider.authored).toHaveBeenLastCalledWith(identity, null, expect.any(AbortSignal), true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("fills only the first gap and folds duplicate saved PRs into one row", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-10-11T16:00:00Z"));
+      const provider = base();
+      provider.pulls = async () => ({
+        ...page([
+          row("same", "2026-05-02T03:30:00Z"), row("gap", "2026-07-01T04:00:00Z"),
+          row("after", "2026-10-02T12:00:00Z"), row("older", "2026-01-01T12:00:00Z")
+        ]), oldestUpdatedAt: "2026-01-01T12:00:00Z"
+      });
+      const { service, db } = setup(provider);
+      const earlier = { ...scope, startDate: "2026-04-11", endDate: "2026-05-31" };
+      const newer = { ...scope, startDate: "2026-08-01", endDate: "2026-10-10" };
+      const overlapping = { ...earlier, startDate: "2026-04-30", endDate: "2026-05-10", timezone: "UTC" };
+      for (const old of [earlier, newer, overlapping]) {
+        await service.start(old, false);
+        await service.settled();
+      }
+      const migrated = service.openLedger(scope, identity);
+      expect(migrated?.coverage).toHaveLength(2);
+      expect(migrated?.records.map(merge => merge.id).sort()).toEqual(["after", "same"]);
+      expect(db.prepare("SELECT COUNT(*) AS n FROM contribution_snapshots").get()).toEqual({ n: 0 });
+      const backfilled = await service.syncLedger(scope, "backfill", "America/New_York", {
+        start: "2026-04-11T04:00:00Z", end: "2026-10-11T16:00:00Z"
+      });
+      expect(backfilled?.coverage).toEqual([{ start: "2026-04-11T04:00:00.000Z", end: "2026-10-11T04:00:00.000Z" }]);
+      expect(backfilled?.records.map(merge => merge.id).sort()).toEqual(["after", "gap", "same"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+it("retries known SSO repositories without re-reading unrelated merge connections or advancing the cursor", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date("2026-10-11T16:00:00Z"));
+    const blockedRepo = { ...repo, id: "R2", owner: "blocked-org", ownerId: "O2" };
+    const availableAt = "2026-10-10T12:00:00Z";
+    let authorized = false;
+    const provider = base();
+    provider.repositories = async () => page([repo, blockedRepo]);
+    provider.pulls = vi.fn<ContributionProvider["pulls"]>(async (_viewer, target) => {
+      if (target.id === blockedRepo.id && !authorized)
+        throw new ContributionSsoError([{ id: blockedRepo.ownerId, login: blockedRepo.owner }]);
+      return {
+        ...page([{ ...row(target.id, availableAt), repo: target }]),
+        oldestUpdatedAt: availableAt
+      };
+    });
+    const { service } = setup(provider);
+    const original = await service.syncLedger(scope, "automatic", "America/New_York");
+    expect(original?.records.map(record => record.repo.id)).toEqual([repo.id]);
+    expect(original?.blockedRepoIds).toEqual([blockedRepo.id]);
+    authorized = true;
+    vi.setSystemTime(new Date("2026-10-11T17:00:00Z"));
+    vi.mocked(provider.pulls).mockClear();
+    const retried = await service.syncLedger(scope, "retry-sso", "America/New_York");
+    expect(vi.mocked(provider.pulls).mock.calls.map(call => call[1].id)).toEqual([blockedRepo.id]);
+    expect(retried?.records.map(record => record.repo.id).sort()).toEqual([repo.id, blockedRepo.id]);
+    expect(retried?.blockedRepoIds).toEqual([]);
+    expect(retried?.syncedThrough).toEqual(original?.syncedThrough);
+  } finally {
+    vi.useRealTimers();
+  }
 });

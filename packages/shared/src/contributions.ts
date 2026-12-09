@@ -72,6 +72,9 @@ export type ContributionSnapshot = {
   inventoryReceived: number;
   /** IDs confirmed by repository inventory, independent of authored discoveries. */
   inventorySeen?: string[];
+  /** This pass listed only repositories pushed since its start, not the whole
+   *  inventory, so it says nothing about repositories it did not list. */
+  recentOnly?: boolean;
   repoCursor: string | null;
   orgCursor: string | null;
   organizationsComplete: boolean;
@@ -100,7 +103,7 @@ export type ContributionMetric = "merged" | "authored" | "overlap" | "created";
 export type ContributionOptions = {
   metric?: ContributionMetric;
   group?: "org" | "repo";
-  interval?: "day" | "week" | "month";
+  interval?: "hour" | "day" | "week" | "month";
   topN?: number;
   ownerId?: string;
   repoId?: string;
@@ -134,24 +137,25 @@ export function defaultContributionDates(
   timezone: string,
   now = new Date()
 ): { startDate: string; endDate: string } {
-  const today = localContributionDate(now, timezone);
-  const [year, month, day] = today.split("-").map(Number) as [
-    number,
-    number,
-    number
-  ];
-  const first = new Date(Date.UTC(year, month - 7, 1));
+  return contributionRangeDates("30", timezone, now);
+}
+
+function previousContributionMonths(date: string, months: number): string {
+  const [year, month, day] = date.split("-").map(Number) as [number, number, number];
+  const first = new Date(Date.UTC(year, month - 1 - months, 1));
   const lastDay = new Date(
     Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)
   ).getUTCDate();
   first.setUTCDate(Math.min(day, lastDay));
-  return {
-    startDate: first.toISOString().slice(0, 10),
-    endDate: shiftContributionDate(today, -1)
-  };
+  return first.toISOString().slice(0, 10);
 }
+const dayBoundaries = new Map<string, string>();
+
 /** Binary search the first instant of a civil date; DST days need not be 24h. */
-function dayStart(date: string, timezone: string): string {
+export function dayStart(date: string, timezone: string): string {
+  const key = `${timezone}/${date}`;
+  const cached = dayBoundaries.get(key);
+  if (cached) return cached;
   let low = Date.parse(`${date}T00:00:00Z`) - 36 * 3_600_000;
   let high = low + 72 * 3_600_000;
   while (low < high) {
@@ -159,13 +163,45 @@ function dayStart(date: string, timezone: string): string {
     if (localContributionDate(new Date(mid), timezone) < date) low = mid + 1;
     else high = mid;
   }
-  return new Date(low).toISOString();
+  const instant = new Date(low).toISOString();
+  if (dayBoundaries.size >= 8192) dayBoundaries.delete(dayBoundaries.keys().next().value!);
+  dayBoundaries.set(key, instant);
+  return instant;
+}
+/**
+ * The civil date of an instant inside a window, by binary search over the
+ * window's (cached) midnights, so aggregating N rows costs N comparisons, not
+ * N ICU formats. Agrees with `localContributionDate` for every instant in
+ * `[window.start of startDate, midnight after endDate)` and is null outside.
+ */
+export function contributionDayLookup(
+  window: Pick<ContributionWindow, "startDate" | "endDate" | "timezone">
+): (instant: number) => string | null {
+  const dates: string[] = [];
+  const starts: number[] = [];
+  for (let day = window.startDate; day <= window.endDate; day = shiftContributionDate(day, 1)) {
+    dates.push(day);
+    starts.push(Date.parse(dayStart(day, window.timezone)));
+  }
+  const end = Date.parse(dayStart(shiftContributionDate(window.endDate, 1), window.timezone));
+  return (instant) => {
+    if (!(instant >= starts[0]!) || instant >= end) return null;
+    let low = 0,
+      high = starts.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      if (starts[mid]! <= instant) low = mid;
+      else high = mid - 1;
+    }
+    return dates[low]!;
+  };
 }
 export function contributionWindow(
   startDate: string,
   endDate: string,
   timezone: string,
-  now = new Date()
+  now = new Date(),
+  maxDays = 366
 ): ContributionWindow {
   for (const date of [startDate, endDate]) {
     if (
@@ -176,8 +212,8 @@ export function contributionWindow(
       throw new Error("Choose valid calendar dates.");
   }
   const count = (Date.parse(endDate) - Date.parse(startDate)) / 86_400_000 + 1;
-  if (count < 1 || count > 366)
-    throw new Error("Choose a range of 1 to 366 calendar days.");
+  if (count < 1 || count > maxDays)
+    throw new Error(`Choose a range of 1 to ${maxDays} calendar days.`);
   const today = localContributionDate(now, timezone);
   if (endDate > today) throw new Error("The range cannot end in the future.");
   return {
@@ -193,6 +229,9 @@ export function contributionWindow(
   };
 }
 
+// Repository and PR node IDs never contain a newline, so this is as unique as
+// JSON.stringify([repo, id]) at a fraction of the cost per row.
+const rowKey = (row: ContributionRecord) => `${row.repo.id}\n${row.id}`;
 export function contributionRows(
   records: ContributionRecord[],
   viewerId: string,
@@ -201,7 +240,7 @@ export function contributionRows(
 ): ContributionRecord[] {
   const seen = new Set<string>();
   return records.filter((row) => {
-    const key = JSON.stringify([row.repo.id, row.id]);
+    const key = rowKey(row);
     if (seen.has(key)) return false;
     seen.add(key);
     const date =
@@ -266,12 +305,12 @@ export function aggregateContributions(
     day = shiftContributionDate(day, 1)
   )
     daily.set(day, { date: day, total: 0, values: {} });
+  const dayOf = contributionDayLookup(window);
   for (const row of rows) {
     const date =
       options.metric === "created" ? row.lifecycle!.createdAt : row.mergedAt!;
-    const day = daily.get(
-      localContributionDate(new Date(date), window.timezone)
-    );
+    const local = dayOf(Date.parse(date));
+    const day = local === null ? undefined : daily.get(local);
     if (!day) continue;
     const key = topKeys.has(groupKey(row)) ? groupKey(row) : "__other";
     day.total++;
@@ -292,6 +331,24 @@ export function aggregateContributions(
     for (const [key, value] of Object.entries(day.values))
       bucket.values[key] = (bucket.values[key] ?? 0) + value;
     buckets.set(date, bucket);
+  }
+  if (options.interval === "hour") {
+    buckets.clear();
+    const midnight = Date.parse(dayStart(window.startDate, window.timezone));
+    const nextMidnight = Date.parse(dayStart(shiftContributionDate(window.endDate, 1), window.timezone));
+    for (let time = midnight; time < nextMidnight; time += 3_600_000) {
+      const date = new Date(time).toISOString();
+      buckets.set(date, { date, total: 0, values: {} });
+    }
+    for (const row of rows) {
+      const at = Date.parse(options.metric === "created" ? row.lifecycle!.createdAt : row.mergedAt!);
+      const date = new Date(midnight + Math.floor((at - midnight) / 3_600_000) * 3_600_000).toISOString();
+      const bucket = buckets.get(date);
+      if (!bucket) continue;
+      const key = topKeys.has(groupKey(row)) ? groupKey(row) : "__other";
+      bucket.total++;
+      bucket.values[key] = (bucket.values[key] ?? 0) + 1;
+    }
   }
   const activeDays = days.filter((d) => d.total > 0).length;
   const completeDays = window.partialDay ? days.slice(0, -1) : days;
@@ -347,7 +404,7 @@ export function aggregateAuthorFlow(
   filters: Pick<ContributionOptions, "ownerId" | "repoId"> = {}
 ) {
   const unique = new Map(
-    records.map((row) => [JSON.stringify([row.repo.id, row.id]), row])
+    records.map((row) => [rowKey(row), row])
   );
   const authored = [...unique.values()].filter(
     (row) =>
@@ -388,7 +445,7 @@ export function aggregateAuthorFlow(
   };
   const states = new Map<string, State>();
   const stateKey = (row: ContributionRecord) =>
-    JSON.stringify([row.repo.id, row.id]);
+    rowKey(row);
   let open = 0;
   const events: {
     row: ContributionRecord;
@@ -447,15 +504,13 @@ export function aggregateAuthorFlow(
       open: 0,
       delta: 0
     });
+  const dayOf = contributionDayLookup(window);
   const ordered = events
-    .filter(
-      (event) => Date.parse(event.at) >= start && Date.parse(event.at) < end
-    )
-    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  for (const event of ordered) {
-    const day = days.get(
-      localContributionDate(new Date(event.at), window.timezone)
-    )!;
+    .map((event) => ({ event, time: Date.parse(event.at) }))
+    .filter(({ time }) => time >= start && time < end)
+    .sort((a, b) => a.time - b.time);
+  for (const { event, time } of ordered) {
+    const day = days.get(dayOf(time)!)!;
     const id = stateKey(event.row),
       state = states.get(id);
     if (event.kind === "created") {
@@ -536,4 +591,74 @@ export function aggregateAuthorFlow(
       ? (cohortMerged / cohort.length) * 100
       : 0
   };
+}
+
+export type ContributionAccountScope = { profileId: string; host: string; viewerId: string };
+export type ContributionCoverage = { start: string; end: string };
+export type ContributionSyncMode = "automatic" | "refresh" | "recheck" | "retry-sso" | "backfill" | "rebuild";
+export type ContributionLedger = {
+  identity: ContributionIdentity;
+  records: ContributionRecord[];
+  coverage: ContributionCoverage[];
+  coveredFrom: string | null;
+  syncedThrough: string | null;
+  /** Instant of the last successful settle, interpreted in the selected zone. */
+  settledAt: string | null;
+  partialFrom: string | null;
+  status: "collecting" | "complete" | "partial" | "canceled";
+  blockedOrganizations: ContributionBlockedOrganization[];
+  blockedRepoIds: string[];
+  issues: ContributionSnapshot["issues"];
+  retryAt: string | null;
+  repoIndex: number;
+  repoCount: number | null;
+  accessibleComplete: boolean;
+  authoredComplete: boolean;
+  lostRepoCount: number;
+};
+
+export const CONTRIBUTION_RANGES = [
+  { value: "today", label: "Today" },
+  { value: "7", label: "7 days" },
+  { value: "30", label: "30 days" },
+  { value: "90", label: "90 days" },
+  { value: "6m", label: "6 months" },
+  { value: "1y", label: "1 year" },
+  { value: "custom", label: "Custom" }
+] as const;
+export type ContributionRange = (typeof CONTRIBUTION_RANGES)[number]["value"];
+export function contributionRangeDates(
+  range: Exclude<ContributionRange, "custom">,
+  timezone: string,
+  now = new Date()
+): { startDate: string; endDate: string } {
+  const today = localContributionDate(now, timezone);
+  if (range === "6m" || range === "1y")
+    return { startDate: previousContributionMonths(today, range === "6m" ? 6 : 12), endDate: today };
+  return { startDate: shiftContributionDate(today, range === "today" ? 0 : -Number(range)), endDate: today };
+}
+
+export function contributionCoverageUnion(ranges: readonly ContributionCoverage[]): ContributionCoverage[] {
+  const merged: ContributionCoverage[] = [];
+  for (const range of [...ranges].sort((a, b) => a.start.localeCompare(b.start))) {
+    if (range.start >= range.end) continue;
+    const previous = merged.at(-1);
+    if (!previous || previous.end < range.start) merged.push({ ...range });
+    else if (range.end > previous.end) previous.end = range.end;
+  }
+  return merged;
+}
+
+export function contributionCoverageGap(
+  coverage: readonly ContributionCoverage[],
+  bounds: ContributionCoverage
+): ContributionCoverage | null {
+  let start = bounds.start;
+  for (const range of coverage) {
+    if (range.end <= start) continue;
+    if (range.start > start) return { start, end: range.start < bounds.end ? range.start : bounds.end };
+    start = range.end;
+    if (start >= bounds.end) return null;
+  }
+  return start < bounds.end ? { start, end: bounds.end } : null;
 }

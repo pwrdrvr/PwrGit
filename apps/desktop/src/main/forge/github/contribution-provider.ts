@@ -15,6 +15,7 @@ type Page<T> = {
   more: boolean;
   totalCount?: number;
   skipped?: number;
+  oldestUpdatedAt?: string | null;
   blockedOrganizations?: ContributionBlockedOrganization[];
 };
 export interface ContributionProvider {
@@ -29,16 +30,33 @@ export interface ContributionProvider {
     cursor: string | null,
     signal: AbortSignal
   ): Promise<Page<string>>;
+  /**
+   * Affiliated repositories pushed at or after `since`, newest push first.
+   * `more` is false once a page reaches an older push: a merge always pushes
+   * to its base branch, so nothing older can hold a newer merge.
+   */
+  pushedSince?(
+    identity: ContributionIdentity,
+    since: string,
+    cursor: string | null,
+    signal: AbortSignal
+  ): Promise<Page<ContributionRepo>>;
   pulls(
     identity: ContributionIdentity,
     repo: ContributionRepo,
     cursor: string | null,
     signal: AbortSignal
   ): Promise<Page<ContributionRecord> & { oldestUpdatedAt: string | null }>;
+  firstMergedPages?(
+    identity: ContributionIdentity,
+    repos: readonly ContributionRepo[],
+    signal: AbortSignal
+  ): Promise<Map<string, Page<ContributionRecord> & { oldestUpdatedAt: string | null }>>;
   authored(
     identity: ContributionIdentity,
     cursor: string | null,
-    signal: AbortSignal
+    signal: AbortSignal,
+    recentFirst?: boolean
   ): Promise<Page<ContributionRecord>>;
   timelines(
     identity: ContributionIdentity,
@@ -79,12 +97,16 @@ export const CONTRIBUTION_REPOS_QUERY = `query($cursor:String) {
       pageInfo { hasNextPage endCursor }
   } } rateLimit { remaining resetAt }
 }`;
+export const CONTRIBUTION_PUSHED_REPOS_QUERY = CONTRIBUTION_REPOS_QUERY
+  .replace("orderBy:{field:NAME,direction:ASC}", "orderBy:{field:PUSHED_AT,direction:DESC}")
+  .replace(`nodes { ${REPO_FIELDS} }`, `nodes { ${REPO_FIELDS} pushedAt }`);
+const MERGED_CONNECTION = `states:MERGED,orderBy:{field:UPDATED_AT,direction:DESC}) {
+  nodes { ${PULL_FIELDS} }
+  pageInfo { hasNextPage endCursor }
+}`;
 export const CONTRIBUTION_PULLS_QUERY = `query($id:ID!,$cursor:String) {
   ${VIEWER} node(id:$id) { ... on Repository { id pullRequests(first:100,after:$cursor,
-    states:MERGED,orderBy:{field:UPDATED_AT,direction:DESC}) {
-      nodes { ${PULL_FIELDS} }
-      pageInfo { hasNextPage endCursor }
-  } } }
+    ${MERGED_CONNECTION} } }
 }`;
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -482,6 +504,35 @@ export class GitHubContributionProvider implements ContributionProvider {
       totalCount: connection.totalCount
     };
   }
+  async pushedSince(
+    identity: ContributionIdentity,
+    since: string,
+    cursor: string | null,
+    signal: AbortSignal
+  ): Promise<Page<ContributionRepo>> {
+    const { data } = await this.query(
+      CONTRIBUTION_PUSHED_REPOS_QUERY,
+      { cursor },
+      signal,
+      identity
+    );
+    const connection = object(object(data.viewer).repositories);
+    const floor = Date.parse(since);
+    let older = false;
+    const result = page(connection, (value) => {
+      const pushedAt = object(value).pushedAt;
+      // A repository never pushed to has no merges to find.
+      const recent =
+        typeof pushedAt === "string" && Date.parse(pushedAt) >= floor;
+      if (!recent) older = true;
+      return recent ? repository(value) : null;
+    });
+    return {
+      ...result,
+      nodes: result.nodes.filter((repo): repo is ContributionRepo => repo !== null),
+      more: result.more && !older
+    };
+  }
   async organizations(
     identity: ContributionIdentity,
     cursor: string | null,
@@ -514,7 +565,23 @@ export class GitHubContributionProvider implements ContributionProvider {
       signal,
       identity
     );
-    const node = object(data.node);
+    return this.mergedPage(data.node, repo, identity);
+  }
+  async firstMergedPages(
+    identity: ContributionIdentity,
+    repos: readonly ContributionRepo[],
+    signal: AbortSignal
+  ) {
+    const variables = Object.fromEntries(repos.map((repo, index) => [`id${index}`, repo.id]));
+    const definitions = Object.keys(variables).map(id => `$${id}:ID!`).join(",");
+    const fields = repos.map((_, index) => `r${index}: node(id:$id${index}) {
+      ... on Repository { id pullRequests(first:100,${MERGED_CONNECTION} }
+    }`).join("\n");
+    const { data } = await this.query(`query(${definitions}) { ${VIEWER} ${fields} }`, variables, signal, identity);
+    return new Map(repos.map((repo, index) => [repo.id, this.mergedPage(data[`r${index}`], repo, identity)]));
+  }
+  private mergedPage(value: unknown, repo: ContributionRepo, identity: ContributionIdentity) {
+    const node = object(value);
     if (node.id !== repo.id)
       throw new Error("GitHub repository identity changed or access was lost.");
     const updates: string[] = [];
@@ -533,21 +600,26 @@ export class GitHubContributionProvider implements ContributionProvider {
   async authored(
     identity: ContributionIdentity,
     cursor: string | null,
-    signal: AbortSignal
+    signal: AbortSignal,
+    recentFirst = false
   ): Promise<Page<ContributionRecord>> {
     const { data, skipped, blockedOrganizations } = await this.query(
-      CONTRIBUTION_AUTHORED_QUERY,
+      recentFirst ? CONTRIBUTION_AUTHORED_QUERY.replace("CREATED_AT", "UPDATED_AT") : CONTRIBUTION_AUTHORED_QUERY,
       { cursor },
       signal,
       identity,
       "pullRequests"
     );
     const connection = object(object(data.viewer).pullRequests);
+    let oldestUpdatedAt: string | null = null;
     const result = page(
       connection,
       (value) => {
         const pull = object(value),
           record = pullRecord(pull, repository(pull.repository), identity);
+        const updatedAt = record.lifecycle?.updatedAt;
+        if (updatedAt && (oldestUpdatedAt === null || Date.parse(updatedAt) < Date.parse(oldestUpdatedAt)))
+          oldestUpdatedAt = updatedAt;
         if (record.author !== identity.id)
           throw new Error(
             "GitHub's authored inventory returned a PR by another actor. Author coverage is unverified."
@@ -559,6 +631,7 @@ export class GitHubContributionProvider implements ContributionProvider {
     return {
       ...result,
       totalCount: count(connection.totalCount),
+      ...(recentFirst ? { oldestUpdatedAt } : {}),
       ...(skipped.length
         ? { skipped: skipped.length, blockedOrganizations }
         : {})

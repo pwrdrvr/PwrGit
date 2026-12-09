@@ -19,6 +19,7 @@ const labels = [
   "Replay Onboarding…",
   "Copy Diagnostics Info",
   "Logs",
+  "Contributions",
   "View License",
   "Third-Party Notices",
   "PwrGit Documentation"
@@ -27,7 +28,7 @@ type Label = (typeof labels)[number];
 type Click = { label: Label; interrupt: boolean; focused: boolean };
 const borrowsPalette = new Set<Label>([
   "Settings…", "About PwrGit", "Manage Profiles…", "Changelog",
-  "Copy Diagnostics Info", "Logs", "View License", "Third-Party Notices"
+  "Copy Diagnostics Info", "Logs", "Contributions", "View License", "Third-Party Notices"
 ]);
 
 // Model: menu gestures enter a FIFO queue. Each action runs exactly once,
@@ -75,6 +76,7 @@ async function checkDispatch(
     onOpenChangelog: borrow("Changelog"),
     onReplayOnboarding: action("Replay Onboarding…"),
     onCopyDiagnostics: borrow("Copy Diagnostics Info"),
+    onOpenContributions: borrow("Contributions"),
     onOpenLogs: borrow("Logs"),
     onOpenLicense: borrow("View License"),
     onOpenThirdPartyNotices: borrow("Third-Party Notices"),

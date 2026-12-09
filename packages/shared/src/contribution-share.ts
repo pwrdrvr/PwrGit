@@ -24,6 +24,10 @@ export type ContributionShareNames = Readonly<
 /** Readable stacks in a pasted image: eight series, then Other. */
 export const CONTRIBUTION_SHARE_TOP_N = 8;
 
+export type ContributionShareIdentity = ContributionIdentity & {
+  viewerOwnerIds?: readonly string[];
+};
+
 export type ContributionShareOwner = {
   ownerId: string;
   owner: string;
@@ -47,7 +51,7 @@ export type ContributionShareChart = {
 /** Every namespace with a PR in the current measure and filters, busiest first. */
 export function contributionShareOwners(
   records: ContributionRecord[],
-  identity: ContributionIdentity,
+  identity: ContributionShareIdentity,
   window: ContributionWindow,
   options: ContributionOptions = {}
 ): ContributionShareOwner[] {
@@ -58,7 +62,7 @@ export function contributionShareOwners(
       ownerId,
       owner,
       kind: ownerKind,
-      viewer: ownerKind === "user" && owner === identity.login,
+      viewer: ownerKind === "user" && (identity.viewerOwnerIds?.includes(ownerId) ?? owner === identity.login),
       total: 0
     };
     entry.total++;
@@ -117,7 +121,7 @@ function letter(index: number): string {
 
 export function contributionShareChart(
   records: ContributionRecord[],
-  identity: ContributionIdentity,
+  identity: ContributionShareIdentity,
   window: ContributionWindow,
   options: ContributionOptions,
   group: ContributionShareGroup,

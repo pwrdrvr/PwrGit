@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { AppDocumentWindow } from "./features/documents/AppDocumentWindow";
 import { RootErrorFallback } from "./features/shell/ErrorFallbacks";
+import { ContributionsWindow } from "./features/contributions/ContributionsWindow";
 import { LogsWindow } from "./features/logs/LogsWindow";
 import { SettingsWindow } from "./features/settings/SettingsWindow";
 import { isSettingsHash } from "@pwrgit/shared";
@@ -44,6 +45,9 @@ startAppearanceSync();
 // shell. Settings also boots on a deep link, `#settings?page=…`, which
 // `settings:open` mints for a window that is not open yet.
 const hash = window.location.hash;
+const contributionProfile = hash.startsWith("#contributions?")
+  ? new URLSearchParams(hash.slice("#contributions?".length)).get("profile")
+  : null;
 
 // The root options send every React error — uncaught, caught by a boundary,
 // or recovered — to the app log with its component stack. The boundary is
@@ -60,6 +64,8 @@ createRoot(container, rendererRootErrorOptions).render(
         <AgentConsentWindow />
       ) : isSettingsHash(hash) ? (
         <SettingsWindow />
+      ) : contributionProfile ? (
+        <ContributionsWindow profileId={contributionProfile} />
       ) : hash === "#logs" ? (
         <LogsWindow />
       ) : hash === "#document-license" ? (

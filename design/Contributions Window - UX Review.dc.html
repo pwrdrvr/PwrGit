@@ -1,0 +1,1006 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script src="./support.js"></script>
+  </head>
+  <body>
+    <x-dc>
+      <helmet data-dc-atomics>
+        <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&amp;family=Geist+Mono:wght@400..700&amp;display=swap" rel="stylesheet" />
+        <style>
+          :root {
+            --rv-bg: #050505; --rv-line: rgba(247, 243, 235, 0.1);
+            --rv-t1: #f7f3eb; --rv-t2: #b8b0a5; --rv-t3: #8c857a; --rv-tsub: rgba(247, 243, 235, 0.54);
+            --rv-acc: #ff8a1f; --rv-accb: #ffb35c; --rv-accon: #160a00;
+            --rv-bad: #b94232; --rv-ok: #5fa969; --rv-warn: #e5b566;
+            --font-sans: "Geist", "SF Pro Text", system-ui, sans-serif;
+            --font-mono: "Geist Mono", "SF Mono", "JetBrains Mono", Consolas, monospace;
+          }
+          *, *::before, *::after { box-sizing: border-box; }
+          html { background: var(--rv-bg); }
+          body { margin: 0; background: var(--rv-bg); font-family: var(--font-sans); }
+          a { color: var(--rv-accb); text-decoration: none; } a:hover { color: var(--rv-acc); }
+          code { font: 500 0.92em var(--font-mono); color: var(--rv-t2); }
+
+          .dv-turn { padding: 40px 44px 32px; background: var(--rv-bg); border-bottom: 1px solid var(--rv-line); }
+          .dv-thd { display: flex; align-items: baseline; gap: 10px; margin: 0 0 6px; }
+          .dv-tid { font: 600 10px var(--font-mono); padding: 3px 7px; background: var(--rv-t1); color: var(--rv-bg); border-radius: 4px; }
+          .dv-tname { font: 600 13px/1.2 var(--font-sans); color: var(--rv-t1); }
+          .dv-sub { margin: 0 0 22px; font: 400 11.5px/1.5 var(--font-sans); color: var(--rv-t3); max-width: 900px; text-wrap: pretty; }
+          .dv-sub b { color: var(--rv-t2); font-weight: 600; }
+          .dv-opts { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+          .dv-opt { flex: 0 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 9px; }
+          .dv-oid { font: 600 10.5px var(--font-mono); padding: 3px 7px; background: rgba(247, 243, 235, 0.08); color: var(--rv-t1); border-radius: 5px; }
+          .dv-olabel { display: flex; align-items: baseline; gap: 8px; font: 400 11px/1.3 var(--font-sans); color: var(--rv-tsub); max-width: 900px; }
+          .dv-olabel b { color: var(--rv-accb); font-weight: 600; }
+          .dv-next { margin: 22px 0 0; font: 12px/1.5 var(--font-sans); color: var(--rv-t3); }
+          .note { margin: 0; font: 400 10.5px/1.5 var(--font-sans); color: var(--rv-t3); text-wrap: pretty; max-width: 820px; }
+          .note b { color: var(--rv-t2); font-weight: 600; }
+
+          /* findings / spec cards */
+          .find { display: flex; flex-direction: column; gap: 14px; padding: 16px; border: 1px solid var(--rv-line); border-radius: 9px; background: #0a0a0a; }
+          .fitem { display: grid; grid-template-columns: 15px minmax(0, 1fr); gap: 9px; align-items: start; }
+          .fitem h4 { margin: 0 0 3px; font: 650 11.5px/1.3 var(--font-sans); color: var(--rv-t1); }
+          .fitem p { margin: 0; font: 400 10.5px/1.5 var(--font-sans); color: var(--rv-t3); text-wrap: pretty; }
+          .fitem b { color: var(--rv-t2); font-weight: 600; }
+          .pin { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 15px; height: 15px; border-radius: 999px; background: var(--rv-bad); color: #fff; font: 700 9px/1 var(--font-mono); }
+          .pin.ok { background: var(--rv-ok); color: #06140a; }
+          .pin.q { background: var(--rv-acc); color: var(--rv-accon); }
+          .brief { max-width: 900px; display: flex; flex-direction: column; gap: 10px; color: var(--rv-t2); font: 400 12px/1.55 var(--font-sans); }
+          .brief p { margin: 0; text-wrap: pretty; }
+          .brief b { color: var(--rv-t1); }
+          .dec { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 4px 10px; padding: 12px 14px; border: 1px solid var(--rv-line); border-radius: 8px; background: #0a0a0a; width: 440px; }
+          .dec .k { font: 700 10px/18px var(--font-mono); color: var(--rv-acc); }
+          .dec h4 { margin: 0; font: 650 12px/18px var(--font-sans); color: var(--rv-t1); }
+          .dec p { grid-column: 2; margin: 0; font: 400 10.5px/1.5 var(--font-sans); color: var(--rv-t3); text-wrap: pretty; }
+          .dec p b { color: var(--rv-accb); font-weight: 600; }
+
+          /* ---------- PwrGit app tokens (tokens.css restated) ---------- */
+          .th-dark {
+            --bg-app: #000000; --bg-titlebar: #050505; --bg-panel: #0a0a0a; --bg-input: #080808; --bg-panel-elevated: #101010;
+            --bg-panel-hover: #14110d; --bg-row-active: #120800; --bg-menu: #101010; --bg-stage: #161310;
+            --border-faint: rgba(247, 243, 235, 0.06); --border-subtle: rgba(247, 243, 235, 0.1); --border-default: rgba(247, 243, 235, 0.14); --border-strong: rgba(247, 243, 235, 0.2);
+            --text-primary: #f7f3eb; --text-secondary: #b8b0a5; --text-muted: #8c857a; --text-subtle: rgba(247, 243, 235, 0.54);
+            --accent: #ff8a1f; --accent-bright: #ffb35c; --accent-on: #160a00;
+            --status-ok: #5fa969; --status-warning: #e5b566; --danger-text: #ef7f6a;
+            --lane-1: #ff8a1f; --lane-2: #62c882; --lane-3: #7aa2f7; --lane-4: #e5b566; --lane-5: #bd8ff0; --lane-other: rgba(140, 133, 122, 0.55);
+            --shadow-overlay: 0 24px 60px rgba(0, 0, 0, 0.6);
+          }
+          .th-light {
+            --bg-app: #ffffff; --bg-titlebar: #f7f4ef; --bg-panel: #fdfcfa; --bg-input: #ffffff; --bg-panel-elevated: #ffffff;
+            --bg-panel-hover: #f4f0e8; --bg-row-active: #fff5e9; --bg-menu: #ffffff; --bg-stage: #efe9df;
+            --border-faint: rgba(0, 0, 0, 0.05); --border-subtle: rgba(0, 0, 0, 0.08); --border-default: rgba(0, 0, 0, 0.12); --border-strong: rgba(0, 0, 0, 0.18);
+            --text-primary: #1a1612; --text-secondary: #524a40; --text-muted: #736c64; --text-subtle: rgba(26, 22, 18, 0.68);
+            --accent: #b74c00; --accent-bright: #994c00; --accent-on: #ffffff;
+            --status-ok: #2f8a4a; --status-warning: #805200; --danger-text: #8a1f12;
+            --lane-1: #b74c00; --lane-2: #2f8a4a; --lane-3: #2f5fbf; --lane-4: #8a6317; --lane-5: #6a3fb0; --lane-other: rgba(115, 108, 100, 0.5);
+            --shadow-overlay: 0 24px 60px rgba(40, 28, 12, 0.18);
+          }
+          .th-dark, .th-light {
+            --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+            --accent-tint: color-mix(in srgb, var(--accent) 8%, transparent);
+            --accent-border: color-mix(in srgb, var(--accent) 42%, transparent);
+            --warn-tint: color-mix(in srgb, var(--status-warning) 10%, transparent);
+          }
+          .stage { padding: 22px; border-radius: 10px; background: var(--bg-stage); }
+
+          /* ---------- Contributions window ---------- */
+          .cw { position: relative; width: 1120px; max-width: 100%; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--bg-app); color: var(--text-primary); font: 400 12px/1.4 var(--font-sans); box-shadow: var(--shadow-overlay); }
+          .cw.narrow { width: 720px; }
+          .cw-title { height: 38px; display: flex; align-items: center; gap: 10px; padding: 0 14px; background: var(--bg-panel-elevated); border-bottom: 1px solid var(--border-subtle); }
+          .lights { display: flex; gap: 8px; margin-right: 18px; }
+          .lights span { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; }
+          .lights span:nth-child(2) { background: #febc2e; } .lights span:nth-child(3) { background: #28c840; }
+          .cw-brand { font: 700 13px/1 var(--font-sans); color: var(--text-primary); }
+          .cw-brand i { font-style: normal; color: var(--accent); }
+          .cw-eyebrow { margin-left: 8px; font: 600 10px/1 var(--font-sans); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+          .cw-crumb { color: var(--text-muted); font: 400 12px/1 var(--font-sans); }
+          .cw-cur { font: 600 13px/1 var(--font-sans); color: var(--text-primary); }
+          .cw-title .prof { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); font: 500 11px/1 var(--font-sans); }
+          .cw-title .prof b { color: var(--text-secondary); font-weight: 600; }
+
+          .cw-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 18px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-app); }
+          .hosts { display: flex; gap: 6px; }
+          .host { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border: 1px solid var(--border-subtle); border-radius: 4px; background: transparent; color: var(--text-muted); font: 500 11px/1 var(--font-sans); cursor: pointer; white-space: nowrap; }
+          .host .d { width: 6px; height: 6px; border-radius: 50%; background: var(--text-subtle); opacity: .5; }
+          .host.on { border-color: var(--border-strong); background: var(--bg-panel-hover); color: var(--text-primary); }
+          .host.on .d { background: var(--status-ok); opacity: 1; }
+          .host .who { color: var(--text-muted); font-weight: 400; }
+          .seg { display: inline-flex; padding: 2px; border: 1px solid var(--border-subtle); border-radius: 5px; background: var(--bg-input); }
+          .seg button { border: 0; background: transparent; padding: 3px 9px; border-radius: 3px; color: var(--text-muted); font: 500 11px/1.35 var(--font-sans); cursor: pointer; white-space: nowrap; }
+          .seg button:hover { color: var(--text-primary); }
+          .seg button.on { background: var(--bg-row-active); color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--accent-border); }
+          .spacer { flex: 1 1 auto; }
+          .tz { display: inline-flex; align-items: center; height: 24px; padding: 0 22px 0 8px; border: 1px solid var(--border-subtle); border-radius: 4px; background: var(--bg-input); color: var(--text-secondary); font: 500 10.5px/1 var(--font-mono); cursor: pointer; white-space: nowrap; position: relative; }
+          .tz::after { content: ""; position: absolute; right: 8px; top: 9px; width: 4px; height: 4px; border: solid var(--text-muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+          .asof { color: var(--text-muted); font: 400 10px/1.3 var(--font-mono); white-space: nowrap; text-align: right; }
+          .asof b { color: var(--text-secondary); font-weight: 500; }
+          .asof .live { display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: var(--status-ok); vertical-align: 1px; }
+          .asof .live.spin { background: var(--accent); animation: pulse 0.9s ease-in-out infinite; }
+          @keyframes pulse { 50% { opacity: .25; } }
+          .split { display: inline-flex; position: relative; }
+          .btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border: 1px solid var(--border-default); border-radius: 4px; background: var(--bg-input); color: var(--text-primary); font: 600 11.5px/1 var(--font-sans); cursor: pointer; white-space: nowrap; }
+          .btn:hover { background: var(--bg-panel-hover); }
+          .btn.primary { border-color: var(--accent-border); background: var(--accent-tint); color: var(--text-primary); }
+          .btn.solid { border-color: transparent; background: var(--accent); color: var(--accent-on); }
+          .btn.small { height: 24px; padding: 0 9px; font-size: 11px; }
+          .split .btn:first-child { border-radius: 4px 0 0 4px; }
+          .split .btn.caret { border-radius: 0 4px 4px 0; border-left: 0; padding: 0 8px; }
+          .caretv { width: 5px; height: 5px; border: solid var(--text-muted); border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); }
+          .glyph { width: 12px; height: 12px; }
+          .menu { position: absolute; right: 0; top: 32px; z-index: 5; min-width: 260px; padding: 4px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-menu); box-shadow: var(--shadow-overlay); display: flex; flex-direction: column; }
+          .menu > div { display: flex; flex-direction: column; gap: 2px; padding: 7px 9px; border-radius: 5px; cursor: pointer; }
+          .menu > div:hover { background: var(--bg-panel-hover); }
+          .menu b { color: var(--text-primary); font: 600 11.5px/1.2 var(--font-sans); }
+          .menu small { color: var(--text-muted); font: 400 10.5px/1.35 var(--font-sans); }
+          .menu hr { border: 0; border-top: 1px solid var(--border-subtle); margin: 3px 4px; }
+
+          .banner { display: flex; align-items: center; gap: 10px; padding: 9px 18px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-panel); color: var(--text-secondary); font: 400 11.5px/1.4 var(--font-sans); }
+          .banner .d { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--status-warning); }
+          .banner.acc .d { background: var(--accent); }
+          .banner.ok .d { background: var(--status-ok); }
+          .banner b { color: var(--text-primary); font-weight: 600; }
+          .banner .grow { flex: 1 1 auto; min-width: 0; }
+          .banner .x { color: var(--text-muted); cursor: pointer; padding: 0 4px; font: 400 14px/1 var(--font-sans); }
+          .prog { width: 160px; height: 4px; border-radius: 2px; background: var(--border-subtle); overflow: hidden; }
+          .prog i { display: block; height: 100%; background: var(--accent); }
+
+          .sec { display: flex; flex-direction: column; gap: 12px; padding: 14px 18px; border-top: 1px solid var(--border-subtle); }
+          .sec.s0, .mini .sec { border-top: 0; }
+          .sec-hd { display: flex; align-items: center; gap: 10px; min-height: 24px; }
+          .eyebrow { font: 650 10px/1 var(--font-sans); letter-spacing: .09em; text-transform: uppercase; color: var(--text-muted); }
+          .sec-hd .meta { margin-left: auto; color: var(--text-muted); font: 400 10.5px/1.3 var(--font-sans); }
+          .sec-hd .meta b { font: 600 10.5px var(--font-mono); color: var(--text-primary); }
+          .fchip { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px; border: 1px solid var(--border-subtle); border-radius: 999px; color: var(--text-secondary); font: 500 10.5px/1 var(--font-sans); cursor: pointer; }
+          .fchip i { font-style: normal; color: var(--text-muted); }
+          .clear { color: var(--accent); font: 500 10.5px/1 var(--font-sans); cursor: pointer; }
+
+          .hero { display: grid; grid-template-columns: minmax(260px, 320px) minmax(0, 1fr); gap: 16px 28px; }
+          .narrow .hero { grid-template-columns: minmax(0, 1fr); }
+          .fig > strong { display: block; font: 650 30px/1 var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+          .fig > span { display: block; margin-top: 6px; color: var(--text-secondary); font: 400 11px/1.4 var(--font-sans); }
+          .orgs { display: flex; flex-direction: column; gap: 2px; margin-top: 12px; }
+          .org { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; padding: 5px 8px; border-radius: 4px; cursor: pointer; }
+          .org:hover { background: var(--bg-panel-hover); }
+          .org.inc { background: var(--bg-row-active); box-shadow: inset 2px 0 var(--accent); }
+          .org.exc { box-shadow: inset 2px 0 var(--border-strong); }
+          .org.exc .nm { text-decoration: line-through; color: var(--text-muted); }
+          .org.dim .sw, .org.dim .trk i { opacity: .35; }
+          .sw { width: 8px; height: 8px; border-radius: 2px; }
+          .nm { display: flex; align-items: baseline; gap: 6px; min-width: 0; font: 600 12px/1.3 var(--font-sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .nm small { color: var(--text-muted); font: 400 10.5px/1 var(--font-sans); }
+          .org .v { font: 600 12px/1 var(--font-mono); font-variant-numeric: tabular-nums; text-align: right; }
+          .org .shr { grid-column: 2 / 4; display: flex; align-items: center; gap: 8px; }
+          .trk { flex: 0 1 110px; height: 2px; border-radius: 1px; background: var(--border-subtle); overflow: hidden; }
+          .trk i { display: block; height: 100%; }
+          .pct { color: var(--text-muted); font: 400 10px/1 var(--font-mono); }
+
+          .chart-hd { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+          .chart-hd h3 { margin: 0; font: 600 12.5px/1.2 var(--font-sans); }
+          .chart-hd .r { margin-left: auto; color: var(--text-muted); font: 400 10.5px/1.2 var(--font-sans); }
+          .plot { position: relative; display: grid; grid-template-columns: 34px minmax(0, 1fr); }
+          .yax { position: relative; height: 156px; }
+          .yax > span { position: absolute; right: 8px; transform: translateY(-50%); color: var(--text-muted); font: 400 9.5px/1 var(--font-mono); }
+          .bars { position: relative; height: 156px; display: flex; align-items: flex-end; gap: 2px; border-bottom: 1px solid var(--border-default); }
+          .bars .grid { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed var(--border-faint); pointer-events: none; }
+          .col { position: relative; flex: 1 1 0; min-width: 0; height: 100%; display: flex; flex-direction: column-reverse; cursor: default; }
+          .col.hov { background: var(--bg-panel-hover); }
+          .col i { display: block; flex: none; }
+          .col.today i { background-image: repeating-linear-gradient(135deg, rgba(255,255,255,.28) 0 2px, transparent 2px 5px) !important; }
+          .th-light .col.today i { background-image: repeating-linear-gradient(135deg, rgba(255,255,255,.55) 0 2px, transparent 2px 5px) !important; }
+          .col.today { box-shadow: inset 0 0 0 1px var(--accent-border); border-radius: 2px 2px 0 0; }
+          .col.future { opacity: .35; }
+          .col.unc { background: repeating-linear-gradient(135deg, var(--border-subtle) 0 1px, transparent 1px 6px); }
+          .col .tag { position: absolute; left: 50%; transform: translateX(-50%); top: 3px; color: var(--accent); font: 600 9px/1 var(--font-sans); white-space: nowrap; }
+          .xax { position: relative; height: 18px; grid-column: 2; }
+          .xax > span { position: absolute; top: 5px; transform: translateX(-50%); color: var(--text-muted); font: 400 10px/1 var(--font-mono); white-space: nowrap; }
+          .xax > span.t { color: var(--accent); font-weight: 600; }
+          .unc-lbl { position: absolute; top: 46%; transform: translate(-50%, -50%); padding: 3px 7px; border-radius: 4px; background: var(--bg-app); color: var(--text-muted); font: 500 10px/1.2 var(--font-sans); white-space: nowrap; pointer-events: none; border: 1px solid var(--border-subtle); }
+          .hint { margin-top: 6px; color: var(--text-muted); font: 400 10.5px/1.4 var(--font-mono); }
+          .tip { position: absolute; top: 6px; z-index: 4; min-width: 196px; max-width: 290px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-menu); box-shadow: var(--shadow-overlay); pointer-events: none; }
+          .tip-hd { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 6px; font: 600 11px/1.2 var(--font-sans); }
+          .tip-hd > span { font-family: var(--font-mono); }
+          .tip-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto 30px; gap: 6px; align-items: center; padding: 2px 0; color: var(--text-secondary); font: 400 10.5px/1.2 var(--font-sans); }
+          .tip-row b { font: 600 10.5px var(--font-mono); color: var(--text-primary); text-align: right; }
+          .tip-row em { font: 400 9.5px var(--font-mono); font-style: normal; color: var(--text-muted); text-align: right; }
+          .tip-ft { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--border-subtle); color: var(--text-muted); font: 400 10px/1.3 var(--font-sans); }
+
+          .stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border: 1px solid var(--border-subtle); border-radius: 6px; overflow: hidden; }
+          .narrow .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+          .stat { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-left: 1px solid var(--border-subtle); background: var(--bg-panel); min-width: 0; }
+          .stat:first-child { border-left: 0; }
+          .stat.click { cursor: pointer; } .stat.click:hover { background: var(--bg-panel-hover); }
+          .stat.today { background: var(--bg-row-active); }
+          .stat label { color: var(--text-secondary); font: 500 10.5px/1.2 var(--font-sans); white-space: nowrap; }
+          .stat strong { font: 650 18px/1.1 var(--font-mono); font-variant-numeric: tabular-nums; }
+          .stat small { color: var(--text-muted); font: 400 10px/1.35 var(--font-sans); }
+          .stat small b { color: var(--text-secondary); font-weight: 600; }
+
+          .tbl-hd, .tbl-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) 70px 80px 58px; gap: 10px; align-items: center; padding: 6px 4px; }
+          .tbl-hd { color: var(--text-muted); font: 500 10px/1 var(--font-sans); border-bottom: 1px solid var(--border-subtle); }
+          .tbl-hd span:nth-child(n+3), .tbl-row span:nth-child(n+3) { text-align: right; }
+          .tbl-row { border-bottom: 1px solid var(--border-faint); font: 400 11.5px/1.3 var(--font-sans); }
+          .tbl-row .rk { color: var(--text-muted); font: 400 10px var(--font-mono); }
+          .tbl-row .n { font: 600 11px var(--font-mono); font-variant-numeric: tabular-nums; }
+          .tbl-row .m { color: var(--text-muted); font: 400 10.5px var(--font-mono); }
+          .cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+          .cell > div { display: flex; align-items: baseline; gap: 7px; }
+          .cell .sw { align-self: center; }
+          .cell .trk { flex: none; width: min(240px, 100%); }
+          .cell b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .cell small { color: var(--text-muted); font: 400 10.5px var(--font-sans); }
+          .more { padding: 8px 4px 0; color: var(--accent); font: 500 11px/1 var(--font-sans); cursor: pointer; }
+
+          .feed { display: flex; flex-direction: column; }
+          .ev { display: grid; grid-template-columns: 70px 8px minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 7px 4px; border-bottom: 1px solid var(--border-faint); font: 400 11.5px/1.3 var(--font-sans); }
+          .ev .tm { color: var(--text-muted); font: 400 10.5px var(--font-mono); }
+          .ev .rp { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .ev .rp b { font-weight: 600; } .ev .rp span { color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; }
+          .ev .kind { padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border-subtle); color: var(--text-secondary); font: 500 10px/1.2 var(--font-sans); white-space: nowrap; }
+          .ev .new { padding: 2px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-bright); font: 600 9.5px/1.2 var(--font-sans); }
+          .ev .new.hide { visibility: hidden; }
+          .empty { padding: 16px 4px; color: var(--text-muted); font: 400 11.5px/1.5 var(--font-sans); }
+
+          .flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+          .flow > div { padding: 8px 10px; border: 1px solid var(--border-faint); border-radius: 5px; }
+          .flow label { display: block; color: var(--text-muted); font: 500 10px/1.2 var(--font-sans); }
+          .flow strong { font: 650 14px/1.4 var(--font-mono); }
+          .about { display: flex; align-items: center; gap: 10px; color: var(--text-muted); font: 400 10.5px/1.4 var(--font-sans); }
+          .about .dis { color: var(--text-secondary); font-weight: 600; cursor: pointer; }
+          .about .dis::before { content: "▸ "; color: var(--text-muted); }
+          .about .r { margin-left: auto; font-family: var(--font-mono); font-size: 10px; }
+          .hide { display: none !important; }
+
+          /* prototype control strip */
+          .pchips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; align-items: center; }
+          .pchips > span { color: var(--rv-t3); font: 500 10.5px/1 var(--font-sans); margin: 0 4px 0 8px; }
+          .pchips button { height: 24px; padding: 0 9px; border: 1px solid var(--rv-line); border-radius: 5px; background: #0d0d0d; color: var(--rv-t2); font: 500 11px/1 var(--font-sans); cursor: pointer; }
+          .pchips button.on { border-color: var(--rv-acc); color: var(--rv-t1); background: rgba(255, 138, 31, 0.12); }
+          .readout { margin-top: 10px; padding: 8px 10px; border-left: 2px solid var(--rv-acc); background: #0a0a0a; color: var(--rv-t2); font: 400 11px/1.45 var(--font-mono); max-width: 1120px; }
+
+          /* turn 1 as-built reconstruction */
+          .ab { width: 560px; padding: 18px 20px; background: #ffffff; color: #1a1612; border-radius: 10px; border: 1px solid rgba(0,0,0,.18); font: 400 11px/1.4 var(--font-sans); position: relative; }
+          .ab .ey { color: #b74c00; font: 600 9px/1 var(--font-sans); letter-spacing: .08em; }
+          .ab h2 { margin: 4px 0 2px; font: 700 18px/1.2 var(--font-sans); }
+          .ab .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: flex-end; margin-top: 12px; }
+          .ab .f { display: flex; flex-direction: column; gap: 3px; font: 600 9px/1 var(--font-sans); color: #524a40; }
+          .ab .f span, .ab .b { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border: 1px solid rgba(0,0,0,.16); border-radius: 5px; font: 500 10px/1 var(--font-sans); color: #1a1612; background: #fff; white-space: nowrap; }
+          .ab .b.acc { border-color: #b74c00; background: #fff5e9; }
+          .ab .card { margin: 14px auto 0; width: 340px; padding: 12px 14px; border: 1px solid rgba(0,0,0,.1); border-radius: 7px; }
+          .ab .card b { display: block; font: 700 12px/1.3 var(--font-sans); margin-bottom: 4px; }
+          .ab .card p { margin: 0; color: #524a40; font-size: 10px; }
+          .ab .wall { margin-top: 14px; color: #736c64; font-size: 8.5px; line-height: 1.45; }
+          .ab .back { position: absolute; right: 20px; top: 26px; }
+          .ab .mk { position: absolute; z-index: 2; }
+
+          /* turn 3 diagrams */
+          .tl { width: 1040px; padding: 18px 20px; border: 1px solid var(--rv-line); border-radius: 9px; background: #0a0a0a; }
+          .tl-bar { position: relative; display: flex; height: 34px; border-radius: 5px; overflow: hidden; font: 600 10.5px/1 var(--font-sans); }
+          .tl-bar > div { display: flex; align-items: center; justify-content: center; text-align: center; padding: 0 8px; }
+          .tl-gap { flex: 2.2; background: repeating-linear-gradient(135deg, rgba(247,243,235,.08) 0 1px, transparent 1px 7px); color: var(--rv-t3); border: 1px dashed rgba(247,243,235,.18); border-radius: 5px 0 0 5px; }
+          .tl-set { flex: 6; background: rgba(95,169,105,.16); color: #9fd3a7; border-left: 1px solid #5fa969; }
+          .tl-yday { flex: .55; background: rgba(229,181,102,.18); color: #e5b566; border-left: 1px solid #e5b566; }
+          .tl-today { flex: .55; background: rgba(255,138,31,.2); color: var(--rv-accb); border-left: 1px solid var(--rv-acc); }
+          .tl-ticks { position: relative; height: 32px; margin-top: 6px; }
+          .tl-ticks span { position: absolute; transform: translateX(-50%); color: var(--rv-t3); font: 400 10px/1.3 var(--font-mono); text-align: center; white-space: nowrap; }
+          .tl-ticks span b { color: var(--rv-t1); font-weight: 600; }
+          .tl-legend { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
+          .tl-legend div { font: 400 10.5px/1.5 var(--font-sans); color: var(--rv-t3); }
+          .tl-legend b.k { display: block; margin-bottom: 2px; font: 650 11px/1.3 var(--font-sans); }
+          .ladder { width: 1040px; border: 1px solid var(--rv-line); border-radius: 9px; overflow: hidden; background: #0a0a0a; }
+          .ladder > div { display: grid; grid-template-columns: 150px 210px minmax(0, 1fr) 110px; gap: 16px; padding: 11px 16px; border-top: 1px solid var(--rv-line); font: 400 10.5px/1.5 var(--font-sans); color: var(--rv-t3); }
+          .ladder > div:first-child { border-top: 0; color: var(--rv-tsub); font: 600 9.5px/1.2 var(--font-sans); letter-spacing: .07em; text-transform: uppercase; }
+          .ladder b.k { color: var(--rv-t1); font: 650 11.5px/1.3 var(--font-sans); display: block; } .ladder b { color: var(--rv-t2); }
+          .ladder .n { font: 600 11px/1.3 var(--font-mono); color: var(--rv-accb); text-align: right; }
+          .ladder code { font-size: 10px; }
+          .tzx { width: 500px; padding: 14px 16px; border: 1px solid var(--rv-line); border-radius: 9px; background: #0a0a0a; display: flex; flex-direction: column; gap: 10px; }
+          .tzx h4 { margin: 0; font: 650 12px/1.3 var(--font-sans); color: var(--rv-t1); }
+          .tzx p { margin: 0; font: 400 10.5px/1.5 var(--font-sans); color: var(--rv-t3); text-wrap: pretty; }
+          .tzx p b { color: var(--rv-t2); }
+          .tzrow { display: grid; grid-template-columns: 130px minmax(0, 1fr) 110px; gap: 10px; align-items: center; font: 400 10.5px/1.3 var(--font-mono); color: var(--rv-t2); padding: 6px 8px; border-radius: 5px; background: rgba(247,243,235,.03); }
+          .tzrow em { font-style: normal; color: var(--rv-t3); }
+          .tzrow .day { justify-self: end; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--rv-line); color: var(--rv-t1); font-weight: 600; }
+          .tzrow .day.hot { border-color: var(--rv-acc); color: var(--rv-accb); }
+
+          .mini { width: 520px; }
+          .mini .cw { width: 520px; }
+          .mini .sec { padding: 12px 14px; }
+          .bigempty { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; padding: 22px 18px; }
+          .bigempty h3 { margin: 0; font: 650 14px/1.3 var(--font-sans); }
+          .bigempty p { margin: 0; color: var(--text-secondary); font: 400 11.5px/1.5 var(--font-sans); max-width: 440px; }
+          .ghostbars { display: flex; gap: 3px; align-items: flex-end; height: 70px; width: 100%; border-bottom: 1px solid var(--border-default); }
+          .ghostbars i { flex: 1; background: var(--border-subtle); border-radius: 1px 1px 0 0; }
+          .ghostbars i.f { background: var(--lane-1); opacity: .8; }
+          .pop { position: absolute; right: 18px; z-index: 3; width: 300px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-menu); box-shadow: var(--shadow-overlay); display: flex; flex-direction: column; gap: 6px; font: 400 10.5px/1.45 var(--font-sans); color: var(--text-secondary); }
+          .pop b { color: var(--text-primary); }
+          .wchip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--status-warning) 45%, transparent); background: var(--warn-tint); color: var(--status-warning); font: 600 10.5px/1 var(--font-sans); white-space: nowrap; }
+        </style>
+      </helmet>
+
+      <!-- ============================ TURN 0 ============================ -->
+      <section class="dv-turn" id="t0" data-screen-label="Turn 0 Brief">
+        <div class="dv-thd"><a class="dv-tid" href="#t0">0</a><span class="dv-tname">Brief: make Contributions something you can keep open</span></div>
+        <div class="brief">
+          <p>Harold, 2026-12-09: the Contributions screen is useful, but hard to use. It <b>covers the app</b> instead of opening a window, so you must close it to do anything else. Closing it, or picking another range, <b>shows nothing until you collect again</b>. Collecting is <b>slow and makes a lot of API calls</b>. The range presets are <b>Last six months</b> and a fixed <b>Since August 1</b>, with no 7, 30 or 90 days. And <b>today&#8217;s merges don&#8217;t show until tomorrow</b>.</p>
+          <p>Asks: take the pattern from PwrAgent&#8217;s Usage Activity window. Keep older data, and make routine refreshes cover only the current day, with a forced full refresh still available. Show what is happening today. Be careful with timezones, because GitHub reports times in UTC. Leave today out of the <b>avg / day</b> figures.</p>
+          <p>The board has four turns: <a href="#t1">1</a> what is wrong today and why; <a href="#t2">2</a> the proposed window, as a live prototype; <a href="#t3">3</a> the data model that makes it cheap (a saved ledger plus small top-ups); <a href="#t4">4</a> edge states. The decisions below are open. Each one has a recommendation.</p>
+        </div>
+        <div class="dv-opts" style="margin-top:20px">
+          <div class="dec"><span class="k">D1</span><h4>What does &#8220;30 days&#8221; mean?</h4><p>Recommend <b>30 complete days plus today</b>. The chart shows 31 bars, and the last one is striped and labelled &#8220;so far&#8221;. The totals include today, and avg / day divides by the 30 complete days only. The alternative, today plus 29 days before it, makes every average a 29-day average.</p></div>
+          <div class="dec"><span class="k">D2</span><h4>When should it top up on its own?</h4><p>Recommend <b>on window open, on focus if the data is older than 60 s</b> (PwrAgent&#8217;s rule), and <b>every 5 min while the window is visible</b>. Each top-up reads only what changed since the last sync, a handful of requests. The alternative is to top up only on open and on Refresh.</p></div>
+          <div class="dec"><span class="k">D3</span><h4>How far back should the first run collect?</h4><p>Recommend <b>90 days</b>, which covers the 7/30/90 presets. Picking 6 months or 1 year then offers an explicit <b>Backfill</b> for the missing part. Today&#8217;s first run walks six months before it shows anything.</p></div>
+          <div class="dec"><span class="k">D4</span><h4>How long should the ledger keep data?</h4><p>Recommend a <b>400-day rolling ledger per account</b> (metadata only, about 1 KB per PR), replacing the &#8220;4 snapshots, 30 days&#8221; cache. Clear it from <b>About these numbers</b>, which also gets the methodology text off the page.</p></div>
+          <div class="dec"><span class="k">D5</span><h4>One window per profile?</h4><p>Recommend <b>yes, open-or-focus</b>, the same model as the main windows and the Logs window. The title-bar chart button opens or focuses the window instead of replacing the repo view. Escape no longer closes anything.</p></div>
+          <div class="dec"><span class="k">D6</span><h4>Where does the timezone live?</h4><p>Recommend a <b>compact zone menu in the controls row</b>, defaulting to the system zone. Changing it re-buckets saved data immediately and never triggers a fetch. &#8220;Today&#8221; always means today in that zone.</p></div>
+        </div>
+        <p class="dv-next">Try next: &#8220;go with all six recommendations and build it&#8221; &#183; &#8220;D1: make 30 days include today instead&#8221;</p>
+      </section>
+
+      <!-- ============================ TURN 1 ============================ -->
+      <section class="dv-turn" id="t1" data-screen-label="Turn 1 As built">
+        <div class="dv-thd"><a class="dv-tid" href="#t1">1</a><span class="dv-tname">As built: an overlay with a single-use snapshot, and today is always missing</span></div>
+        <p class="dv-sub">This comes from <code>ContributionScreen.tsx</code>, <code>packages/shared/src/contributions.ts</code> and <code>contribution-service.ts</code>. The data is saved on disk, but only under its <b>exact</b> range and timezone. The screen shows nothing that doesn&#8217;t match that key, so it looks as if closing it lost the data.</p>
+        <div class="dv-opts">
+          <div class="dv-opt" id="1a" data-screen-label="1a Screen">
+            <div class="dv-olabel"><a class="dv-oid" href="#1a">1a</a>Today&#8217;s screen, redrawn small (contrived account)</div>
+            <div class="ab">
+              <span class="pin mk" style="left:-7px;top:22px">1</span>
+              <div class="ey">ACTIVITY</div>
+              <h2>Contributions</h2>
+              <div style="color:#524a40">Merge activity across your connected GitHub repositories.</div>
+              <span class="b back">Back to repositories</span>
+              <div class="row">
+                <div class="f">Forge host<span>github.com (octo-dev) ▾</span></div>
+                <div class="f" style="position:relative">From<span>06/09/2026</span><span class="pin mk" style="right:-6px;top:-6px">2</span></div>
+                <div class="f" style="position:relative">Through<span>12/08/2026</span><span class="pin mk" style="right:-6px;top:-6px">3</span></div>
+                <div class="f">Timezone<span>America/New_York ▾</span></div>
+                <span class="b">Last six months</span>
+                <span class="b" style="position:relative">Since August 1<span class="pin mk" style="right:-6px;top:-6px">4</span></span>
+                <span class="b acc" style="position:relative">&#8635; Collect activity<span class="pin mk" style="right:-6px;top:-6px">5</span></span>
+              </div>
+              <div class="card"><b>Your merge activity, kept locally</b><p>Nothing collected yet for 2026-06-09 – 2026-12-08. Collecting reads PR metadata from github.com…</p></div>
+              <div class="wall" style="position:relative"><span class="pin mk" style="left:-26px;top:0">6</span>Authored activity uses the complete visible lifetime viewer.pullRequests inventory, with every author ID verified, covering personal namespaces and external organization projects. Merger activity traverses visible affiliated repositories, including forks and archived repositories… Counts use the API’s actual merge actor and merge timestamp… Metadata cache: four recent ranges/accounts per profile, 30-day retention…<br /><span class="b" style="margin-top:6px;height:20px">Clear this account’s local analytics cache</span></div>
+            </div>
+          </div>
+          <div class="dv-opt" id="1b" data-screen-label="1b Findings">
+            <div class="dv-olabel"><a class="dv-oid" href="#1b">1b</a>What goes wrong, and the code that causes it</div>
+            <div class="find" style="width:500px">
+              <div class="fitem"><span class="pin">1</span><div><h4>It covers the app</h4><p><code>App.tsx</code> swaps the repo view for <code>ContributionScreen</code> when <code>contributionsOpen</code> is set. Opening a repo, Back or Escape all set it to false. PwrGit already has auxiliary windows (<code>logs-window.ts</code>, <code>settings-window.ts</code>), and PwrAgent&#8217;s Usage Activity window is one too.</p></div></div>
+              <div class="fitem"><span class="pin">2</span><div><h4>Saved data only shows under the exact range it was collected for</h4><p>Snapshots are keyed by <code>startDate + endDate + timezone</code>, and the screen shows a snapshot only on an exact match. If you collect &#8220;Since August 1&#8221; and reopen, the screen defaults to six months and says &#8220;Nothing collected yet&#8221;. Your August data is still on disk, but nothing points to it.</p></div></div>
+              <div class="fitem"><span class="pin">3</span><div><h4>Today is excluded by design, then frozen</h4><p><code>defaultContributionDates</code> ends at <b>yesterday</b>. If you set Through to today, <code>contributionWindow</code> freezes the end at the moment you click Collect (<code>end: now</code>). Merges after that click never appear. The next day the range key changes, so even that partial day turns into a new, empty snapshot.</p></div></div>
+              <div class="fitem"><span class="pin">4</span><div><h4>Presets don&#8217;t match how people ask</h4><p>&#8220;Last six months&#8221; and a fixed &#8220;Since August 1&#8221; (most recent Aug 1). There is no Today, 7, 30 or 90 days, and every other range goes through two date pickers.</p></div></div>
+              <div class="fitem"><span class="pin">5</span><div><h4>Every refresh is a full re-collection</h4><p>Refresh &#8220;replaces the selected snapshot&#8221;. It walks every affiliated repo&#8217;s merged PRs, your lifetime authored inventory and the lifecycle timelines again, at 150 ms per request, up to 1,000 pages per pass. Nothing is incremental.</p></div></div>
+              <div class="fitem"><span class="pin">6</span><div><h4>Methodology fills the page</h4><p>Three paragraphs of coverage caveats sit in the main view, with <b>Clear cache</b> as the last button on the page. It belongs behind an &#8220;About these numbers&#8221; disclosure.</p></div></div>
+              <div class="fitem"><span class="pin ok">&#10003;</span><div><h4>Worth keeping</h4><p>Verified actor IDs, the coverage and SSO honesty, DST-safe civil days (<code>dayStart</code>), the share image, and the zero-filled stacked bars by namespace or repo.</p></div></div>
+            </div>
+          </div>
+        </div>
+        <p class="dv-next">Try next: &#8220;show me the snapshot lookup that misses&#8221; &#183; &#8220;is the frozen end a bug or a choice?&#8221;</p>
+      </section>
+
+      <!-- ============================ TURN 2 ============================ -->
+      <section class="dv-turn" id="t2" data-screen-label="Turn 2 Window">
+        <div class="dv-thd"><a class="dv-tid" href="#t2">2</a><span class="dv-tname">Proposed: a Contributions window in the Usage Activity layout</span></div>
+        <p class="dv-sub">One window per profile, opened or focused from the title-bar chart button and the app menu. It stays open next to the main window. The layout follows PwrAgent&#8217;s <code>UsageActivityWindow</code>: a <b>breadcrumb title bar</b>, a <b>controls row</b> (account chips, range presets, zone, sync stamp, Refresh), then <b>OVERVIEW</b> (big number, org share rows, stacked daily chart), a stats strip that leads with <b>Today so far</b>, and <b>BREAKDOWN</b>. In the live prototype, try the ranges (1 year needs a backfill), <b>Refresh</b> (two merges have landed since the last sync), the zone menu (in Tokyo it is already tomorrow), clicking org rows to include or exclude them, and hovering bars. The data is contrived.</p>
+        <div class="dv-opts">
+          <div class="dv-opt" id="2a" data-screen-label="2a Live">
+            <div class="dv-olabel"><a class="dv-oid" href="#2a">2a</a>Live prototype: <b>now is Wed Dec 9 2026, 2:14 PM America/New_York</b>. The ledger covers Jun 9 onward and last synced at 1:52 PM.</div>
+            <div class="pchips">
+              <span>theme</span><sc-for list="{{themes}}" as="m" hint-placeholder-count="2"><button class="{{m.cls}}" onClick="{{m.on}}">{{m.label}}</button></sc-for>
+              <span>width</span><sc-for list="{{widths}}" as="m" hint-placeholder-count="2"><button class="{{m.cls}}" onClick="{{m.on}}">{{m.label}}</button></sc-for>
+              <span>jump to</span><sc-for list="{{jumps}}" as="m" hint-placeholder-count="4"><button onClick="{{m.on}}">{{m.label}}</button></sc-for>
+              <button onClick="{{reset}}">reset</button>
+            </div>
+            <div class="{{stageCls}}">
+              <div class="{{winCls}}">
+                <div class="cw-title">
+                  <div class="lights"><span></span><span></span><span></span></div>
+                  <span class="cw-brand">Pwr<i>Git</i></span>
+                  <span class="cw-eyebrow">Activity</span><span class="cw-crumb">&#8250;</span><span class="cw-cur">Contributions</span>
+                  <span class="prof">Profile <b>Work</b></span>
+                </div>
+                <div class="cw-controls">
+                  <div class="hosts"><sc-for list="{{hosts}}" as="h" hint-placeholder-count="2"><span class="{{h.cls}}" onClick="{{h.on}}" title="{{h.tip}}"><span class="d"></span>{{h.host}} <span class="who">{{h.who}}</span></span></sc-for></div>
+                  <div class="seg" role="group" aria-label="Range"><sc-for list="{{ranges}}" as="r" hint-placeholder-count="7"><button class="{{r.cls}}" onClick="{{r.on}}">{{r.label}}</button></sc-for></div>
+                  <span class="{{customCls}}"><span class="tz" style="padding-right:8px">Oct 1, 2026</span> – <span class="tz" style="padding-right:8px">Nov 30, 2026</span></span>
+                  <span class="spacer"></span>
+                  <span class="tz" onClick="{{cycleTz}}" title="Times and days in this zone. Click to cycle in the prototype.">{{tzLabel}}</span>
+                  <span class="asof"><span class="{{liveCls}}"></span>{{syncLine}}<br /><b>{{syncSub}}</b></span>
+                  <span class="split">
+                    <button class="btn" onClick="{{refresh}}"><svg class="glyph" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 2.5v3h-3"/></svg>{{refreshLabel}}</button>
+                    <button class="btn caret" onClick="{{toggleMenu}}" title="More refresh options"><span class="caretv"></span></button>
+                    <sc-if value="{{menuOpen}}">
+                      <div class="menu">
+                        <div onClick="{{refresh}}"><b>Refresh today</b><small>Reads only what changed since {{syncShort}}. Usually under 10 requests.</small></div>
+                        <div onClick="{{recheck}}"><b>Re-check the last 7 days</b><small>Re-reads settled days for late or edited merges. About 40 requests.</small></div>
+                        <hr />
+                        <div onClick="{{rebuild}}"><b>Rebuild everything…</b><small>Discards the saved ledger and collects it again from Jun 9. Takes minutes and thousands of requests. Asks first.</small></div>
+                      </div>
+                    </sc-if>
+                  </span>
+                </div>
+                <sc-if value="{{bannerOn}}">
+                  <div class="{{bannerCls}}"><span class="d"></span><span class="grow">{{bannerText}}</span><sc-if value="{{bannerProg}}"><span class="prog"><i style="{{progStyle}}"></i></span></sc-if><sc-if value="{{bannerBtn}}"><button class="btn small primary" onClick="{{bannerAct}}">{{bannerBtnLabel}}</button></sc-if><span class="x" onClick="{{bannerClose}}">&#215;</span></div>
+                </sc-if>
+
+                <div class="sec s0">
+                  <div class="sec-hd">
+                    <span class="eyebrow">Overview</span>
+                    <sc-for list="{{filterChips}}" as="f" hint-placeholder-count="1"><span class="fchip" onClick="{{f.on}}">{{f.label}} <i>&#215;</i></span></sc-for>
+                    <span class="{{clearCls}}" onClick="{{clearFilters}}">Clear filters</span>
+                    <span class="spacer"></span>
+                    <div class="seg"><sc-for list="{{metrics}}" as="m" hint-placeholder-count="2"><button class="{{m.cls}}" onClick="{{m.on}}">{{m.label}}</button></sc-for></div>
+                  </div>
+                  <div class="hero">
+                    <div>
+                      <div class="fig"><strong>{{bigNum}}</strong><span>{{bigSub}}</span></div>
+                      <div class="orgs">
+                        <sc-for list="{{orgRows}}" as="o" hint-placeholder-count="5">
+                          <div class="{{o.cls}}" onClick="{{o.on}}" onMouseEnter="{{o.enter}}" onMouseLeave="{{o.leave}}">
+                            <span class="sw" style="{{o.sw}}"></span>
+                            <span class="nm">{{o.name}} <small>{{o.kind}}</small></span>
+                            <span class="v">{{o.v}}</span>
+                            <span class="shr"><span class="trk"><i style="{{o.bar}}"></i></span><span class="pct">{{o.pct}}</span></span>
+                          </div>
+                        </sc-for>
+                      </div>
+                    </div>
+                    <div>
+                      <div class="chart-hd"><h3>{{chartTitle}}</h3><span class="r">{{chartRight}}</span></div>
+                      <div class="plot" onMouseLeave="{{unhover}}">
+                        <div class="yax"><sc-for list="{{yTicks}}" as="y" hint-placeholder-count="3"><span style="{{y.st}}">{{y.v}}</span></sc-for></div>
+                        <div class="bars">
+                          <sc-for list="{{gridLines}}" as="g" hint-placeholder-count="2"><span class="grid" style="{{g.st}}"></span></sc-for>
+                          <sc-for list="{{cols}}" as="c" hint-placeholder-count="31">
+                            <div class="{{c.cls}}" onMouseEnter="{{c.enter}}"><sc-for list="{{c.segs}}" as="s" hint-placeholder-count="2"><i style="{{s.st}}"></i></sc-for><span class="{{c.tagCls}}">{{c.tag}}</span></div>
+                          </sc-for>
+                          <sc-if value="{{uncOn}}"><span class="unc-lbl" style="{{uncStyle}}">{{uncText}}</span></sc-if>
+                          <sc-if value="{{tipOn}}">
+                            <div class="tip" style="{{tipStyle}}">
+                              <div class="tip-hd">{{tipTitle}}<span>{{tipTotal}}</span></div>
+                              <sc-for list="{{tipRows}}" as="t" hint-placeholder-count="3"><div class="tip-row"><span class="sw" style="{{t.sw}}"></span><span>{{t.name}}</span><b>{{t.v}}</b><em>{{t.pct}}</em></div></sc-for>
+                              <div class="tip-ft">{{tipFoot}}</div>
+                            </div>
+                          </sc-if>
+                        </div>
+                        <div class="xax"><sc-for list="{{xLabels}}" as="x" hint-placeholder-count="5"><span class="{{x.cls}}" style="{{x.st}}">{{x.v}}</span></sc-for></div>
+                      </div>
+                      <div class="hint">Hover a bar for its breakdown · click an org to include it, again to exclude it</div>
+                    </div>
+                  </div>
+                  <div class="stats">
+                    <div class="stat click today" onClick="{{goToday}}"><label>Today so far</label><strong>{{todayN}}</strong><small>{{todaySub}}</small></div>
+                    <div class="stat"><label>Avg / day</label><strong>{{avg}}</strong><small>{{avgSub}}</small></div>
+                    <div class="stat"><label>Active days</label><strong>{{active}}</strong><small>{{activeSub}}</small></div>
+                    <div class="stat"><label>Busiest day</label><strong>{{busiest}}</strong><small>{{busiestSub}}</small></div>
+                    <div class="stat"><label>Best streak</label><strong>{{streak}}</strong><small>{{streakSub}}</small></div>
+                  </div>
+                </div>
+
+                <div class="sec">
+                  <div class="sec-hd"><span class="eyebrow">{{lowerTitle}}</span><span class="spacer"></span><sc-if value="{{showBreakSeg}}"><div class="seg"><sc-for list="{{breakModes}}" as="m" hint-placeholder-count="3"><button class="{{m.cls}}" onClick="{{m.on}}">{{m.label}}</button></sc-for></div></sc-if></div>
+                  <sc-if value="{{showFeed}}">
+                    <div class="feed">
+                      <sc-for list="{{feed}}" as="e" hint-placeholder-count="4"><div class="ev"><span class="tm">{{e.tm}}</span><span class="sw" style="{{e.sw}}"></span><span class="rp"><b>{{e.repo}}</b> <span>#{{e.num}}</span></span><span class="kind">{{e.kind}}</span><span class="{{e.newCls}}">new</span></div></sc-for>
+                      <sc-if value="{{feedEmpty}}"><div class="empty">{{feedEmptyText}}</div></sc-if>
+                    </div>
+                  </sc-if>
+                  <sc-if value="{{showTable}}">
+                    <div>
+                      <div class="tbl-hd"><span>#</span><span>{{tblName}}</span><span>PRs</span><span>{{tblMid}}</span><span>Share</span></div>
+                      <sc-for list="{{tbl}}" as="r" hint-placeholder-count="6"><div class="tbl-row"><span class="rk">{{r.rk}}</span><span class="cell"><div><span class="sw" style="{{r.sw}}"></span><b>{{r.name}}</b><small>{{r.sub}}</small></div><span class="trk"><i style="{{r.bar}}"></i></span></span><span class="n">{{r.n}}</span><span class="m">{{r.mid}}</span><span class="m">{{r.pct}}</span></div></sc-for>
+                      <div class="{{moreCls}}" onClick="{{showAll}}">{{moreLabel}}</div>
+                    </div>
+                  </sc-if>
+                </div>
+
+                <div class="sec">
+                  <div class="sec-hd"><span class="eyebrow">Authored flow</span><span class="meta">Your PRs, merged by anyone · {{flowRange}}</span></div>
+                  <div class="flow">
+                    <div><label>Created</label><strong>{{flowCreated}}</strong></div>
+                    <div><label>Merged (by anyone)</label><strong>{{flowMerged}}</strong></div>
+                    <div><label>Open now</label><strong>{{flowOpen}}</strong></div>
+                    <div><label>Closed unmerged</label><strong>{{flowClosed}}</strong></div>
+                  </div>
+                  <div class="about"><span class="dis">About these numbers</span><span>Coverage, how merges are attributed, and the local ledger</span><span class="r">{{ledgerLine}}</span></div>
+                </div>
+              </div>
+            </div>
+            <div class="readout">{{readout}}</div>
+          </div>
+
+          <div class="dv-opt" id="2b" data-screen-label="2b Anatomy">
+            <div class="dv-olabel"><a class="dv-oid" href="#2b">2b</a>What each part maps to</div>
+            <div class="find" style="width:1120px;display:grid;grid-template-columns:1fr 1fr;gap:14px 28px">
+              <div class="fitem"><span class="pin q">A</span><div><h4>Title bar: Activity › Contributions</h4><p>PwrAgent&#8217;s <code>.activity-titlebar</code> breadcrumb. It names the profile, because there is one window per profile. Built like <code>openLogsWindow</code>: a singleton per profile that focuses and restores if already open, loading the renderer at <code>#contributions?profile=…</code>.</p></div></div>
+              <div class="fitem"><span class="pin q">B</span><div><h4>Account chips replace the Forge host dropdown</h4><p>One chip per verified GitHub account (github.com and each Enterprise host). Chips toggle, like PwrAgent&#8217;s machine chips, and the totals add across the selected chips. A host with no verified account shows a muted chip with a <b>Connect…</b> tooltip. That is where <b>Reconnect account</b> goes.</p></div></div>
+              <div class="fitem"><span class="pin q">C</span><div><h4>Range presets: Today · 7 · 30 · 90 days · 6 months · 1 year · Custom</h4><p><code>.usage-segmented</code>. N days means N complete days plus today (D1). Custom shows inline From and To fields, up to 366 days. Switching ranges reads the saved ledger and never fetches, unless the range starts before the ledger does (<a href="#4b">4b</a>).</p></div></div>
+              <div class="fitem"><span class="pin q">D</span><div><h4>Zone, sync stamp, Refresh</h4><p>The stamp follows PwrAgent&#8217;s &#8220;Read 09:49 AM&#8221;, with a second line saying what is automatic. Refresh tops up today. Its caret menu holds <b>Re-check last 7 days</b> and <b>Rebuild everything…</b>, the only full re-collection.</p></div></div>
+              <div class="fitem"><span class="pin q">E</span><div><h4>Overview: big number, org rows, stacked daily chart</h4><p>Org rows use the provider-row treatment: share bars and a three-state click (include, exclude, off) with removable filter chips. Today&#8217;s bar is striped and tagged &#8220;so far&#8221;. Ranges of 6 months or more use weekly bars. The measure toggle (Merged by me / My PRs merged) sits where PwrAgent puts Tokens | Cost.</p></div></div>
+              <div class="fitem"><span class="pin q">F</span><div><h4>Stats strip leads with Today so far</h4><p>Today&#8217;s count is compared with a typical day <b>at this time of day</b>, so a 2 PM figure isn&#8217;t judged against full days. Avg / day, active days and busiest day use complete days only, and the subtitle says &#8220;today excluded&#8221;. Clicking Today so far switches to the Today range: hourly bars and a feed of today&#8217;s merges.</p></div></div>
+              <div class="fitem"><span class="pin q">G</span><div><h4>Breakdown: Org · Repository · Day</h4><p>PwrAgent&#8217;s table grid. The Day mode replaces the old per-period drill-down. The share image and the CSV/JSON exports move to a <b>Share…</b> button on this section header. They are omitted from the prototype.</p></div></div>
+              <div class="fitem"><span class="pin q">H</span><div><h4>Authored flow, then About these numbers</h4><p>Created, merged, open and closed-unmerged are kept as one compact row. The coverage caveats, the ledger size and <b>Clear saved data</b> go behind the disclosure. Partial coverage gets a chip in the header instead (<a href="#4c">4c</a>).</p></div></div>
+            </div>
+          </div>
+        </div>
+        <p class="dv-next">Try next: &#8220;put the Today feed beside the chart instead of below&#8221; &#183; &#8220;add a Created measure&#8221; &#183; &#8220;where does Share image go?&#8221;</p>
+      </section>
+
+      <!-- ============================ TURN 3 ============================ -->
+      <section class="dv-turn" id="t3" data-screen-label="Turn 3 Ledger">
+        <div class="dv-thd"><a class="dv-tid" href="#t3">3</a><span class="dv-tname">Keep the data: one ledger per account, topped up from a UTC cursor</span></div>
+        <p class="dv-sub">Today each date range gets its own throwaway snapshot. The proposal: each <b>profile + host + viewer</b> gets one ledger of PR metadata. Every timestamp is stored as the <b>UTC instant GitHub returned</b>. The ledger records how far back it reaches (<code>coveredFrom</code>) and the instant it last synced up to (<code>syncedThrough</code>). Ranges, zones and measures are views computed from it when drawn. Fetching only ever moves one of those two edges.</p>
+        <div class="dv-opts">
+          <div class="dv-opt" id="3a" data-screen-label="3a Timeline">
+            <div class="dv-olabel"><a class="dv-oid" href="#3a">3a</a>What the ledger covers, and which part each refresh touches</div>
+            <div class="tl">
+              <div class="tl-bar">
+                <div class="tl-gap">not collected: <b>&#160;Backfill</b>&#160;on demand</div>
+                <div class="tl-set">settled days, never re-read on their own</div>
+                <div class="tl-yday">yesterday</div>
+                <div class="tl-today">today</div>
+              </div>
+              <div class="tl-ticks">
+                <span style="left:0%;transform:none">Dec 9, 2025<br />1 year ago</span>
+                <span style="left:23.5%"><b>coveredFrom</b><br />Jun 9 04:00Z</span>
+                <span style="left:100%;transform:translateX(-100%);text-align:right"><b>syncedThrough</b><br />18:52Z = 1:52 PM ET</span>
+              </div>
+              <div class="tl-legend">
+                <div><b class="k" style="color:#b8b0a5">Backfill</b>Runs only when a range starts before <code>coveredFrom</code>, after you confirm it. It reads only the gap, with today&#8217;s collector and its checkpoints. When it finishes, <code>coveredFrom</code> moves back.</div>
+                <div><b class="k" style="color:#9fd3a7">Settled</b>A merge is permanent: <code>mergedAt</code> and <code>mergedBy</code> never change. Days before yesterday are never re-read unless you choose <b>Re-check last 7 days</b> or <b>Rebuild</b>.</div>
+                <div><b class="k" style="color:#e5b566">Yesterday</b>On the first open of each local day, one settle pass re-reads from midnight yesterday, in case the window was closed through midnight. It also refreshes the repo inventory and retries SSO.</div>
+                <div><b class="k" style="color:#ffb35c">Today</b>Top-ups read from <code>syncedThrough &#8722; 10 min</code> to now and advance the cursor. The 10 minutes of overlap absorb clock skew. Repeated PR IDs deduplicate.</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="dv-opt" id="3b" data-screen-label="3b Ladder">
+            <div class="dv-olabel"><a class="dv-oid" href="#3b">3b</a>Four kinds of fetch, cheapest first. <b>Request counts are estimates for a ~150-repo account; measure them before building.</b></div>
+            <div class="ladder">
+              <div><span>Kind</span><span>When</span><span>What it reads</span><span style="text-align:right">≈ Requests</span></div>
+              <div><span><b class="k">Top-up</b>today</span><span>Window open; focus if older than 60 s; every 5 min while visible; <b>Refresh</b></span><span>Affiliated repos ordered by <code>PUSHED_AT</code> desc, stopping at the first repo pushed before the cursor (a merge pushes to the base branch). For only those repos, merged PRs by <code>UPDATED_AT</code> desc down to the cursor. Then <code>viewer.pullRequests</code> by <code>UPDATED_AT</code> desc down to the cursor, which covers your PRs merged by others and external repos.</span><span class="n">3–10</span></div>
+              <div><span><b class="k">Settle</b>yesterday</span><span>First open each local day, in the background</span><span>The same walk from local midnight yesterday. It also re-lists repo and org inventory (new repos, lost access), retries SSO-blocked orgs, and refreshes lifecycle state for your still-open PRs.</span><span class="n">20–60</span></div>
+              <div><span><b class="k">Backfill</b>a gap</span><span>Choosing a range that starts before <code>coveredFrom</code>, then confirming</span><span>Today&#8217;s full collector, limited to <code>[rangeStart, coveredFrom)</code>, with the same checkpoints, resume and 1,000-page pause.</span><span class="n">100s</span></div>
+              <div><span><b class="k">Rebuild</b>everything</span><span>Only from the Refresh caret menu, with a confirm step</span><span>Drops the ledger and collects <code>coveredFrom → now</code> again. Use it after an org transfer, or when coverage looks wrong.</span><span class="n">1000s</span></div>
+            </div>
+          </div>
+
+          <div class="dv-opt" id="3c" data-screen-label="3c Timezones">
+            <div class="dv-olabel"><a class="dv-oid" href="#3c">3c</a>Timezones: store UTC, bucket on screen</div>
+            <div class="tzx">
+              <h4>The same merge falls on different days in different zones</h4>
+              <p>GitHub returns <code>mergedAt</code> as UTC (<code>…Z</code>). A merge at 9:30 PM in New York on Dec 8 is <b>02:30Z on Dec 9</b>.</p>
+              <div class="tzrow"><span>America/New_York</span><em>Tue Dec 8 · 9:30 PM</em><span class="day">Dec 8</span></div>
+              <div class="tzrow"><span>UTC</span><em>Wed Dec 9 · 02:30</em><span class="day hot">Dec 9 = today</span></div>
+              <div class="tzrow"><span>Asia/Tokyo</span><em>Wed Dec 9 · 11:30 AM</em><span class="day">Dec 9</span></div>
+              <p><b>Rules.</b> (1) Only UTC instants are stored, and the sync cursor is an instant, not a date. (2) Days are civil dates in the chosen zone, bounded by <code>dayStart(date, zone)</code>, the DST-safe binary search already in <code>contributions.ts</code>. (3) Today runs from <code>dayStart(today, zone)</code> to <b>now</b> and is never frozen. (4) Changing the zone re-buckets on screen with zero requests. (5) Avg / day, active days, busiest day and streak use complete days only. Today counts toward the total and nothing else.</p>
+              <p><b>Why today never showed up.</b> It isn&#8217;t a UTC bug. The default range ends yesterday, a range that includes today freezes its end at the click, and the range key changes at midnight. The ledger removes all three causes.</p>
+            </div>
+          </div>
+
+          <div class="dv-opt" id="3d" data-screen-label="3d Storage">
+            <div class="dv-olabel"><a class="dv-oid" href="#3d">3d</a>What is stored, and for how long</div>
+            <div class="tzx">
+              <h4>contribution_ledger replaces contribution_snapshots</h4>
+              <p><b>Key</b> <code>profile_id, host, viewer_id</code>, with cascade on profile delete as today. <b>Rows:</b> one per PR, holding repo ID, number, <code>mergedAt</code>, <code>mergedBy</code>, <code>authorId</code>, <code>createdAt</code>, state and lifecycle events. No titles or bodies, the same as now. <b>Meta row:</b> <code>coveredFrom</code>, <code>syncedThrough</code>, the inventory cursor and its date, coverage and SSO issues, and the last settle date.</p>
+              <p><b>Retention:</b> 400 days rolling (D4), trimmed lazily after each sync. The bounds stay at 20,000 PRs and 10,000 repos per ledger. At about 1 KB per PR, a busy year is around 3 MB.</p>
+              <p><b>Migration:</b> on first open, fold any existing snapshots for the account into the ledger. Their union becomes <code>coveredFrom</code>, so someone who collected &#8220;Since August 1&#8221; keeps it without fetching it again.</p>
+            </div>
+          </div>
+        </div>
+        <p class="dv-next">Try next: &#8220;verify PUSHED_AT ordering catches every merge&#8221; &#183; &#8220;what if the window stays closed for a week?&#8221; (answer: the settle pass reads from <code>syncedThrough</code>, whichever is older)</p>
+      </section>
+
+      <!-- ============================ TURN 4 ============================ -->
+      <section class="dv-turn" id="t4" data-screen-label="Turn 4 States">
+        <div class="dv-thd"><a class="dv-tid" href="#t4">4</a><span class="dv-tname">Edge states: never blank, and always say what is missing</span></div>
+        <p class="dv-sub">Rule for every state: if the ledger has anything, <b>draw it</b>, and put the problem in a banner or chip above the content. Never replace the content with an empty card.</p>
+        <div class="dv-opts">
+          <div class="dv-opt" id="4a" data-screen-label="4a First run">
+            <div class="dv-olabel"><a class="dv-oid" href="#4a">4a</a>First open, no ledger yet: collect 90 days, and draw as it arrives</div>
+            <div class="mini th-dark"><div class="cw">
+              <div class="cw-controls"><span class="host on"><span class="d"></span>github.com <span class="who">octo-dev</span></span><span class="spacer"></span><span class="asof"><span class="live spin"></span>Collecting · 38 of ~140 repos</span></div>
+              <div class="banner acc"><span class="d"></span><span class="grow"><b>Collecting your last 90 days.</b> Days appear as each repo finishes. You can keep working.</span><span class="prog"><i style="width:27%"></i></span></div>
+              <div class="sec"><div class="ghostbars"><i style="height:20%"></i><i style="height:35%"></i><i class="f" style="height:40%"></i><i style="height:22%"></i><i class="f" style="height:55%"></i><i class="f" style="height:30%"></i><i style="height:48%"></i><i class="f" style="height:62%"></i><i class="f" style="height:44%"></i><i style="height:18%"></i><i class="f" style="height:70%"></i><i class="f" style="height:52%"></i><i class="f" style="height:38%"></i><i class="f" style="height:26%"></i></div>
+              <p class="note" style="color:var(--text-muted)">Grey bars are placeholders. Orange bars are collected so far. Only an account with no verified login gets the old empty card, and it says <b>Connect</b>, not <b>Collect</b>.</p></div>
+            </div></div>
+          </div>
+          <div class="dv-opt" id="4b" data-screen-label="4b Backfill">
+            <div class="dv-olabel"><a class="dv-oid" href="#4b">4b</a>The range reaches before the ledger: offer a backfill and draw what is covered</div>
+            <div class="mini th-dark"><div class="cw">
+              <div class="cw-controls"><div class="seg"><button>90 days</button><button>6 months</button><button class="on">1 year</button></div><span class="spacer"></span><span class="asof"><span class="live"></span>Synced 1:52 PM</span></div>
+              <div class="banner"><span class="d"></span><span class="grow">Saved data starts <b>Jun 9</b>. Fill in <b>Dec 9, 2025 – Jun 8</b>?</span><button class="btn small primary">Backfill 6 months</button></div>
+              <div class="sec"><div class="ghostbars"><i style="height:100%;background:repeating-linear-gradient(135deg,var(--border-subtle) 0 1px,transparent 1px 6px)"></i><i style="height:100%;background:repeating-linear-gradient(135deg,var(--border-subtle) 0 1px,transparent 1px 6px)"></i><i style="height:100%;background:repeating-linear-gradient(135deg,var(--border-subtle) 0 1px,transparent 1px 6px)"></i><i style="height:100%;background:repeating-linear-gradient(135deg,var(--border-subtle) 0 1px,transparent 1px 6px)"></i><i style="height:100%;background:repeating-linear-gradient(135deg,var(--border-subtle) 0 1px,transparent 1px 6px)"></i><i style="height:100%;background:repeating-linear-gradient(135deg,var(--border-subtle) 0 1px,transparent 1px 6px)"></i><i class="f" style="height:40%"></i><i class="f" style="height:55%"></i><i class="f" style="height:30%"></i><i class="f" style="height:62%"></i><i class="f" style="height:44%"></i><i class="f" style="height:70%"></i><i class="f" style="height:52%"></i></div>
+              <p class="note" style="color:var(--text-muted)">The averages say <b>&#8220;over 183 collected days&#8221;</b> until the backfill lands, so a half-empty year never reads as a slow year.</p></div>
+            </div></div>
+          </div>
+          <div class="dv-opt" id="4c" data-screen-label="4c Partial">
+            <div class="dv-olabel"><a class="dv-oid" href="#4c">4c</a>Partial coverage (SSO, lost access): a chip, with the detail in a popover</div>
+            <div class="mini th-dark" style="position:relative"><div class="cw">
+              <div class="cw-controls"><span class="host on"><span class="d"></span>github.com <span class="who">octo-dev</span></span><span class="wchip">&#9888; 2 orgs not covered</span><span class="spacer"></span><span class="asof"><span class="live"></span>Synced 1:52 PM</span></div>
+              <div class="sec" style="min-height:260px"><span class="eyebrow">Overview</span><div class="fig"><strong>126</strong><span>merged by me · 30 days + today · <b style="color:var(--status-warning)">partial</b></span></div></div>
+              <div class="pop" style="top:150px"><b>2 organizations need SSO authorization</b><span>initech · globex-corp: their repos aren&#8217;t counted. Everything else is complete.</span><span>Authorize the GitHub CLI&#8217;s token for these orgs on github.com, then <b style="color:var(--accent)">Retry these orgs</b>. The retry reads only the blocked repos.</span></div>
+            </div></div>
+          </div>
+          <div class="dv-opt" id="4d" data-screen-label="4d Offline">
+            <div class="dv-olabel"><a class="dv-oid" href="#4d">4d</a>Offline, rate limited or signed out: keep the saved data and dim the stamp</div>
+            <div class="mini th-dark"><div class="cw">
+              <div class="cw-controls"><div class="seg"><button>Today</button><button class="on">30 days</button></div><span class="spacer"></span><span class="asof" style="color:var(--status-warning)"><span class="live" style="background:var(--status-warning)"></span>Saved 11:20 AM · not updating<br /><b>Rate limit resets 3:05 PM</b></span><button class="btn" style="opacity:.5">Refresh</button></div>
+              <div class="sec"><div class="fig"><strong>121</strong><span>merged by me · as of 11:20 AM</span></div><p class="note" style="color:var(--text-muted)">Today so far reads <b>&#8220;2 as of 11:20 AM&#8221;</b>. Top-ups resume on their own after the reset time. A signed-out account shows <b>Reconnect</b> in place of Refresh.</p></div>
+            </div></div>
+          </div>
+          <div class="dv-opt" id="4e" data-screen-label="4e Narrow">
+            <div class="dv-olabel"><a class="dv-oid" href="#4e">4e</a>Narrow window (&#8804; 760 px): a step-down order, decided by measured width rather than a fixed breakpoint</div>
+            <div class="find" style="width:520px">
+              <div class="fitem"><span class="pin q">1</span><div><h4>The controls row wraps after the account chips</h4><p>The range presets stay on one line. The zone, stamp and Refresh move to a second line together. Labels are never truncated.</p></div></div>
+              <div class="fitem"><span class="pin q">2</span><div><h4>Overview stacks</h4><p>The org rows go above the chart, at full width. The chart keeps its 156 px plot height.</p></div></div>
+              <div class="fitem"><span class="pin q">3</span><div><h4>Stats go to 3 + 2</h4><p>Today so far and Avg / day stay in the first row. Use the prototype&#8217;s <b>width: narrow</b> button to see it.</p></div></div>
+              <div class="fitem"><span class="pin q">4</span><div><h4>Below 640 px (the window minimum)</h4><p>Range presets fall to a select. The last step: the account chips drop their login, keeping the host and status dot.</p></div></div>
+            </div>
+          </div>
+        </div>
+        <p class="dv-next">Try next: &#8220;build it: window first, then the ledger&#8221; &#183; &#8220;split into PRs: window move, ledger + migration, top-up, UI&#8221;</p>
+      </section>
+    </x-dc>
+    <script
+      type="text/x-dc"
+      data-dc-script
+      data-props='{}'
+    >
+      const DAY = 86400000, HOUR = 3600000;
+      const NOW = Date.UTC(2026, 11, 9, 19, 14);
+      const LAST_SYNC = Date.UTC(2026, 11, 9, 18, 52);
+      const LEDGER_FROM = Date.UTC(2026, 5, 9, 4, 0);
+      const BACKFILL_FROM = Date.UTC(2025, 10, 1, 4, 0);
+      const ZONES = [
+        { id: "America/New_York", off: -5, short: "ET" },
+        { id: "UTC", off: 0, short: "UTC" },
+        { id: "Asia/Tokyo", off: 9, short: "JST" }
+      ];
+      const ORGS = [
+        { id: "acme", name: "acme-labs", kind: "org", lane: 1, w: 1.5, repos: ["api", "web", "billing", "infra-tools"] },
+        { id: "nw", name: "northwind", kind: "org", lane: 3, w: 0.8, repos: ["platform", "mobile"] },
+        { id: "me", name: "octo-dev", kind: "personal", lane: 2, w: 0.55, repos: ["dotfiles", "pwr-scripts"] },
+        { id: "of", name: "openfoo", kind: "org · external", lane: 5, w: 0.35, repos: ["openfoo", "openfoo-docs"] }
+      ];
+      const ORG = {}; ORGS.forEach((o) => { ORG[o.id] = o; });
+      const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+      function rnd(seed) { let x = seed; return () => { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648; }; }
+      function build() {
+        const r = rnd(11);
+        const ev = [];
+        const nums = {};
+        const todayMidEt = Date.UTC(2026, 11, 9, 5, 0);
+        for (let k = 400; k >= 1; k--) {
+          const mid = todayMidEt - k * DAY;
+          const dow = new Date(mid - 5 * HOUR).getUTCDay();
+          const wk = dow === 0 || dow === 6 ? 0.25 : 1;
+          const season = 0.75 + 0.35 * Math.sin(k / 41);
+          ORGS.forEach((o) => {
+            let n = Math.floor(r() * 4.2 * o.w * wk * season);
+            if (o.id === "me" && (dow === 0 || dow === 6)) n += r() < 0.5 ? 1 : 0;
+            for (let i = 0; i < n; i++) {
+              const h = 9 + r() * 14;
+              const repo = o.repos[Math.floor(r() * o.repos.length)];
+              const key = o.name + "/" + repo;
+              nums[key] = (nums[key] || 100 + Math.floor(r() * 800)) + 1 + Math.floor(r() * 3);
+              ev.push({ org: o.id, repo: key, num: nums[key], at: mid + Math.floor(h * HOUR), byMe: o.id === "of" ? r() < 0.15 : r() < 0.78, mine: r() < 0.62 });
+            }
+          });
+        }
+        // Yesterday 9:30 PM ET: lands on "today" when viewed in UTC.
+        ev.push({ org: "acme", repo: "acme-labs/api", num: 4127, at: Date.UTC(2026, 11, 9, 2, 30), byMe: true, mine: true });
+        const today = [
+          ["acme", "acme-labs/web", 2231, 9, 41, true, true],
+          ["nw", "northwind/platform", 877, 11, 15, true, false],
+          ["acme", "acme-labs/billing", 612, 13, 20, true, true],
+          ["of", "openfoo/openfoo", 3390, 12, 2, false, true],
+          ["acme", "acme-labs/api", 4131, 13, 58, true, true],
+          ["me", "octo-dev/pwr-scripts", 88, 14, 6, true, true]
+        ];
+        today.forEach((t) => ev.push({ org: t[0], repo: t[1], num: t[2], at: Date.UTC(2026, 11, 9, t[3] + 5, t[4]), byMe: t[5], mine: t[6] }));
+        return ev.filter((e) => e.at < NOW).sort((a, b) => a.at - b.at);
+      }
+      const ALL = build();
+      const dayIx = (ms, off) => Math.floor((ms + off * HOUR) / DAY);
+      const dateOf = (ix) => new Date(ix * DAY);
+      const fmtDay = (ix) => { const d = dateOf(ix); return MON[d.getUTCMonth()] + " " + d.getUTCDate(); };
+      const fmtDayLong = (ix) => { const d = dateOf(ix); return DOW[d.getUTCDay()] + " " + MON[d.getUTCMonth()] + " " + d.getUTCDate(); };
+      const fmtClock = (ms, off) => { const d = new Date(ms + off * HOUR); let h = d.getUTCHours(); const m = d.getUTCMinutes(); const ap = h >= 12 ? "PM" : "AM"; h = h % 12 || 12; return h + ":" + String(m).padStart(2, "0") + " " + ap; };
+      const fmtClock24 = (ms, off) => { const d = new Date(ms + off * HOUR); return String(d.getUTCHours()).padStart(2, "0") + ":" + String(d.getUTCMinutes()).padStart(2, "0"); };
+      const RANGES = [
+        { id: "today", label: "Today", n: 0 },
+        { id: "7", label: "7 days", n: 7 },
+        { id: "30", label: "30 days", n: 30 },
+        { id: "90", label: "90 days", n: 90 },
+        { id: "182", label: "6 months", n: 182 },
+        { id: "365", label: "1 year", n: 365 },
+        { id: "custom", label: "Custom", n: 61 }
+      ];
+
+      class Component extends DCLogic {
+        constructor(props) {
+          super(props);
+          this.state = this.fresh(false);
+          this.timers = [];
+        }
+        fresh(light) {
+          return { light: light, narrow: false, range: "30", tz: 0, metric: "merged", filt: {}, hotOrg: null, hover: -1, menu: false, synced: LAST_SYNC, syncing: false, covered: LEDGER_FROM, backfill: -1, newIds: {}, breakMode: "org", showAll: false, banner: null, log: "Start: 30 days, America/New_York. Ledger covers Jun 9 onward and last synced at 1:52 PM. Two merges since then are not in it yet. Try Refresh." };
+        }
+        componentWillUnmount() { this.timers.forEach((t) => clearTimeout(t)); }
+        later(fn, ms) { this.timers.push(setTimeout(fn, ms)); }
+        zone() { return ZONES[this.state.tz]; }
+        known() {
+          const s = this.state;
+          const from = s.backfill >= 100 ? BACKFILL_FROM : s.covered;
+          return ALL.filter((e) => e.at < s.synced && e.at >= from);
+        }
+        metricOk(e) { return this.state.metric === "merged" ? e.byMe : e.mine; }
+        orgOk(e) {
+          const f = this.state.filt;
+          const inc = Object.keys(f).filter((k) => f[k] === "inc");
+          if (f[e.org] === "exc") return false;
+          return inc.length === 0 || inc.indexOf(e.org) >= 0;
+        }
+        cycleOrg(id) {
+          const f = Object.assign({}, this.state.filt);
+          const cur = f[id];
+          if (!cur) f[id] = "inc"; else if (cur === "inc") f[id] = "exc"; else delete f[id];
+          const word = !cur ? "included (only included orgs count)" : cur === "inc" ? "excluded" : "back to unfiltered";
+          this.setState({ filt: f, log: ORG[id].name + " " + word + ". Totals, chart, stats and breakdown follow. The org list itself never filters, so you can click back." });
+        }
+        doRefresh(label, count) {
+          if (this.state.syncing) return;
+          this.setState({ syncing: true, menu: false, log: label + ": reading changes since " + fmtClock(this.state.synced, this.zone().off) + "…" });
+          this.later(() => {
+            const before = this.state.synced;
+            const fresh = ALL.filter((e) => e.at >= before && e.at < NOW);
+            const ids = {};
+            fresh.forEach((e) => { ids[e.repo + "#" + e.num] = true; });
+            const n = fresh.filter((e) => this.metricOk(e)).length;
+            this.setState({ syncing: false, synced: NOW, newIds: ids, banner: fresh.length ? { kind: "ok", text: fresh.length + " new merges today since " + fmtClock(before, this.zone().off) + ". " + count + " requests.", act: null } : null, log: label + " done in " + count + " requests: " + fresh.length + " new events (" + n + " count toward this measure). Today's striped bar and Today so far went up. Settled days were not re-read." });
+          }, 1100);
+        }
+        startBackfill() {
+          this.setState({ backfill: 0, banner: null, log: "Backfill: reading only Dec 9, 2025 – Jun 8, 2026 in the background. Covered days stay drawn, and the hatched part fills in when it lands." });
+          const step = () => {
+            const b = this.state.backfill;
+            if (b < 0 || b >= 100) return;
+            const nb = Math.min(100, b + 9);
+            this.setState({ backfill: nb, log: nb >= 100 ? "Backfill done. coveredFrom moved back to Nov 2025. 1 year is now fully covered, and averages use every complete day." : this.state.log });
+            if (nb < 100) this.later(step, 180);
+          };
+          this.later(step, 180);
+        }
+        series(range) {
+          const s = this.state;
+          const z = this.zone();
+          const tIx = dayIx(NOW, z.off);
+          const from = s.backfill >= 100 ? BACKFILL_FROM : s.covered;
+          const knownFromIx = dayIx(from, z.off) + 1;
+          const evs = this.known().filter((e) => this.metricOk(e));
+          if (range.id === "today") {
+            const start = tIx * DAY - z.off * HOUR;
+            const nowH = Math.floor((NOW - start) / HOUR);
+            const cols = [];
+            for (let h = 0; h < 24; h++) cols.push({ key: h, label: (h % 12 || 12) + (h < 12 ? " AM" : " PM"), by: {}, tot: 0, today: h === nowH, future: h > nowH, unc: false, hourly: true });
+            evs.forEach((e) => { if (e.at >= start && e.at < start + DAY) { const c = cols[Math.floor((e.at - start) / HOUR)]; if (this.orgOk(e)) { c.by[e.org] = (c.by[e.org] || 0) + 1; c.tot++; } } });
+            return { cols: cols, tIx: tIx, firstIx: tIx, lastIx: tIx, weekly: false, knownFromIx: knownFromIx };
+          }
+          let lastIx = tIx, firstIx = tIx - range.n;
+          if (range.id === "custom") { lastIx = Math.floor(Date.UTC(2026, 10, 30) / DAY); firstIx = Math.floor(Date.UTC(2026, 9, 1) / DAY); }
+          const weekly = range.n >= 182;
+          const byDay = {};
+          evs.forEach((e) => { const ix = dayIx(e.at, z.off); if (ix < firstIx || ix > lastIx || !this.orgOk(e)) return; const b = byDay[ix] || (byDay[ix] = { by: {}, tot: 0 }); b.by[e.org] = (b.by[e.org] || 0) + 1; b.tot++; });
+          const cols = [];
+          if (!weekly) {
+            for (let ix = firstIx; ix <= lastIx; ix++) { const b = byDay[ix] || { by: {}, tot: 0 }; cols.push({ key: ix, ix0: ix, ix1: ix, label: fmtDayLong(ix), by: b.by, tot: b.tot, today: ix === tIx, future: false, unc: ix < knownFromIx }); }
+          } else {
+            for (let end = lastIx; end >= firstIx; end -= 7) {
+              const st = Math.max(firstIx, end - 6);
+              const by = {}; let tot = 0;
+              for (let ix = st; ix <= end; ix++) { const b = byDay[ix]; if (!b) continue; tot += b.tot; Object.keys(b.by).forEach((k) => { by[k] = (by[k] || 0) + b.by[k]; }); }
+              cols.unshift({ key: st, ix0: st, ix1: end, label: fmtDay(st) + " – " + fmtDay(end), by: by, tot: tot, today: end === tIx, future: false, unc: end < knownFromIx });
+            }
+          }
+          return { cols: cols, tIx: tIx, firstIx: firstIx, lastIx: lastIx, weekly: weekly, knownFromIx: knownFromIx, byDay: byDay };
+        }
+        renderVals() {
+          const s = this.state;
+          const z = this.zone();
+          const range = RANGES.filter((r) => r.id === s.range)[0];
+          const ser = this.series(range);
+          const isToday = range.id === "today";
+          const tIx = ser.tIx;
+          const evAll = this.known().filter((e) => this.metricOk(e));
+          const inRange = evAll.filter((e) => { const ix = dayIx(e.at, z.off); return ix >= ser.firstIx && ix <= ser.lastIx; });
+          const rangeEv = inRange.filter((e) => this.orgOk(e));
+          const total = rangeEv.length;
+          const todayEv = evAll.filter((e) => dayIx(e.at, z.off) === tIx && this.orgOk(e));
+          // complete-day stats
+          const cFirst = Math.max(isToday ? tIx - 30 : ser.firstIx, ser.knownFromIx);
+          const cLast = isToday ? tIx - 1 : Math.min(ser.lastIx, tIx - 1);
+          const perDay = {};
+          for (let ix = cFirst; ix <= cLast; ix++) perDay[ix] = 0;
+          evAll.forEach((e) => { const ix = dayIx(e.at, z.off); if (ix >= cFirst && ix <= cLast && this.orgOk(e)) perDay[ix]++; });
+          const days = Object.keys(perDay).map(Number);
+          const cTot = days.reduce((a, ix) => a + perDay[ix], 0);
+          const avg = days.length ? cTot / days.length : 0;
+          const activeN = days.filter((ix) => perDay[ix] > 0).length;
+          let bestIx = null; days.forEach((ix) => { if (bestIx === null || perDay[ix] > perDay[bestIx]) bestIx = ix; });
+          let streak = 0, run = 0, streakEnd = null; days.sort((a, b) => a - b).forEach((ix) => { run = perDay[ix] > 0 ? run + 1 : 0; if (run > streak) { streak = run; streakEnd = ix; } });
+          // pace: typical count by this time of day over last 30 complete days
+          const tod = (NOW + z.off * HOUR) % DAY;
+          let paceN = 0, paceD = 0;
+          for (let ix = tIx - 30; ix < tIx; ix++) { paceD++; }
+          evAll.forEach((e) => { const ix = dayIx(e.at, z.off); if (ix >= tIx - 30 && ix < tIx && this.orgOk(e) && (e.at + z.off * HOUR) % DAY < tod) paceN++; });
+          const pace = paceD ? paceN / paceD : 0;
+          const uncovered = !isToday && ser.firstIx < ser.knownFromIx;
+          // org rows (unfiltered by org so they stay clickable)
+          const orgCount = {}; inRange.forEach((e) => { orgCount[e.org] = (orgCount[e.org] || 0) + 1; });
+          const allInRange = inRange.length || 1;
+          const anyInc = Object.keys(s.filt).some((k) => s.filt[k] === "inc");
+          const orgRows = ORGS.slice().sort((a, b) => (orgCount[b.id] || 0) - (orgCount[a.id] || 0)).map((o) => {
+            const st = s.filt[o.id];
+            const dim = (anyInc && st !== "inc") || st === "exc" || (s.hotOrg && s.hotOrg !== o.id);
+            const v = orgCount[o.id] || 0;
+            return { cls: "org" + (st === "inc" ? " inc" : st === "exc" ? " exc" : "") + (dim ? " dim" : ""), name: o.name, kind: o.kind, v: String(v), sw: "background:var(--lane-" + o.lane + ")", bar: "width:" + Math.max(1.5, (v / allInRange) * 100) + "%;background:var(--lane-" + o.lane + ")", pct: (v / allInRange < 0.01 && v > 0 ? "<1" : Math.round((v / allInRange) * 100)) + "%", on: () => this.cycleOrg(o.id), enter: () => this.setState({ hotOrg: o.id }), leave: () => this.setState({ hotOrg: null }) };
+          });
+          // chart
+          const cols = ser.cols;
+          const maxTot = Math.max(1, ...cols.map((c) => c.tot));
+          const yMax = maxTot <= 4 ? 4 : Math.ceil(maxTot / 4) * 4;
+          const colVals = cols.map((c, i) => {
+            const segs = ORGS.filter((o) => c.by[o.id]).map((o) => ({ st: "height:" + (c.by[o.id] / yMax) * 100 + "%;background:var(--lane-" + o.lane + ");opacity:" + (s.hotOrg && s.hotOrg !== o.id ? 0.3 : 1) }));
+            const cls = "col" + (c.today ? " today" : "") + (c.future ? " future" : "") + (c.unc ? " unc" : "") + (s.hover === i ? " hov" : "");
+            return { cls: cls, segs: segs, tag: c.today ? (c.hourly ? "now" : "so far") : "", tagCls: c.today ? "tag" : "hide", enter: () => this.setState({ hover: i }) };
+          });
+          const n = cols.length;
+          const xIdx = isToday ? [0, 6, 12, 18, 23] : n <= 8 ? cols.map((c, i) => i) : [0, Math.round(n * 0.25), Math.round(n * 0.5), Math.round(n * 0.75), n - 1];
+          const xLabels = xIdx.filter((v, i, a) => a.indexOf(v) === i).map((i) => {
+            const c = cols[i];
+            const isT = c.today;
+            const v = isToday ? (i === 23 ? "11 PM" : c.label) : isT ? "Today" : ser.weekly ? fmtDay(c.ix0) : fmtDay(c.key);
+            return { v: v, cls: isT ? "t" : "", st: "left:" + ((i + 0.5) / n) * 100 + "%" };
+          });
+          const yTicks = [yMax, yMax / 2, 0].map((v) => ({ v: String(v), st: "top:" + (1 - v / yMax) * 100 + "%" }));
+          const gridLines = [yMax, yMax / 2].map((v) => ({ st: "top:" + (1 - v / yMax) * 100 + "%" }));
+          const hc = s.hover >= 0 && s.hover < n ? cols[s.hover] : null;
+          let tipRows = [], tipTitle = "", tipTotal = "", tipFoot = "", tipStyle = "";
+          if (hc) {
+            tipTitle = isToday ? fmtDayLong(tIx) + " · " + hc.label : hc.label + (hc.today ? " · so far" : "");
+            tipTotal = String(hc.tot);
+            tipRows = ORGS.filter((o) => hc.by[o.id]).sort((a, b) => hc.by[b.id] - hc.by[a.id]).map((o) => ({ sw: "background:var(--lane-" + o.lane + ")", name: o.name, v: String(hc.by[o.id]), pct: Math.round((hc.by[o.id] / hc.tot) * 100) + "%" }));
+            tipFoot = hc.unc ? "Not collected yet. Backfill to fill it in." : hc.future ? "Later today" : hc.today ? "Partial: until " + fmtClock(s.synced, z.off) + ". Not in avg / day." : hc.tot === 0 ? "No merges" : isToday ? "" : "Complete day, counted in avg / day";
+            const leftPct = ((s.hover + 0.5) / n) * 100;
+            tipStyle = leftPct > 55 ? "right:" + (100 - leftPct + 1.5) + "%" : "left:" + (leftPct + 1.5) + "%";
+          }
+          // feed
+          const feed = isToday ? todayEv.slice().reverse().map((e) => ({ tm: s.tz === 0 ? fmtClock(e.at, z.off) : fmtClock24(e.at, z.off), sw: "background:var(--lane-" + ORG[e.org].lane + ")", repo: e.repo, num: e.num, kind: e.byMe && e.mine ? "yours · merged by you" : e.byMe ? "merged by you" : "yours · merged by a teammate", newCls: s.newIds[e.repo + "#" + e.num] ? "new" : "new hide" })) : [];
+          // breakdown table
+          let tbl = [], tblName = "Organization", tblMid = "Avg / day";
+          const dn = Math.max(1, days.length);
+          if (s.breakMode === "org") {
+            tbl = ORGS.map((o) => ({ o: o, v: rangeEv.filter((e) => e.org === o.id).length })).filter((r) => r.v > 0).sort((a, b) => b.v - a.v).map((r, i) => ({ rk: i + 1, sw: "background:var(--lane-" + r.o.lane + ")", name: r.o.name, sub: r.o.kind + " · " + ((n) => n + (n === 1 ? " repo" : " repos"))(new Set(rangeEv.filter((e) => e.org === r.o.id).map((e) => e.repo)).size), bar: "width:" + (r.v / Math.max(1, total)) * 100 + "%;background:var(--lane-" + r.o.lane + ")", n: r.v, mid: (rangeEv.filter((e) => e.org === r.o.id && dayIx(e.at, z.off) < tIx).length / dn).toFixed(2), pct: Math.round((r.v / Math.max(1, total)) * 100) + "%" }));
+          } else if (s.breakMode === "repo") {
+            tblName = "Repository";
+            const m = {}; rangeEv.forEach((e) => { m[e.repo] = (m[e.repo] || 0) + 1; });
+            tbl = Object.keys(m).sort((a, b) => m[b] - m[a]).map((k, i) => { const o = ORG[rangeEv.filter((e) => e.repo === k)[0].org]; return { rk: i + 1, sw: "background:var(--lane-" + o.lane + ")", name: k, sub: "", bar: "width:" + (m[k] / Math.max(1, total)) * 100 + "%;background:var(--lane-" + o.lane + ")", n: m[k], mid: (rangeEv.filter((e) => e.repo === k && dayIx(e.at, z.off) < tIx).length / dn).toFixed(2), pct: Math.round((m[k] / Math.max(1, total)) * 100) + "%" }; });
+          } else {
+            tblName = "Day"; tblMid = "Orgs";
+            const m = {}; rangeEv.forEach((e) => { const ix = dayIx(e.at, z.off); (m[ix] = m[ix] || []).push(e); });
+            const maxD = Math.max(1, ...Object.keys(m).map((k) => m[k].length));
+            tbl = Object.keys(m).map(Number).sort((a, b) => b - a).map((ix, i) => ({ rk: i + 1, sw: "background:var(--lane-1)", name: fmtDayLong(ix) + (ix === tIx ? " · today, so far" : ""), sub: "", bar: "width:" + (m[ix].length / maxD) * 100 + "%;background:var(--lane-1)", n: m[ix].length, mid: String(new Set(m[ix].map((e) => e.org)).size), pct: Math.round((m[ix].length / Math.max(1, total)) * 100) + "%" }));
+          }
+          const tblFull = tbl.length;
+          if (!s.showAll) tbl = tbl.slice(0, 6);
+          // banner
+          let banner = s.banner;
+          if (s.backfill >= 0 && s.backfill < 100) banner = { kind: "acc", text: "Backfilling Dec 9, 2025 – Jun 8 · " + s.backfill + "%. Covered days are already drawn.", prog: true };
+          else if (uncovered && s.backfill === -1) banner = { kind: "", text: "Saved data starts Jun 9. Fill in " + fmtDay(ser.firstIx) + ", 2025 – Jun 8 to complete " + range.label.toLowerCase() + "?", btn: "Backfill 6 months", act: () => this.startBackfill() };
+          const rangeWord = isToday ? "today" : range.id === "custom" ? "Oct 1 – Nov 30" : range.label + " + today";
+          const tzLabel = z.id;
+          const flowBase = rangeEv.length;
+          return {
+            themes: [{ label: "dark", cls: !s.light ? "on" : "", on: () => this.setState({ light: false }) }, { label: "light", cls: s.light ? "on" : "", on: () => this.setState({ light: true }) }],
+            widths: [{ label: "wide", cls: !s.narrow ? "on" : "", on: () => this.setState({ narrow: false }) }, { label: "narrow", cls: s.narrow ? "on" : "", on: () => this.setState({ narrow: true }) }],
+            jumps: [
+              { label: "Today", on: () => this.setState({ range: "today", hover: -1, showAll: false, log: "Today: hourly bars in " + z.id + " and a feed of today's merges. Titles are not collected, so rows show repo and PR number." }) },
+              { label: "1 year (needs backfill)", on: () => this.setState({ range: "365", hover: -1, showAll: false, log: "1 year starts before the ledger (Jun 9). The covered part is drawn and the rest is hatched. Averages use collected days only, until you backfill." }) },
+              { label: "Tokyo zone", on: () => this.setState({ tz: 2, hover: -1, log: "Asia/Tokyo: it is already 4:14 AM Thu Dec 10 there. Today is Dec 10, so the merges from 11:15 AM ET onward (1:15 AM JST) count today, and the 9:41 AM ET merge moves to Dec 9. Every bar re-bucketed from the saved UTC instants with no fetch." }) },
+              { label: "Refresh", on: () => this.doRefresh("Refresh today", 4) }
+            ],
+            reset: () => { this.timers.forEach((t) => clearTimeout(t)); this.setState(this.fresh(s.light)); },
+            stageCls: "stage " + (s.light ? "th-light" : "th-dark"),
+            winCls: "cw" + (s.narrow ? " narrow" : ""),
+            hosts: [
+              { host: "github.com", who: "octo-dev", cls: "host on", tip: "Verified · click to leave out of totals", on: () => this.setState({ log: "Account chips toggle like PwrAgent's machine chips. Prototype keeps github.com on." }) },
+              { host: "ghe.acme.io", who: "", cls: "host", tip: "No verified account on this host", on: () => this.setState({ log: "A muted chip is a host with no verified account. Clicking it opens Connect, which replaces the old Reconnect account button." }) }
+            ],
+            ranges: RANGES.map((r) => ({ label: r.label, cls: s.range === r.id ? "on" : "", on: () => this.setState({ range: r.id, hover: -1, showAll: false, breakMode: s.breakMode, log: r.id === "today" ? "Today: hourly, with a feed of today's merges." : r.id === "custom" ? "Custom shows inline From and To fields (fixed to Oct 1 – Nov 30 here). No fetch: it is inside the ledger." : r.label + " = " + r.n + " complete days + today. Read from the ledger, zero requests." + (r.n >= 182 ? " Weekly bars." : "") }) })),
+            customCls: s.range === "custom" ? "" : "hide",
+            cycleTz: () => this.setState({ tz: (s.tz + 1) % ZONES.length, hover: -1, log: "Zone → " + ZONES[(s.tz + 1) % ZONES.length].id + ". Re-bucketed from saved UTC instants with zero requests. Watch Today so far and the last bar move." }),
+            tzLabel: tzLabel,
+            liveCls: "live" + (s.syncing ? " spin" : ""),
+            syncLine: s.syncing ? "Checking since " + fmtClock(s.synced, z.off) + "…" : "Synced " + fmtClock(s.synced, z.off),
+            syncSub: "auto every 5 min",
+            syncShort: fmtClock(s.synced, z.off),
+            refreshLabel: s.syncing ? "Reading…" : "Refresh",
+            refresh: () => this.doRefresh("Refresh today", 4),
+            recheck: () => this.doRefresh("Re-check last 7 days", 38),
+            rebuild: () => this.setState({ menu: false, banner: { kind: "", text: "Rebuild discards the saved ledger (Jun 9 onward) and collects it again. Several minutes and thousands of requests. The current data stays up until the rebuild finishes.", btn: "Rebuild", act: () => this.setState({ banner: null, log: "Prototype stops here. The real rebuild streams in like the first run (4a)." }) }, log: "Rebuild asks first, in a banner rather than a modal, and keeps the current data visible." }),
+            toggleMenu: () => this.setState({ menu: !s.menu }),
+            menuOpen: s.menu,
+            bannerOn: !!banner,
+            bannerCls: "banner" + (banner && banner.kind ? " " + banner.kind : ""),
+            bannerText: banner ? banner.text : "",
+            bannerProg: !!(banner && banner.prog),
+            progStyle: "width:" + Math.max(0, s.backfill) + "%",
+            bannerBtn: !!(banner && banner.btn),
+            bannerBtnLabel: banner && banner.btn ? banner.btn : "",
+            bannerAct: () => { if (banner && banner.act) banner.act(); },
+            bannerClose: () => this.setState({ banner: null, backfill: s.backfill < 0 && uncovered ? -2 : s.backfill }),
+            filterChips: Object.keys(s.filt).map((k) => ({ label: (s.filt[k] === "inc" ? "+ " : "− ") + ORG[k].name, on: () => { const f = Object.assign({}, s.filt); delete f[k]; this.setState({ filt: f }); } })),
+            clearCls: Object.keys(s.filt).length ? "clear" : "hide",
+            clearFilters: () => this.setState({ filt: {} }),
+            metrics: [{ id: "merged", label: "Merged by me" }, { id: "mine", label: "My PRs merged" }].map((m) => ({ label: m.label, cls: s.metric === m.id ? "on" : "", on: () => this.setState({ metric: m.id, log: m.id === "merged" ? "Merged by me: mergedBy = your verified ID." : "My PRs merged: author = you, merged by anyone." }) })),
+            bigNum: total.toLocaleString(),
+            bigSub: (s.metric === "merged" ? "PRs merged by me" : "my PRs merged") + " · " + rangeWord + (isToday ? "" : " · " + todayEv.length + " today") + (uncovered && s.backfill < 100 ? " · partial range" : ""),
+            orgRows: orgRows,
+            chartTitle: isToday ? "Merges by hour · " + fmtDayLong(tIx) : ser.weekly ? "Weekly merges" : "Daily merges",
+            chartRight: "Stacked by organization · " + z.short + " days",
+            unhover: () => this.setState({ hover: -1 }),
+            yTicks: yTicks,
+            gridLines: gridLines,
+            cols: colVals,
+            uncOn: uncovered && s.backfill < 100,
+            uncStyle: "left:" + (Math.max(0, cols.filter((c) => c.unc).length / 2) / n) * 100 + "%",
+            uncText: "not collected",
+            tipOn: !!hc,
+            tipStyle: tipStyle,
+            tipTitle: tipTitle,
+            tipTotal: tipTotal,
+            tipRows: tipRows,
+            tipFoot: tipFoot,
+            xLabels: xLabels,
+            goToday: () => this.setState({ range: "today", hover: -1, log: "Today so far → Today range." }),
+            todayN: String(todayEv.length),
+            todaySub: "by " + fmtClock(s.synced, z.off) + " · typical by now " + pace.toFixed(1),
+            avg: avg.toFixed(1),
+            avgSub: days.length + " complete days · today excluded",
+            active: activeN + "/" + days.length,
+            activeSub: "complete days with a merge",
+            busiest: bestIx === null ? "—" : String(perDay[bestIx]),
+            busiestSub: bestIx === null ? "no complete days" : fmtDayLong(bestIx),
+            streak: streak + "d",
+            streakSub: streakEnd === null ? "" : "ended " + fmtDay(streakEnd),
+            lowerTitle: isToday ? "Today's merges" : "Breakdown",
+            showBreakSeg: !isToday,
+            breakModes: [{ id: "org", label: "Org" }, { id: "repo", label: "Repository" }, { id: "day", label: "Day" }].map((m) => ({ label: m.label, cls: s.breakMode === m.id ? "on" : "", on: () => this.setState({ breakMode: m.id, showAll: false }) })),
+            showFeed: isToday,
+            feed: feed,
+            feedEmpty: isToday && feed.length === 0,
+            feedEmptyText: "Nothing merged yet today in " + z.id + " (it is " + fmtClock(NOW, z.off) + " there). Yesterday's late merges are under " + fmtDay(tIx - 1) + ".",
+            showTable: !isToday,
+            tblName: tblName,
+            tblMid: tblMid,
+            tbl: tbl,
+            moreCls: tblFull > 6 && !s.showAll ? "more" : "hide",
+            moreLabel: "Show all " + tblFull,
+            showAll: () => this.setState({ showAll: true }),
+            flowRange: rangeWord,
+            flowCreated: String(Math.round(flowBase * 1.12) + 3),
+            flowMerged: String(Math.round(flowBase * 0.94)),
+            flowOpen: "9",
+            flowClosed: String(Math.max(1, Math.round(flowBase * 0.04))),
+            ledgerLine: "Ledger: " + this.known().length.toLocaleString() + " PRs since " + (s.backfill >= 100 ? "Nov 1, 2025" : "Jun 9, 2026") + " · 1.4 MB",
+            readout: s.log
+          };
+        }
+      }
+    </script>
+  </body>
+</html>
