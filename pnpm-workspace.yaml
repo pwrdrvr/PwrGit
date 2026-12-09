@@ -12,6 +12,10 @@ overrides:
   glob: "14.0.6"
   "minimatch@>=9 <12": "11.0.10"
   tar: "8.0.4"
+  # dependency-cruiser@18.9.1 pins enhanced-resolve@5.27.2 (published 2026-12-04,
+  # still inside the 7-day cooldown until 2026-12-11). Keep the already-pinned
+  # mature 5.27.0 instead of adding an unapproved cooldown exemption.
+  "dependency-cruiser>enhanced-resolve": "5.27.0"
 
 # Ignore machine-local hooks so every install hashes only .pnpmfile.cjs.
 globalPnpmfile: null
@@ -53,6 +57,11 @@ minimumReleaseAge: 10080
 # Versions allowed past the gate. `name` exempts a package outright; the
 # `name@version` form exempts one reviewed release and nothing else — prefer it.
 minimumReleaseAgeExclude:
+  # Published 2026-12-07; ships merged upstream PRs #1133, #1135, and #1136
+  # (SCC-scoped cycles, O(V+E) reachability, and linear completion/dependents).
+  # Owner-approved before the seven-day cooldown ends.
+  - "dependency-cruiser@18.9.1"
+
   # Required by the patched glob release.
   - "path-scurry@3.0.0"
 
@@ -83,10 +92,11 @@ minimumReleaseAgeExclude:
 patchedDependencies:
   # Preserve @electron/asar@3 and rimraf@2 compatibility when overriding glob to v14.
   "@electron/asar@3.4.1": patches/@electron__asar@3.4.1.patch
-  # Backport sverweij/dependency-cruiser#1136 (merged) and #1137 at
-  # a71569c64ffbd3503b78951ce451064cf53ad9a3, with local resolution invalidation fixes.
-  # Retire once a published version includes the optimizations and passes depcruise-cache.test.mjs.
-  dependency-cruiser@18.9.0: patches/dependency-cruiser@18.9.0.patch
+  # Backport sverweij/dependency-cruiser#1137 at
+  # f26eb25a01fab190a94924e6f673173377818538, plus local resolution invalidation fixes
+  # (cachedTargetsExist, directory symlinks, non-scannable couldNotResolve, and resolved-import stem shadowing).
+  # Retire once a published version includes #1137 and passes depcruise-cache.test.mjs.
+  dependency-cruiser@18.9.1: patches/dependency-cruiser@18.9.1.patch
   # Finish hashing downloaded headers before tar 8 extracts them.
   node-gyp@12.4.0: patches/node-gyp@12.4.0.patch
   rimraf@2.6.3: patches/rimraf@2.6.3.patch
