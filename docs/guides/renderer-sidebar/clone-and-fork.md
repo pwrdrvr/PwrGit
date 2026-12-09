@@ -63,7 +63,11 @@ in flight, a 404, one row or many. A message clamps to two lines. Rows are
 held, dimmed, while the next search runs, ranked against the query they
 answered, and kept through a pick so a same-named row on another instance is
 one click away. A pick never reorders them. Held rows from an instance that
-leaves the search (signed out or switched off mid-dialog) are dropped.
+leaves the search (signed out or switched off mid-dialog) are dropped. **A
+settled search or exact-name / local-path check picks the top (or arrowed)
+row automatically** (`autoPickCloneSource`, keeping the typed query and focus
+in the box, ignoring hover, and letting ArrowUp/ArrowDown step an automatic
+pick; `clone-auto-pick.property.test.ts`).
 `clone-search.model.test.tsx` models the box's rows, highlight and picks
 through late, out-of-order and failed answers (`MBT_RUNS=300` locally).
 **An All search names every instance it could not ask.** Main returns

@@ -1053,3 +1053,41 @@ it("resolves a bare owner/name to the sole signed-out self-hosted instance inste
   });
   expect(container.querySelector(".clone-source-row__host")?.textContent).toBe("gitlab.northwind-labs.net");
 });
+
+it("auto-selects a pasted repository URL once confirmed so Clone repository is ready without clicking", async () => {
+  mockForge(preflight());
+  await openDialog();
+  const input = container.querySelector<HTMLInputElement>("#clone-source")!;
+  await setValue(input, "https://github.com/octo-labs/sparkline");
+  await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+
+  const rowEl = container.querySelector<HTMLButtonElement>(".clone-source-row")!;
+  expect(rowEl.classList.contains("is-picked")).toBe(true);
+  expect(input.value).toBe("https://github.com/octo-labs/sparkline");
+  expect(submit().disabled).toBe(false);
+
+  await act(async () => submit().click());
+  expect(dispatchMock).toHaveBeenCalledWith("repo:clone", expect.objectContaining({
+    nameWithOwner: "octo-labs/sparkline",
+    host: "github",
+    hostname: "github.com"
+  }));
+});
+
+it("moves an automatic pick with ArrowDown/ArrowUp across settled search results", async () => {
+  const forge = mockTwoInstances();
+  await openDialog();
+  const input = container.querySelector<HTMLInputElement>("#clone-source")!;
+  await setValue(input, "paper/kite");
+  await forge.answer([row("paper/kite", "github.com"), row("paper/kite", LAB_HOST)]);
+
+  const rows = () => [...container.querySelectorAll<HTMLButtonElement>(".clone-source-row")];
+  expect(rows()[0]!.classList.contains("is-picked")).toBe(true);
+  expect(container.querySelector(".clone-protocol small")?.textContent).toBe("git@github.com:paper/kite.git");
+
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+  });
+  expect(rows()[1]!.classList.contains("is-picked")).toBe(true);
+  expect(container.querySelector(".clone-protocol small")?.textContent).toBe(`git@${LAB_HOST}:paper/kite.git`);
+});

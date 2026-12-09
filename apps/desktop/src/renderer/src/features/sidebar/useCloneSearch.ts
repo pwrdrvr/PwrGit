@@ -65,6 +65,10 @@ export type CloneSearch = {
    *  live box, so a stale list held through the next request keeps its order
    *  instead of reshuffling under the pointer on every keystroke. */
   query: string;
+  /** The exact query + scope key `repositories` (or `error`) answered.
+   *  Compared synchronously on render so a scope or query change is never read
+   *  as settled for a single frame before the search effect runs. */
+  answeredKey: string;
   /** True from the keystroke, not from the request — the gap is the debounce,
    *  and a box that looks idle during it reads as "found nothing". */
   searching: boolean;
@@ -75,7 +79,23 @@ export type CloneSearch = {
   skipped: CloneSearchSkip[];
 };
 
-const IDLE: CloneSearch = { repositories: [], query: "", searching: false, error: null, skipped: [] };
+export function cloneSearchKey(input: {
+  query: string;
+  host: ForgeKind | "all";
+  hostname?: string | undefined;
+  instanceSet?: string | undefined;
+}): string {
+  return `${input.host}|${input.hostname ?? ""}|${input.instanceSet ?? ""}|${input.query.trim()}`;
+}
+
+const IDLE: CloneSearch = {
+  repositories: [],
+  query: "",
+  answeredKey: "",
+  searching: false,
+  error: null,
+  skipped: []
+};
 
 /**
  * Repositories matching what is in the search box, from the forge's own
@@ -112,6 +132,7 @@ export function useCloneSearch(input: {
 
   useEffect(() => {
     const trimmed = query.trim();
+    const requestKey = cloneSearchKey({ query: trimmed, host, hostname, instanceSet });
     const asked = hostname !== undefined
       ? new Set([hostname])
       : instanceSet === undefined
@@ -137,6 +158,7 @@ export function useCloneSearch(input: {
     setState((current) => ({
       repositories: keep(current.repositories),
       query: current.query,
+      answeredKey: current.answeredKey,
       searching: true,
       error: null,
       skipped: keep(current.skipped)
@@ -154,6 +176,7 @@ export function useCloneSearch(input: {
           setState({
             repositories: result.value.repositories,
             query: trimmed,
+            answeredKey: requestKey,
             searching: false,
             error: null,
             skipped: result.value.skipped
@@ -162,6 +185,7 @@ export function useCloneSearch(input: {
           setState({
             repositories: [],
             query: trimmed,
+            answeredKey: requestKey,
             searching: false,
             error: host !== "all" && FORGE_UNASKED_CODES.has(result.error.code)
               ? null

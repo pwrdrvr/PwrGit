@@ -49,12 +49,24 @@ test("limited-history clone surfaces render and say what the board says", async 
       await page.locator(".clone-source-row").first().click();
       const row = page.locator(".clone-history");
       const submit = page.locator(".clone-dialog__submit");
+      const assertCheckboxAligned = async (state: string) => {
+        const box = (await row.locator("input[type=checkbox]").boundingBox())!;
+        const title = (await row.locator("strong").boundingBox())!;
+        const boxCenter = box.y + box.height / 2;
+        const titleCenter = title.y + title.height / 2;
+        expect(
+          Math.abs(boxCenter - titleCenter),
+          `Recent history checkbox center (${boxCenter.toFixed(1)}) should align with title center (${titleCenter.toFixed(1)}) [${theme}, ${state}]`
+        ).toBeLessThanOrEqual(1.5);
+      };
       await expect(row).toContainText("Recent history only");
       await expect(row.locator("input[type=checkbox]")).not.toBeChecked();
+      await assertCheckboxAligned("off");
       await expect(submit).toBeEnabled();
       await shoot(`clone-off-${theme}`, ".clone-dialog");
 
       await row.locator("input[type=checkbox]").check();
+      await assertCheckboxAligned("on");
       const presets = row.locator(".clone-history__choice");
       await expect(presets).toHaveText(["90 days", "180 days", "1 year", "100 commits", "1,000 commits", "5,000 commits", "Custom…"]);
       await expect(row.getByRole("button", { name: "1 year" })).toHaveAttribute("aria-pressed", "true");
