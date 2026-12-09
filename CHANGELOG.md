@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.73.0 - 2026-12-08
+
+- Clone - Automatically select the top result or the result highlighted with the arrow keys once search finishes, while preserving manual selections and keeping focus in the search box.
+- Clone - Fixed a search hang and aligned the Recent history only checkbox with its label.
+
 ## v0.72.1 - 2026-12-07
 
 - Authored work - Reduced repeated Git and filesystem reads by reusing verified commit and author information when it hasn’t changed.
