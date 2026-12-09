@@ -391,7 +391,6 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
 .activity-popover__surface p { margin: 0; color: var(--text-secondary); line-height: 1.5; }
 .activity-popover__surface small { font-weight: 400; }
 .activity-coverage > button { color: var(--status-warning); background: var(--warn-soft); }
-.activity-coverage > button::before { content: "⚠" / ""; }
 /* useControlsFit's ladder: 1 drops account logins, 2 also shortens coverage
    chips. While measuring, nothing may wrap or shrink. */
 .activity-controls[data-measuring],

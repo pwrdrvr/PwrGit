@@ -26,6 +26,7 @@ import {
 } from "@pwrgit/shared";
 import { ChevronGlyph } from "../../lib/ChevronGlyph";
 import { RefreshGlyph } from "../../lib/RefreshGlyph";
+import { WarningGlyph } from "../../lib/WarningGlyph";
 import { dispatch } from "../../lib/pwrgit";
 import { restoreFocus, useDismissable } from "../../lib/useDismissable";
 import { useModal } from "../../lib/useModal";
@@ -980,6 +981,7 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
               className="activity-coverage"
               button={
                 <>
+                  <WarningGlyph size={12} />
                   <span className="activity-coverage__long">
                     {blocked.length} {blocked.length === 1 ? "org" : "orgs"}{" "}
                     not covered
