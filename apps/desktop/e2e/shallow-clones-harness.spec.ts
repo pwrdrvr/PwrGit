@@ -50,10 +50,14 @@ test("limited-history clone surfaces render and say what the board says", async 
       const row = page.locator(".clone-history");
       const submit = page.locator(".clone-dialog__submit");
       const assertCheckboxAligned = async (state: string) => {
-        const box = (await row.locator("input[type=checkbox]").boundingBox())!;
-        const title = (await row.locator("strong").boundingBox())!;
-        const boxCenter = box.y + box.height / 2;
-        const titleCenter = title.y + title.height / 2;
+        const { boxCenter, titleCenter } = await row.evaluate((el) => {
+          const box = el.querySelector("input[type=checkbox]")!.getBoundingClientRect();
+          const title = el.querySelector("strong")!.getBoundingClientRect();
+          return {
+            boxCenter: box.y + box.height / 2,
+            titleCenter: title.y + title.height / 2
+          };
+        });
         expect(
           Math.abs(boxCenter - titleCenter),
           `Recent history checkbox center (${boxCenter.toFixed(1)}) should align with title center (${titleCenter.toFixed(1)}) [${theme}, ${state}]`
