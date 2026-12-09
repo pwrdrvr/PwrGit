@@ -144,7 +144,7 @@ import {
   readLogSnapshot,
   subscribeLogEntries
 } from "./logs";
-import { contributionWindowProfile, openContributionsWindow } from "./contributions-window";
+import { closeContributionsWindow, contributionWindowProfile, openContributionsWindow } from "./contributions-window";
 import { openLogsWindow } from "./logs-window";
 import {
   createRendererErrorLog,
@@ -1281,6 +1281,8 @@ if (!gotSingleInstanceLock) {
       onDeleted: (deletedProfileId, activeProfileId) => {
         // A renderer's profile binding is immutable, so it cannot survive the
         // row it represents. Drop ephemeral selections/reveals and close it.
+        closeContributionsWindow(deletedProfileId);
+        contributionService.abortProfile(deletedProfileId);
         pendingReveals.delete(deletedProfileId);
         profileScans.abort(deletedProfileId);
         prService.invalidatePendingWrites();

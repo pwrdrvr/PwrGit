@@ -18,6 +18,10 @@ export function contributionWindowProfile(window: BrowserWindow | null): string 
   return null;
 }
 
+export function closeContributionsWindow(profileId: string) {
+  contributionWindows.get(profileId)?.close();
+}
+
 export function openContributionsWindow(
   profileId: string,
   appearance: AppAppearance

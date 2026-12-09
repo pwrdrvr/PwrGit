@@ -1,8 +1,15 @@
 import {
   canonicalForgeHostname,
   contributionWindow,
+  contributionCoverageGap,
+  contributionRangeDates,
+  dayStart,
+  localContributionDate,
+  shiftContributionDate,
   type ContributionAccountScope,
   type ContributionIdentity,
+  type ContributionCoverage,
+  type ContributionSyncMode,
   type ContributionLedger,
   type ContributionBlockedOrganization,
   type ContributionRepo,
@@ -11,7 +18,7 @@ import {
   type ContributionWindow,
   type ForgeKind
 } from "@pwrgit/shared";
-import { ContributionLedgerStore, decodeLegacyContributionSnapshot } from "./contribution-ledger";
+import { CONTRIBUTION_RETENTION_MS, ContributionLedgerStore, decodeLegacyContributionSnapshot } from "./contribution-ledger";
 import type { DB } from "../persistence/db";
 import type { ForgeHosts } from "./hosts";
 import {
@@ -61,10 +68,49 @@ function key(scope: ContributionScope): string {
   ]);
 }
 
+const accountKey = ({ profileId, host, viewerId }: ContributionAccountScope) =>
+  JSON.stringify([profileId, host, viewerId]);
+
+function newSnapshot(profileId: string, identity: ContributionIdentity, window: ContributionWindow): ContributionSnapshot {
+  return {
+      version: 1,
+      profileId,
+      identity,
+      window,
+      status: "collecting",
+      startedAt: new Date().toISOString(),
+      refreshedAt: null,
+      repos: [],
+      records: [],
+      organizations: [],
+      inventoryComplete: false,
+      inventoryExpected: null,
+      inventoryReceived: 0,
+      inventorySeen: [],
+      organizationsComplete: false,
+      repoCursor: null,
+      orgCursor: null,
+      repoIndex: 0,
+      prCursor: null,
+      pages: 0,
+      retryAt: null,
+      issues: [],
+      authoredInventory: {
+        cursor: null,
+        expected: null,
+        received: 0,
+        seen: [],
+        complete: false
+      }
+    };
+}
+
 export class ContributionService {
   private jobs = new Map<string, Job>();
   private starting = false;
   private readonly ledger: ContributionLedgerStore;
+  private readonly ledgerJobs = new Map<string, { controller: AbortController; done: Promise<ContributionLedger | null> }>();
+  private ledgerTail: Promise<unknown> = Promise.resolve();
   constructor(
     private readonly db: DB,
     private readonly hosts: Pick<ForgeHosts, "kindFor" | "isEnabled">,
@@ -149,7 +195,7 @@ export class ContributionService {
   }
   readLedger(scope: ContributionAccountScope): ContributionLedger | null {
     this.validateLocalScope(scope.profileId, scope.host);
-    return this.ledger.read(scope);
+    return this.ledger.read(scope, this.ledgerJobs.has(accountKey(scope)));
   }
   openLedger(scope: ContributionAccountScope, identity: ContributionIdentity): ContributionLedger | null {
     this.validateLocalScope(scope.profileId, scope.host);
@@ -157,6 +203,127 @@ export class ContributionService {
       throw new Error("Saved contributions account identity did not match.");
     this.ledger.migrate(scope, identity);
     return this.readLedger(scope);
+  }
+  findLedger(profileId: string, host: string, login?: string): ContributionLedger | null {
+    this.validateLocalScope(profileId, host);
+    const viewerId = this.ledger.latestViewer(profileId, host, login);
+    return viewerId ? this.readLedger({ profileId, host, viewerId }) : null;
+  }
+  async verifyLedger(profileId: string, host: string) {
+    const identity = await this.provider(profileId, host).verify(new AbortController().signal);
+    if (identity.host !== host) throw new Error("Forge identity did not match the requested host.");
+    const scope = { profileId, host, viewerId: identity.id };
+    return { identity, ledger: this.openLedger(scope, identity) };
+  }
+
+  syncLedger(
+    scope: ContributionAccountScope,
+    mode: ContributionSyncMode,
+    timezone: string,
+    requested?: ContributionCoverage
+  ): Promise<ContributionLedger | null> {
+    const key = accountKey(scope);
+    const existing = this.ledgerJobs.get(key);
+    if (existing) return existing.done;
+    const controller = new AbortController();
+    const done = this.ledgerTail.then(() =>
+      this.collectLedger(scope, mode, timezone, controller.signal, requested)
+    ).finally(() => this.ledgerJobs.delete(key));
+    this.ledgerJobs.set(key, { controller, done });
+    this.ledgerTail = done.catch(() => undefined);
+    return done;
+  }
+
+  private async collectLedger(
+    scope: ContributionAccountScope,
+    mode: ContributionSyncMode,
+    timezone: string,
+    signal: AbortSignal,
+    requested?: ContributionCoverage
+  ): Promise<ContributionLedger | null> {
+    signal.throwIfAborted();
+    this.validateLocalScope(scope.profileId, scope.host);
+    const saved = this.ledger.read(scope);
+    const now = new Date();
+    const end = now.toISOString();
+    const floor = new Date(+now - CONTRIBUTION_RETENTION_MS).toISOString();
+    const today = localContributionDate(now, timezone);
+    if (saved?.retryAt && Date.parse(saved.retryAt) > +now)
+      throw new Error(`The rate limit resets at ${saved.retryAt}.`);
+    const resume = this.ledger.checkpoint(scope);
+    const resumePass = resume && (resume.mode === mode || mode === "automatic" || mode === "refresh");
+    let bounds: ContributionCoverage = { start: dayStart(contributionRangeDates("90", timezone, now).startDate, timezone), end };
+    // Keep the old cursor when the window has been shut across multiple days.
+    const settle = !saved?.settledAt ||
+      localContributionDate(new Date(saved.settledAt), timezone) !== today;
+    const settleStart = dayStart(shiftContributionDate(today, -1), timezone);
+    const isIncremental = Boolean(saved?.syncedThrough) && mode !== "backfill" && mode !== "rebuild";
+    if (isIncremental && saved?.syncedThrough) {
+      const overlap = new Date(Date.parse(saved.syncedThrough) - 10 * 60_000).toISOString();
+      bounds.start = settle && settleStart < overlap ? settleStart : overlap;
+      if (mode === "recheck") {
+        const week = dayStart(shiftContributionDate(today, -7), timezone);
+        if (week < bounds.start) bounds.start = week;
+      }
+      if ((settle || mode === "recheck") && saved.partialFrom && saved.partialFrom < bounds.start)
+        bounds.start = saved.partialFrom;
+    }
+    if (mode === "rebuild") bounds.start = saved?.coverage[0]?.start ?? bounds.start;
+    if (mode === "backfill" && !resumePass) {
+      if (!requested || !saved?.syncedThrough ||
+          !Number.isFinite(Date.parse(requested.start)) || !Number.isFinite(Date.parse(requested.end)))
+        return saved;
+      const from = new Date(requested.start).toISOString();
+      const to = new Date(requested.end).toISOString();
+      const gap = contributionCoverageGap(saved.coverage, {
+        start: from < floor ? floor : from,
+        end: to < saved.syncedThrough ? to : saved.syncedThrough
+      });
+      if (!gap) return saved;
+      bounds = gap;
+    }
+    if (bounds.start < floor) bounds.start = floor;
+    if (bounds.start >= bounds.end) return saved;
+    const provider = this.provider(scope.profileId, scope.host);
+    const identity = await provider.verify(signal);
+    if (identity.id !== scope.viewerId || identity.host !== scope.host)
+      throw new Error("The active account changed. Reconnect Contributions.");
+    const window = {
+      ...bounds, timezone: "UTC",
+      startDate: bounds.start.slice(0, 10), endDate: bounds.end.slice(0, 10)
+    };
+    const snapshot = resumePass ? resume.snapshot : newSnapshot(scope.profileId, identity, window);
+    const activeMode = resumePass ? resume.mode : mode;
+    // A checkpoint keeps its original ordering, even if it already committed
+    // partial records from the first pass. Persist that ordering with it.
+    const recentFirst = resumePass ? resume.recentFirst : isIncremental;
+    snapshot.identity = identity;
+    snapshot.status = "collecting";
+    snapshot.accessibleComplete = false;
+    snapshot.issues = [];
+    snapshot.retryAt = null;
+    let nextCheckpoint = 0;
+    const checkpoint = (snapshot: ContributionSnapshot) => {
+      // Persist streamed progress without reserializing an unchanged account
+      // after every repository in a burst of batched first pages.
+      if (snapshot.status === "collecting" && Date.now() < nextCheckpoint) return;
+      this.ledger.saveCheckpoint(scope, { mode: activeMode, snapshot, recentFirst });
+      nextCheckpoint = Date.now() + 750;
+    };
+    checkpoint(snapshot);
+    await this.collect(scope, snapshot, provider, signal, checkpoint, recentFirst);
+    if (signal.aborted || !this.db.prepare("SELECT 1 FROM profiles WHERE id=?").get(scope.profileId)) return null;
+    this.ledger.commit(scope, snapshot, activeMode,
+      activeMode !== "backfill" && (snapshot.window.start <= settleStart || !saved?.syncedThrough), recentFirst);
+    return this.ledger.read(scope);
+  }
+
+  async clearLedger(scope: ContributionAccountScope): Promise<void> {
+    this.validateLocalScope(scope.profileId, scope.host);
+    const job = this.ledgerJobs.get(accountKey(scope));
+    job?.controller.abort();
+    await job?.done.catch(() => undefined);
+    this.ledger.clear(scope);
   }
   private save(snapshot: ContributionSnapshot): void {
     const stored: StoredSnapshot = {
@@ -232,37 +399,7 @@ export class ContributionService {
     if (cached?.status === "complete") return cached;
     if (cached?.retryAt && Date.parse(cached.retryAt) > Date.now())
       throw new Error(`Resume after ${cached.retryAt}.`);
-    const snapshot: ContributionSnapshot = cached ?? {
-      version: 1,
-      profileId: scope.profileId,
-      identity,
-      window,
-      status: "collecting",
-      startedAt: new Date().toISOString(),
-      refreshedAt: null,
-      repos: [],
-      records: [],
-      organizations: [],
-      inventoryComplete: false,
-      inventoryExpected: null,
-      inventoryReceived: 0,
-      inventorySeen: [],
-      organizationsComplete: false,
-      repoCursor: null,
-      orgCursor: null,
-      repoIndex: 0,
-      prCursor: null,
-      pages: 0,
-      retryAt: null,
-      issues: [],
-      authoredInventory: {
-        cursor: null,
-        expected: null,
-        received: 0,
-        seen: [],
-        complete: false
-      }
-    };
+    const snapshot = cached ?? newSnapshot(scope.profileId, identity, window);
     // Retry skipped work only after the accessible pass finishes. Rewinding
     // every interrupted activation could starve repositories beyond its budget.
     if (cached?.accessibleComplete) {
@@ -307,10 +444,12 @@ export class ContributionService {
     return snapshot;
   }
   private async collect(
-    scope: ContributionScope,
+    scope: Pick<ContributionScope, "profileId" | "host">,
     snapshot: ContributionSnapshot,
     provider: ContributionProvider,
-    signal: AbortSignal
+    signal: AbortSignal,
+    save = (snapshot: ContributionSnapshot) => this.save(snapshot),
+    recentFirst = false
   ): Promise<void> {
     let activationPages = 0;
     let stage = "Repository discovery";
@@ -361,7 +500,7 @@ export class ContributionService {
         snapshot.blockedRepoIds.push(id);
       snapshot.repoIndex++;
       snapshot.prCursor = null;
-      this.save(snapshot);
+      save(snapshot);
     };
     const inventorySso = (cause: unknown) => {
       if (!(cause instanceof ContributionSsoError) || signal.aborted)
@@ -371,7 +510,7 @@ export class ContributionService {
         repoId: null,
         message: `${stage}: ${cause.message}`
       });
-      this.save(snapshot);
+      save(snapshot);
     };
     const nextCursor = (
       previous: string | null,
@@ -456,7 +595,7 @@ export class ContributionService {
           snapshot.repoCursor = cursor;
           snapshot.inventoryComplete = !page.more;
           snapshot.pages++;
-          this.save(snapshot);
+          save(snapshot);
         }
       } catch (cause) {
         inventorySso(cause);
@@ -477,7 +616,7 @@ export class ContributionService {
           snapshot.orgCursor = cursor;
           snapshot.organizationsComplete = !page.more;
           snapshot.pages++;
-          this.save(snapshot);
+          save(snapshot);
         }
       } catch (cause) {
         inventorySso(cause);
@@ -500,7 +639,8 @@ export class ContributionService {
           const page = await provider.authored(
             snapshot.identity,
             inventory.cursor,
-            signal
+            signal,
+            recentFirst
           );
           if (
             page.totalCount === undefined ||
@@ -583,22 +723,29 @@ export class ContributionService {
             addBlocked(page.blockedOrganizations ?? []);
           }
           inventory.skipped = skippedTotal;
-          inventory.exhausted = !page.more;
+          // When scanning by updatedAt, validate the prefix and process the
+          // whole boundary page before stopping. A skipped SSO entry can
+          // conceal a newer PR and must keep accessible coverage partial.
+          const boundaryReached = recentFirst && !skippedTotal && page.oldestUpdatedAt &&
+            Date.parse(page.oldestUpdatedAt) < Date.parse(snapshot.window.start);
+          inventory.exhausted = !page.more || Boolean(boundaryReached);
           inventory.cursor = cursor;
           inventory.expected = page.totalCount;
           inventory.received = received;
           inventory.seen = [...seen];
-          inventory.complete = !page.more && skippedTotal === 0;
+          inventory.complete = inventory.exhausted && skippedTotal === 0;
           records.clear();
           for (const [id, row] of additions) records.set(id, row);
           snapshot.records = [...records.values()];
           snapshot.pages++;
-          this.save(snapshot);
+          save(snapshot);
         }
       } catch (cause) {
         inventorySso(cause);
       }
       stage = "Repository PR collection";
+      let prefetched = new Map<string, Awaited<ReturnType<ContributionProvider["pulls"]>>>();
+      let singlePageThrough = -1;
       while (snapshot.repoIndex < snapshot.repos.length) {
         const repo = snapshot.repos[snapshot.repoIndex]!;
         issueRepoId = repo.id;
@@ -610,18 +757,35 @@ export class ContributionService {
         // Do not scan tens of thousands of unrelated PRs in contributed projects.
         if (repo.source === "authored_inventory") {
           snapshot.repoIndex++;
-          this.save(snapshot);
+          save(snapshot);
           continue;
         }
-        await request();
         let page: Awaited<ReturnType<ContributionProvider["pulls"]>>;
         try {
-          page = await provider.pulls(
-            snapshot.identity,
-            repo,
-            snapshot.prCursor,
-            signal
-          );
+          if (recentFirst && !snapshot.prCursor && !prefetched.has(repo.id) &&
+              provider.firstMergedPages && snapshot.repoIndex > singlePageThrough) {
+            const end = snapshot.repoIndex + 20;
+            const batch = snapshot.repos.slice(snapshot.repoIndex, end)
+              .filter(candidate => candidate.source !== "authored_inventory" && !blocked(candidate));
+            if (batch.length > 1) {
+              await request();
+              try {
+                prefetched = await provider.firstMergedPages(snapshot.identity, batch, signal);
+              } catch (cause) {
+                if (!(cause instanceof ContributionSsoError) || signal.aborted) throw cause;
+                // Re-read this batch individually to attribute the SSO refusal.
+                singlePageThrough = end - 1;
+              }
+            }
+          }
+          const cached = snapshot.prCursor ? undefined : prefetched.get(repo.id);
+          if (cached) {
+            page = cached;
+            prefetched.delete(repo.id);
+          } else {
+            await request();
+            page = await provider.pulls(snapshot.identity, repo, snapshot.prCursor, signal);
+          }
         } catch (cause) {
           if (!(cause instanceof ContributionSsoError) || signal.aborted)
             throw cause;
@@ -638,17 +802,14 @@ export class ContributionService {
             Date.parse(row.mergedAt) < Date.parse(snapshot.window.end) &&
             row.mergedBy === snapshot.identity.id
         );
-        const next = new Map(records);
-        for (const row of additions) {
-          const id = JSON.stringify([row.repo.id, row.id]);
-          if (!next.has(id)) next.set(id, row);
-        }
-        if (next.size > RECORD_CAP)
+        const unseen = new Map(additions.map(row => [JSON.stringify([row.repo.id, row.id]), row]));
+        for (const id of unseen.keys()) if (records.has(id)) unseen.delete(id);
+        if (records.size + unseen.size > RECORD_CAP)
           throw new Error(
             "Matching metadata exceeds the 20,000-PR storage limit. Select a shorter range."
           );
-        for (const [id, row] of next) records.set(id, row);
-        snapshot.records = [...records.values()];
+        for (const [id, row] of unseen) records.set(id, row);
+        if (unseen.size) snapshot.records = [...records.values()];
         if (
           !page.more ||
           (page.oldestUpdatedAt !== null &&
@@ -659,7 +820,7 @@ export class ContributionService {
           snapshot.prCursor = null;
         } else snapshot.prCursor = cursor;
         snapshot.pages++;
-        this.save(snapshot);
+        save(snapshot);
       }
       stage = "Authored PR lifecycle collection";
       // Lifecycle requests span repositories; a refusal cannot be assigned to one.
@@ -691,7 +852,7 @@ export class ContributionService {
           addBlocked(cause.organizations, pending[0]!.repo);
           snapshot.blockedLifecycleIds ??= [];
           snapshot.blockedLifecycleIds.push(pending[0]!.id);
-          this.save(snapshot);
+          save(snapshot);
           continue;
         }
         if (pages.length !== pending.length)
@@ -807,7 +968,7 @@ export class ContributionService {
           );
         for (const update of updates) update.row.lifecycle = update.lifecycle;
         snapshot.pages++;
-        this.save(snapshot);
+        save(snapshot);
       }
       signal.throwIfAborted();
       snapshot.accessibleComplete = true;
@@ -845,7 +1006,7 @@ export class ContributionService {
     if (
       this.db.prepare("SELECT 1 FROM profiles WHERE id=?").get(scope.profileId)
     )
-      this.save(snapshot);
+      save(snapshot);
   }
   async cancel(scope: ContributionScope): Promise<void> {
     this.validateLocalScope(scope.profileId, scope.host);
@@ -875,10 +1036,16 @@ export class ContributionService {
       )
       .run(scope.profileId, scope.host, scope.viewerId);
   }
+  abortProfile(profileId: string): void {
+    for (const [key, job] of this.ledgerJobs) {
+      if ((JSON.parse(key) as string[])[0] === profileId) job.controller.abort();
+    }
+  }
   stop(): void {
+    for (const job of this.ledgerJobs.values()) job.controller.abort();
     for (const job of this.jobs.values()) job.controller.abort();
   }
   async settled(): Promise<void> {
-    await Promise.all([...this.jobs.values()].map((job) => job.done));
+    await Promise.allSettled([...this.jobs.values(), ...this.ledgerJobs.values()].map((job) => job.done));
   }
 }

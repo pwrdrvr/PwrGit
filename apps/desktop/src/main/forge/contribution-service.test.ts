@@ -1023,3 +1023,79 @@ it.each(["UTC", "Asia/Tokyo"])("retains previously collected events when changin
   expect(contributionRows(service.readLedger(scope)!.records, identity.id, window).map(record => record.id)).toEqual(["P1"]);
   expect(service.readLedger({ ...scope, profileId: "profile2" })).toBeNull();
 });
+
+describe("account ledger sync model", () => {
+  it("merges overlapping updates across the fall DST transition, with a bounded repo request count", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-11-01T05:55:00Z"));
+      const repos = Array.from({ length: 41 }, (_, index) => ({ ...repo, id: `repo-${index}` }));
+      const allMerges = [
+        "2026-11-01T05:21:00Z", "2026-11-01T05:50:00Z", "2026-11-01T06:15:00Z",
+        "2026-11-01T06:45:00Z", "2026-11-02T05:06:00Z"
+      ].map((at, index) => ({ ...row(`merge-${index}`, at), repo: repos[index]! }));
+      const pageAt = (target: ContributionRepo) => {
+        const found = allMerges.filter(merge => merge.repo.id === target.id && Date.parse(merge.mergedAt!) < Date.now());
+        return { ...page(found), oldestUpdatedAt: found[0]?.mergedAt ?? null };
+      };
+      const provider = base();
+      provider.repositories = async () => page(repos);
+      provider.pulls = vi.fn(async (_identity, target) => pageAt(target));
+      provider.firstMergedPages = vi.fn(async (_identity, batch) => new Map(batch.map(target => [target.id, pageAt(target)])));
+      provider.authored = vi.fn(async () => page([]));
+      const { service } = setup(provider);
+      const observed = [];
+      for (const now of ["2026-11-01T05:55:00Z", "2026-11-01T06:20:00Z", "2026-11-01T06:48:00Z", "2026-11-02T05:10:00Z"]) {
+        vi.setSystemTime(new Date(now));
+        const ledger = await service.syncLedger(scope, "automatic", "America/New_York");
+        const expected = allMerges.filter(merge => Date.parse(merge.mergedAt!) < Date.now());
+        expect(ledger?.records.map(merge => merge.id).sort()).toEqual(expected.map(merge => merge.id).sort());
+        expect(ledger?.syncedThrough).toBe(new Date(now).toISOString());
+        expect(service.readLedger({ ...scope, profileId: "profile2" })).toBeNull();
+        observed.push(ledger);
+      }
+      expect(observed[0]?.coveredFrom).toBe(observed[3]?.coveredFrom);
+      expect(observed[2]?.settledAt).toBe(observed[0]?.settledAt);
+      expect(observed[3]?.settledAt).toBe("2026-11-02T05:10:00.000Z");
+      // Initial stock walks all 41; each top-up asks for two batches plus the tail.
+      expect(provider.pulls).toHaveBeenCalledTimes(44);
+      expect(provider.firstMergedPages).toHaveBeenCalledTimes(6);
+      expect(provider.authored).toHaveBeenLastCalledWith(identity, null, expect.any(AbortSignal), true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("fills only the first gap and folds duplicate saved PRs into one row", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-10-11T16:00:00Z"));
+      const provider = base();
+      provider.pulls = async () => ({
+        ...page([
+          row("same", "2026-05-02T03:30:00Z"), row("gap", "2026-07-01T04:00:00Z"),
+          row("after", "2026-10-02T12:00:00Z"), row("older", "2026-01-01T12:00:00Z")
+        ]), oldestUpdatedAt: "2026-01-01T12:00:00Z"
+      });
+      const { service, db } = setup(provider);
+      const earlier = { ...scope, startDate: "2026-04-11", endDate: "2026-05-31" };
+      const newer = { ...scope, startDate: "2026-08-01", endDate: "2026-10-10" };
+      const overlapping = { ...earlier, startDate: "2026-04-30", endDate: "2026-05-10", timezone: "UTC" };
+      for (const old of [earlier, newer, overlapping]) {
+        await service.start(old, false);
+        await service.settled();
+      }
+      const migrated = service.openLedger(scope, identity);
+      expect(migrated?.coverage).toHaveLength(2);
+      expect(migrated?.records.map(merge => merge.id).sort()).toEqual(["after", "same"]);
+      expect(db.prepare("SELECT COUNT(*) AS n FROM contribution_snapshots").get()).toEqual({ n: 0 });
+      const backfilled = await service.syncLedger(scope, "backfill", "America/New_York", {
+        start: "2026-04-11T04:00:00Z", end: "2026-10-11T16:00:00Z"
+      });
+      expect(backfilled?.coverage).toEqual([{ start: "2026-04-11T04:00:00.000Z", end: "2026-10-11T04:00:00.000Z" }]);
+      expect(backfilled?.records.map(merge => merge.id).sort()).toEqual(["after", "gap", "same"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

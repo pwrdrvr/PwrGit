@@ -17,8 +17,8 @@ export const CONTRIBUTION_RECORD_CAP = 20_000;
 
 type StoredRecord = Omit<ContributionRecord, "repo">;
 type Metadata = Omit<ContributionLedger, "identity" | "records">;
-type Checkpoint = { mode: ContributionSyncMode; snapshot: ContributionSnapshot };
-type StoredCheckpoint = { mode: ContributionSyncMode; snapshot: ReturnType<typeof encodeSnapshot> };
+type Checkpoint = { mode: ContributionSyncMode; recentFirst: boolean; snapshot: ContributionSnapshot };
+type StoredCheckpoint = { mode: ContributionSyncMode; recentFirst: boolean; snapshot: ReturnType<typeof encodeSnapshot> };
 type MetaRow = { viewer_id: string; login: string; metadata: string; checkpoint: string | null };
 type LegacySnapshot = Omit<ContributionSnapshot, "records"> & {
   records: (StoredRecord & { repoId: string })[];
@@ -50,16 +50,16 @@ function encodeSnapshot({ window, records, ...snapshot }: ContributionSnapshot) 
   };
 }
 function decodeCheckpoint(value: string): Checkpoint {
-  const { mode, snapshot } = JSON.parse(value) as StoredCheckpoint;
+  const { mode, snapshot, recentFirst } = JSON.parse(value) as StoredCheckpoint;
   const { start, end } = snapshot.window;
   const window = { start, end, timezone: "UTC", startDate: start.slice(0, 10), endDate: end.slice(0, 10) };
-  return { mode, snapshot: decodeLegacyContributionSnapshot(JSON.stringify({ ...snapshot, window })) };
+  return { mode, recentFirst, snapshot: decodeLegacyContributionSnapshot(JSON.stringify({ ...snapshot, window })) };
 }
 
 export function emptyContributionLedger(identity: ContributionIdentity): ContributionLedger {
   return {
     identity, records: [], coverage: [], coveredFrom: null, syncedThrough: null,
-    settledAt: null, status: "partial", blockedOrganizations: [], blockedRepoIds: [],
+    settledAt: null, partialFrom: null, status: "partial", blockedOrganizations: [], blockedRepoIds: [],
     issues: [], retryAt: null, repoIndex: 0, repoCount: null,
     accessibleComplete: false, authoredComplete: false
   };
@@ -106,8 +106,8 @@ function checkpointProgress(ledger: ContributionLedger, snapshot: ContributionSn
     retryAt: snapshot.retryAt,
     repoIndex: snapshot.repoIndex,
     repoCount: snapshot.inventoryExpected,
-    blockedOrganizations: snapshot.blockedOrganizations ?? [],
-    blockedRepoIds: snapshot.blockedRepoIds ?? [],
+    blockedOrganizations: snapshot.blockedOrganizations ?? (snapshot.status === "collecting" ? ledger.blockedOrganizations : []),
+    blockedRepoIds: snapshot.blockedRepoIds ?? (snapshot.status === "collecting" ? ledger.blockedRepoIds : []),
     accessibleComplete: snapshot.accessibleComplete ?? snapshot.status === "complete"
   };
 }
@@ -202,13 +202,14 @@ export class ContributionLedgerStore {
           throw new Error("Saved contributions account identity did not match.");
         this.commit(scope, { ...decoded, identity }, "backfill", false);
       }
+      this.db.prepare("UPDATE contribution_ledger SET checkpoint=NULL WHERE profile_id=? AND host=? AND viewer_id=?").run(...accountArgs(scope));
       this.db.prepare(
         "DELETE FROM contribution_snapshots WHERE profile_id=? AND host=? AND viewer_id=?"
       ).run(...accountArgs(scope));
     })();
   }
 
-  commit(scope: ContributionAccountScope, snapshot: ContributionSnapshot, mode: ContributionSyncMode, settled: boolean) {
+  commit(scope: ContributionAccountScope, snapshot: ContributionSnapshot, mode: ContributionSyncMode, settled: boolean, recentFirst = false) {
     this.db.transaction(() => {
       this.ensure(scope, snapshot.identity);
       const saved = this.readSaved(scope, this.row(scope)!);
@@ -218,6 +219,18 @@ export class ContributionLedgerStore {
       const coverage = [...ledger.coverage];
       if (ledger.accessibleComplete) coverage.push(snapshot.window);
       setCoverage(ledger, coverage.map(({ start, end }) => ({ start: start < floor ? floor : start, end })));
+      if (snapshot.status !== "complete" && ledger.accessibleComplete)
+        ledger.partialFrom = !saved.partialFrom || snapshot.window.start < saved.partialFrom
+          ? snapshot.window.start : saved.partialFrom;
+      else if (snapshot.status === "complete" && saved.partialFrom && snapshot.window.start <= saved.partialFrom)
+        ledger.partialFrom = null;
+      if (ledger.partialFrom) {
+        ledger.status = "partial";
+        const blocked = new Map([...saved.blockedOrganizations, ...ledger.blockedOrganizations]
+          .map(org => [org.id ?? org.login?.toLowerCase() ?? "", org]));
+        ledger.blockedOrganizations = [...blocked.values()];
+        ledger.blockedRepoIds = [...new Set([...saved.blockedRepoIds, ...ledger.blockedRepoIds])];
+      }
       ledger.settledAt = settled && ledger.accessibleComplete ? snapshot.window.end : saved.settledAt;
       ledger.authoredComplete = snapshot.authoredInventory.complete &&
         (mode === "rebuild" || !saved.coverage.length || (mode === "backfill" && snapshot.window.end >= (saved.syncedThrough ?? "")))
@@ -276,7 +289,7 @@ export class ContributionLedgerStore {
          WHERE profile_id=? AND host=? AND viewer_id=?`
       ).run(snapshot.identity.login, new Date().toISOString(), JSON.stringify(metadata),
         snapshot.status !== "complete" && !ledger.accessibleComplete
-          ? JSON.stringify({ mode, snapshot: encodeSnapshot(snapshot) }) : null, ...args);
+          ? JSON.stringify({ mode, recentFirst, snapshot: encodeSnapshot(snapshot) }) : null, ...args);
     })();
   }
 

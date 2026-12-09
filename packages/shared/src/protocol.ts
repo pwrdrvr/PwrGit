@@ -24,7 +24,7 @@ import type { CloneHistoryLimit, DeepenHistoryMode, DeepenHistoryResult } from "
 import { DEFAULT_HOT_CPU_RULES, type HotCpuCaptureRules, type HotCpuRuleOverride } from "./hot-cpu-rules";
 import type { StartupCpuProfileCapturedEvent } from "./startup-cpu-profile";
 import type { ForgeHostMap } from "./forge-remote";
-import type { ContributionIdentity, ContributionSnapshot } from "./contributions";
+import type { ContributionAccountScope, ContributionCoverage, ContributionIdentity, ContributionLedger, ContributionSnapshot, ContributionSyncMode } from "./contributions";
 import type { GhDefaultRepository, HookRun, IgnoreDestination, IgnoreOptions, IgnorePatternChoice, IgnoredSummary, RepositorySetup, SetupIgnoreTest } from "./git-discovery";
 import type { MaintenanceScope, MaintenanceAction, MaintenanceSummary, MaintenanceProgress, MaintenanceCurrent, BranchCleanupKeepDays } from "./maintenance";
 import { DEFAULT_BRANCH_CLEANUP_OPTIONS } from "./maintenance";
@@ -972,6 +972,20 @@ export type AppSettingsPatch = {
 
 export interface Commands {
   "contribution:openWindow": { req: { profileId: string }; res: null };
+  "contribution:ledger-find": {
+    req: { profileId: string; host: string; login?: string };
+    res: ContributionLedger | null;
+  };
+  "contribution:ledger-verify": {
+    req: { profileId: string; host: string };
+    res: { identity: ContributionIdentity; ledger: ContributionLedger | null };
+  };
+  "contribution:ledger-read": { req: ContributionAccountScope; res: ContributionLedger | null };
+  "contribution:ledger-sync": {
+    req: ContributionAccountScope & { mode: ContributionSyncMode; timezone: string; requested?: ContributionCoverage };
+    res: ContributionLedger | null;
+  };
+  "contribution:ledger-clear": { req: ContributionAccountScope; res: null };
   "contribution:verify": {
     req: { profileId: string; host: string; startDate: string; endDate: string; timezone: string };
     res: { identity: ContributionIdentity; snapshot: ContributionSnapshot | null };

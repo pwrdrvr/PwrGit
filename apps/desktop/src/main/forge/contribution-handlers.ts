@@ -16,41 +16,24 @@ export function registerContributionHandlers(
           ? cause.message
           : "Contribution analytics could not be read."
     });
-  bus.register("contribution:verify", async (req) => {
-    try {
-      return ok(await service.verify(req));
-    } catch (cause) {
-      return failure(cause);
-    }
+  bus.register("contribution:ledger-find", ({ profileId, host, login }) => {
+    try { return ok(service.findLedger(profileId, host, login)); }
+    catch (cause) { return failure(cause); }
   });
-  bus.register("contribution:read", (req) => {
-    try {
-      return ok(service.read(req));
-    } catch (cause) {
-      return failure(cause);
-    }
+  bus.register("contribution:ledger-verify", async ({ profileId, host }) => {
+    try { return ok(await service.verifyLedger(profileId, host)); }
+    catch (cause) { return failure(cause); }
   });
-  bus.register("contribution:sync", async (req) => {
-    try {
-      return ok(await service.start(req, req.refresh));
-    } catch (cause) {
-      return failure(cause);
-    }
+  bus.register("contribution:ledger-read", (req) => {
+    try { return ok(service.readLedger(req)); }
+    catch (cause) { return failure(cause); }
   });
-  bus.register("contribution:cancel", async (req) => {
-    try {
-      await service.cancel(req);
-      return ok(null);
-    } catch (cause) {
-      return failure(cause);
-    }
+  bus.register("contribution:ledger-sync", async (req) => {
+    try { return ok(await service.syncLedger(req, req.mode, req.timezone, req.requested)); }
+    catch (cause) { return failure(cause); }
   });
-  bus.register("contribution:clear", async (req) => {
-    try {
-      await service.clear(req);
-      return ok(null);
-    } catch (cause) {
-      return failure(cause);
-    }
+  bus.register("contribution:ledger-clear", async (req) => {
+    try { await service.clearLedger(req); return ok(null); }
+    catch (cause) { return failure(cause); }
   });
 }
