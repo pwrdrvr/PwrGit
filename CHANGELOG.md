@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.74.0 - 2026-12-09
+
+- Contributions - Open activity in a dedicated profile window, with saved account history, a live Today view, and controls to backfill, retry, or stop a sync.
+- CPU diagnostics - Stop polling for CPU samples once the configured profile limit is reached.
+
 ## v0.73.0 - 2026-12-08
 
 - Clone - Automatically select the top result or the result highlighted with the arrow keys once search finishes, while preserving manual selections and keeping focus in the search box.
