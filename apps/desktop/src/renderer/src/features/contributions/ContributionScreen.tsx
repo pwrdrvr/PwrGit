@@ -205,11 +205,9 @@ function AuthorFlowChart({
 }
 
 export function ContributionScreen({
-  profileId,
-  onClose
+  profileId
 }: {
   profileId: string;
-  onClose: () => void;
 }) {
   const [hosts, setHosts] = useState<ForgeHostRow[]>([]);
   const [host, setHost] = useState("");
@@ -527,13 +525,6 @@ export function ContributionScreen({
     <main
       className="contributions selectable"
       aria-labelledby="contributions-heading"
-      onKeyDown={(event) => {
-        // A dialog over the screen claims its Escape with preventDefault.
-        if (event.key === "Escape" && !event.defaultPrevented) {
-          event.stopPropagation();
-          onClose();
-        }
-      }}
     >
       <header className="contributions__header">
         <div>
@@ -543,9 +534,6 @@ export function ContributionScreen({
           </h1>
           <p>Merge activity across your connected GitHub repositories.</p>
         </div>
-        <button type="button" onClick={onClose}>
-          Back to repositories
-        </button>
       </header>
       <section
         className="contributions__controls"

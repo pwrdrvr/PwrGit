@@ -75,6 +75,7 @@ async function checkDispatch(
     onOpenChangelog: borrow("Changelog"),
     onReplayOnboarding: action("Replay Onboarding…"),
     onCopyDiagnostics: borrow("Copy Diagnostics Info"),
+    onOpenContributions: borrow("Contributions"),
     onOpenLogs: borrow("Logs"),
     onOpenLicense: borrow("View License"),
     onOpenThirdPartyNotices: borrow("Third-Party Notices"),

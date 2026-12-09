@@ -7,6 +7,7 @@ import {
 export function AuxiliaryTitleBar(props: {
   section: string;
   title: string;
+  detail?: string | undefined;
 }) {
   const tip = useViewportTooltip();
   return (
@@ -26,6 +27,7 @@ export function AuxiliaryTitleBar(props: {
         </span>
       </div>
       <div className="titlebar__spacer" />
+      {props.detail && <span className="auxiliary-titlebar__section">Profile <b>{props.detail}</b></span>}
       {tip.tooltipNode}
     </header>
   );

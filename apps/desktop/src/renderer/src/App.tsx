@@ -46,7 +46,6 @@ import { LineageGraph } from "./features/graph/LineageGraph";
 import { setVisibleLineageRepo } from "./features/graph/lineage-refresh-trace";
 import { SelectionBar } from "./features/graph/SelectionBar";
 import { TitleBar } from "./features/chrome/TitleBar";
-import { ContributionScreen } from "./features/contributions/ContributionScreen";
 import { buildHistoryMenu } from "./features/chrome/historyMenu";
 import { useHistoryNavHotkeys } from "./features/chrome/useHistoryNavHotkeys";
 import { WorktreeHeader } from "./features/graph/WorktreeHeader";
@@ -113,7 +112,6 @@ import { useRepoTree } from "./state/useRepoTree";
 import { useWorktreeState } from "./state/useWorktreeState";
 
 export function App() {
-  const [contributionsOpen, setContributionsOpen] = useState(false);
   const sidebar = useColumnResize(
     "pwrgit.sidebarWidth",
     SIDEBAR_DEFAULT_WIDTH,
@@ -243,7 +241,6 @@ export function App() {
   const selectStack = useCallback((pick: StackPick) => {
     if (pick.stack.closed) return;
     setChangeRequest(null);
-    setContributionsOpen(false);
     setStackPick(pick);
     setStackSelectedBranch(pick.branch);
   }, []);
@@ -540,7 +537,6 @@ export function App() {
   // exists, so the modal checks it out rather than creating it again.
   const openBranchWorktreeModal = useCallback(
     (repo: Repo, branch: BranchReveal) => {
-      setContributionsOpen(false);
       setSearchNewWorktree(
         branch.kind === "remote"
           ? {
@@ -594,7 +590,6 @@ export function App() {
     // the reveal queued rather than falling back to the primary.
     if (resolved.kind === "wait") return;
     if (resolved.kind === "select") {
-      setContributionsOpen(false);
       setChangeRequest(null);
       setStackPick(null);
       setSelection({ repoId: repo.id, worktreeId: resolved.worktreeId });
@@ -660,7 +655,6 @@ export function App() {
   }, [windowTitle]);
 
   const selectWorktree = useCallback((repo: Repo, worktree: Worktree) => {
-    setContributionsOpen(false);
     setChangeRequest(null);
     setStackPick(null);
     setSelection({ repoId: repo.id, worktreeId: worktree.id });
@@ -689,7 +683,6 @@ export function App() {
       if (selectedRepoId !== repoId) {
         setPendingReveal({ repoId, worktreeId: null, branch: null });
       } else {
-        setContributionsOpen(false);
       }
       requestSidebarReveal(repoId, remote);
     },
@@ -724,7 +717,6 @@ export function App() {
   );
 
   const onPickCommitSearch = useCallback((commit: Commit) => {
-    setContributionsOpen(false);
     setOverlayOpen(false);
     setFileInsightTarget(null);
     setDiffTarget(null);
@@ -741,7 +733,6 @@ export function App() {
   // before, and offering to "go back" to an unrelated file's patch is worse
   // than returning to the lineage.
   const onPickFileSearch = useCallback((path: string) => {
-    setContributionsOpen(false);
     setOverlayOpen(false);
     setDiffTarget(null);
     setCommitFocus(null);
@@ -754,7 +745,6 @@ export function App() {
 
   const showLineageCommit = useCallback((hash: string, subject: string) => {
     if (!searchableCommits.some((commit) => commit.hash === hash)) return false;
-    setContributionsOpen(false);
     setFileInsightTarget(null);
     setDiffTarget(null);
     setCommitFocus({ hash, subject });
@@ -1083,7 +1073,6 @@ export function App() {
     };
   }, [commitFocus]);
   const restoreLocation = useCallback((location: NavigationLocation) => {
-    setContributionsOpen(false);
     // Posted before the selection moves, so the sidebar's first render on the
     // restored worktree already knows which row to put back.
     if (location.anchor !== undefined) restoreSidebarAnchor(location.anchor);
@@ -1129,11 +1118,6 @@ export function App() {
   // a place, not places: the first Back closes the top one without spending an
   // entry, as Esc does.
   const goBack = useCallback(() => {
-    if (contributionsOpen) {
-      setContributionsOpen(false);
-      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("[data-contributions-nav]")?.focus());
-      return;
-    }
     if (stack !== null) {
       closeStack();
       return;
@@ -1151,7 +1135,7 @@ export function App() {
       return;
     }
     history.goBack();
-  }, [closeStack, contributionsOpen, diffTarget, fileInsightTarget, history, shownChangeRequest, stack]);
+  }, [closeStack, diffTarget, fileInsightTarget, history, shownChangeRequest, stack]);
   const goForward = useCallback(() => history.goForward(), [history]);
   useHistoryNavHotkeys({ onBack: goBack, onForward: goForward });
   const backTarget = history.stacks.back[history.stacks.back.length - 1];
@@ -1210,11 +1194,10 @@ export function App() {
     <div className="app">
       <TitleBar
         onOpenSearch={() => setOverlayOpen(true)}
-        contributionsOpen={contributionsOpen}
-        {...(activeProfile ? { onOpenContributions: () => setContributionsOpen(open => !open) } : {})}
-        repo={contributionsOpen ? null : stack && stackRepo ? stackRepo : shownChangeRequest === null ? selectedRepo : changeRequestRepo}
-        worktree={contributionsOpen || stack !== null ? null : selectedWorktree}
-        history={contributionsOpen ? { ...historyControls, canGoBack: true, backLabel: "Repositories", canGoForward: false } : historyControls}
+        {...(activeProfile ? { onOpenContributions: () => { void dispatch("contribution:openWindow", { profileId: activeProfile.id }); } } : {})}
+        repo={stack && stackRepo ? stackRepo : shownChangeRequest === null ? selectedRepo : changeRequestRepo}
+        worktree={stack !== null ? null : selectedWorktree}
+        history={historyControls}
         {...(shownChangeRequest === null
           ? {}
           : { changeRequest: changeRequestState.view?.entry ?? shownChangeRequest.entry })}
@@ -1246,10 +1229,7 @@ export function App() {
         }}
       />
 
-      {contributionsOpen && activeProfile ? <ContributionScreen profileId={activeProfile.id} onClose={() => {
-        setContributionsOpen(false);
-        requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("[data-contributions-nav]")?.focus());
-      }} /> : <StackNavigationContext.Provider value={stackNavigation}>
+      <StackNavigationContext.Provider value={stackNavigation}>
       <ChangeRequestSelectionContext.Provider value={changeRequestSelection}>
       <div className="app-body" style={{ gridTemplateColumns }}>
         <Sidebar
@@ -1636,7 +1616,6 @@ export function App() {
       </div>
       </ChangeRequestSelectionContext.Provider>
       </StackNavigationContext.Provider>
-      }
       {overlayOpen && (
         <RepoSwitcherOverlay
           commits={searchableCommits}

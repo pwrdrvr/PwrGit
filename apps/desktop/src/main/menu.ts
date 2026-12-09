@@ -25,6 +25,7 @@ export type AppMenuOptions = {
   onAbout: (opener: BrowserWindow | null) => void;
   onCheckForUpdates: () => void;
   onOpenSettings: (opener: BrowserWindow | null) => void;
+  onOpenContributions: (opener: BrowserWindow | null) => void;
   onOpenLogs: (opener: BrowserWindow | null) => void;
   onOpenChangelog: (opener: BrowserWindow | null) => void;
   onOpenLicense: (opener: BrowserWindow | null) => void;
@@ -145,6 +146,8 @@ export function buildAppMenuTemplate(
   const viewMenu: MenuItemConstructorOptions = {
     label: "View",
     submenu: [
+      { label: "Contributions", click: dispatchMenuAction(opts.onOpenContributions) },
+      separator,
       { role: "reload", label: "Reload Window" },
       ...(opts.developerMode
         ? ([

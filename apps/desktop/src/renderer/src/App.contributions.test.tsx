@@ -45,9 +45,6 @@ vi.mock("./features/chrome/TitleBar", () => ({
     <button data-repo={repo?.id} data-worktree={worktree?.id} onClick={onOpenContributions}>Contributions</button>
   )
 }));
-vi.mock("./features/contributions/ContributionScreen", () => ({
-  ContributionScreen: () => <div data-testid="contributions">Analytics</div>
-}));
 vi.mock("./features/sidebar/Sidebar", () => ({
   Sidebar: () => {
     const nav = useStackNavigation();
@@ -206,7 +203,8 @@ async function openAnalytics() {
   await act(async () =>
     container.querySelector<HTMLButtonElement>("button")!.click()
   );
-  expect(container.querySelector("[data-testid=contributions]")).not.toBeNull();
+  expect(mocks.dispatch).toHaveBeenCalledWith("contribution:openWindow", { profileId: "demo-profile" });
+  expect(container.querySelector("[data-testid=lineage]")).not.toBeNull();
 }
 async function openSwitcher() {
   await act(async () =>
@@ -217,7 +215,6 @@ async function openSwitcher() {
   expect(container.querySelector("[data-testid=switcher]")).not.toBeNull();
 }
 function expectRepository(repoId: string) {
-  expect(container.querySelector("[data-testid=contributions]")).toBeNull();
   expect(
     container.querySelector("[data-testid=lineage]")?.textContent
   ).toContain(repoId);
@@ -285,7 +282,7 @@ describe("Contributions navigation in App", () => {
       expectRepository(repoId);
     }
   );
-  it("waits for an incoming target to be available before leaving Contributions", async () => {
+  it("waits for an incoming target to be available while Contributions is open", async () => {
     await openAnalytics();
     await act(async () =>
       mocks.subscribers.get("ui:revealRepo")!({
@@ -295,9 +292,7 @@ describe("Contributions navigation in App", () => {
         branch: null
       })
     );
-    expect(
-      container.querySelector("[data-testid=contributions]")
-    ).not.toBeNull();
+    expectRepository("demo-one");
     const later: Repo = {
       ...repos[0]!,
       id: "demo-later",
@@ -324,7 +319,7 @@ describe("Contributions navigation in App", () => {
       container.querySelector("[data-testid=new-worktree]")
     ).not.toBeNull();
   });
-  it("keeps this window on Contributions when a search pick opens another profile", async () => {
+  it("keeps the current repository visible when a search pick opens another profile", async () => {
     await openAnalytics();
     await openSwitcher();
     await act(async () =>
@@ -339,9 +334,7 @@ describe("Contributions navigation in App", () => {
       undefined,
       undefined
     );
-    expect(
-      container.querySelector("[data-testid=contributions]")
-    ).not.toBeNull();
+    expectRepository("demo-one");
   });
 });
 

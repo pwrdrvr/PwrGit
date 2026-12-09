@@ -41,6 +41,7 @@ function options(overrides: Partial<AppMenuOptions> = {}): AppMenuOptions {
     onAbout: vi.fn(),
     onCheckForUpdates: vi.fn(),
     onOpenSettings: vi.fn(),
+    onOpenContributions: vi.fn(),
     onOpenLogs: vi.fn(),
     onOpenChangelog: vi.fn(),
     onOpenLicense: vi.fn(),
@@ -238,6 +239,8 @@ describe("application menu — PwrSuite menu standard", () => {
 
   it("always offers Reload Window, and the developer items only in Developer Mode", () => {
     expect(flatten(submenuOf("darwin", "View"))).toEqual([
+      "Contributions",
+      "---",
       "Reload Window",
       "---",
       "role:resetZoom",
@@ -247,6 +250,8 @@ describe("application menu — PwrSuite menu standard", () => {
     expect(
       flatten(submenuOf("linux", "View", options({ developerMode: true })))
     ).toEqual([
+      "Contributions",
+      "---",
       "Reload Window",
       "role:forceReload",
       "role:toggleDevTools",

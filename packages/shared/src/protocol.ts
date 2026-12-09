@@ -971,6 +971,7 @@ export type AppSettingsPatch = {
 };
 
 export interface Commands {
+  "contribution:openWindow": { req: { profileId: string }; res: null };
   "contribution:verify": {
     req: { profileId: string; host: string; startDate: string; endDate: string; timezone: string };
     res: { identity: ContributionIdentity; snapshot: ContributionSnapshot | null };

@@ -78,10 +78,10 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
-async function mount(onClose: () => void = () => {}) {
+async function mount() {
   await act(async () =>
     root.render(
-      <ContributionScreen profileId="demo-profile" onClose={onClose} />
+      <ContributionScreen profileId="demo-profile" />
     )
   );
   // Select the fixture's scope through the UI, independent of the host timezone.
@@ -327,7 +327,7 @@ describe("Contributions integrated screen", () => {
   });
   it("opens Share image from the chart and closes it on Escape without leaving the screen", async () => {
     const onClose = vi.fn();
-    await mount(onClose);
+    await mount();
     await connect();
     expect(button("Export chart")).toBeUndefined();
     await act(async () => button("Share image…").click());

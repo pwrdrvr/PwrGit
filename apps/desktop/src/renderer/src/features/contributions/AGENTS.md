@@ -27,6 +27,5 @@ true when changing the code.
 
 ## Escape
 
-`ContributionScreen` closes itself on Escape, so it ignores an Escape a dialog
-already claimed (`event.defaultPrevented`). Any new overlay on this screen
-goes through `useModal`/`useDismissable`, which claim it.
+The Contributions window uses native window controls. Dialogs and popovers
+claim Escape through `useModal` or `useDismissable`.

@@ -78,7 +78,6 @@ export function TitleBar({
   changeRequest,
   onRevealBranchWorktree,
   onOpenContributions,
-  contributionsOpen = false,
   onOpenSearch,
   platform = currentPlatform()
 }: {
@@ -95,7 +94,6 @@ export function TitleBar({
    *  out. The strip has no worktree list of its own, so the owner resolves it. */
   onRevealBranchWorktree: (branch: string) => void;
   onOpenContributions?: () => void;
-  contributionsOpen?: boolean;
   /** Open the ⌘F palette. It searches repositories, branches, pull requests,
    *  commits and files — not a filter on the sidebar's list — so its field
    *  lives in window chrome (design/Sidebar Header Toolbar - UX Review.dc.html,
@@ -230,9 +228,7 @@ export function TitleBar({
           <button
             type="button"
             className="contributions-nav"
-            data-contributions-nav
             aria-label="Contributions"
-            aria-pressed={contributionsOpen}
             onClick={onOpenContributions}
             {...hoverTooltip(tip, "Contributions")}
           >

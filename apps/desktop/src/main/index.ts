@@ -144,6 +144,7 @@ import {
   readLogSnapshot,
   subscribeLogEntries
 } from "./logs";
+import { contributionWindowProfile, openContributionsWindow } from "./contributions-window";
 import { openLogsWindow } from "./logs-window";
 import {
   createRendererErrorLog,
@@ -1095,7 +1096,7 @@ if (!gotSingleInstanceLock) {
     // Settings, Logs and the document viewers have no profile of their own, so
     // they render in the palette of the window that opened them.
     const windowAppearances = createWindowAppearances<BrowserWindow>({
-      profileFor: (window) => windows.profileFor(window),
+      profileFor: (window) => windows.profileFor(window) ?? contributionWindowProfile(window),
       appAppearance: () => appearance.appearance(),
       profileAppearance: appearanceForProfile
     });
@@ -1136,6 +1137,16 @@ if (!gotSingleInstanceLock) {
       }
       return window;
     };
+
+    const showContributions = (profileId: string, opener: BrowserWindow | null) => {
+      const window = openContributionsWindow(profileId, appearanceForProfile(profileId));
+      placeAuxiliaryWindow(window, opener);
+    };
+    bus.register("contribution:openWindow", ({ profileId }, context) => {
+      if (profiles.list().some(profile => profile.id === profileId))
+        showContributions(profileId, senderWindow(context));
+      return ok(null);
+    });
 
     // The app default moved. Every window re-resolves against it: one on the
     // app palette follows, one borrowing a profile that inherits follows too,
@@ -1184,6 +1195,10 @@ if (!gotSingleInstanceLock) {
           void checkForAppUpdatesFromMenu();
         },
         onOpenSettings: (opener) => openAuxiliaryWindow(openSettingsWindow, opener),
+        onOpenContributions: (opener) => {
+          const profileId = windows.profileFor(opener) ?? contributionWindowProfile(opener) ?? profiles.getActiveId();
+          if (profileId) showContributions(profileId, opener);
+        },
         onOpenLogs: (opener) => openAuxiliaryWindow(openLogsWindow, opener),
         onOpenChangelog: (opener) =>
           openAuxiliaryWindow(
