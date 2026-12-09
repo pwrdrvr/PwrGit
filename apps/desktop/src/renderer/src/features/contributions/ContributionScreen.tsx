@@ -5,7 +5,8 @@ import {
   useMemo,
   useRef,
   useState,
-  type ReactNode
+  type ReactNode,
+  type RefObject
 } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -80,7 +81,39 @@ const rangeTitle = (range: ContributionRange) =>
     ? "Today"
     : range === "custom"
       ? "Custom range"
-      : `${range === "7" || range === "30" ? range + " days" : CONTRIBUTION_RANGES.find((item) => item.value === range)!.label} + today`;
+      : `${CONTRIBUTION_RANGES.find((item) => item.value === range)!.label} + today`;
+
+/**
+ * Step-down ladder for the controls row. It is measured, not set at a fixed
+ * width: account logins go first, then coverage chips shorten, and only after
+ * that does the row wrap. Each level is tried with wrapping off, and the
+ * first one whose content fits is kept. `data-fit` is set directly on the row,
+ * so a measurement never re-renders.
+ */
+function useControlsFit(
+  ref: RefObject<HTMLDivElement | null>,
+  signature: string
+) {
+  useLayoutEffect(() => {
+    const row = ref.current;
+    if (!row) return;
+    const fit = () => {
+      row.dataset["measuring"] = "true";
+      let level = 0;
+      for (; level < 2; level++) {
+        row.dataset["fit"] = String(level);
+        if (row.scrollWidth <= row.clientWidth) break;
+      }
+      row.dataset["fit"] = String(level);
+      delete row.dataset["measuring"];
+    };
+    fit();
+    if (typeof ResizeObserver !== "function") return undefined;
+    const observer = new ResizeObserver(fit);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [ref, signature]);
+}
 
 function CoveragePopover({
   label,
@@ -317,11 +350,17 @@ function ContributionChart({
       .sort()[0] ?? window.start;
   const acrossYears =
     window.startDate.slice(0, 4) !== window.endDate.slice(0, 4);
-  const labelCount = hourly ? 5 : 6;
+  // Hourly ticks sit on whole quarters of the day (12 AM, 6 AM, 12 PM,
+  // 6 PM) plus the last hour; a DST day's 23 or 25 buckets fall back to
+  // evenly spaced ticks.
   const labelIndexes = new Set(
-    Array.from({ length: labelCount }, (_, index) =>
-      Math.round((index * (data.buckets.length - 1)) / (labelCount - 1))
-    )
+    hourly && data.buckets.length === 24
+      ? [0, 6, 12, 18, 23]
+      : Array.from({ length: hourly ? 5 : 6 }, (_, index) =>
+          Math.round(
+            (index * (data.buckets.length - 1)) / ((hourly ? 5 : 6) - 1)
+          )
+        )
   );
   return (
     <div className="usage-overview__chart">
@@ -402,6 +441,8 @@ function ContributionChart({
             const label = hourly
               ? clock.format(new Date(bucket.date))
               : formatDay(firstDay);
+            const future = hourly && bucket.date > window.end;
+            const tick = current && !hourly && !weekly ? "Today" : label;
             const detail = (
               <div className="contributions-chart-tip">
                 <strong>
@@ -430,7 +471,7 @@ function ContributionChart({
             return (
               <div
                 key={bucket.date}
-                className={`usage-overview__bar${current ? " is-current" : ""}${uncovered || collect ? " is-uncovered" : ""}`}
+                className={`usage-overview__bar${current ? " is-current" : ""}${future ? " is-future" : ""}${uncovered || collect ? " is-uncovered" : ""}`}
                 tabIndex={index === 0 || current ? 0 : -1}
                 aria-label={`${label}, ${bucket.total} pull requests${current ? " so far" : ""}${uncovered ? ", partial coverage" : ""}`}
                 {...hoverTooltip(tip, detail)}
@@ -451,13 +492,20 @@ function ContributionChart({
                   )}
                 </div>
                 {current && (
-                  <span className="usage-overview__sofar">so far</span>
+                  <span
+                    className="usage-overview__sofar"
+                    style={{
+                      bottom: `calc(${(100 * bucket.total) / plotMax}% + 3px)`
+                    }}
+                  >
+                    {hourly ? "now" : "so far"}
+                  </span>
                 )}
                 {labelIndexes.has(index) && (
                   <span
-                    className={`usage-overview__tick${index === 0 ? " is-first" : ""}${index === data.buckets.length - 1 ? " is-last" : ""}`}
+                    className={`usage-overview__tick${index === 0 ? " is-first" : ""}${index === data.buckets.length - 1 ? " is-last" : ""}${tick === "Today" ? " is-today" : ""}`}
                   >
-                    {label}
+                    {tick}
                   </span>
                 )}
               </div>
@@ -802,6 +850,24 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
             label: bareOrg(org.label)
           }));
   const tableRows = showAll ? allTableRows : allTableRows.slice(0, 8);
+  // Avg / day uses complete days only, like the stats strip: take today's
+  // merges back out of each row before dividing.
+  const todayByRow = new Map<string, number>();
+  if (viewWindow.partialDay && mode !== "day") {
+    const named = new Set(allTableRows.map((row) => row.key));
+    for (const record of view.todayRecords) {
+      const id = mode === "repo" ? record.repo.id : record.repo.ownerId;
+      const key = named.has(id) ? id : "__other";
+      todayByRow.set(key, (todayByRow.get(key) ?? 0) + 1);
+    }
+  }
+  const rowAverage = (row: { key: string; total: number }) =>
+    mode === "day" || !view.stats.completeDays
+      ? "—"
+      : (
+          (row.total - (todayByRow.get(row.key) ?? 0)) /
+          view.stats.completeDays
+        ).toFixed(2);
   const orgTotal = view.orgs.reduce((total, row) => total + row.total, 0);
   const orgRows = showAllOrgs ? view.orgs : view.orgs.slice(0, 6);
   const flowValues: [string, number | string][] = [
@@ -827,10 +893,19 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
   const localFrom = gap
     ? localContributionDate(new Date(gap.start), timezone)
     : today;
+  const controlsRef = useRef<HTMLDivElement>(null);
+  useControlsFit(
+    controlsRef,
+    [
+      accounts.map((account) => account.row.host).join(),
+      blocked.length,
+      lostRepoCount
+    ].join("|")
+  );
 
   return (
     <main className="contributions" aria-label="Contributions">
-      <div className="activity-controls">
+      <div className="activity-controls" ref={controlsRef}>
         <div className="activity-controls__accounts" aria-label="Accounts">
           {accounts.map((account) => (
             <button
@@ -872,7 +947,16 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
             <CoveragePopover
               label="Changed repository access"
               className="activity-coverage"
-              button={`${lostRepoCount} no longer visible`}
+              button={
+                <>
+                  <span className="activity-coverage__long">
+                    {lostRepoCount} no longer visible
+                  </span>
+                  <span className="activity-coverage__short">
+                    {lostRepoCount} hidden
+                  </span>
+                </>
+              }
             >
               {() => (
                 <>
@@ -890,7 +974,17 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
             <CoveragePopover
               label="Partial coverage"
               className="activity-coverage"
-              button={`${blocked.length} ${blocked.length === 1 ? "org" : "orgs"} not covered`}
+              button={
+                <>
+                  <span className="activity-coverage__long">
+                    {blocked.length} {blocked.length === 1 ? "org" : "orgs"}{" "}
+                    not covered
+                  </span>
+                  <span className="activity-coverage__short">
+                    {blocked.length} {blocked.length === 1 ? "org" : "orgs"}
+                  </span>
+                </>
+              }
             >
               {(close) => (
                 <>
@@ -1418,6 +1512,7 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                           : "Day"}
                     </th>
                     <th>PRs</th>
+                    {mode !== "day" && <th>Avg / day</th>}
                     <th>Share</th>
                   </tr>
                 </thead>
@@ -1437,6 +1532,7 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                         </span>
                       </th>
                       <td>{row.total.toLocaleString()}</td>
+                      {mode !== "day" && <td>{rowAverage(row)}</td>}
                       <td>
                         {Math.round(
                           (row.total / Math.max(1, view.data.total)) * 100

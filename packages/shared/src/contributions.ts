@@ -587,8 +587,8 @@ export type ContributionLedger = {
 
 export const CONTRIBUTION_RANGES = [
   { value: "today", label: "Today" },
-  { value: "7", label: "7" },
-  { value: "30", label: "30" },
+  { value: "7", label: "7 days" },
+  { value: "30", label: "30 days" },
   { value: "90", label: "90 days" },
   { value: "6m", label: "6 months" },
   { value: "1y", label: "1 year" },

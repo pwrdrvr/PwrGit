@@ -289,7 +289,7 @@
   gap: 8px;
 }
 .activity-controls__accounts { flex-wrap: wrap; }
-.activity-controls__view { flex: 1 0 auto; justify-content: flex-end; gap: 12px; max-width: 100%; flex-wrap: wrap; }
+.activity-controls__view { flex: 1 0 auto; justify-content: space-between; gap: 12px; max-width: 100%; flex-wrap: wrap; }
 
 .activity-controls__custom { flex-basis: 100%; }
 .activity-controls__custom label { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); }
@@ -322,6 +322,9 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
 .contributions .settings-segmented__button { white-space: nowrap; }
 .contributions .settings-segmented__button:focus-visible { outline-offset: -2px; }
 .activity-account[aria-pressed="true"] { border-color: var(--accent-border); background: var(--accent-tint); }
+/* A chip that is left out of the totals reads as off: muted text, hollow dot. */
+.activity-account[aria-pressed="false"] { color: var(--text-muted); border-style: dashed; }
+.activity-account[aria-pressed="false"] i[data-online="true"] { background: transparent; box-shadow: inset 0 0 0 1px var(--status-ok); }
 .activity-account i, .activity-stamp i {
   flex: 0 0 6px;
   width: 6px;
@@ -337,7 +340,9 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
 .activity-stamp {
   display: grid;
   gap: 2px;
-  min-width: max-content;
+  /* Wide enough for "Collecting…", "Saved 11:52 AM" and "Synced 11:52 AM",
+     so a status change never moves Refresh. */
+  min-width: 136px;
   color: var(--text-primary);
   font: 600 11px/1.2 var(--font-mono);
 }
@@ -386,6 +391,17 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
 .activity-popover__surface p { margin: 0; color: var(--text-secondary); line-height: 1.5; }
 .activity-popover__surface small { font-weight: 400; }
 .activity-coverage > button { color: var(--status-warning); background: var(--warn-soft); }
+.activity-coverage > button::before { content: "⚠" / ""; }
+/* useControlsFit's ladder: 1 drops account logins, 2 also shortens coverage
+   chips. While measuring, nothing may wrap or shrink. */
+.activity-controls[data-measuring],
+.activity-controls[data-measuring] :is(.activity-controls__accounts, .activity-controls__view) { flex-wrap: nowrap; }
+.activity-controls[data-measuring] > *,
+.activity-controls[data-measuring] .activity-controls__view > * { flex: 0 0 auto; }
+.activity-controls:is([data-fit="1"], [data-fit="2"]) .activity-account__login { display: none; }
+.activity-coverage__short { display: none; }
+.activity-controls[data-fit="2"] .activity-coverage__long { display: none; }
+.activity-controls[data-fit="2"] .activity-coverage__short { display: inline; }
 
 .activity-banner {
   display: flex;
@@ -546,10 +562,13 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
   background-image: repeating-linear-gradient(135deg, transparent 0 3px, color-mix(in srgb, var(--bg-app) 55%, transparent) 3px 5px);
 }
 .usage-overview__bar.is-current { box-shadow: inset 0 -1px var(--accent); }
+/* The rest of today: a faint wash, so "now" reads as a boundary. */
+.usage-overview__bar.is-future { background: color-mix(in srgb, var(--text-primary) 3%, transparent); }
+/* Sits on top of the current bar's stack; `bottom` is set from its height. */
 .usage-overview__sofar {
   position: absolute;
-  inset-block-start: -14px;
-  inset-inline-end: 0;
+  left: 50%;
+  transform: translateX(-50%);
   white-space: nowrap;
   color: var(--accent);
   font: 600 10px var(--font-mono);
@@ -565,6 +584,8 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
 }
 .usage-overview__tick.is-first { left: 0; transform: none; }
 .usage-overview__tick.is-last { left: auto; right: 0; transform: none; }
+.usage-overview__tick.is-today { color: var(--accent); font-weight: 600; }
+.usage-overview__bar:last-child .usage-overview__sofar { left: auto; right: 0; transform: none; }
 .contributions-chart-tip { display: grid; min-width: 130px; gap: 4px; }
 .contributions-chart-tip span, .contributions-chart-tip strong { display: flex; align-items: center; gap: 5px; }
 .contributions-chart-tip b { margin-inline-start: auto; }
@@ -603,15 +624,16 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
 .activity-breakdown { border-collapse: collapse; width: 100%; text-align: start; }
 .activity-breakdown th, .activity-breakdown td { padding: 7px 8px; border-bottom: 1px solid var(--border-subtle); }
 .activity-breakdown tr > :first-child,
-.activity-breakdown tr > :nth-last-child(-n + 2) { width: 65px; font: 11px var(--font-mono); text-align: end; }
+.activity-breakdown tr > :nth-child(n + 3) { width: 72px; font: 11px var(--font-mono); text-align: end; }
 .activity-breakdown tr > :first-child { width: 28px; text-align: start; color: var(--text-secondary); }
 .activity-breakdown th { text-align: start; overflow-wrap: anywhere; }
 .activity-breakdown thead th {
+  white-space: nowrap;
   color: var(--text-secondary);
   text-transform: uppercase;
   font: 550 10.5px var(--font-mono);
 }
-.activity-breakdown .activity-track { margin-top: 4px; height: 3px; }
+.activity-breakdown .activity-track { margin-top: 4px; height: 3px; max-width: 240px; }
 .activity-empty { padding-block: 8px; }
 .activity-feed { list-style: none; padding: 0; }
 .activity-feed li {
@@ -645,6 +667,8 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
   .usage-overview__stat:nth-child(3) { border-inline-end: 0; }
   .usage-overview__stat:nth-child(-n + 3) { border-block-end: 1px solid var(--border-subtle); }
   .activity-controls__view { justify-content: flex-start; }
+  /* Stacked above the chart, the org list keeps its counts near the names. */
+  .usage-overview__summary { max-width: 440px; }
 }
 @container activity (width < 620px) {
   .activity-controls__range .settings-segmented { display: none; }

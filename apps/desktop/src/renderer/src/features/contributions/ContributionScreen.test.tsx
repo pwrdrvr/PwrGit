@@ -156,6 +156,47 @@ describe("live Contributions window", () => {
     expect(container.textContent).toContain("#991");
   });
 
+  it("keeps each breakdown row's Avg / day on complete days, so today's merges never move it", async () => {
+    await mount();
+    const rows = () =>
+      [...container.querySelectorAll(".activity-breakdown tbody tr")].map(
+        (row) => {
+          const cells = row.querySelectorAll("td");
+          return {
+            name: row.querySelector("th")!.textContent,
+            prs: Number(cells[1]!.textContent!.replace(/,/g, "")),
+            avg: cells[2]!.textContent
+          };
+        }
+      );
+    const before = rows();
+    // Oracle: the rows partition the complete-day merges, so their averages
+    // add up to the stats strip's Avg / day.
+    const sum = before.reduce((total, row) => total + Number(row.avg), 0);
+    expect(sum).toBeCloseTo(Number(average()), 1);
+    const first = fixture.records.at(-1)!;
+    await act(async () => vi.advanceTimersByTimeAsync(2 * 60_000));
+    fixture = {
+      ...fixture,
+      records: [
+        ...fixture.records,
+        { ...first, id: "TODAY_EXTRA", number: 992, mergedAt: "2026-10-11T16:01:00Z" }
+      ],
+      syncedThrough: "2026-10-11T16:02:00Z"
+    };
+    await click("Refresh");
+    const byName = (list: ReturnType<typeof rows>) =>
+      Object.fromEntries(list.map((row) => [row.name, row]));
+    const was = byName(before);
+    const now = byName(rows());
+    expect(Object.keys(now).sort()).toEqual(Object.keys(was).sort());
+    expect(
+      Object.values(now).filter((row) => row.prs !== was[row.name!]!.prs)
+    ).toHaveLength(1);
+    for (const row of Object.values(now))
+      expect(row.avg).toBe(was[row.name!]!.avg);
+  });
+
   it("keeps stale saved history visible, then restarts sync after the quota reset", async () => {
     fixture = {
       ...contributionLedgerFixture("rate-limited"),
