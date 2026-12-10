@@ -89,7 +89,9 @@ describe("Git process lifecycle oracle", () => {
   // is enumerated exhaustively: one real Git per case. Repeating identical
   // spawns added no coverage, and on a loaded Windows runner 20 sequential
   // launches alone exceeded the test timeout.
-  const executors = [["production", execGit], ["fixture", createSystemGit()]] as const;
+  // The fixture is built inside its test, so a bad PWRGIT_TEST_GIT fails
+  // that case alone rather than the whole file at collection.
+  const executors = [["production", () => execGit], ["fixture", () => createSystemGit()]] as const;
   // `-c help.autocorrect=never` stops Git listing every PATH directory to
   // suggest a command before exiting non-zero; that scan is not lifecycle.
   const commands = [
@@ -97,28 +99,36 @@ describe("Git process lifecycle oracle", () => {
     { command: "not-a-git-command", args: ["-c", "help.autocorrect=never", "not-a-git-command"], succeeds: false }
   ] as const;
   const cases = executors.flatMap(([name, git]) =>
-    commands.map((command) => ({ name, git, ...command })));
-  it.each(cases)("$name executor reports spawn, exit, and pipe closure in order: git $command", async ({ git, args, succeeds }) => {
+    commands.map((command) => ({ name, executor: git, ...command })));
+  it.each(cases)("$name executor reports spawn, exit, and pipe closure in order: git $command", async ({ executor, args, succeeds }) => {
     const events: GitProcessEvent[] = [];
+    let closeSeen = false;
     let closed!: () => void;
     const closure = new Promise<void>((resolve) => { closed = resolve; });
-    const result = await git([...args], tmpdir(), { onProcess: (event) => {
+    const result = await executor()([...args], tmpdir(), { onProcess: (event) => {
       events.push(event);
-      if (event.event === "close") closed();
+      if (event.event === "close") { closeSeen = true; closed(); }
     } });
+    // A spawn failure has no close to wait for; report it as itself.
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(result.error.message);
     // The fixture can settle once streams end and Git exits, before Node's
     // later close event. Settlement has already destroyed every pipe, so
     // closure is due at once: bound it, so a missing close reports the
     // lifecycle it saw instead of running into the suite timeout.
+    // Timers run before the poll and close-callback phases, so after a
+    // stalled loop the deadline can fire ahead of an already-queued close:
+    // give those phases a few more turns before calling close missing.
     let deadline: ReturnType<typeof setTimeout> | undefined;
-    const sawClose = await Promise.race([
-      closure.then(() => true),
-      new Promise<boolean>((resolve) => { deadline = setTimeout(() => resolve(false), 2_000); })
+    await Promise.race([
+      closure,
+      new Promise<void>((resolve) => { deadline = setTimeout(resolve, 2_000); })
     ]);
     clearTimeout(deadline);
-    expect(sawClose, `close never followed settlement; saw ${JSON.stringify(events)}`).toBe(true);
-    expect(result.ok).toBe(true);
-    if (!result.ok) throw new Error(result.error.message);
+    for (let turn = 0; turn < 3 && !closeSeen; turn += 1) {
+      await new Promise<void>((resolve) => { setImmediate(() => setTimeout(resolve, 0)); });
+    }
+    expect(closeSeen, `close never followed settlement; saw ${JSON.stringify(events)}`).toBe(true);
     expect(result.value.exitCode === 0).toBe(succeeds);
     expect(events.map((event) => event.event)).toEqual(["spawn", "exit", "close"]);
     expect(events[0]?.pid).toBeGreaterThan(0);
