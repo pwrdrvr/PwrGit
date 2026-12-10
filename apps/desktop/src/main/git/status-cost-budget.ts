@@ -62,13 +62,18 @@ export class StatusCostBudget {
    */
   tryStart(worktreeId: string, factor: number = this.factor): boolean {
     const at = this.now();
-    const own = this.lastStart.get(worktreeId);
-    const other = this.lastReadAt(worktreeId);
-    const last = other === null || !Number.isFinite(other)
-      ? own
-      : Math.max(own ?? other, other);
+    // A stamp later than now means the wall clock stepped back (a manual
+    // change, a VM resumed). It proves nothing about a recent read, and
+    // waiting for the clock to catch up could stall refreshes for hours.
+    const usable = (stamp: number | null | undefined): number | null =>
+      stamp === null || stamp === undefined || !Number.isFinite(stamp) || stamp > at
+        ? null
+        : stamp;
+    const own = usable(this.lastStart.get(worktreeId));
+    const other = usable(this.lastReadAt(worktreeId));
+    const last = own === null ? other : other === null ? own : Math.max(own, other);
     if (
-      last !== undefined &&
+      last !== null &&
       at - last < statusCostGapMs(this.costMs(worktreeId), factor)
     ) {
       return false;

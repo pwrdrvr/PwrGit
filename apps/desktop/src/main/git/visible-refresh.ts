@@ -199,13 +199,22 @@ export class VisibleWorktreeRefresher {
     // The newer of this refresher's own read and the stored snapshot: the
     // selected worktree's poll and every header operation re-read too, and a
     // row one of them just refreshed is not due again here.
+    // One snapshot read per row per round: the sort below compares rows
+    // O(d log d) times, and each uncached lookup is a SQLite query.
+    const lastReads = new Map<string, number>();
     const lastOf = (id: string): number => {
+      const known = lastReads.get(id);
+      if (known !== undefined) return known;
       const updated = this.deps.state.getCached(id)?.updatedAt;
       const parsed = updated === undefined ? Number.NaN : Date.parse(updated);
-      return Math.max(
-        this.lastRead.get(id) ?? 0,
-        Number.isNaN(parsed) ? 0 : parsed
-      );
+      // A stamp later than now means the wall clock stepped back (a manual
+      // change, a VM resumed): it proves nothing, and honoring it would stall
+      // the row until the clock caught up, possibly for hours.
+      const usable = (stamp: number | undefined): number =>
+        stamp === undefined || Number.isNaN(stamp) || stamp > at ? 0 : stamp;
+      const last = Math.max(usable(this.lastRead.get(id)), usable(parsed));
+      lastReads.set(id, last);
+      return last;
     };
     // A row scrolled out of view is read fresh whenever it comes back.
     const onScreen = new Set(rows.map((row) => row.id));

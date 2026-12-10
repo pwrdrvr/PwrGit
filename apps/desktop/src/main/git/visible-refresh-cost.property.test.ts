@@ -9,6 +9,7 @@ import {
 } from "./status-cost-budget";
 import {
   UNFOCUSED_STALE_FACTOR,
+  VISIBLE_BATCH,
   VISIBLE_STALE_MS,
   VisibleWorktreeRefresher
 } from "./visible-refresh";
@@ -245,6 +246,166 @@ describe("VisibleWorktreeRefresher status cost budget", () => {
   });
 });
 
+describe("VisibleWorktreeRefresher liveness and wall-clock steps", () => {
+  const seedRows = (db: ReturnType<typeof openDatabase>, ids: readonly string[]): void => {
+    db.prepare("INSERT INTO profiles (id, name, email) VALUES ('p', 'p', 'p@example.com')").run();
+    db.prepare("INSERT INTO repos (id, profile_id, name, path) VALUES ('a', 'p', 'a', '/r/a')").run();
+    for (const id of ids) {
+      db.prepare("INSERT INTO worktrees (id, repo_id, branch, path) VALUES (?, 'a', 'main', ?)")
+        .run(id, `/r/a/${id}`);
+    }
+  };
+
+  // Rule: pacing delays a visible row, it never strands it. Each row is read
+  // again within its stale-or-cost window (plus one 5s round), measured in
+  // elapsed time. A wall clock that steps back by s stretches that wait by
+  // at most min(s, window): a stamp the clock fell behind is dropped, so a
+  // big step means an immediate read, never a wait for the clock to catch up.
+  it("reads every visible row within its window, across backward clock steps", async () => {
+    const ids = ["w0", "w1", "w2", "w3"] as const;
+    const db = openDatabase(":memory:");
+    seedRows(db, ids);
+    try {
+      await fc.assert(
+        fc.asyncProperty(
+          fc.array(fc.oneof(fc.constant(null), fc.integer({ min: 1, max: 1_000 })), {
+            minLength: ids.length,
+            maxLength: ids.length
+          }),
+          fc.boolean(),
+          // Ticks (of the 360 in 30 minutes) at which the wall clock steps back.
+          fc.array(fc.record({ tick: fc.integer({ min: 1, max: 359 }), backMs: fc.integer({ min: 1, max: 7_200_000 }) }), {
+            maxLength: 3
+          }),
+          async (costs, focused, steps) => {
+            // A real wall clock (Dec 2026): steps back of up to 2h stay after 1970.
+            let wall = Date.UTC(2026, 11, 10);
+            let elapsed = 0;
+            const cache = new Map<string, WorktreeState>();
+            const measured = new Map<string, number>();
+            const reads = new Map<string, number[]>(ids.map((id) => [id, [0]]));
+            for (const id of ids) cache.set(id, state(id, wall));
+            const refresher = new VisibleWorktreeRefresher({
+              db,
+              state: {
+                getCached: (id) => cache.get(id) ?? null,
+                compute: (id) => {
+                  const cost = costs[ids.indexOf(id as (typeof ids)[number])];
+                  if (cost !== null && cost !== undefined) measured.set(id, cost);
+                  reads.get(id)!.push(elapsed);
+                  const fresh = state(id, wall);
+                  cache.set(id, fresh);
+                  return Promise.resolve(fresh);
+                }
+              },
+              emit: { worktreeChanged: () => {}, graphChanged: () => {}, repoChanged: () => {} },
+              isFocused: () => focused,
+              now: () => wall,
+              statusCostMs: (id) => measured.get(id) ?? null,
+              fingerprint: () => "0"
+            });
+            refresher.report(1, [...ids]);
+            for (let tick = 1; tick <= 360; tick++) {
+              wall += 5_000;
+              elapsed += 5_000;
+              for (const step of steps) if (step.tick === tick) wall -= step.backMs;
+              await refresher.tick();
+            }
+            for (const [i, id] of ids.entries()) {
+              const window =
+                Math.max(VISIBLE_STALE_MS, (costs[i] ?? 0) * VISIBLE_STATUS_GAP_FACTOR) *
+                (focused ? 1 : UNFOCUSED_STALE_FACTOR);
+              const stepSlack = steps.length === 0 ? 0 : window;
+              const bound = window + stepSlack + 5_000;
+              const seen = [...reads.get(id)!, elapsed];
+              for (let k = 1; k < seen.length; k++) {
+                expect(seen[k]! - seen[k - 1]!).toBeLessThanOrEqual(bound);
+              }
+            }
+          }
+        ),
+        { numRuns: 20 }
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  it("does not stall a visible row after the wall clock steps back an hour", async () => {
+    const db = openDatabase(":memory:");
+    seedRows(db, ["w0"]);
+    try {
+      let wall = 10_000_000;
+      const reads: number[] = [];
+      let cached = state("w0", wall);
+      const refresher = new VisibleWorktreeRefresher({
+        db,
+        state: {
+          getCached: () => cached,
+          compute: () => {
+            reads.push(wall);
+            cached = state("w0", wall);
+            return Promise.resolve(cached);
+          }
+        },
+        emit: { worktreeChanged: () => {}, graphChanged: () => {}, repoChanged: () => {} },
+        isFocused: () => true,
+        now: () => wall,
+        statusCostMs: () => 100,
+        fingerprint: () => "0"
+      });
+      refresher.report(1, ["w0"]);
+      wall -= 3_600_000;
+      for (let i = 0; i < 24; i++) {
+        wall += 5_000;
+        await refresher.tick();
+      }
+      // Two minutes of rounds: read at once, then on the 30s clock, not every round.
+      expect(reads).toHaveLength(4);
+    } finally {
+      db.close();
+    }
+  });
+
+  // Rule: a round reads each visible row's snapshot once. The sort used to
+  // re-query SQLite on every comparison, ~3 queries per row per 5s round.
+  it("reads each row's cached snapshot at most once per round, plus the batch it re-reads", async () => {
+    const ids = Array.from({ length: 100 }, (_, i) => `w${String(i).padStart(3, "0")}`);
+    const db = openDatabase(":memory:");
+    seedRows(db, ids);
+    try {
+      let wall = 10_000_000;
+      let lookups = 0;
+      const cache = new Map(ids.map((id, i) => [id, state(id, wall - i)]));
+      const refresher = new VisibleWorktreeRefresher({
+        db,
+        state: {
+          getCached: (id) => {
+            lookups += 1;
+            return cache.get(id) ?? null;
+          },
+          compute: (id) => {
+            const fresh = state(id, wall);
+            cache.set(id, fresh);
+            return Promise.resolve(fresh);
+          }
+        },
+        emit: { worktreeChanged: () => {}, graphChanged: () => {}, repoChanged: () => {} },
+        isFocused: () => true,
+        now: () => wall,
+        statusCostMs: () => 100,
+        fingerprint: () => "0"
+      });
+      refresher.report(1, ids);
+      wall += VISIBLE_STALE_MS; // every row due
+      await refresher.tick();
+      expect(lookups).toBeLessThanOrEqual(ids.length + VISIBLE_BATCH);
+    } finally {
+      db.close();
+    }
+  });
+});
+
 describe("StatusCostBudget", () => {
   it("admits a cheap worktree every time and spaces a slow one by its cost", () => {
     let clock = 0;
@@ -280,6 +441,21 @@ describe("StatusCostBudget", () => {
 
   // The selected worktree is usually a visible row too: a read the visible
   // refresher just took must hold the active poll back as well.
+  it("admits a poll after the wall clock steps back, then paces again", () => {
+    let clock = 10_000_000;
+    let readAt: number | null = null;
+    const budget = new StatusCostBudget(() => 2_000, 10, () => clock, () => readAt);
+    expect(budget.tryStart("w")).toBe(true);
+    readAt = clock; // the read finished; its stamp is now an hour ahead...
+    clock -= 3_600_000; // ...because the clock stepped back
+    clock += 15_000;
+    expect(budget.tryStart("w")).toBe(true);
+    clock += 15_000;
+    expect(budget.tryStart("w")).toBe(false); // 20s gap from the admitted poll
+    clock += 15_000;
+    expect(budget.tryStart("w")).toBe(true);
+  });
+
   it("counts a read another refresher took", () => {
     let clock = 100_000;
     let readAt: number | null = null;
