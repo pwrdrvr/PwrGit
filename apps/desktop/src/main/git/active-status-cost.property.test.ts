@@ -76,6 +76,44 @@ const delay = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 const exit = (exitCode: number, stdout = ""): Awaited<ReturnType<GitExec>> =>
   ok({ stdout, stderr: exitCode === 0 ? "" : "fatal: Unable to create index.lock", exitCode });
 
+describe("failed reads and the recorded cost", () => {
+  // A status that dies in 1ms (spawn refused, an early fatal:) must not erase
+  // the 16s a real read takes, or the budget drops back to every 30s.
+  it("never lets a failed read lower the cost a successful one measured", () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            ms: fc.oneof(fc.integer({ min: 0, max: 5 }), fc.integer({ min: 1_000, max: 30_000 })),
+            failed: fc.boolean(),
+            changeSet: fc.boolean()
+          }),
+          { minLength: 1, maxLength: 40 }
+        ),
+        (reads) => {
+          const tracker = new CheckoutCostTracker();
+          let state: number | undefined;
+          let changeSet: number | undefined;
+          for (const read of reads) {
+            if (read.changeSet) {
+              tracker.recordChangeSetDuration("w", read.ms, read.failed);
+              changeSet = read.failed ? Math.max(changeSet ?? read.ms, read.ms) : read.ms;
+            } else {
+              tracker.recordStatusDuration("w", read.ms, read.failed);
+              state = read.failed ? Math.max(state ?? read.ms, read.ms) : read.ms;
+            }
+            expect(tracker.getLastStatusDurationMs("w")).toBe(state ?? null);
+            expect(tracker.getActiveRefreshCostMs("w")).toBe(
+              state === undefined && changeSet === undefined ? null : (state ?? 0) + (changeSet ?? 0)
+            );
+          }
+        }
+      ),
+      { numRuns: 400 }
+    );
+  });
+});
+
 describe("status cost measurement", () => {
   it("records a worktree status that ran long and then failed", async () => {
     const db = openDatabase(":memory:");

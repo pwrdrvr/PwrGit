@@ -25,7 +25,11 @@ export class ChangeSetWatch {
   constructor(
     private readonly git: GitExec,
     /** Wall time of each -uall status, whatever its exit (the cost budget). */
-    private readonly onDuration?: (worktreeId: string, durationMs: number) => void
+    private readonly onDuration?: (
+      worktreeId: string,
+      durationMs: number,
+      failed: boolean
+    ) => void
   ) {}
 
   /**
@@ -48,9 +52,9 @@ export class ChangeSetWatch {
       cwd,
       NO_OPTIONAL_LOCKS
     );
-    this.onDuration?.(worktreeId, performance.now() - startedAt);
-    if (!raw.ok) return false;
-    const checked = requireExit0(raw.value, ["status"]);
+    const durationMs = performance.now() - startedAt;
+    const checked = raw.ok ? requireExit0(raw.value, ["status"]) : raw;
+    this.onDuration?.(worktreeId, durationMs, !checked.ok);
     if (!checked.ok) return false;
 
     const fingerprint = createHash("sha1")

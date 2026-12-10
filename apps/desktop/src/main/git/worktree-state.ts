@@ -285,12 +285,16 @@ export class WorktreeStateService {
   private upstreamGone: ((change: UpstreamGoneChange) => void) | null = null;
   private forkSource: ForkSourceProbe | null = null;
   private statusDurationListener:
-    | ((worktreeId: string, durationMs: number) => void)
+    | ((worktreeId: string, durationMs: number, failed: boolean) => void)
     | null = null;
 
-  /** Observe the wall time of each `git status` probe without extra Git spawns. */
+  /**
+   * Observe the wall time of each `git status` probe without extra Git spawns.
+   * `failed` marks a probe that did not exit 0: its time still counts, but a
+   * fast failure says nothing about what a real read of the checkout costs.
+   */
   onStatusDuration(
-    listener: (worktreeId: string, durationMs: number) => void
+    listener: (worktreeId: string, durationMs: number, failed: boolean) => void
   ): void {
     this.statusDurationListener = listener;
   }
@@ -671,13 +675,13 @@ export class WorktreeStateService {
     // Record the cost whatever the exit: a status that runs 20s and then
     // fails (an index lock, a timeout) costs as much battery as one that
     // succeeds, and an unmeasured checkout is never throttled.
-    const statusDurationMs = this.callDurations.get(statusOptions);
-    if (statusDurationMs !== undefined) {
-      this.statusDurationListener?.(worktreeId, statusDurationMs);
-    }
     const status = statusRaw.ok
       ? requireExit0(statusRaw.value, ["status"])
       : statusRaw;
+    const statusDurationMs = this.callDurations.get(statusOptions);
+    if (statusDurationMs !== undefined) {
+      this.statusDurationListener?.(worktreeId, statusDurationMs, !status.ok);
+    }
     if (!status.ok) return this.cachedUnlessMissing(wt);
     if (wt.missing === 1) {
       this.db

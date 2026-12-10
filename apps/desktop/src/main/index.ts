@@ -901,8 +901,8 @@ if (!gotSingleInstanceLock) {
       execGit,
       worktreeOperations
     );
-    stateService.onStatusDuration((worktreeId, durationMs) => {
-      checkoutCostTracker.recordStatusDuration(worktreeId, durationMs);
+    stateService.onStatusDuration((worktreeId, durationMs, failed) => {
+      checkoutCostTracker.recordStatusDuration(worktreeId, durationMs, failed);
     });
     const refresher = createWorktreeRefresher(stateService, db);
     const prService = new PrService(db, execGit, {
@@ -1701,8 +1701,8 @@ if (!gotSingleInstanceLock) {
     // .gitignore edit need not do even as it empties the change list — so the
     // active worktree also gets its status compared entry by entry.
     const announceChangeSetMoves = createChangeSetAnnouncer({
-      watch: new ChangeSetWatch(execGit, (worktreeId, durationMs) =>
-        checkoutCostTracker.recordChangeSetDuration(worktreeId, durationMs)
+      watch: new ChangeSetWatch(execGit, (worktreeId, durationMs, failed) =>
+        checkoutCostTracker.recordChangeSetDuration(worktreeId, durationMs, failed)
       ),
       pathOf: (worktreeId) =>
         (
