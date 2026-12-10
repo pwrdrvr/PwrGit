@@ -111,6 +111,7 @@ import {
   registerWorktreeHandlers
 } from "./git/worktree-handlers";
 import { CheckoutCostTracker } from "./git/checkout-cost";
+import { createActiveStatusBudget } from "./git/status-cost-budget";
 import { registerSparseCheckoutHandlers } from "./git/sparse-checkout-handlers";
 import { WorktreeOperationQueue } from "./git/worktree-operation-queue";
 import { createForkSourceProbe } from "./git/fork-source-probe";
@@ -900,8 +901,8 @@ if (!gotSingleInstanceLock) {
       execGit,
       worktreeOperations
     );
-    stateService.onStatusDuration((worktreeId, durationMs) => {
-      checkoutCostTracker.recordStatusDuration(worktreeId, durationMs);
+    stateService.onStatusDuration((worktreeId, durationMs, failed) => {
+      checkoutCostTracker.recordStatusDuration(worktreeId, durationMs, failed);
     });
     const refresher = createWorktreeRefresher(stateService, db);
     const prService = new PrService(db, execGit, {
@@ -1380,7 +1381,9 @@ if (!gotSingleInstanceLock) {
         repoChanged: (profileId, repoIds) =>
           emitEvent("repo:changed", { profileId, repoIds })
       },
-      isFocused: () => BrowserWindow.getFocusedWindow() !== null
+      isFocused: () => BrowserWindow.getFocusedWindow() !== null,
+      statusCostMs: (worktreeId) =>
+        checkoutCostTracker.getLastStatusDurationMs(worktreeId)
     });
     bus.register("worktree:reportVisible", (req, ctx) => {
       if (ctx.webContentsId !== undefined) {
@@ -1698,7 +1701,9 @@ if (!gotSingleInstanceLock) {
     // .gitignore edit need not do even as it empties the change list — so the
     // active worktree also gets its status compared entry by entry.
     const announceChangeSetMoves = createChangeSetAnnouncer({
-      watch: new ChangeSetWatch(execGit),
+      watch: new ChangeSetWatch(execGit, (worktreeId, durationMs, failed) =>
+        checkoutCostTracker.recordChangeSetDuration(worktreeId, durationMs, failed)
+      ),
       pathOf: (worktreeId) =>
         (
           db
@@ -1735,22 +1740,41 @@ if (!gotSingleInstanceLock) {
       onError: (cause) =>
         logMain("error", "stash", "stash watch failed:", cause)
     });
-    const refreshActive = (): void => {
+    // The selected worktree's poll and focus refresh each run two full
+    // `git status` reads (state, then the -uall change-set look). For a
+    // checkout whose status takes 16s, every 15s is two cores' worth of
+    // battery; the budget stretches the poll's gap to ~10x the measured cost
+    // of both reads together (CheckoutCostTracker.getActiveRefreshCostMs).
+    // Regaining focus is the user coming back to look, so it is held back
+    // only while a read is still running (factor 1), never for the full gap.
+    const activeStatusBudget = createActiveStatusBudget({
+      tracker: checkoutCostTracker,
+      lastReadAt: (worktreeId) => {
+        const updated = stateService.getCached(worktreeId)?.updatedAt;
+        return updated === undefined ? null : Date.parse(updated);
+      }
+    });
+    const refreshActive = (trigger: "poll" | "focus"): void => {
       const id = activeWorktreeId;
       if (id === null) return;
       withResourceSource("active-refresh", () => {
-        void refresher.refreshWorktree(id);
-        announceChangeSetMoves(id);
+        const admitted = trigger === "focus"
+          ? activeStatusBudget.tryStart(id, 1)
+          : activeStatusBudget.tryStart(id);
+        if (admitted) {
+          void refresher.refreshWorktree(id);
+          announceChangeSetMoves(id);
+        }
         announceStashMoves(id);
       });
     };
     app.on("browser-window-focus", () => {
-      refreshActive();
+      refreshActive("focus");
       remoteTipChecker.focus();
       refreshMenu();
     });
     const activeStatePoll = setInterval(() => {
-      if (BrowserWindow.getFocusedWindow() !== null) refreshActive();
+      if (BrowserWindow.getFocusedWindow() !== null) refreshActive("poll");
     }, 15_000);
     // The rows on screen, not just the selected one: a round every 5s decides
     // what is due (see VisibleWorktreeRefresher) and is usually a few stats.

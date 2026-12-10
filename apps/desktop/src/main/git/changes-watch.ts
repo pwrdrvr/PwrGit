@@ -22,7 +22,15 @@ export class ChangeSetWatch {
    *  weight, and the weight is one short string per worktree. */
   private readonly fingerprints = new Map<string, string>();
 
-  constructor(private readonly git: GitExec) {}
+  constructor(
+    private readonly git: GitExec,
+    /** Wall time of each -uall status, whatever its exit (the cost budget). */
+    private readonly onDuration?: (
+      worktreeId: string,
+      durationMs: number,
+      failed: boolean
+    ) => void
+  ) {}
 
   /**
    * Re-read the worktree's status and report whether the change set differs
@@ -30,6 +38,7 @@ export class ChangeSetWatch {
    * and reports `false` — there is nothing yet to have changed from.
    */
   async hasChanged(worktreeId: string, cwd: string): Promise<boolean> {
+    const startedAt = performance.now();
     const raw = await this.git(
       [
         "status",
@@ -43,8 +52,9 @@ export class ChangeSetWatch {
       cwd,
       NO_OPTIONAL_LOCKS
     );
-    if (!raw.ok) return false;
-    const checked = requireExit0(raw.value, ["status"]);
+    const durationMs = performance.now() - startedAt;
+    const checked = raw.ok ? requireExit0(raw.value, ["status"]) : raw;
+    this.onDuration?.(worktreeId, durationMs, !checked.ok);
     if (!checked.ok) return false;
 
     const fingerprint = createHash("sha1")

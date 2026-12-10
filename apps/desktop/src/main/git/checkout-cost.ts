@@ -64,20 +64,57 @@ export function readGitIndexHeader(worktreePath: string): GitIndexHeader | null 
  * Kept independent so future scheduled-CPU pause integration (e.g. PR #726)
  * can feed into or read from this tracker directly.
  */
+function recordCost(
+  costs: Map<string, number>,
+  worktreeId: string,
+  durationMs: number,
+  failed: boolean
+): void {
+  if (!Number.isFinite(durationMs) || durationMs < 0) return;
+  const rounded = Math.round(durationMs);
+  const previous = costs.get(worktreeId);
+  costs.set(
+    worktreeId,
+    failed && previous !== undefined ? Math.max(previous, rounded) : rounded
+  );
+}
+
 export class CheckoutCostTracker {
   private readonly lastStatusDurationMs = new Map<string, number>();
+  private readonly lastChangeSetDurationMs = new Map<string, number>();
 
-  recordStatusDuration(worktreeId: string, durationMs: number): void {
-    if (!Number.isFinite(durationMs) || durationMs < 0) return;
-    this.lastStatusDurationMs.set(worktreeId, Math.round(durationMs));
+  /**
+   * A failed read (`failed`) may raise the recorded cost but never lower it:
+   * a status that dies in 1ms (spawn refused, an early `fatal:`) says nothing
+   * about the 16s a real read of that checkout takes.
+   */
+  recordStatusDuration(worktreeId: string, durationMs: number, failed = false): void {
+    recordCost(this.lastStatusDurationMs, worktreeId, durationMs, failed);
+  }
+
+  /** The active worktree's `-uall` change-set status (`ChangeSetWatch`). */
+  recordChangeSetDuration(worktreeId: string, durationMs: number, failed = false): void {
+    recordCost(this.lastChangeSetDurationMs, worktreeId, durationMs, failed);
   }
 
   clear(worktreeId: string): void {
     this.lastStatusDurationMs.delete(worktreeId);
+    this.lastChangeSetDurationMs.delete(worktreeId);
   }
 
   getLastStatusDurationMs(worktreeId: string): number | null {
     return this.lastStatusDurationMs.get(worktreeId) ?? null;
+  }
+
+  /**
+   * What one active refresh costs: it runs the state status and the -uall
+   * change-set status, so both count. Null until either has been measured.
+   */
+  getActiveRefreshCostMs(worktreeId: string): number | null {
+    const state = this.lastStatusDurationMs.get(worktreeId);
+    const changeSet = this.lastChangeSetDurationMs.get(worktreeId);
+    if (state === undefined && changeSet === undefined) return null;
+    return (state ?? 0) + (changeSet ?? 0);
   }
 
   assess(worktreeId: string, worktreePath: string): CheckoutCostEvidence {
