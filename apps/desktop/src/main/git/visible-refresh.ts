@@ -3,6 +3,11 @@ import { isAbsolute, join, resolve } from "node:path";
 import type { WorktreeState } from "@pwrgit/shared";
 import type { DB } from "../persistence/db";
 import { mapLimit } from "../util/map-limit";
+import {
+  ACTIVE_STATUS_GAP_FACTOR,
+  statusCostGapMs,
+  VISIBLE_STATUS_GAP_FACTOR
+} from "./status-cost-budget";
 import { stateChanged } from "./worktree-state";
 
 /** A visible row older than this is re-read while a window is focused. */
@@ -38,6 +43,12 @@ export type VisibleRefreshDeps = {
   };
   isFocused: () => boolean;
   now?: () => number;
+  /**
+   * The last measured `git status` duration for a worktree, or null when it
+   * was never measured. A slow checkout waits longer between reads; see
+   * `status-cost-budget.ts`.
+   */
+  statusCostMs?: (worktreeId: string) => number | null;
   /** Spawn-free change stamp for a repository's refs; see `refsFingerprint`. */
   fingerprint?: (repoPath: string, worktreePaths: readonly string[]) => string;
 };
@@ -54,7 +65,9 @@ export type VisibleRefreshDeps = {
  * `VISIBLE_STALE_MS`, or at once when its repository's refs fingerprint moved
  * (a fetch rewrites `FETCH_HEAD`; a pull or commit moves a `HEAD` reflog) —
  * read with `stat`, so an unchanged repository costs no Git at all between
- * its stale reads.
+ * its stale reads. Both waits stretch for a checkout whose last status was
+ * slow (`status-cost-budget.ts`), so a huge repository on screen costs a
+ * bounded share of a core rather than a status every 30s.
  *
  * No filesystem watchers: recursive watches pegged fseventd on large trees
  * (see `index.ts`), and this is the same poll-and-fingerprint shape
@@ -66,6 +79,13 @@ export class VisibleWorktreeRefresher {
   private readonly fingerprints = new Map<string, string>();
   private readonly checkoutRefFingerprints = new Map<string, string>();
   private readonly checkoutIndexFingerprints = new Map<string, string>();
+  /**
+   * Rows whose refs or index moved but that their status cost has not let us
+   * read yet. The fingerprint is consumed when it is compared, so without this
+   * a held-back move would wait out the full stale window instead of the
+   * shorter moved-row gap.
+   */
+  private readonly pendingMoved = new Set<string>();
   private running: Promise<void> | null = null;
 
   constructor(private readonly deps: VisibleRefreshDeps) {}
@@ -187,12 +207,34 @@ export class VisibleWorktreeRefresher {
         Number.isNaN(parsed) ? 0 : parsed
       );
     };
-    const isMoved = (row: VisibleRow): boolean =>
-      movedRepos.has(row.repo_id) || movedWorktrees.has(row.id);
+    // A row scrolled out of view is read fresh whenever it comes back.
+    const onScreen = new Set(rows.map((row) => row.id));
+    for (const id of this.pendingMoved) {
+      if (!onScreen.has(id)) this.pendingMoved.delete(id);
+    }
+    for (const row of rows) {
+      if (movedRepos.has(row.repo_id) || movedWorktrees.has(row.id)) {
+        this.pendingMoved.add(row.id);
+      }
+    }
+    const isMoved = (row: VisibleRow): boolean => this.pendingMoved.has(row.id);
+    // A moved row skips the stale wait, and a stale one is due by the clock,
+    // but neither may read a slow checkout faster than its cost allows: a
+    // 16s status every 30s is a third of a core for a row merely on screen.
+    const isDue = (row: VisibleRow): boolean => {
+      const age = at - lastOf(row.id);
+      const cost = this.deps.statusCostMs?.(row.id) ?? null;
+      if (isMoved(row)) {
+        return age >= statusCostGapMs(cost, ACTIVE_STATUS_GAP_FACTOR);
+      }
+      return age >= Math.max(
+        staleAfter,
+        statusCostGapMs(cost, VISIBLE_STATUS_GAP_FACTOR) *
+          (this.deps.isFocused() ? 1 : UNFOCUSED_STALE_FACTOR)
+      );
+    };
     const due = rows
-      .filter(
-        (row) => isMoved(row) || at - lastOf(row.id) >= staleAfter
-      )
+      .filter(isDue)
       // A repository or checkout whose refs just moved goes first, then oldest first,
       // so a fleet larger than one batch still converges.
       .sort(
@@ -206,6 +248,7 @@ export class VisibleWorktreeRefresher {
     const changed: VisibleRow[] = [];
     await mapLimit(due, ROUND_CONCURRENCY, async (row) => {
       const before = this.deps.state.getCached(row.id);
+      this.pendingMoved.delete(row.id);
       const fresh = await this.deps.state.compute(row.id);
       this.lastRead.set(row.id, now());
       if (fresh === null) return;

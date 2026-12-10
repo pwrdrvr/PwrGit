@@ -111,6 +111,7 @@ import {
   registerWorktreeHandlers
 } from "./git/worktree-handlers";
 import { CheckoutCostTracker } from "./git/checkout-cost";
+import { ACTIVE_STATUS_GAP_FACTOR, StatusCostBudget } from "./git/status-cost-budget";
 import { registerSparseCheckoutHandlers } from "./git/sparse-checkout-handlers";
 import { WorktreeOperationQueue } from "./git/worktree-operation-queue";
 import { createForkSourceProbe } from "./git/fork-source-probe";
@@ -1380,7 +1381,9 @@ if (!gotSingleInstanceLock) {
         repoChanged: (profileId, repoIds) =>
           emitEvent("repo:changed", { profileId, repoIds })
       },
-      isFocused: () => BrowserWindow.getFocusedWindow() !== null
+      isFocused: () => BrowserWindow.getFocusedWindow() !== null,
+      statusCostMs: (worktreeId) =>
+        checkoutCostTracker.getLastStatusDurationMs(worktreeId)
     });
     bus.register("worktree:reportVisible", (req, ctx) => {
       if (ctx.webContentsId !== undefined) {
@@ -1735,12 +1738,22 @@ if (!gotSingleInstanceLock) {
       onError: (cause) =>
         logMain("error", "stash", "stash watch failed:", cause)
     });
+    // The selected worktree's poll and focus refresh each run two full
+    // `git status` reads (state, then the -uall change-set look). For a
+    // checkout whose status takes 16s, every 15s is two cores' worth of
+    // battery; the budget stretches the gap to ~10x the measured cost.
+    const activeStatusBudget = new StatusCostBudget(
+      (worktreeId) => checkoutCostTracker.getLastStatusDurationMs(worktreeId),
+      ACTIVE_STATUS_GAP_FACTOR
+    );
     const refreshActive = (): void => {
       const id = activeWorktreeId;
       if (id === null) return;
       withResourceSource("active-refresh", () => {
-        void refresher.refreshWorktree(id);
-        announceChangeSetMoves(id);
+        if (activeStatusBudget.tryStart(id)) {
+          void refresher.refreshWorktree(id);
+          announceChangeSetMoves(id);
+        }
         announceStashMoves(id);
       });
     };
