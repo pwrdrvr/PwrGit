@@ -85,27 +85,45 @@ describe("Git process lifecycle oracle", () => {
   it.skipIf(process.platform === "win32")("closes retained pipes without killing an external shared connection owner", async () => {
     await assertTreeStops(true, true);
   });
-  it("production and fixture executors report spawn, exit, and pipe closure in order", async () => {
-    await fc.assert(fc.asyncProperty(fc.constantFrom("--version", "not-a-git-command"), async (command) => {
-      for (const git of [execGit, createSystemGit()]) {
-        const events: GitProcessEvent[] = [];
-        let closed!: () => void;
-        const closure = new Promise<void>((resolve) => { closed = resolve; });
-        const result = await git([command], tmpdir(), { onProcess: (event) => {
-          events.push(event);
-          if (event.event === "close") closed();
-        } });
-        // The fixture can settle once streams end and Git exits, before Node's
-        // later close event. Compare the complete observed lifecycle.
-        await closure;
-        expect(result.ok).toBe(true);
-        if (!result.ok) throw new Error(result.error.message);
-        expect(events.map((event) => event.event)).toEqual(["spawn", "exit", "close"]);
-        expect(events[0]?.pid).toBeGreaterThan(0);
-        expect(events.every((event) => event.pid === events[0]?.pid)).toBe(true);
-        expect(events[1]?.exitCode).toBe(result.value.exitCode);
-        expect(events[2]?.exitCode).toBe(result.value.exitCode);
-      }
-    }), { numRuns: 10 });
+  // The domain is finite (two executors x a zero and a non-zero exit), so it
+  // is enumerated exhaustively: one real Git per case. Repeating identical
+  // spawns added no coverage, and on a loaded Windows runner 20 sequential
+  // launches alone exceeded the test timeout.
+  const executors = [["production", execGit], ["fixture", createSystemGit()]] as const;
+  // `-c help.autocorrect=never` stops Git listing every PATH directory to
+  // suggest a command before exiting non-zero; that scan is not lifecycle.
+  const commands = [
+    { command: "--version", args: ["--version"], succeeds: true },
+    { command: "not-a-git-command", args: ["-c", "help.autocorrect=never", "not-a-git-command"], succeeds: false }
+  ] as const;
+  const cases = executors.flatMap(([name, git]) =>
+    commands.map((command) => ({ name, git, ...command })));
+  it.each(cases)("$name executor reports spawn, exit, and pipe closure in order: git $command", async ({ git, args, succeeds }) => {
+    const events: GitProcessEvent[] = [];
+    let closed!: () => void;
+    const closure = new Promise<void>((resolve) => { closed = resolve; });
+    const result = await git([...args], tmpdir(), { onProcess: (event) => {
+      events.push(event);
+      if (event.event === "close") closed();
+    } });
+    // The fixture can settle once streams end and Git exits, before Node's
+    // later close event. Settlement has already destroyed every pipe, so
+    // closure is due at once: bound it, so a missing close reports the
+    // lifecycle it saw instead of running into the suite timeout.
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    const sawClose = await Promise.race([
+      closure.then(() => true),
+      new Promise<boolean>((resolve) => { deadline = setTimeout(() => resolve(false), 2_000); })
+    ]);
+    clearTimeout(deadline);
+    expect(sawClose, `close never followed settlement; saw ${JSON.stringify(events)}`).toBe(true);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.exitCode === 0).toBe(succeeds);
+    expect(events.map((event) => event.event)).toEqual(["spawn", "exit", "close"]);
+    expect(events[0]?.pid).toBeGreaterThan(0);
+    expect(events.every((event) => event.pid === events[0]?.pid)).toBe(true);
+    expect(events[1]?.exitCode).toBe(result.value.exitCode);
+    expect(events[2]?.exitCode).toBe(result.value.exitCode);
   });
 });
