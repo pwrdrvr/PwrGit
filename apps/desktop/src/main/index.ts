@@ -111,7 +111,7 @@ import {
   registerWorktreeHandlers
 } from "./git/worktree-handlers";
 import { CheckoutCostTracker } from "./git/checkout-cost";
-import { ACTIVE_STATUS_GAP_FACTOR, StatusCostBudget } from "./git/status-cost-budget";
+import { createActiveStatusBudget } from "./git/status-cost-budget";
 import { registerSparseCheckoutHandlers } from "./git/sparse-checkout-handlers";
 import { WorktreeOperationQueue } from "./git/worktree-operation-queue";
 import { createForkSourceProbe } from "./git/fork-source-probe";
@@ -1701,7 +1701,9 @@ if (!gotSingleInstanceLock) {
     // .gitignore edit need not do even as it empties the change list — so the
     // active worktree also gets its status compared entry by entry.
     const announceChangeSetMoves = createChangeSetAnnouncer({
-      watch: new ChangeSetWatch(execGit),
+      watch: new ChangeSetWatch(execGit, (worktreeId, durationMs) =>
+        checkoutCostTracker.recordChangeSetDuration(worktreeId, durationMs)
+      ),
       pathOf: (worktreeId) =>
         (
           db
@@ -1741,18 +1743,17 @@ if (!gotSingleInstanceLock) {
     // The selected worktree's poll and focus refresh each run two full
     // `git status` reads (state, then the -uall change-set look). For a
     // checkout whose status takes 16s, every 15s is two cores' worth of
-    // battery; the budget stretches the poll's gap to ~10x the measured cost.
+    // battery; the budget stretches the poll's gap to ~10x the measured cost
+    // of both reads together (CheckoutCostTracker.getActiveRefreshCostMs).
     // Regaining focus is the user coming back to look, so it is held back
     // only while a read is still running (factor 1), never for the full gap.
-    const activeStatusBudget = new StatusCostBudget(
-      (worktreeId) => checkoutCostTracker.getLastStatusDurationMs(worktreeId),
-      ACTIVE_STATUS_GAP_FACTOR,
-      Date.now,
-      (worktreeId) => {
+    const activeStatusBudget = createActiveStatusBudget({
+      tracker: checkoutCostTracker,
+      lastReadAt: (worktreeId) => {
         const updated = stateService.getCached(worktreeId)?.updatedAt;
         return updated === undefined ? null : Date.parse(updated);
       }
-    );
+    });
     const refreshActive = (trigger: "poll" | "focus"): void => {
       const id = activeWorktreeId;
       if (id === null) return;

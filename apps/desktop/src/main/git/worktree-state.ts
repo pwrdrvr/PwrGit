@@ -668,14 +668,17 @@ export class WorktreeStateService {
     // Preserve cached state for transient Git failures, but check for deletion
     // again: a focus refresh can share this in-flight probe rather than start
     // another one after the checkout disappeared.
-    const status = statusRaw.ok
-      ? requireExit0(statusRaw.value, ["status"])
-      : statusRaw;
-    if (!status.ok) return this.cachedUnlessMissing(wt);
+    // Record the cost whatever the exit: a status that runs 20s and then
+    // fails (an index lock, a timeout) costs as much battery as one that
+    // succeeds, and an unmeasured checkout is never throttled.
     const statusDurationMs = this.callDurations.get(statusOptions);
     if (statusDurationMs !== undefined) {
       this.statusDurationListener?.(worktreeId, statusDurationMs);
     }
+    const status = statusRaw.ok
+      ? requireExit0(statusRaw.value, ["status"])
+      : statusRaw;
+    if (!status.ok) return this.cachedUnlessMissing(wt);
     if (wt.missing === 1) {
       this.db
         .prepare("UPDATE worktrees SET missing = 0 WHERE id = ?")

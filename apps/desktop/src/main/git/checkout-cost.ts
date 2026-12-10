@@ -66,18 +66,37 @@ export function readGitIndexHeader(worktreePath: string): GitIndexHeader | null 
  */
 export class CheckoutCostTracker {
   private readonly lastStatusDurationMs = new Map<string, number>();
+  private readonly lastChangeSetDurationMs = new Map<string, number>();
 
   recordStatusDuration(worktreeId: string, durationMs: number): void {
     if (!Number.isFinite(durationMs) || durationMs < 0) return;
     this.lastStatusDurationMs.set(worktreeId, Math.round(durationMs));
   }
 
+  /** The active worktree's `-uall` change-set status (`ChangeSetWatch`). */
+  recordChangeSetDuration(worktreeId: string, durationMs: number): void {
+    if (!Number.isFinite(durationMs) || durationMs < 0) return;
+    this.lastChangeSetDurationMs.set(worktreeId, Math.round(durationMs));
+  }
+
   clear(worktreeId: string): void {
     this.lastStatusDurationMs.delete(worktreeId);
+    this.lastChangeSetDurationMs.delete(worktreeId);
   }
 
   getLastStatusDurationMs(worktreeId: string): number | null {
     return this.lastStatusDurationMs.get(worktreeId) ?? null;
+  }
+
+  /**
+   * What one active refresh costs: it runs the state status and the -uall
+   * change-set status, so both count. Null until either has been measured.
+   */
+  getActiveRefreshCostMs(worktreeId: string): number | null {
+    const state = this.lastStatusDurationMs.get(worktreeId);
+    const changeSet = this.lastChangeSetDurationMs.get(worktreeId);
+    if (state === undefined && changeSet === undefined) return null;
+    return (state ?? 0) + (changeSet ?? 0);
   }
 
   assess(worktreeId: string, worktreePath: string): CheckoutCostEvidence {

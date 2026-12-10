@@ -77,3 +77,22 @@ export class StatusCostBudget {
     return true;
   }
 }
+
+/**
+ * The selected worktree's budget. One active refresh runs the state status
+ * and the -uall change-set status, so it is charged for both
+ * (`CheckoutCostTracker.getActiveRefreshCostMs`), and a read any refresher
+ * just took (the cached snapshot's time) counts as a start.
+ */
+export function createActiveStatusBudget(deps: {
+  tracker: { getActiveRefreshCostMs: (worktreeId: string) => number | null };
+  lastReadAt: (worktreeId: string) => number | null;
+  now?: () => number;
+}): StatusCostBudget {
+  return new StatusCostBudget(
+    (worktreeId) => deps.tracker.getActiveRefreshCostMs(worktreeId),
+    ACTIVE_STATUS_GAP_FACTOR,
+    deps.now ?? Date.now,
+    deps.lastReadAt
+  );
+}
