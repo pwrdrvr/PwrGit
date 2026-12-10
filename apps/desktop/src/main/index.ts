@@ -1741,16 +1741,26 @@ if (!gotSingleInstanceLock) {
     // The selected worktree's poll and focus refresh each run two full
     // `git status` reads (state, then the -uall change-set look). For a
     // checkout whose status takes 16s, every 15s is two cores' worth of
-    // battery; the budget stretches the gap to ~10x the measured cost.
+    // battery; the budget stretches the poll's gap to ~10x the measured cost.
+    // Regaining focus is the user coming back to look, so it is held back
+    // only while a read is still running (factor 1), never for the full gap.
     const activeStatusBudget = new StatusCostBudget(
       (worktreeId) => checkoutCostTracker.getLastStatusDurationMs(worktreeId),
-      ACTIVE_STATUS_GAP_FACTOR
+      ACTIVE_STATUS_GAP_FACTOR,
+      Date.now,
+      (worktreeId) => {
+        const updated = stateService.getCached(worktreeId)?.updatedAt;
+        return updated === undefined ? null : Date.parse(updated);
+      }
     );
-    const refreshActive = (): void => {
+    const refreshActive = (trigger: "poll" | "focus"): void => {
       const id = activeWorktreeId;
       if (id === null) return;
       withResourceSource("active-refresh", () => {
-        if (activeStatusBudget.tryStart(id)) {
+        const admitted = trigger === "focus"
+          ? activeStatusBudget.tryStart(id, 1)
+          : activeStatusBudget.tryStart(id);
+        if (admitted) {
           void refresher.refreshWorktree(id);
           announceChangeSetMoves(id);
         }
@@ -1758,12 +1768,12 @@ if (!gotSingleInstanceLock) {
       });
     };
     app.on("browser-window-focus", () => {
-      refreshActive();
+      refreshActive("focus");
       remoteTipChecker.focus();
       refreshMenu();
     });
     const activeStatePoll = setInterval(() => {
-      if (BrowserWindow.getFocusedWindow() !== null) refreshActive();
+      if (BrowserWindow.getFocusedWindow() !== null) refreshActive("poll");
     }, 15_000);
     // The rows on screen, not just the selected one: a round every 5s decides
     // what is due (see VisibleWorktreeRefresher) and is usually a few stats.

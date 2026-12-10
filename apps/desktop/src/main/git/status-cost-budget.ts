@@ -46,15 +46,30 @@ export class StatusCostBudget {
   constructor(
     private readonly costMs: (worktreeId: string) => number | null,
     private readonly factor: number,
-    private readonly now: () => number = Date.now
+    private readonly now: () => number = Date.now,
+    /**
+     * When the worktree was last read by anything (its cached snapshot's
+     * time), so a read the visible-row refresher or an operation just took
+     * counts against this budget too.
+     */
+    private readonly lastReadAt: (worktreeId: string) => number | null = () => null
   ) {}
 
-  tryStart(worktreeId: string): boolean {
+  /**
+   * `factor` overrides the budget's own for one trigger: a window regaining
+   * focus passes 1, so returning to PwrGit still refreshes unless a read
+   * started within the last measured status duration (one still running).
+   */
+  tryStart(worktreeId: string, factor: number = this.factor): boolean {
     const at = this.now();
-    const last = this.lastStart.get(worktreeId);
+    const own = this.lastStart.get(worktreeId);
+    const other = this.lastReadAt(worktreeId);
+    const last = other === null || !Number.isFinite(other)
+      ? own
+      : Math.max(own ?? other, other);
     if (
       last !== undefined &&
-      at - last < statusCostGapMs(this.costMs(worktreeId), this.factor)
+      at - last < statusCostGapMs(this.costMs(worktreeId), factor)
     ) {
       return false;
     }

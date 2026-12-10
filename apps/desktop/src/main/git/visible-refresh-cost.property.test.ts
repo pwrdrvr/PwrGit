@@ -180,14 +180,17 @@ describe("VisibleWorktreeRefresher status cost budget", () => {
       statusCostMs: () => 50,
       fingerprint: () => "0"
     });
-    refresher.report(1, ["a1"]);
-    for (let i = 0; i < 24; i++) {
-      clock += 5_000;
-      await refresher.tick();
+    try {
+      refresher.report(1, ["a1"]);
+      for (let i = 0; i < 24; i++) {
+        clock += 5_000;
+        await refresher.tick();
+      }
+      // 2 minutes of 5s rounds: one read per 30s stale window.
+      expect(reads).toHaveLength(4);
+    } finally {
+      db.close();
     }
-    // 2 minutes of 5s rounds: one read per 30s stale window.
-    expect(reads).toHaveLength(4);
-    db.close();
   });
 
   it("holds a moved slow checkout back, then reads it on the moved-row gap", async () => {
@@ -216,24 +219,27 @@ describe("VisibleWorktreeRefresher status cost budget", () => {
       statusCostMs: () => (reads.length === 0 ? null : 16_000),
       fingerprint: () => String(stamp)
     });
-    refresher.report(1, ["a1"]);
-    await refresher.tick(); // seeds the fingerprint and reads once
-    expect(reads).toEqual([clock]);
-    const first = clock;
+    try {
+      refresher.report(1, ["a1"]);
+      await refresher.tick(); // seeds the fingerprint and reads once
+      expect(reads).toEqual([clock]);
+      const first = clock;
 
-    stamp += 1; // an agent fetched
-    clock += 5_000;
-    await refresher.tick();
-    expect(reads).toHaveLength(1); // 16s × 10 has not passed
-
-    // Later rounds see no new move, but the held-back one still counts.
-    while (clock - first < 16_000 * ACTIVE_STATUS_GAP_FACTOR) {
+      stamp += 1; // an agent fetched
       clock += 5_000;
       await refresher.tick();
+      expect(reads).toHaveLength(1); // 16s × 10 has not passed
+
+      // Later rounds see no new move, but the held-back one still counts.
+      while (clock - first < 16_000 * ACTIVE_STATUS_GAP_FACTOR) {
+        clock += 5_000;
+        await refresher.tick();
+      }
+      expect(reads).toHaveLength(2);
+      expect(reads[1]! - first).toBeLessThan(16_000 * VISIBLE_STATUS_GAP_FACTOR);
+    } finally {
+      db.close();
     }
-    expect(reads).toHaveLength(2);
-    expect(reads[1]! - first).toBeLessThan(16_000 * VISIBLE_STATUS_GAP_FACTOR);
-    db.close();
   });
 });
 
@@ -255,5 +261,32 @@ describe("StatusCostBudget", () => {
     expect(admitted.filter((a) => a.startsWith("slow@"))).toEqual([
       "slow@0", "slow@165000", "slow@330000", "slow@495000"
     ]);
+  });
+
+  // Coming back to the window refreshes a slow worktree once its last read
+  // has had time to finish, even though the poll's 10x gap has not passed.
+  it("lets a per-trigger factor admit a focus refresh the poll gap would hold", () => {
+    let clock = 0;
+    const budget = new StatusCostBudget(() => 2_000, 10, () => clock);
+    expect(budget.tryStart("w")).toBe(true);
+    clock += 1_000;
+    expect(budget.tryStart("w", 1)).toBe(false); // the first read is still running
+    clock += 1_500;
+    expect(budget.tryStart("w")).toBe(false); // poll: 20s gap not passed
+    expect(budget.tryStart("w", 1)).toBe(true); // focus: admitted
+  });
+
+  // The selected worktree is usually a visible row too: a read the visible
+  // refresher just took must hold the active poll back as well.
+  it("counts a read another refresher took", () => {
+    let clock = 100_000;
+    let readAt: number | null = null;
+    const budget = new StatusCostBudget(() => 16_000, 10, () => clock, () => readAt);
+    expect(budget.tryStart("w")).toBe(true);
+    clock += 200_000;
+    readAt = clock - 15_000; // the visible refresher finished a read 15s ago
+    expect(budget.tryStart("w")).toBe(false);
+    clock += 150_000;
+    expect(budget.tryStart("w")).toBe(true);
   });
 });
