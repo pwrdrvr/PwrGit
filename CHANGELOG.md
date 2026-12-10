@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.74.1 - 2026-12-10
+
+- Worktree refresh - Run background Git status checks less often in slow checkouts to reduce CPU use, while keeping refresh responsive when you return to PwrGit.
+
 ## v0.74.0 - 2026-12-09
 
 - Contributions - Open activity in a dedicated profile window, with saved account history, a live Today view, and controls to backfill, retry, or stop a sync.
