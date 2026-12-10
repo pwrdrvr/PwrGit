@@ -299,13 +299,13 @@ index 4061bba0c90af2b3cfb2f32b96caae84b31079b3..28c090236589e335df4a4445a12253bc
   * @returns {string}
 diff --git a/src/cache/incremental-extraction.mjs b/src/cache/incremental-extraction.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9584e4618f6ce612a875719623b019498e3f8eec
+index 0000000000000000000000000000000000000000..95c85fb10649940e14d143afc2118456b4747388
 --- /dev/null
 +++ b/src/cache/incremental-extraction.mjs
-@@ -0,0 +1,576 @@
+@@ -0,0 +1,634 @@
 +// @ts-check
 +import { createHash } from "node:crypto";
-+import { existsSync, readdirSync, readlinkSync } from "node:fs";
++import { existsSync, readdirSync, readlinkSync, statSync } from "node:fs";
 +import { join, resolve } from "node:path";
 +import { dirname as posixDirname, join as posixJoin } from "node:path/posix";
 +import { getFileHashSync } from "./helpers.mjs";
@@ -317,6 +317,7 @@ index 0000000000000000000000000000000000000000..9584e4618f6ce612a875719623b01949
 +
 +/**
 + * @import { IDependency, IModule, IResolveOptions, IRevisionChange, ITranspileOptions } from "../../types/dependency-cruiser.mjs";
++ * @import { IFlattenedRuleSet } from "../../types/rule-set.mjs";
 + * @import { IStrictCruiseOptions } from "../../types/strict-options.mjs";
 + */
 +
@@ -467,6 +468,44 @@ index 0000000000000000000000000000000000000000..9584e4618f6ce612a875719623b01949
 +}
 +
 +/**
++ * @param {string} pFilePath
++ * @returns {boolean}
++ */
++function isExistingFileSync(pFilePath) {
++	try {
++		return statSync(pFilePath).isFile();
++	} catch {
++		return false;
++	}
++}
++
++/**
++ * Mirrors rule-set normalization's filtering of ignored rules so metadata
++ * extraction flags match what normalizeResolveOptions sees after
++ * normalizeRuleSet runs.
++ *
++ * @param {IFlattenedRuleSet | undefined} pRuleSet
++ * @returns {IFlattenedRuleSet}
++ */
++function getActiveRuleSet(pRuleSet) {
++	if (!pRuleSet) {
++		return {};
++	}
++	return {
++		...(pRuleSet.forbidden
++			? {
++					forbidden: pRuleSet.forbidden.filter(
++						(pRule) => pRule.severity !== "ignore",
++					),
++				}
++			: {}),
++		...(pRuleSet.allowed && pRuleSet.allowedSeverity !== "ignore"
++			? { allowed: pRuleSet.allowed }
++			: {}),
++	};
++}
++
++/**
 + * @param {string} pBaseDirectory
 + * @param {string | null} pIgnoredCacheDir
 + * @param {string} pRelDir
@@ -507,7 +546,10 @@ index 0000000000000000000000000000000000000000..9584e4618f6ce612a875719623b01949
 +				// Record the link itself, including directory links, without recursing.
 +				pAcc.push([lEntryRelPath, "link", readlinkSync(lPath)]);
 +			}
-+			if (RESOLUTION_CONFIG_FILE.test(lEntry.name)) {
++			if (
++				RESOLUTION_CONFIG_FILE.test(lEntry.name) &&
++				(!lEntry.isSymbolicLink() || isExistingFileSync(lPath))
++			) {
 +				pAcc.push([lEntryRelPath, "config", getFileHashSync(lPath)]);
 +			}
 +		}
@@ -547,12 +589,23 @@ index 0000000000000000000000000000000000000000..9584e4618f6ce612a875719623b01949
 +		return null;
 +	}
 +
++	const lSafeTranspileOptions = pTranspileOptions
++		? {
++				tsConfigOptions: pTranspileOptions.tsConfig?.options ?? null,
++				babelConfig: pTranspileOptions.babelConfig ?? null,
++			}
++		: null;
++	if (!isPlainSerializable(lSafeTranspileOptions)) {
++		return null;
++	}
++
 +	const lIgnoredCacheDir = pCruiseOptions?.cache?.folder
 +		? resolve(pBaseDirectory, pCruiseOptions.cache.folder)
 +		: null;
 +	const lHash = createHash("sha256");
 +	const lFiles = collectResolutionFiles(pBaseDirectory, lIgnoredCacheDir).sort(
-+		(pLeft, pRight) => pLeft[0].localeCompare(pRight[0]),
++		(pLeft, pRight) =>
++			pLeft[0].localeCompare(pRight[0]) || pLeft[1].localeCompare(pRight[1]),
 +	);
 +	lHash.update(JSON.stringify(lFiles));
 +
@@ -568,18 +621,12 @@ index 0000000000000000000000000000000000000000..9584e4618f6ce612a875719623b01949
 +		lHash.update("\n");
 +	}
 +
-+	const lSafeTranspileOptions = pTranspileOptions
-+		? {
-+				tsConfigOptions: pTranspileOptions.tsConfig?.options ?? null,
-+				babelConfig: pTranspileOptions.babelConfig ?? null,
-+			}
-+		: null;
-+	const lRuleSet = pCruiseOptions?.ruleSet ?? {};
++	const lActiveRuleSet = getActiveRuleSet(pCruiseOptions?.ruleSet);
 +	const lSafeCruiseOptions = pCruiseOptions
 +		? {
 +				...pickOptionFields(pCruiseOptions, CRUISE_OPTION_KEYS),
-+				resolveLicenses: ruleSetHasLicenseRule(lRuleSet),
-+				resolveDeprecations: ruleSetHasDeprecationRule(lRuleSet),
++				resolveLicenses: ruleSetHasLicenseRule(lActiveRuleSet),
++				resolveDeprecations: ruleSetHasDeprecationRule(lActiveRuleSet),
 +			}
 +		: null;
 +
@@ -669,6 +716,15 @@ index 0000000000000000000000000000000000000000..9584e4618f6ce612a875719623b01949
 +}
 +
 +/**
++ * @param {string} pModule
++ * @returns {string}
++ */
++function stripQueryString(pModule) {
++	const lQueryIndex = pModule.indexOf("?");
++	return lQueryIndex === -1 ? pModule : pModule.slice(0, lQueryIndex);
++}
++
++/**
 + * @param {string} pSource
 + * @param {IDependency} pDependency
 + * @param {Set<string>} pAddedStems
@@ -680,7 +736,9 @@ index 0000000000000000000000000000000000000000..9584e4618f6ce612a875719623b01949
 +		return false;
 +	}
 +	if (pDependency.module.startsWith(".")) {
-+		const lTrimmedModule = stripTrailingSlashes(pDependency.module);
++		const lTrimmedModule = stripTrailingSlashes(
++			stripQueryString(pDependency.module),
++		);
 +		const lCandidate = posixJoin(posixDirname(pSource), lTrimmedModule);
 +		return stemKeysForPath(lCandidate, pExtensions).some((pKey) =>
 +			pAddedStems.has(pKey),
@@ -880,18 +938,9 @@ index 0000000000000000000000000000000000000000..9584e4618f6ce612a875719623b01949
 +	};
 +}
 diff --git a/src/extract/index.mjs b/src/extract/index.mjs
-index c3dd5f13db54da8867ba43a7a2acc531b81174cf..bbaa1c2f038648dd67a5075e5de1e7001a5400da 100644
+index a2c4ccd762b6b8ad63a72c584391fe972540a3a2..bbaa1c2f038648dd67a5075e5de1e7001a5400da 100644
 --- a/src/extract/index.mjs
 +++ b/src/extract/index.mjs
-@@ -6,7 +6,7 @@ import { bus } from "#utl/bus.mjs";
- 
- /**
-  * @import {IStrictCruiseOptions} from "../../types/options.mjs";
-- * @import { IDependency, IModule, IResolveOptions, ITranspileOptions } from "../../types/dependency-cruiser.mjs";
-+ * @import { IModule, IResolveOptions, ITranspileOptions } from "../../types/dependency-cruiser.mjs";
-  */
- 
- /* eslint max-params:0 , max-lines-per-function:0*/
 @@ -17,27 +17,35 @@ function extractRecursive(
  	pDepth,
  	pResolveOptions,
@@ -978,50 +1027,7 @@ index c3dd5f13db54da8867ba43a7a2acc531b81174cf..bbaa1c2f038648dd67a5075e5de1e700
  				),
  			);
  		}
-@@ -107,28 +123,25 @@ function toDependencyAsModule(pToListItem) {
- 	};
- }
- /**
-- *
-  * @param {IModule[]} pModules
-- * @param {IModule} pModule
-  * @returns {IModule[]}
-  */
--function complete(pModules, pModule) {
--	/** @type {IDependency[]} */
--	const lUncoveredDependencies = [];
--	for (const lDependency of pModule.dependencies) {
--		if (
--			!lDependency.followable &&
--			!pModules.some(({ source }) => source === lDependency.resolved) &&
--			!lUncoveredDependencies.some(
--				({ resolved }) => resolved === lDependency.resolved,
--			)
--		) {
--			lUncoveredDependencies.push(lDependency);
-+function completeModules(pModules) {
-+	const lSeen = new Set();
-+	/** @type {IModule[]} */
-+	const lResult = [];
-+
-+	for (const lModule of pModules) {
-+		lSeen.add(lModule.source);
-+		lResult.push(lModule);
-+		for (const lDependency of lModule.dependencies) {
-+			if (!lDependency.followable && !lSeen.has(lDependency.resolved)) {
-+				lSeen.add(lDependency.resolved);
-+				lResult.push(toDependencyAsModule(lDependency));
-+			}
- 		}
- 	}
--	return pModules
--		.concat(pModule)
--		.concat(lUncoveredDependencies.map(toDependencyAsModule));
-+	return lResult;
- }
- 
- function removeExcludedDynamicDependencies(pModule, pExclude) {
-@@ -150,6 +163,10 @@ function removeExcludedDynamicDependencies(pModule, pExclude) {
+@@ -147,6 +163,10 @@ function removeExcludedDynamicDependencies(pModule, pExclude) {
   * @param {IStrictCruiseOptions} pCruiseOptions
   * @param {IResolveOptions} pResolveOptions
   * @param {ITranspileOptions} pTranspileOptions
@@ -1032,7 +1038,7 @@ index c3dd5f13db54da8867ba43a7a2acc531b81174cf..bbaa1c2f038648dd67a5075e5de1e700
   * @returns {Partial<IModule[]>}
   */
  export default function extract(
-@@ -157,19 +174,20 @@ export default function extract(
+@@ -154,6 +174,7 @@ export default function extract(
  	pCruiseOptions,
  	pResolveOptions,
  	pTranspileOptions,
@@ -1040,86 +1046,14 @@ index c3dd5f13db54da8867ba43a7a2acc531b81174cf..bbaa1c2f038648dd67a5075e5de1e700
  ) {
  	clearCaches();
  
--	const lReturnValue = extractFileDirectoryArray(
-+	const lExtracted = extractFileDirectoryArray(
- 		pFileDirectoryArray,
+@@ -162,6 +183,7 @@ export default function extract(
  		pCruiseOptions,
  		pResolveOptions,
  		pTranspileOptions,
--	)
--		.reduce(complete, [])
--		.map((pModule) =>
--			removeExcludedDynamicDependencies(pModule, pCruiseOptions.exclude),
--		);
 +		pIncrementalCache,
-+	);
-+	const lReturnValue = completeModules(lExtracted).map((pModule) =>
-+		removeExcludedDynamicDependencies(pModule, pCruiseOptions.exclude),
-+	);
- 	pResolveOptions.fileSystem.purge();
- 	clearCaches();
- 	return lReturnValue;
-diff --git a/src/graph-utl/module-graph-with-dependency-set.mjs b/src/graph-utl/module-graph-with-dependency-set.mjs
-index e94dcb8c565510289d980aeb122bef09defbe6dd..d55b4345643e4ea559ac19593659f326615a49d9 100644
---- a/src/graph-utl/module-graph-with-dependency-set.mjs
-+++ b/src/graph-utl/module-graph-with-dependency-set.mjs
-@@ -1,18 +1,27 @@
- export default class ModuleGraphWithDependencySet {
--	/** @type {Array<{source: string, dependencies: Set<string>}>} */
--	#modulesWithDependencySet;
-+	/** @type {Map<string, string[]>} */
-+	#dependentsByTarget;
- 	/**
- 	 * Creates a module graph optimized for querying dependents
- 	 * @class
- 	 * @param {import("../../types/dependency-cruiser.mjs").IModule[]} pModules
- 	 */
- 	constructor(pModules) {
--		this.#modulesWithDependencySet = pModules.map((pModule) => ({
--			source: pModule.source,
--			dependencies: new Set(
--				pModule.dependencies.map((pDependency) => pDependency.resolved),
--			),
--		}));
-+		this.#dependentsByTarget = new Map();
-+		for (const lModule of pModules) {
-+			const lSeenTargets = new Set();
-+			for (const lDependency of lModule.dependencies) {
-+				if (!lSeenTargets.has(lDependency.resolved)) {
-+					lSeenTargets.add(lDependency.resolved);
-+					let lDependents = this.#dependentsByTarget.get(lDependency.resolved);
-+					if (!lDependents) {
-+						lDependents = [];
-+						this.#dependentsByTarget.set(lDependency.resolved, lDependents);
-+					}
-+					lDependents.push(lModule.source);
-+				}
-+			}
-+		}
- 	}
- 
- 	/**
-@@ -22,9 +31,7 @@ export default class ModuleGraphWithDependencySet {
- 	 * @returns {boolean}
- 	 */
- 	moduleHasDependents(pModule) {
--		return this.#modulesWithDependencySet.some(({ dependencies }) =>
--			dependencies.has(pModule.source),
--		);
-+		return this.#dependentsByTarget.has(pModule.source);
- 	}
- 
- 	/**
-@@ -34,8 +41,6 @@ export default class ModuleGraphWithDependencySet {
- 	 * @returns {Array<string>}
- 	 */
- 	getDependents(pModule) {
--		return this.#modulesWithDependencySet
--			.filter(({ dependencies }) => dependencies.has(pModule.source))
--			.map(({ source }) => source);
-+		return (this.#dependentsByTarget.get(pModule.source) ?? []).slice();
- 	}
- }
+ 	);
+ 	const lReturnValue = completeModules(lExtracted).map((pModule) =>
+ 		removeExcludedDynamicDependencies(pModule, pCruiseOptions.exclude),
 diff --git a/src/main/cruise.mjs b/src/main/cruise.mjs
 index 9fff867594271eca8b1d8e49d52d37983f614809..d00881c4a0df982542818f173eccce87a16ee953 100644
 --- a/src/main/cruise.mjs

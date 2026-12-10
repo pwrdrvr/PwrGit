@@ -87,7 +87,7 @@ jobs:
           cache-inputs: |
             .nvmrc
             patches/@electron__asar@3.4.1.patch
-            patches/dependency-cruiser@18.9.0.patch
+            patches/dependency-cruiser@18.9.1.patch
             patches/node-gyp@12.4.0.patch
             patches/rimraf@2.6.3.patch
             scripts/check-node-version.mjs
@@ -116,7 +116,7 @@ jobs:
           cache-inputs: |
             .nvmrc
             patches/@electron__asar@3.4.1.patch
-            patches/dependency-cruiser@18.9.0.patch
+            patches/dependency-cruiser@18.9.1.patch
             patches/node-gyp@12.4.0.patch
             patches/rimraf@2.6.3.patch
             scripts/check-node-version.mjs
