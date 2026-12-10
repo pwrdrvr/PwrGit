@@ -69,19 +69,21 @@ function state(id: string, at: number): WorktreeState {
 
 describe("VisibleWorktreeRefresher status cost budget", () => {
   it("never re-reads a checkout faster than its last status cost allows", async () => {
-    await fc.assert(
-      fc.asyncProperty(fc.array(stepArb, { minLength: 1, maxLength: 80 }), async (steps) => {
-        const db = openDatabase(":memory:");
-        try {
-          db.prepare("INSERT INTO profiles (id, name, email) VALUES ('p', 'p', 'p@example.com')").run();
-          for (const repo of REPOS) {
-            db.prepare("INSERT INTO repos (id, profile_id, name, path) VALUES (?, 'p', ?, ?)")
-              .run(repo, repo, `/r/${repo}`);
-            for (const id of WORKTREES[repo]) {
-              db.prepare("INSERT INTO worktrees (id, repo_id, branch, path) VALUES (?, ?, 'main', ?)")
-                .run(id, repo, `/r/${repo}/${id}`);
-            }
-          }
+    // The rows never change, so one database serves every run: migrating a
+    // fresh one per run cost ~85ms each on Windows CI and timed the test out.
+    const db = openDatabase(":memory:");
+    db.prepare("INSERT INTO profiles (id, name, email) VALUES ('p', 'p', 'p@example.com')").run();
+    for (const repo of REPOS) {
+      db.prepare("INSERT INTO repos (id, profile_id, name, path) VALUES (?, 'p', ?, ?)")
+        .run(repo, repo, `/r/${repo}`);
+      for (const id of WORKTREES[repo]) {
+        db.prepare("INSERT INTO worktrees (id, repo_id, branch, path) VALUES (?, ?, 'main', ?)")
+          .run(id, repo, `/r/${repo}/${id}`);
+      }
+    }
+    try {
+      await fc.assert(
+        fc.asyncProperty(fc.array(stepArb, { minLength: 1, maxLength: 80 }), async (steps) => {
           let clock = 10_000_000;
           let focused = true;
           const stamps = new Map<string, number>();
@@ -149,12 +151,12 @@ describe("VisibleWorktreeRefresher status cost budget", () => {
               case "show": refresher.report(1, step.ids); break;
             }
           }
-        } finally {
-          db.close();
-        }
-      }),
-      { numRuns: 300 }
-    );
+        }),
+        { numRuns: 300 }
+      );
+    } finally {
+      db.close();
+    }
   });
 
   it("still reads a cheap checkout on the ordinary stale clock", async () => {
