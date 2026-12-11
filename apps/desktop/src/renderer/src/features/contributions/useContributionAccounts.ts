@@ -49,6 +49,9 @@ export function useContributionAccounts(profileId: string, timezone: string) {
   const queued = useRef(
     new Map<string, { mode: ContributionSyncMode; requested?: ContributionCoverage }>()
   );
+  // Incremented whenever clear() starts for a host so an in-flight sync/poll
+  // resolving during clear cannot resurrect the cleared ledger or clear busy.
+  const clearGeneration = useRef(new Map<string, number>());
   useEffect(() => {
     zone.current = timezone;
   }, [timezone]);
@@ -80,6 +83,8 @@ export function useContributionAccounts(profileId: string, timezone: string) {
     )
       return;
     const scope = { profileId, host: row.host, viewerId: identity.id };
+    const generation = clearGeneration.current.get(row.host) ?? 0;
+    const stale = () => (clearGeneration.current.get(row.host) ?? 0) !== generation;
     patch(row.host, {
       busy: true,
       error: undefined,
@@ -97,7 +102,7 @@ export function useContributionAccounts(profileId: string, timezone: string) {
       ? setInterval(() => {
           void dispatchOrThrow("contribution:ledger-read", scope)
             .then((ledger) => {
-              if (running && ledger) patch(row.host, { ledger });
+              if (running && !stale() && ledger) patch(row.host, { ledger });
             })
             .catch(() => undefined);
         }, 1_000)
@@ -109,8 +114,17 @@ export function useContributionAccounts(profileId: string, timezone: string) {
         timezone: zone.current,
         ...(requested ? { requested } : {})
       });
-      patch(row.host, { ledger });
+      if (stale()) return;
+      if (ledger) patch(row.host, { ledger });
+      else {
+        const saved = await dispatchOrThrow(
+          "contribution:ledger-read",
+          scope
+        ).catch(() => null);
+        if (!stale() && saved) patch(row.host, { ledger: saved });
+      }
     } catch (cause) {
+      if (stale()) return;
       const error = message(cause);
       patch(row.host, {
         error,
@@ -122,12 +136,14 @@ export function useContributionAccounts(profileId: string, timezone: string) {
     } finally {
       running = false;
       clearInterval(poll);
-      patch(row.host, { busy: false });
-      const next = queued.current.get(row.host);
-      queued.current.delete(row.host);
-      const fresh = current.current.find((item) => item.row.host === row.host);
-      if (next && fresh && active.current)
-        void syncAccount(fresh, next.mode, next.requested);
+      if (!stale()) {
+        patch(row.host, { busy: false });
+        const next = queued.current.get(row.host);
+        queued.current.delete(row.host);
+        const fresh = current.current.find((item) => item.row.host === row.host);
+        if (next && fresh && active.current)
+          void syncAccount(fresh, next.mode, next.requested);
+      }
     }
   }
 
@@ -300,6 +316,10 @@ export function useContributionAccounts(profileId: string, timezone: string) {
       if (!account.selected || !account.identity) continue;
       const { host } = account.row;
       // Clearing aborts a running pass in main; nothing queued survives it.
+      clearGeneration.current.set(
+        host,
+        (clearGeneration.current.get(host) ?? 0) + 1
+      );
       queued.current.delete(host);
       patch(host, { busy: true, autoPaused: true });
       try {

@@ -1062,9 +1062,9 @@ describe("account ledger sync model", () => {
       expect(observed[0]?.coveredFrom).toBe(observed[3]?.coveredFrom);
       expect(observed[2]?.settledAt).toBe(observed[0]?.settledAt);
       expect(observed[3]?.settledAt).toBe("2026-11-02T05:10:00.000Z");
-      // Initial stock walks all 41; each top-up asks for two batches plus the tail.
-      expect(provider.pulls).toHaveBeenCalledTimes(44);
-      expect(provider.firstMergedPages).toHaveBeenCalledTimes(6);
+      // Every pass of 41 repos asks for two 20-repo batches plus the single-repo tail.
+      expect(provider.pulls).toHaveBeenCalledTimes(4);
+      expect(provider.firstMergedPages).toHaveBeenCalledTimes(8);
       expect(provider.authored).toHaveBeenLastCalledWith(identity, null, expect.any(AbortSignal), true);
     } finally {
       vi.useRealTimers();

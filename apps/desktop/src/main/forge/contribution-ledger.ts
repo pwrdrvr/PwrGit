@@ -5,6 +5,7 @@ import {
   type ContributionCoverage,
   type ContributionIdentity,
   type ContributionLedger,
+  type ContributionProgress,
   type ContributionRecord,
   type ContributionRepo,
   type ContributionSnapshot,
@@ -121,6 +122,7 @@ export function emptyContributionLedger(
     retryAt: null,
     repoIndex: 0,
     repoCount: null,
+    progress: null,
     accessibleComplete: false,
     authoredComplete: false,
     lostRepoCount: 0
@@ -166,17 +168,151 @@ export function combineContributionRecord(
   };
 }
 
+const REPO_PUSHED_AT_SKEW_MS = 60_000;
+
+export function isRepoDormantForWindow(
+  repo: ContributionRepo,
+  windowStart: string
+): boolean {
+  if (repo.pushedAt === undefined) return false;
+  if (repo.pushedAt === null) return true;
+  const pushedMs = Date.parse(repo.pushedAt);
+  const startMs = Date.parse(windowStart);
+  return (
+    Number.isFinite(pushedMs) &&
+    Number.isFinite(startMs) &&
+    pushedMs < startMs - REPO_PUSHED_AT_SKEW_MS
+  );
+}
+
+function scannableRepoCounts(snapshot: ContributionSnapshot): {
+  done: number;
+  total: number;
+} {
+  let total = 0;
+  let done = 0;
+  for (let index = 0; index < snapshot.repos.length; index++) {
+    const repo = snapshot.repos[index]!;
+    if (
+      repo.source === "authored_inventory" ||
+      isRepoDormantForWindow(repo, snapshot.window.start)
+    )
+      continue;
+    total++;
+    if (index < snapshot.repoIndex) done++;
+  }
+  return { done, total };
+}
+
+export function snapshotProgress(
+  snapshot: ContributionSnapshot,
+  recentFirst = false
+): ContributionProgress | null {
+  if (snapshot.accessibleComplete || snapshot.status === "complete") return null;
+  const { done: reposDone, total: reposTotal } = scannableRepoCounts(snapshot);
+  const discoveryIssue = snapshot.issues.some(
+    (issue) =>
+      issue.message.startsWith("Repository discovery:") ||
+      issue.message.startsWith("Recently pushed repositories:") ||
+      issue.message.startsWith("Organization discovery:")
+  );
+  const discoveryDone =
+    (snapshot.inventoryComplete && snapshot.organizationsComplete) ||
+    snapshot.authoredInventory.received > 0 ||
+    snapshot.authoredInventory.complete ||
+    Boolean(snapshot.authoredInventory.exhausted) ||
+    snapshot.repoIndex > 0 ||
+    discoveryIssue;
+  if (!discoveryDone) {
+    const total = snapshot.inventoryExpected;
+    const raw = snapshot.recentOnly
+      ? snapshot.repos.length
+      : snapshot.inventoryReceived;
+    return {
+      stage: "discovering",
+      completed: total !== null ? Math.min(raw, total) : raw,
+      total
+    };
+  }
+  const authoredIssue = snapshot.issues.some((issue) =>
+    issue.message.startsWith("Authored PR inventory:")
+  );
+  const authoredDone =
+    snapshot.authoredInventory.complete ||
+    Boolean(snapshot.authoredInventory.exhausted) ||
+    (!recentFirst && snapshot.repoIndex > 0) ||
+    authoredIssue;
+  const authoredProgress = (): ContributionProgress => {
+    const total = recentFirst ? null : snapshot.authoredInventory.expected;
+    const raw =
+      snapshot.authoredInventory.received +
+      (snapshot.authoredInventory.skipped ?? 0);
+    return {
+      stage: "authored",
+      completed: total !== null ? Math.min(raw, total) : raw,
+      total
+    };
+  };
+  const reposPending =
+    snapshot.repoIndex < snapshot.repos.length && reposDone < reposTotal;
+  const reposProgress = (): ContributionProgress => ({
+    stage: "repositories",
+    completed: reposDone,
+    total: reposTotal
+  });
+  if (recentFirst) {
+    if (reposPending) return reposProgress();
+    if (!authoredDone) return authoredProgress();
+  } else {
+    if (!authoredDone) return authoredProgress();
+    if (reposPending) return reposProgress();
+  }
+  const blockedOrgs = new Set(
+    (snapshot.blockedOrganizations ?? [])
+      .map((org) => org.login?.toLowerCase())
+      .filter((login): login is string => Boolean(login))
+  );
+  const blockedLifecycles = new Set(snapshot.blockedLifecycleIds ?? []);
+  let timelinesTotal = 0;
+  let timelinesDone = 0;
+  for (const record of snapshot.records) {
+    if (!record.lifecycle) continue;
+    const orgBlocked =
+      record.repo.ownerKind === "organization" &&
+      blockedOrgs.has(record.repo.owner.toLowerCase());
+    if (orgBlocked || blockedLifecycles.has(record.id)) continue;
+    timelinesTotal++;
+    if (record.lifecycle.complete) timelinesDone++;
+  }
+  if (timelinesTotal > 0)
+    return {
+      stage: "timelines",
+      completed: timelinesDone,
+      total: timelinesTotal
+    };
+  return {
+    stage: "repositories",
+    completed: reposDone,
+    total: reposTotal > 0 ? reposTotal : null
+  };
+}
+
 function checkpointProgress(
   ledger: ContributionLedger,
-  snapshot: ContributionSnapshot
+  snapshot: ContributionSnapshot,
+  recentFirst = false
 ) {
+  const { done: reposDone, total: reposTotal } = scannableRepoCounts(snapshot);
   return {
     ...ledger,
     status: snapshot.status,
     issues: snapshot.issues,
     retryAt: snapshot.retryAt,
-    repoIndex: snapshot.repoIndex,
-    repoCount: snapshot.inventoryExpected,
+    repoIndex: reposDone,
+    repoCount: snapshot.inventoryComplete
+      ? reposTotal
+      : snapshot.inventoryExpected,
+    progress: snapshotProgress(snapshot, recentFirst),
     blockedOrganizations:
       snapshot.blockedOrganizations ??
       (snapshot.status === "collecting" ? ledger.blockedOrganizations : []),
@@ -302,7 +438,7 @@ export class ContributionLedgerStore {
     if (!row) return null;
     const ledger = this.readSaved(scope, row);
     if (!row.checkpoint) return ledger;
-    const { snapshot } = decodeCheckpoint(row.checkpoint);
+    const { snapshot, recentFirst } = decodeCheckpoint(row.checkpoint);
     const records = new Map(
       ledger.records.map((record) => [contributionRecordKey(record), record])
     );
@@ -312,7 +448,7 @@ export class ContributionLedgerStore {
         records.set(key, combineContributionRecord(records.get(key), record));
     }
     return {
-      ...checkpointProgress(ledger, snapshot),
+      ...checkpointProgress(ledger, snapshot, recentFirst),
       status:
         snapshot.status === "collecting" && !running
           ? "partial"
@@ -324,6 +460,14 @@ export class ContributionLedgerStore {
   checkpoint(scope: ContributionAccountScope): Checkpoint | null {
     const row = this.row(scope);
     return row?.checkpoint ? decodeCheckpoint(row.checkpoint) : null;
+  }
+
+  clearCheckpoint(scope: ContributionAccountScope) {
+    this.db
+      .prepare(
+        "UPDATE contribution_ledger SET checkpoint=NULL WHERE profile_id=? AND host=? AND viewer_id=?"
+      )
+      .run(...accountArgs(scope));
   }
 
   saveCheckpoint(scope: ContributionAccountScope, checkpoint: Checkpoint) {
@@ -392,7 +536,8 @@ export class ContributionLedgerStore {
       const replace = mode === "rebuild" && snapshot.status === "complete";
       const ledger = checkpointProgress(
         replace ? emptyContributionLedger(snapshot.identity) : saved,
-        snapshot
+        snapshot,
+        recentFirst
       );
       const floor = new Date(
         Date.now() - CONTRIBUTION_RETENTION_MS
@@ -457,7 +602,12 @@ export class ContributionLedgerStore {
       const records = new Map(
         ledger.records.map((record) => [contributionRecordKey(record), record])
       );
-      for (const record of snapshot.records) {
+      const persistableRecords = ledger.accessibleComplete
+        ? snapshot.records
+        : snapshot.records.filter(
+            (record) => !record.lifecycle || record.lifecycle.complete
+          );
+      for (const record of persistableRecords) {
         const key = contributionRecordKey(record);
         records.set(key, combineContributionRecord(records.get(key), record));
       }
@@ -510,7 +660,7 @@ export class ContributionLedgerStore {
         if (!retainedKeys.has(contributionRecordKey(record)))
           deleteRecord.run(...args, record.repo.id, record.id);
       }
-      const incomingKeys = new Set(snapshot.records.map(contributionRecordKey));
+      const incomingKeys = new Set(persistableRecords.map(contributionRecordKey));
       for (const repo of repos.values())
         upsertRepo.run(...args, repo.id, JSON.stringify(repo));
       for (const record of retained) {

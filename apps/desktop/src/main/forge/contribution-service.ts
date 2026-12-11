@@ -7,6 +7,7 @@ import {
   localContributionDate,
   shiftContributionDate,
   type ContributionAccountScope,
+  type ContributionEvent,
   type ContributionIdentity,
   type ContributionCoverage,
   type ContributionSyncMode,
@@ -17,17 +18,217 @@ import {
   type ContributionWindow,
   type ForgeKind
 } from "@pwrgit/shared";
-import { CONTRIBUTION_RETENTION_MS, ContributionLedgerStore, type ContributionRetryTargets } from "./contribution-ledger";
+import {
+  CONTRIBUTION_RETENTION_MS,
+  ContributionLedgerStore,
+  isRepoDormantForWindow,
+  type ContributionRetryTargets
+} from "./contribution-ledger";
 import type { DB } from "../persistence/db";
 import type { ForgeHosts } from "./hosts";
 import {
   GitHubContributionProvider,
+  ContributionNodeMissingError,
   ContributionRateLimitError,
   ContributionSsoError,
   type ContributionProvider
 } from "./github/contribution-provider";
 import { logMain } from "../logs";
 import { delay } from "../util/timing";
+
+class ContributionDriftError extends Error {}
+
+const MAX_STAGE_DRIFT_RETRIES = 2;
+const MAX_AUTHORED_HEAD_RECONCILES = 5;
+const MAX_AUTHORED_HEAD_PAGES = 5;
+const MAX_AUTHORED_HEAD_NODES = 500;
+
+function findMergeCloseEventIds(
+  events: readonly ContributionEvent[],
+  mergeIndex: number,
+  anyMergeAt: number | null,
+  scalarMergeAt: number | null
+): Set<string> {
+  const ids = new Set<string>();
+  const mergeFloor =
+    anyMergeAt !== null && scalarMergeAt !== null
+      ? Math.min(anyMergeAt, scalarMergeAt)
+      : (anyMergeAt ?? scalarMergeAt);
+  if (mergeFloor === null) return ids;
+  let lastReopenIdx = -1;
+  let lastReopenAt = -Infinity;
+  for (let i = 0; i < events.length; i++) {
+    const event = events[i]!;
+    if (event.kind === "reopened") {
+      const at = Date.parse(event.at);
+      if (at > lastReopenAt || (at === lastReopenAt && i > lastReopenIdx)) {
+        lastReopenAt = at;
+        lastReopenIdx = i;
+      }
+    }
+  }
+  const afterMerge: ContributionEvent[] = [];
+  let trailingBefore: ContributionEvent | null = null;
+  for (let i = 0; i < events.length; i++) {
+    const event = events[i]!;
+    if (event.kind !== "closed") continue;
+    const at = Date.parse(event.at);
+    const isAfterMerge =
+      anyMergeAt !== null
+        ? at > anyMergeAt || (at === anyMergeAt && i > mergeIndex)
+        : at >= mergeFloor;
+    if (isAfterMerge) {
+      afterMerge.push(event);
+    } else {
+      const isAfterLastReopen =
+        at > lastReopenAt || (at === lastReopenAt && i > lastReopenIdx);
+      if (isAfterLastReopen && mergeFloor - at <= 5_000) {
+        trailingBefore = event;
+      }
+    }
+  }
+  for (const event of afterMerge) ids.add(event.id);
+  // If GitHub stamped the merge's accompanying ClosedEvent slightly before
+  // MergedEvent/mergedAt (with no subsequent reopen and no post-merge close),
+  // recognize it as the merge-close event rather than an unmerged close.
+  if (afterMerge.length === 0 && trailingBefore) ids.add(trailingBefore.id);
+  return ids;
+}
+
+function reconcileCompletedLifecycle(
+  row: ContributionSnapshot["records"][number],
+  lifecycle: NonNullable<ContributionSnapshot["records"][number]["lifecycle"]>,
+  events: ContributionEvent[]
+): ContributionEvent[] {
+  const updatedAtMs = Date.parse(lifecycle.updatedAt);
+  const allMerges = events.filter((event) => event.kind === "merged");
+  if (allMerges.length > 1)
+    throw new Error(
+      "PR history must contain exactly one terminal merge event for a merged PR."
+    );
+  const anyMergeEvent = allMerges[0];
+  const mergeIndex = anyMergeEvent ? events.indexOf(anyMergeEvent) : -1;
+  const anyMergeAt = anyMergeEvent ? Date.parse(anyMergeEvent.at) : null;
+  const scalarMergeAt = row.mergedAt !== null ? Date.parse(row.mergedAt) : null;
+  if (anyMergeAt !== null) {
+    let closedAfterMerge = 0;
+    for (let i = 0; i < events.length; i++) {
+      const event = events[i]!;
+      if (event.kind === "merged") continue;
+      const at = Date.parse(event.at);
+      if (at < anyMergeAt || (at === anyMergeAt && i < mergeIndex)) continue;
+      if (event.kind === "closed") {
+        // GitHub emits an accompanying ClosedEvent for every merge, often 1s
+        // after MergedEvent. Allow at most one such merge-close event.
+        closedAfterMerge++;
+        if (closedAfterMerge <= 1) continue;
+      }
+      throw new Error(
+        "PR lifecycle contains a state transition after its terminal merge event."
+      );
+    }
+  }
+  const mergeCloseIds = findMergeCloseEventIds(
+    events,
+    mergeIndex,
+    anyMergeAt,
+    scalarMergeAt
+  );
+  let mergeEvent: (typeof allMerges)[number] | undefined;
+  if (row.mergedAt !== null) {
+    if (allMerges.length !== 1)
+      throw new Error(
+        "PR history must contain exactly one terminal merge event for a merged PR."
+      );
+    mergeEvent = allMerges[0];
+  } else {
+    const mergesAtSnapshot = allMerges.filter(
+      (event) => Date.parse(event.at) <= updatedAtMs
+    );
+    if (mergesAtSnapshot.length > 0)
+      throw new ContributionDriftError(
+        "PR lifecycle changed since authored inventory was read. Refresh to collect a consistent snapshot."
+      );
+  }
+  let state: "OPEN" | "CLOSED" | "MERGED" = "OPEN";
+  const transitions = events
+    .map((event) =>
+      event.kind === "merged" && row.mergedAt
+        ? { ...event, at: row.mergedAt }
+        : event
+    )
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const includedIds = new Set<string>();
+  let nextIndex = 0;
+  for (; nextIndex < transitions.length; nextIndex++) {
+    const event = transitions[nextIndex]!;
+    if (Date.parse(event.at) > updatedAtMs) break;
+    if (mergeCloseIds.has(event.id)) continue;
+    includedIds.add(event.id);
+    state =
+      event.kind === "closed"
+        ? "CLOSED"
+        : event.kind === "merged"
+          ? "MERGED"
+          : "OPEN";
+  }
+  if (row.mergedAt && Date.parse(row.mergedAt) <= updatedAtMs)
+    state = "MERGED";
+  // GitHub writes ClosedEvent/ReopenedEvent rows separately from pull.updatedAt,
+  // so a PR's final transition can land a few seconds after updatedAt/closedAt.
+  // Only consume events in that lag window when the <= updatedAt replay has not
+  // yet reached lifecycle.state (never when state already matches).
+  if (state !== lifecycle.state && lifecycle.state !== "MERGED") {
+    const closedAtMs = lifecycle.closedAt
+      ? Date.parse(lifecycle.closedAt)
+      : -Infinity;
+    const lagLimitMs = Math.max(updatedAtMs, closedAtMs) + 5_000;
+    for (; nextIndex < transitions.length; nextIndex++) {
+      const event = transitions[nextIndex]!;
+      const at = Date.parse(event.at);
+      if (at > lagLimitMs) break;
+      if (mergeCloseIds.has(event.id) || event.kind === "merged") continue;
+      includedIds.add(event.id);
+      state = event.kind === "closed" ? "CLOSED" : "OPEN";
+      if (state === lifecycle.state) break;
+    }
+  }
+  if (state !== lifecycle.state)
+    throw new ContributionDriftError(
+      "Lifecycle history does not reconcile with the PR's recorded state. Refresh to collect a consistent snapshot."
+    );
+  if (mergeEvent) includedIds.add(mergeEvent.id);
+  return events.filter(
+    (event) => !mergeCloseIds.has(event.id) && includedIds.has(event.id)
+  );
+}
+
+function assertEventCap(
+  records: Iterable<ContributionSnapshot["records"][number]>
+): void {
+  let eventCount = 0;
+  for (const row of records) eventCount += row.lifecycle?.events.length ?? 0;
+  if (eventCount > 50_000)
+    throw new Error(
+      "Lifecycle metadata exceeds the 50,000-event storage limit. Select a shorter range."
+    );
+}
+
+function pruneAuthoredOnlyRecords(snapshot: ContributionSnapshot): void {
+  const start = Date.parse(snapshot.window.start);
+  const end = Date.parse(snapshot.window.end);
+  const viewerId = snapshot.identity.id;
+  snapshot.records = snapshot.records.filter((row) => {
+    if (row.author !== viewerId) return true;
+    const mergedAt = row.mergedAt ? Date.parse(row.mergedAt) : NaN;
+    return (
+      row.mergedBy === viewerId &&
+      row.repo.source !== "authored_inventory" &&
+      mergedAt >= start &&
+      mergedAt < end
+    );
+  });
+}
 
 const PROVIDERS: Record<
   ForgeKind,
@@ -177,7 +378,8 @@ export class ContributionService {
     mode: ContributionSyncMode,
     timezone: string,
     signal: AbortSignal,
-    requested?: ContributionCoverage
+    requested?: ContributionCoverage,
+    driftRetried = false
   ): Promise<ContributionLedger | null> {
     signal.throwIfAborted();
     this.validateLocalScope(scope.profileId, scope.host);
@@ -189,7 +391,12 @@ export class ContributionService {
     if (saved?.retryAt && Date.parse(saved.retryAt) > +now)
       throw new ContributionRateLimitError(saved.retryAt);
     const resume = this.ledger.checkpoint(scope);
-    const resumePass = resume && (resume.mode === mode || mode === "automatic" || mode === "refresh");
+    const resumePass =
+      mode !== "rebuild" &&
+      Boolean(
+        resume &&
+          (resume.mode === mode || mode === "automatic" || mode === "refresh")
+      );
     let bounds: ContributionCoverage = { start: dayStart(contributionRangeDates("90", timezone, now).startDate, timezone), end };
     // Keep the old cursor when the window has been shut across multiple days.
     const settle = !saved?.settledAt ||
@@ -199,7 +406,7 @@ export class ContributionService {
     const blockedIds = saved?.blockedRepoIds ?? [];
     const scopedRetry = mode === "retry-sso" && saved?.partialFrom && saved.syncedThrough &&
       !blocked.some(org => !org.id && !org.login) && Boolean(blockedIds.length || blocked.length);
-    const retryTargets = resumePass ? resume.retryTargets : scopedRetry
+    const retryTargets = resumePass ? resume!.retryTargets : scopedRetry
       ? { organizations: blocked, repositories: blockedIds } : undefined;
     const isIncremental = Boolean(saved?.syncedThrough) && mode !== "backfill" && mode !== "rebuild";
     if (isIncremental && saved?.syncedThrough) {
@@ -238,12 +445,12 @@ export class ContributionService {
       ...bounds, timezone: "UTC",
       startDate: bounds.start.slice(0, 10), endDate: bounds.end.slice(0, 10)
     };
-    const snapshot = resumePass ? resume.snapshot : newContributionSnapshot(scope.profileId, identity, window);
-    const activeMode = resumePass ? resume.mode : mode === "retry-sso" && !retryTargets ? "recheck" : mode;
+    const snapshot = resumePass ? resume!.snapshot : newContributionSnapshot(scope.profileId, identity, window);
+    const activeMode = resumePass ? resume!.mode : mode === "retry-sso" && !retryTargets ? "recheck" : mode;
     // A checkpoint keeps its original ordering, even if it already committed
     // partial records from the first pass. Persist that ordering with it.
     const needsFullAuthored = !saved?.authoredComplete && (settle || mode === "recheck" || mode === "retry-sso");
-    const recentFirst = resumePass ? resume.recentFirst : isIncremental && !needsFullAuthored;
+    const recentFirst = resumePass ? resume!.recentFirst : isIncremental && !needsFullAuthored;
     snapshot.identity = identity;
     snapshot.status = "collecting";
     snapshot.accessibleComplete = false;
@@ -255,6 +462,30 @@ export class ContributionService {
     if (!resumePass && provider.pushedSince && isIncremental && !settle && !retryTargets &&
         recentFirst && (mode === "automatic" || mode === "refresh"))
       snapshot.recentOnly = true;
+    // Pushed-order and updated-order pagination are not stable across
+    // interruptions: an item updated while paused moves ahead of the cursor.
+    if (resumePass && snapshot.recentOnly && !snapshot.inventoryComplete)
+      snapshot.repoCursor = null;
+    if (resumePass && snapshot.prCursor !== null)
+      snapshot.prCursor = null;
+    if (
+      resumePass &&
+      recentFirst &&
+      !snapshot.authoredInventory.complete &&
+      !snapshot.authoredInventory.exhausted &&
+      snapshot.authoredInventory.cursor !== null
+    ) {
+      snapshot.authoredInventory = {
+        cursor: null,
+        expected: null,
+        received: 0,
+        seen: [],
+        complete: false
+      };
+      pruneAuthoredOnlyRecords(snapshot);
+      if (!snapshot.blockedRepoIds?.length && snapshot.inventoryComplete)
+        snapshot.blockedOrganizations = [];
+    }
     let nextCheckpoint = 0;
     const checkpoint = (snapshot: ContributionSnapshot) => {
       // Persist streamed progress without reserializing an unchanged account
@@ -264,18 +495,49 @@ export class ContributionService {
       nextCheckpoint = Date.now() + 750;
     };
     checkpoint(snapshot);
-    await this.collect(scope, snapshot, provider, signal, checkpoint, recentFirst, retryTargets);
+    const outcome = await this.collect(scope, snapshot, provider, signal, checkpoint, recentFirst, retryTargets);
     if (signal.aborted || !this.db.prepare("SELECT 1 FROM profiles WHERE id=?").get(scope.profileId)) return null;
-    this.ledger.commit(scope, snapshot, activeMode,
-      activeMode !== "backfill" && activeMode !== "retry-sso" &&
-        (snapshot.window.start <= settleStart || !saved?.syncedThrough), recentFirst, retryTargets);
-    const ledger = this.ledger.read(scope);
+    let ledger: ContributionLedger | null;
+    if (outcome.staleCheckpoint) {
+      this.ledger.clearCheckpoint(scope);
+      if (!driftRetried) {
+        const retryRequested =
+          activeMode === "backfill"
+            ? (requested ?? {
+                start: snapshot.window.start,
+                end: snapshot.window.end
+              })
+            : requested;
+        ledger = await this.collectLedger(
+          scope,
+          activeMode,
+          timezone,
+          signal,
+          retryRequested,
+          true
+        );
+      } else {
+        // Do not persist unverified partial records when discarding the checkpoint
+        // after repeated drift, or incomplete lifecycles would be orphaned.
+        snapshot.records = [];
+        this.ledger.commit(scope, snapshot, activeMode,
+          activeMode !== "backfill" && activeMode !== "retry-sso" &&
+            (snapshot.window.start <= settleStart || !saved?.syncedThrough), recentFirst, retryTargets);
+        this.ledger.clearCheckpoint(scope);
+        ledger = this.ledger.read(scope);
+      }
+    } else {
+      this.ledger.commit(scope, snapshot, activeMode,
+        activeMode !== "backfill" && activeMode !== "retry-sso" &&
+          (snapshot.window.start <= settleStart || !saved?.syncedThrough), recentFirst, retryTargets);
+      ledger = this.ledger.read(scope);
+    }
     // A resumed pass keeps its frozen end. Once it lands, carry on to now, so
     // Refresh after a cancelled pass never stops short of the present.
     if (resumePass && mode !== "backfill" && mode !== "retry-sso" &&
         !this.ledger.checkpoint(scope) && ledger?.accessibleComplete &&
         (!ledger.syncedThrough || ledger.syncedThrough < end))
-      return this.collectLedger(scope, mode === "rebuild" ? "refresh" : mode, timezone, signal);
+      return this.collectLedger(scope, mode, timezone, signal);
     return ledger;
   }
 
@@ -294,10 +556,11 @@ export class ContributionService {
     save: (snapshot: ContributionSnapshot) => void,
     recentFirst = false,
     retryTargets?: ContributionRetryTargets
-  ): Promise<void> {
+  ): Promise<{ staleCheckpoint: boolean }> {
     let activationPages = 0;
     let stage = "Repository discovery";
     let issueRepoId: string | null = null;
+    let staleCheckpoint = false;
     const startedAt = Date.now();
     const request = async () => {
       signal.throwIfAborted();
@@ -397,82 +660,116 @@ export class ContributionService {
           inventorySso(cause);
         }
         stage = "Repository discovery";
-      }
-      try {
-        while (!snapshot.inventoryComplete) {
-          await request();
-          const page = await provider.repositories(
-            snapshot.identity,
-            snapshot.repoCursor,
-            signal
+      } else {
+        let repoDriftRetries = 0;
+        const resetRepoDiscovery = () => {
+          const referenced = new Set(
+            snapshot.records.map((record) => record.repo.id)
           );
-          if (
-            page.totalCount === undefined ||
-            (snapshot.inventoryExpected !== null &&
-              snapshot.inventoryExpected !== page.totalCount)
-          )
-            throw new Error(
-              "Repository inventory count changed or was unavailable. Refresh to rediscover coverage."
-            );
-          const repos = new Map(snapshot.repos.map((repo) => [repo.id, repo]));
-          const seen = new Set(snapshot.inventorySeen);
-          const positions = new Map(
-            snapshot.repos.map((repo, index) => [repo.id, index])
+          snapshot.repos = snapshot.repos.filter(
+            (repo) =>
+              repo.source === "authored_inventory" || referenced.has(repo.id)
           );
-          let nextRepoIndex = snapshot.repoIndex;
-          for (const repo of page.nodes) {
-            if (seen.has(repo.id))
-              throw new Error(
-                "Repository inventory repeated a node ID. Refresh to rediscover coverage."
-              );
-            seen.add(repo.id);
-            if (repos.get(repo.id)?.source === "authored_inventory")
-              nextRepoIndex = Math.min(nextRepoIndex, positions.get(repo.id)!);
-            repos.set(repo.id, { ...repo, source: "affiliated" });
-          }
-          if (repos.size > REPO_CAP)
-            throw new Error(
-              "Repository inventory exceeds the 10,000-repository storage limit."
-            );
-          const cursor = nextCursor(
-            snapshot.repoCursor,
-            page.cursor,
-            page.more
-          );
-          const received = snapshot.inventoryReceived + page.nodes.length;
-          if (
-            seen.size !== received ||
-            received > page.totalCount ||
-            (!page.more && received !== page.totalCount)
-          )
-            throw new Error(
-              "Repository inventory count does not match received nodes. Coverage is incomplete."
-            );
-          snapshot.inventoryExpected = page.totalCount;
-          snapshot.inventoryReceived = received;
-          snapshot.inventorySeen = [...seen];
-          snapshot.repos = [...repos.values()];
-          snapshot.records = snapshot.records.map((record) => ({
-            ...record,
-            repo: repos.get(record.repo.id)!
-          }));
-          // Authored-only entries may already have been passed without a merger
-          // scan. Promotion must revisit them, preserving repository order.
-          if (nextRepoIndex < snapshot.repoIndex) {
-            snapshot.repoIndex = nextRepoIndex;
-            snapshot.prCursor = null;
-            if (snapshot.blockedRepoIds)
-              snapshot.blockedRepoIds = snapshot.blockedRepoIds.filter(
-                (id) => positions.get(id)! < nextRepoIndex
-              );
-          }
-          snapshot.repoCursor = cursor;
-          snapshot.inventoryComplete = !page.more;
-          snapshot.pages++;
+          snapshot.inventoryComplete = false;
+          snapshot.inventoryExpected = null;
+          snapshot.inventoryReceived = 0;
+          snapshot.inventorySeen = [];
+          snapshot.repoCursor = null;
+          snapshot.repoIndex = 0;
+          snapshot.prCursor = null;
+          delete snapshot.repoRetry;
+          snapshot.blockedRepoIds = [];
           save(snapshot);
+        };
+        try {
+          while (!snapshot.inventoryComplete) {
+            await request();
+            const page = await provider.repositories(
+              snapshot.identity,
+              snapshot.repoCursor,
+              signal
+            );
+            try {
+              if (
+                page.totalCount === undefined ||
+                (snapshot.inventoryExpected !== null &&
+                  snapshot.inventoryExpected !== page.totalCount)
+              )
+                throw new ContributionDriftError(
+                  "Repository inventory count changed or was unavailable. Refresh to rediscover coverage."
+                );
+              const repos = new Map(snapshot.repos.map((repo) => [repo.id, repo]));
+              const seen = new Set(snapshot.inventorySeen);
+              const positions = new Map(
+                snapshot.repos.map((repo, index) => [repo.id, index])
+              );
+              let nextRepoIndex = snapshot.repoIndex;
+              for (const repo of page.nodes) {
+                if (seen.has(repo.id))
+                  throw new ContributionDriftError(
+                    "Repository inventory repeated a node ID. Refresh to rediscover coverage."
+                  );
+                seen.add(repo.id);
+                if (repos.get(repo.id)?.source === "authored_inventory")
+                  nextRepoIndex = Math.min(nextRepoIndex, positions.get(repo.id)!);
+                repos.set(repo.id, { ...repo, source: "affiliated" });
+              }
+              if (repos.size > REPO_CAP)
+                throw new Error(
+                  "Repository inventory exceeds the 10,000-repository storage limit."
+                );
+              const cursor = nextCursor(
+                snapshot.repoCursor,
+                page.cursor,
+                page.more
+              );
+              const received = snapshot.inventoryReceived + page.nodes.length;
+              if (
+                seen.size !== received ||
+                received > page.totalCount ||
+                (!page.more && received !== page.totalCount)
+              )
+                throw new ContributionDriftError(
+                  "Repository inventory count does not match received nodes. Coverage is incomplete."
+                );
+              snapshot.inventoryExpected = page.totalCount;
+              snapshot.inventoryReceived = received;
+              snapshot.inventorySeen = [...seen];
+              snapshot.repos = [...repos.values()];
+              snapshot.records = snapshot.records.map((record) => ({
+                ...record,
+                repo: repos.get(record.repo.id)!
+              }));
+              // Authored-only entries may already have been passed without a merger
+              // scan. Promotion must revisit them, preserving repository order.
+              if (nextRepoIndex < snapshot.repoIndex) {
+                snapshot.repoIndex = nextRepoIndex;
+                snapshot.prCursor = null;
+                if (snapshot.blockedRepoIds)
+                  snapshot.blockedRepoIds = snapshot.blockedRepoIds.filter(
+                    (id) => positions.get(id)! < nextRepoIndex
+                  );
+              }
+              snapshot.repoCursor = cursor;
+              snapshot.inventoryComplete = !page.more;
+              snapshot.pages++;
+              save(snapshot);
+            } catch (cause) {
+              if (
+                cause instanceof ContributionDriftError &&
+                page.totalCount !== undefined &&
+                repoDriftRetries < MAX_STAGE_DRIFT_RETRIES
+              ) {
+                repoDriftRetries++;
+                resetRepoDiscovery();
+                continue;
+              }
+              throw cause;
+            }
+          }
+        } catch (cause) {
+          inventorySso(cause);
         }
-      } catch (cause) {
-        inventorySso(cause);
       }
       stage = "Organization discovery";
       try {
@@ -516,6 +813,8 @@ export class ContributionService {
       }
       const collectRepoPulls = async () => {
         stage = "Repository PR collection";
+        const isDormant = (repo: ContributionRepo) =>
+          isRepoDormantForWindow(repo, snapshot.window.start);
         let prefetched = new Map<string, Awaited<ReturnType<ContributionProvider["pulls"]>>>();
         let singlePageThrough = -1;
         while (snapshot.repoIndex < snapshot.repos.length) {
@@ -536,26 +835,57 @@ export class ContributionService {
             save(snapshot);
             continue;
           }
+          // A merge always pushes to its base branch, so a repository untouched
+          // since before the window start cannot hold a merge inside the window.
+          if (isDormant(repo)) {
+            snapshot.repoIndex++;
+            snapshot.prCursor = null;
+            continue;
+          }
           let page: Awaited<ReturnType<ContributionProvider["pulls"]>>;
+          let usedPrefetch = false;
           try {
-            if (recentFirst && !snapshot.prCursor && !prefetched.has(repo.id) &&
+            if (!snapshot.prCursor && !prefetched.has(repo.id) &&
                 provider.firstMergedPages && snapshot.repoIndex > singlePageThrough) {
-              const end = snapshot.repoIndex + 20;
-              const batch = snapshot.repos.slice(snapshot.repoIndex, end)
-                .filter(candidate => inRetry(candidate) && candidate.source !== "authored_inventory" && !blocked(candidate));
+              const batch: ContributionRepo[] = [];
+              let batchLastIndex = snapshot.repoIndex;
+              for (
+                let idx = snapshot.repoIndex;
+                idx < snapshot.repos.length && batch.length < 20;
+                idx++
+              ) {
+                const candidate = snapshot.repos[idx]!;
+                if (
+                  inRetry(candidate) &&
+                  candidate.source !== "authored_inventory" &&
+                  !blocked(candidate) &&
+                  !isDormant(candidate)
+                ) {
+                  batch.push(candidate);
+                  batchLastIndex = idx;
+                }
+              }
               if (batch.length > 1) {
                 await request();
                 try {
                   prefetched = await provider.firstMergedPages(snapshot.identity, batch, signal);
                 } catch (cause) {
-                  if (!(cause instanceof ContributionSsoError) || signal.aborted) throw cause;
-                  // Re-read this batch individually to attribute the SSO refusal.
-                  singlePageThrough = end - 1;
+                  if (
+                    !(
+                      cause instanceof ContributionSsoError ||
+                      cause instanceof ContributionNodeMissingError
+                    ) ||
+                    signal.aborted
+                  )
+                    throw cause;
+                  // Re-read this batch individually to attribute the SSO refusal or missing repo.
+                  singlePageThrough = batchLastIndex;
                 }
               }
             }
             const cached = snapshot.prCursor ? undefined : prefetched.get(repo.id);
             if (cached) {
+              usedPrefetch = true;
               page = cached;
               prefetched.delete(repo.id);
             } else {
@@ -596,13 +926,174 @@ export class ContributionService {
             snapshot.prCursor = null;
           } else snapshot.prCursor = cursor;
           snapshot.pages++;
-          save(snapshot);
+          if (!usedPrefetch || prefetched.size === 0 || snapshot.prCursor !== null)
+            save(snapshot);
         }
       };
       if (recentFirst) await collectRepoPulls();
 
       // Direct lifetime author inventory covers personal/external projects without search indexing.
       stage = "Authored PR inventory";
+      let authoredDriftRetries = 0;
+      let authoredHeadReconciles = 0;
+      const ingestAuthoredNode = (
+        row: ContributionSnapshot["records"][number],
+        seen: Set<string>,
+        repos: Map<string, ContributionRepo>,
+        additions: Map<string, ContributionSnapshot["records"][number]>
+      ) => {
+        if (row.author !== snapshot.identity.id || !row.lifecycle)
+          throw new Error(
+            "An authored inventory node does not belong to the verified viewer."
+          );
+        if (seen.has(row.id))
+          throw new ContributionDriftError(
+            "Authored inventory repeated a PR node ID. Restart discovery."
+          );
+        seen.add(row.id);
+        const repo = repos.get(row.repo.id) ?? {
+          ...row.repo,
+          source: "authored_inventory" as const
+        };
+        repos.set(repo.id, repo);
+        row.repo = repo;
+        const mergedAt = row.mergedAt ? Date.parse(row.mergedAt) : NaN;
+        if (
+          Date.parse(row.lifecycle.createdAt) <
+            Date.parse(snapshot.window.end) &&
+          (!row.mergedAt || mergedAt >= Date.parse(snapshot.window.start))
+        ) {
+          if (
+            Date.parse(row.lifecycle.updatedAt) <
+              Date.parse(snapshot.window.start) &&
+            row.lifecycle.state === "CLOSED"
+          ) {
+            row.lifecycle.frozenState = row.lifecycle.state;
+            row.lifecycle.events = [];
+            row.lifecycle.cursor = null;
+            delete row.lifecycle.expected;
+            row.lifecycle.complete = true;
+          } else if (
+            row.lifecycle.expected !== undefined &&
+            row.lifecycle.cursor === null
+          ) {
+            try {
+              row.lifecycle.events = reconcileCompletedLifecycle(
+                row,
+                row.lifecycle,
+                row.lifecycle.events
+              );
+              row.lifecycle.complete = true;
+            } catch {
+              // If inline timelineItems disagrees with scalar PR fields, fall
+              // back to the authoritative timelines() read rather than aborting
+              // authored discovery.
+              row.lifecycle.events = [];
+              row.lifecycle.cursor = null;
+              delete row.lifecycle.expected;
+              row.lifecycle.complete = false;
+            }
+          }
+          additions.set(JSON.stringify([row.repo.id, row.id]), row);
+        }
+      };
+      const reconcileAuthoredHead = async (): Promise<boolean> => {
+        const inventory = snapshot.authoredInventory;
+        const headId = inventory.seen[0];
+        if (
+          recentFirst ||
+          (inventory.skipped ?? 0) > 0 ||
+          inventory.expected === null ||
+          !headId ||
+          authoredHeadReconciles >= MAX_AUTHORED_HEAD_RECONCILES
+        )
+          return false;
+        const existingSeen = new Set(inventory.seen);
+        const added: ContributionSnapshot["records"][number][] = [];
+        const addedIds = new Set<string>();
+        let headCursor: string | null = null;
+        let headExpected: number | null = null;
+        let foundHead = false;
+        let headPages = 0;
+        while (headPages < MAX_AUTHORED_HEAD_PAGES) {
+          await request();
+          const headPage = await provider.authored(
+            snapshot.identity,
+            headCursor,
+            signal,
+            false
+          );
+          headPages++;
+          if (headPage.totalCount === undefined || (headPage.skipped ?? 0) > 0)
+            return false;
+          if (headExpected === null) headExpected = headPage.totalCount;
+          else if (headExpected !== headPage.totalCount) return false;
+          for (const row of headPage.nodes) {
+            if (row.id === headId) {
+              foundHead = true;
+              break;
+            }
+            if (existingSeen.has(row.id) || addedIds.has(row.id)) return false;
+            addedIds.add(row.id);
+            added.push(row);
+            if (added.length > MAX_AUTHORED_HEAD_NODES) return false;
+          }
+          if (foundHead) break;
+          if (!headPage.more) return false;
+          headCursor = nextCursor(headCursor, headPage.cursor, headPage.more);
+        }
+        if (
+          !foundHead ||
+          headExpected === null ||
+          headExpected !== inventory.expected + added.length
+        )
+          return false;
+        const seen = new Set(inventory.seen);
+        const repos = new Map(snapshot.repos.map((repo) => [repo.id, repo]));
+        const additions = new Map(records);
+        for (const row of added)
+          ingestAuthoredNode(row, seen, repos, additions);
+        if (seen.size > RECORD_CAP || additions.size > RECORD_CAP)
+          throw new Error(
+            "Authored inventory exceeds the 20,000-PR metadata limit."
+          );
+        if (repos.size > REPO_CAP)
+          throw new Error(
+            "Authored repositories exceed the 10,000-repository limit."
+          );
+        assertEventCap(additions.values());
+        snapshot.repos = [...repos.values()];
+        inventory.expected = headExpected;
+        inventory.received += added.length;
+        inventory.seen = [...added.map((row) => row.id), ...inventory.seen];
+        records.clear();
+        for (const [id, row] of additions) records.set(id, row);
+        snapshot.records = [...records.values()];
+        snapshot.pages += headPages;
+        authoredHeadReconciles++;
+        save(snapshot);
+        return true;
+      };
+      const resetAuthoredDiscovery = () => {
+        snapshot.authoredInventory = {
+          cursor: null,
+          expected: null,
+          received: 0,
+          seen: [],
+          complete: false
+        };
+        if (!recentFirst && snapshot.repoIndex === 0) {
+          records.clear();
+          snapshot.records = [];
+        } else {
+          snapshot.records = [...records.values()];
+          pruneAuthoredOnlyRecords(snapshot);
+          records.clear();
+          for (const row of snapshot.records)
+            records.set(JSON.stringify([row.repo.id, row.id]), row);
+        }
+        save(snapshot);
+      };
       try {
         while (
           !snapshot.authoredInventory.complete &&
@@ -616,103 +1107,95 @@ export class ContributionService {
             signal,
             recentFirst
           );
-          if (
-            page.totalCount === undefined ||
-            (inventory.expected !== null &&
-              inventory.expected !== page.totalCount)
-          )
-            throw new Error(
-              "Authored inventory count changed or was unavailable. Restart discovery."
-            );
-          const seen = new Set(inventory.seen),
-            repos = new Map(snapshot.repos.map((repo) => [repo.id, repo]));
-          const additions = new Map(records);
-          for (const row of page.nodes) {
-            if (row.author !== snapshot.identity.id || !row.lifecycle)
-              throw new Error(
-                "An authored inventory node does not belong to the verified viewer."
-              );
-            if (seen.has(row.id))
-              throw new Error(
-                "Authored inventory repeated a PR node ID. Restart discovery."
-              );
-            seen.add(row.id);
-            const repo = repos.get(row.repo.id) ?? {
-              ...row.repo,
-              source: "authored_inventory" as const
-            };
-            repos.set(repo.id, repo);
-            row.repo = repo;
-            const mergedAt = row.mergedAt ? Date.parse(row.mergedAt) : NaN;
+          try {
             if (
-              Date.parse(row.lifecycle.createdAt) <
-                Date.parse(snapshot.window.end) &&
-              (!row.mergedAt || mergedAt >= Date.parse(snapshot.window.start))
+              page.totalCount === undefined ||
+              (inventory.expected !== null &&
+                inventory.expected !== page.totalCount)
             ) {
               if (
-                Date.parse(row.lifecycle.updatedAt) <
-                  Date.parse(snapshot.window.start) &&
-                row.lifecycle.state === "CLOSED"
-              ) {
-                row.lifecycle.frozenState = row.lifecycle.state;
-                row.lifecycle.complete = true;
-              }
-              additions.set(JSON.stringify([row.repo.id, row.id]), row);
+                page.totalCount !== undefined &&
+                inventory.expected !== null &&
+                page.totalCount > inventory.expected &&
+                page.totalCount - inventory.expected <= MAX_AUTHORED_HEAD_NODES &&
+                (await reconcileAuthoredHead())
+              )
+                continue;
+              throw new ContributionDriftError(
+                "Authored inventory count changed or was unavailable. Restart discovery."
+              );
             }
+            const seen = new Set(inventory.seen),
+              repos = new Map(snapshot.repos.map((repo) => [repo.id, repo]));
+            const additions = new Map(records);
+            for (const row of page.nodes)
+              ingestAuthoredNode(row, seen, repos, additions);
+            const skipped = page.skipped ?? 0;
+            if (!Number.isSafeInteger(skipped) || skipped < 0)
+              throw new Error(
+                "GitHub returned invalid skipped authored coverage."
+              );
+            const skippedTotal = (inventory.skipped ?? 0) + skipped;
+            const received = inventory.received + page.nodes.length;
+            if (
+              received + skippedTotal > page.totalCount ||
+              (!page.more &&
+                (received + skippedTotal !== page.totalCount ||
+                  seen.size !== received))
+            )
+              throw new ContributionDriftError(
+                "Authored inventory count does not match distinct received PRs."
+              );
+            if (
+              seen.size + skippedTotal > RECORD_CAP ||
+              additions.size > RECORD_CAP
+            )
+              throw new Error(
+                "Authored inventory exceeds the 20,000-PR metadata limit."
+              );
+            if (repos.size > REPO_CAP)
+              throw new Error(
+                "Authored repositories exceed the 10,000-repository limit."
+              );
+            assertEventCap(additions.values());
+            const cursor = nextCursor(inventory.cursor, page.cursor, page.more);
+            snapshot.repos = [...repos.values()];
+            if (skipped) {
+              inventory.retry ??= {
+                cursor: inventory.cursor,
+                seenCount: inventory.seen.length
+              };
+              addBlocked(page.blockedOrganizations ?? []);
+            }
+            inventory.skipped = skippedTotal;
+            // When scanning by updatedAt, validate the prefix and process the
+            // whole boundary page before stopping. A skipped SSO entry can
+            // conceal a newer PR and must keep accessible coverage partial.
+            const boundaryReached = recentFirst && !skippedTotal && page.oldestUpdatedAt &&
+              Date.parse(page.oldestUpdatedAt) < Date.parse(snapshot.window.start);
+            inventory.exhausted = !page.more || Boolean(boundaryReached);
+            inventory.cursor = cursor;
+            inventory.expected = page.totalCount;
+            inventory.received = received;
+            inventory.seen = [...seen];
+            inventory.complete = inventory.exhausted && skippedTotal === 0;
+            records.clear();
+            for (const [id, row] of additions) records.set(id, row);
+            snapshot.records = [...records.values()];
+            snapshot.pages++;
+            save(snapshot);
+          } catch (cause) {
+            if (
+              cause instanceof ContributionDriftError &&
+              page.totalCount !== undefined &&
+              authoredDriftRetries < MAX_STAGE_DRIFT_RETRIES
+            ) {
+              authoredDriftRetries++;
+              resetAuthoredDiscovery();
+              continue;
+            }
+            throw cause;
           }
-          const skipped = page.skipped ?? 0;
-          if (!Number.isSafeInteger(skipped) || skipped < 0)
-            throw new Error(
-              "GitHub returned invalid skipped authored coverage."
-            );
-          const skippedTotal = (inventory.skipped ?? 0) + skipped;
-          const received = inventory.received + page.nodes.length;
-          if (
-            received + skippedTotal > page.totalCount ||
-            (!page.more &&
-              (received + skippedTotal !== page.totalCount ||
-                seen.size !== received))
-          )
-            throw new Error(
-              "Authored inventory count does not match distinct received PRs."
-            );
-          if (
-            seen.size + skippedTotal > RECORD_CAP ||
-            additions.size > RECORD_CAP
-          )
-            throw new Error(
-              "Authored inventory exceeds the 20,000-PR metadata limit."
-            );
-          if (repos.size > REPO_CAP)
-            throw new Error(
-              "Authored repositories exceed the 10,000-repository limit."
-            );
-          const cursor = nextCursor(inventory.cursor, page.cursor, page.more);
-          snapshot.repos = [...repos.values()];
-          if (skipped) {
-            inventory.retry ??= {
-              cursor: inventory.cursor,
-              seenCount: inventory.seen.length
-            };
-            addBlocked(page.blockedOrganizations ?? []);
-          }
-          inventory.skipped = skippedTotal;
-          // When scanning by updatedAt, validate the prefix and process the
-          // whole boundary page before stopping. A skipped SSO entry can
-          // conceal a newer PR and must keep accessible coverage partial.
-          const boundaryReached = recentFirst && !skippedTotal && page.oldestUpdatedAt &&
-            Date.parse(page.oldestUpdatedAt) < Date.parse(snapshot.window.start);
-          inventory.exhausted = !page.more || Boolean(boundaryReached);
-          inventory.cursor = cursor;
-          inventory.expected = page.totalCount;
-          inventory.received = received;
-          inventory.seen = [...seen];
-          inventory.complete = inventory.exhausted && skippedTotal === 0;
-          records.clear();
-          for (const [id, row] of additions) records.set(id, row);
-          snapshot.records = [...records.values()];
-          snapshot.pages++;
-          save(snapshot);
         }
       } catch (cause) {
         inventorySso(cause);
@@ -721,36 +1204,48 @@ export class ContributionService {
       stage = "Authored PR lifecycle collection";
       // Lifecycle requests span repositories; a refusal cannot be assigned to one.
       issueRepoId = null;
-      let timelineBatchSize = 25;
+      let singleTimelineRemaining = 0;
+      const timelineDriftRetries = new Map<string, number>();
       while (true) {
+        const blockedLifecycles = new Set(snapshot.blockedLifecycleIds);
+        const batchSize = singleTimelineRemaining > 0 ? 1 : 25;
         const pending = snapshot.records
           .filter(
             (row) =>
               row.lifecycle &&
               !row.lifecycle.complete &&
               !blocked(row.repo) &&
-              !snapshot.blockedLifecycleIds?.includes(row.id)
+              !blockedLifecycles.has(row.id)
           )
-          .slice(0, timelineBatchSize);
+          .slice(0, batchSize);
         if (!pending.length) break;
         await request();
         let pages: Awaited<ReturnType<ContributionProvider["timelines"]>>;
         try {
           pages = await provider.timelines(snapshot.identity, pending, signal);
         } catch (cause) {
-          if (!(cause instanceof ContributionSsoError) || signal.aborted)
+          if (
+            !(
+              cause instanceof ContributionSsoError ||
+              cause instanceof ContributionNodeMissingError
+            ) ||
+            signal.aborted
+          )
             throw cause;
-          // Isolate a refused batch before assigning the failure to an org.
+          // Isolate only the refused or missing-node batch before blaming an org or restarting.
           if (pending.length > 1) {
-            timelineBatchSize = 1;
+            singleTimelineRemaining = pending.length;
             continue;
           }
+          if (cause instanceof ContributionNodeMissingError) throw cause;
+          if (singleTimelineRemaining > 0) singleTimelineRemaining--;
           addBlocked(cause.organizations, pending[0]!.repo);
           snapshot.blockedLifecycleIds ??= [];
           snapshot.blockedLifecycleIds.push(pending[0]!.id);
           save(snapshot);
           continue;
         }
+        if (singleTimelineRemaining > 0) singleTimelineRemaining--;
         if (pages.length !== pending.length)
           throw new Error("Some PR lifecycle histories were not returned.");
         const updates = pending.map((row) => {
@@ -764,82 +1259,47 @@ export class ContributionService {
           );
           for (const event of page.events) {
             if (events.has(event.id))
-              throw new Error("PR lifecycle history repeated an event ID.");
+              throw new ContributionDriftError(
+                "PR lifecycle history repeated an event ID."
+              );
             events.set(event.id, event);
           }
           if (
             events.size > expected ||
             (!page.more && events.size !== expected)
-          )
-            throw new Error(
+          ) {
+            const retries = timelineDriftRetries.get(row.id) ?? 0;
+            if (lifecycle.cursor !== null && retries < MAX_STAGE_DRIFT_RETRIES) {
+              timelineDriftRetries.set(row.id, retries + 1);
+              const { expected: _dropped, ...rest } = lifecycle;
+              return {
+                row,
+                lifecycle: {
+                  ...rest,
+                  events: [],
+                  complete: false,
+                  cursor: null
+                }
+              };
+            }
+            throw new ContributionDriftError(
               "PR lifecycle count does not match the initial filtered event count. Refresh to collect a consistent snapshot."
             );
+          }
           if (events.size > 2000)
             throw new Error("A PR exceeds the 2,000 lifecycle event limit.");
-          if (!page.more) {
-            const merges = [...events.values()].filter(
-              (event) => event.kind === "merged"
+          let persistedEvents = [...events.values()];
+          if (!page.more)
+            persistedEvents = reconcileCompletedLifecycle(
+              row,
+              lifecycle,
+              persistedEvents
             );
-            if (merges.length !== (row.mergedAt ? 1 : 0))
-              throw new Error(
-                "PR history must contain exactly one terminal merge event for a merged PR."
-              );
-            const mergeEvent = merges[0];
-            if (
-              mergeEvent &&
-              [...events.values()].some(
-                (event) =>
-                  event.kind !== "merged" &&
-                  !(
-                    event.kind === "closed" &&
-                    (Date.parse(event.at) === Date.parse(mergeEvent.at) ||
-                      Date.parse(event.at) === Date.parse(row.mergedAt!))
-                  ) &&
-                  Date.parse(event.at) >= Date.parse(mergeEvent.at)
-              )
-            )
-              throw new Error(
-                "PR lifecycle contains a state transition after its terminal merge event."
-              );
-            let state: "OPEN" | "CLOSED" | "MERGED" = "OPEN";
-            const transitions = [...events.values()].map((event) =>
-              event.kind === "merged" && row.mergedAt
-                ? { ...event, at: row.mergedAt }
-                : event
-            );
-            for (const event of transitions.sort(
-              (a, b) => Date.parse(a.at) - Date.parse(b.at)
-            )) {
-              if (Date.parse(event.at) > Date.parse(lifecycle.updatedAt)) break;
-              if (
-                event.kind === "closed" &&
-                mergeEvent &&
-                (Date.parse(event.at) === Date.parse(mergeEvent.at) ||
-                  Date.parse(event.at) === Date.parse(row.mergedAt!))
-              )
-                continue;
-              state =
-                event.kind === "closed"
-                  ? "CLOSED"
-                  : event.kind === "merged"
-                    ? "MERGED"
-                    : "OPEN";
-            }
-            if (
-              row.mergedAt &&
-              Date.parse(row.mergedAt) <= Date.parse(lifecycle.updatedAt)
-            )
-              state = "MERGED";
-            if (state !== lifecycle.state)
-              throw new Error(
-                "Lifecycle history does not reconcile with the PR's recorded state. Refresh to collect a consistent snapshot."
-              );
-          }
           return {
             row,
             lifecycle: {
               ...lifecycle,
-              events: [...events.values()],
+              events: persistedEvents,
               complete: !page.more,
               cursor,
               expected
@@ -881,6 +1341,10 @@ export class ContributionService {
         snapshot.refreshedAt = new Date().toISOString();
     } catch (cause) {
       snapshot.status = signal.aborted ? "canceled" : "partial";
+      staleCheckpoint =
+        !signal.aborted &&
+        (cause instanceof ContributionDriftError ||
+          cause instanceof ContributionNodeMissingError);
       snapshot.issues.push({
         repoId: issueRepoId,
         message: `${stage}: ${
@@ -903,6 +1367,7 @@ export class ContributionService {
       this.db.prepare("SELECT 1 FROM profiles WHERE id=?").get(scope.profileId)
     )
       save(snapshot);
+    return { staleCheckpoint };
   }
   abortProfile(profileId: string): void {
     for (const [key, job] of this.ledgerJobs) {

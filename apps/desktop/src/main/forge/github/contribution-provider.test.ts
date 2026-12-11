@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   GitHubContributionProvider,
+  ContributionNodeMissingError,
   CONTRIBUTION_REPOS_QUERY,
   CONTRIBUTION_PULLS_QUERY,
   CONTRIBUTION_AUTHORED_QUERY
@@ -395,4 +396,235 @@ it("lists only repositories pushed since a top-up's start, newest push first, an
   expect(run.mock.calls[0]?.[0]).toContainEqual(
     expect.stringContaining("ownerAffiliations:[OWNER,ORGANIZATION_MEMBER,COLLABORATOR]")
   );
+});
+
+it("throws ContributionNodeMissingError when a repository or PR node is null or returns GraphQL NOT_FOUND", async () => {
+  const nullRepoProvider = new GitHubContributionProvider(
+    identity.host,
+    async () => response({ node: null })
+  );
+  await expect(
+    nullRepoProvider.pulls(identity, repo, null, signal)
+  ).rejects.toBeInstanceOf(ContributionNodeMissingError);
+
+  const notFoundPayload = JSON.stringify({
+    data: {
+      viewer: { id: "U1", login: "sample-user" },
+      rateLimit: { remaining: 4000, resetAt: "2026-10-11T15:00:00Z" },
+      node: null
+    },
+    errors: [
+      {
+        type: "NOT_FOUND",
+        path: ["node"],
+        message: "Could not resolve to a node with the global id of 'R1'."
+      }
+    ]
+  });
+  for (const transport of ["resolved", "cli failure"] as const) {
+    const provider = new GitHubContributionProvider(identity.host, async () => {
+      if (transport === "cli failure")
+        throw new GhCliError("private stderr", "command_failed", notFoundPayload, "private stderr");
+      return notFoundPayload;
+    });
+    await expect(
+      provider.pulls(identity, repo, null, signal)
+    ).rejects.toBeInstanceOf(ContributionNodeMissingError);
+  }
+
+  // Mixed NOT_FOUND + SAML SSO batch returns ContributionNodeMissingError so
+  // the caller isolates the batch to single nodes and attributes each accurately.
+  const mixedBatch = JSON.stringify({
+    data: {
+      viewer: { id: "U1", login: "sample-user" },
+      rateLimit: { remaining: 4000, resetAt: "2026-10-11T15:00:00Z" },
+      r0: null,
+      r1: null
+    },
+    errors: [
+      { type: "NOT_FOUND", path: ["r0"], message: "Could not resolve node" },
+      {
+        type: "FORBIDDEN",
+        path: ["r1"],
+        extensions: { saml_failure: true },
+        message: "Resource protected by organization SAML enforcement"
+      }
+    ]
+  });
+  const mixedProvider = new GitHubContributionProvider(
+    identity.host,
+    async () => mixedBatch
+  );
+  await expect(
+    mixedProvider.firstMergedPages(
+      identity,
+      [repo, { ...repo, id: "R2", path: "sample-org/other" }],
+      signal
+    )
+  ).rejects.toBeInstanceOf(ContributionNodeMissingError);
+
+  const nullPrProvider = new GitHubContributionProvider(
+    identity.host,
+    async () => response({ p0: null })
+  );
+  await expect(
+    nullPrProvider.timelines(
+      identity,
+      [
+        {
+          id: "A1",
+          repo,
+          author: "U1",
+          mergedBy: null,
+          mergedAt: null,
+          number: 1
+        }
+      ],
+      signal
+    )
+  ).rejects.toBeInstanceOf(ContributionNodeMissingError);
+});
+
+it("fetches inline lifecycle timelines in authored() and falls back cleanly on inconsistent inline counts", async () => {
+  expect(CONTRIBUTION_AUTHORED_QUERY).toContain(
+    "timelineItems(first:10, itemTypes:[CLOSED_EVENT,REOPENED_EVENT,MERGED_EVENT])"
+  );
+  expect(CONTRIBUTION_AUTHORED_QUERY).not.toMatch(/\b(body|title|comments)\b/);
+
+  const repoPayload = {
+    id: "R1",
+    nameWithOwner: "sample-org/widget",
+    owner: { id: "O1", login: "sample-org", __typename: "Organization" },
+    isArchived: false,
+    isFork: false,
+    visibility: "PRIVATE"
+  };
+  const basePull = {
+    number: 1,
+    createdAt: "2026-10-01T12:00:00Z",
+    updatedAt: "2026-10-02T12:00:00Z",
+    closedAt: "2026-10-02T12:00:00Z",
+    mergedAt: "2026-10-02T12:00:00Z",
+    mergedBy: { id: "U1", login: "sample-user" },
+    state: "MERGED",
+    author: { id: "U1", login: "sample-user" },
+    repository: repoPayload
+  };
+  const provider = new GitHubContributionProvider(identity.host, async () =>
+    response({
+      viewer: {
+        id: "U1",
+        login: "sample-user",
+        pullRequests: {
+          totalCount: 3,
+          pageInfo: info,
+          nodes: [
+            {
+              ...basePull,
+              id: "P_COMPLETE",
+              timelineItems: {
+                filteredCount: 1,
+                nodes: [
+                  {
+                    __typename: "MergedEvent",
+                    id: "E1",
+                    createdAt: "2026-10-02T12:00:00Z"
+                  }
+                ],
+                pageInfo: info
+              }
+            },
+            {
+              ...basePull,
+              id: "P_MORE",
+              number: 2,
+              timelineItems: {
+                filteredCount: 2,
+                nodes: [
+                  {
+                    __typename: "ClosedEvent",
+                    id: "E2",
+                    createdAt: "2026-10-01T14:00:00Z"
+                  }
+                ],
+                pageInfo: { hasNextPage: true, endCursor: "TL_CUR_1" }
+              }
+            },
+            {
+              ...basePull,
+              id: "P_MISMATCH",
+              number: 3,
+              timelineItems: {
+                filteredCount: 2,
+                nodes: [
+                  {
+                    __typename: "MergedEvent",
+                    id: "E3",
+                    createdAt: "2026-10-02T12:00:00Z"
+                  }
+                ],
+                pageInfo: info
+              }
+            }
+          ]
+        }
+      }
+    })
+  );
+  const result = await provider.authored(identity, null, signal);
+  expect(result.nodes).toHaveLength(3);
+  expect(result.nodes[0]!.lifecycle).toMatchObject({
+    expected: 1,
+    cursor: null,
+    complete: false,
+    events: [{ id: "E1", kind: "merged", at: "2026-10-02T12:00:00Z" }]
+  });
+  expect(result.nodes[1]!.lifecycle).toMatchObject({
+    expected: 2,
+    cursor: "TL_CUR_1",
+    complete: false,
+    events: [{ id: "E2", kind: "closed", at: "2026-10-01T14:00:00Z" }]
+  });
+  expect(result.nodes[2]!.lifecycle?.expected).toBeUndefined();
+  expect(result.nodes[2]!.lifecycle?.events).toEqual([]);
+  expect(result.nodes[2]!.lifecycle?.cursor).toBeNull();
+});
+
+it("fetches pushedAt in CONTRIBUTION_REPOS_QUERY and parses both timestamps and null", async () => {
+  expect(CONTRIBUTION_REPOS_QUERY).toContain("pushedAt");
+  const provider = new GitHubContributionProvider(identity.host, async () =>
+    response({
+      viewer: {
+        id: "U1",
+        login: "sample-user",
+        repositories: {
+          totalCount: 2,
+          pageInfo: info,
+          nodes: [
+            {
+              id: "R_ACTIVE",
+              nameWithOwner: "sample-org/active",
+              owner: { id: "O1", login: "sample-org", __typename: "Organization" },
+              isArchived: false,
+              isFork: false,
+              visibility: "PRIVATE",
+              pushedAt: "2026-10-10T12:00:00Z"
+            },
+            {
+              id: "R_EMPTY",
+              nameWithOwner: "sample-org/empty",
+              owner: { id: "O1", login: "sample-org", __typename: "Organization" },
+              isArchived: false,
+              isFork: false,
+              visibility: "PRIVATE",
+              pushedAt: null
+            }
+          ]
+        }
+      }
+    })
+  );
+  const result = await provider.repositories(identity, null, signal);
+  expect(result.nodes[0]?.pushedAt).toBe("2026-10-10T12:00:00Z");
+  expect(result.nodes[1]?.pushedAt).toBeNull();
 });

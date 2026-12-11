@@ -38,7 +38,13 @@ import {
   type MenuItem
 } from "../shell/ContextMenu";
 import { ShareImageDialog } from "./ShareImageDialog";
-import { contributionView, type OrgFilter } from "./contribution-view";
+import {
+  contributionView,
+  formatProgressBanner,
+  formatProgressStamp,
+  summarizeCollectionProgress,
+  type OrgFilter
+} from "./contribution-view";
 import { downloadFile } from "./download";
 import {
   accountRetryAt,
@@ -880,14 +886,7 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
     ],
     ["Closed unmerged", view.flowComplete ? view.flow.closedUnmerged : "—"]
   ];
-  const completed = saved.reduce(
-    (total, ledger) => total + ledger.repoIndex,
-    0
-  );
-  const toCollect = saved.reduce(
-    (total, ledger) => total + (ledger.repoCount ?? 0),
-    0
-  );
+  const activeProgress = busy ? summarizeCollectionProgress(saved) : null;
   const localThrough = gap
     ? localContributionDate(new Date(Date.parse(gap.end) - 1), timezone)
     : today;
@@ -1071,11 +1070,13 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
               <small>
                 {retryAt
                   ? `Resets ${clock.format(new Date(retryAt))}`
-                  : initialCollection && toCollect
-                    ? `${completed} of ${toCollect} repos`
-                    : unavailable
-                      ? "Updates paused"
-                      : "Auto-updates while open"}
+                  : activeProgress
+                    ? formatProgressStamp(activeProgress)
+                    : initialCollection
+                      ? "Finding repos…"
+                      : unavailable
+                        ? "Updates paused"
+                        : "Auto-updates while open"}
               </small>
             </div>
             {!connected && !checking && !retryAt ? (
@@ -1191,15 +1192,21 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
           role="status"
         >
           <div>
-            <strong>Collecting your last 90 days.</strong> Activity appears as
-            it arrives.
+            <strong>Collecting your last 90 days.</strong>{" "}
+            {activeProgress
+              ? formatProgressBanner(activeProgress)
+              : "Activity appears as it arrives."}
           </div>
-          {toCollect > 0 && (
+          {activeProgress &&
+          activeProgress.total !== null &&
+          activeProgress.total > 0 ? (
             <progress
-              value={completed}
-              max={toCollect}
-              aria-label="Repositories collected"
+              value={activeProgress.completed}
+              max={activeProgress.total}
+              aria-label={formatProgressBanner(activeProgress)}
             />
+          ) : (
+            <progress aria-label="Collecting contributions" />
           )}
         </div>
       )}

@@ -78,12 +78,22 @@ const REPO_FIELDS =
 const PULL_FIELDS = `id number createdAt closedAt state mergedAt updatedAt
   mergedBy { ... on Node { id } login }
   author { ... on Node { id } login }`;
+const TIMELINE_ITEMS_FIELDS = `filteredCount
+  nodes { __typename ... on Node { id }
+    ... on ClosedEvent { createdAt }
+    ... on ReopenedEvent { createdAt }
+    ... on MergedEvent { createdAt } }
+  pageInfo { hasNextPage endCursor }`;
 export const CONTRIBUTION_AUTHORED_QUERY = `query($cursor:String) {
   viewer { id login pullRequests(first:100, after:$cursor,
     states:[OPEN,CLOSED,MERGED],
     orderBy:{field:CREATED_AT,direction:DESC}) {
       totalCount
-      nodes { ${PULL_FIELDS} repository { ${REPO_FIELDS} } }
+      nodes { ${PULL_FIELDS}
+        timelineItems(first:10, itemTypes:[CLOSED_EVENT,REOPENED_EVENT,MERGED_EVENT]) {
+          ${TIMELINE_ITEMS_FIELDS}
+        }
+        repository { ${REPO_FIELDS} } }
       pageInfo { hasNextPage endCursor }
   } } rateLimit { remaining resetAt }
 }`;
@@ -93,13 +103,14 @@ export const CONTRIBUTION_REPOS_QUERY = `query($cursor:String) {
     affiliations:[OWNER,ORGANIZATION_MEMBER,COLLABORATOR],
     ownerAffiliations:[OWNER,ORGANIZATION_MEMBER,COLLABORATOR],
     orderBy:{field:NAME,direction:ASC}) {
-      totalCount nodes { ${REPO_FIELDS} }
+      totalCount nodes { ${REPO_FIELDS} pushedAt }
       pageInfo { hasNextPage endCursor }
   } } rateLimit { remaining resetAt }
 }`;
-export const CONTRIBUTION_PUSHED_REPOS_QUERY = CONTRIBUTION_REPOS_QUERY
-  .replace("orderBy:{field:NAME,direction:ASC}", "orderBy:{field:PUSHED_AT,direction:DESC}")
-  .replace(`nodes { ${REPO_FIELDS} }`, `nodes { ${REPO_FIELDS} pushedAt }`);
+export const CONTRIBUTION_PUSHED_REPOS_QUERY = CONTRIBUTION_REPOS_QUERY.replace(
+  "orderBy:{field:NAME,direction:ASC}",
+  "orderBy:{field:PUSHED_AT,direction:DESC}"
+);
 const MERGED_CONNECTION = `states:MERGED,orderBy:{field:UPDATED_AT,direction:DESC}) {
   nodes { ${PULL_FIELDS} }
   pageInfo { hasNextPage endCursor }
@@ -137,6 +148,12 @@ function repository(value: unknown): ContributionRepo {
     throw new Error("GitHub returned an unknown repository namespace.");
   if (typeof repo.isArchived !== "boolean" || typeof repo.isFork !== "boolean")
     throw new Error("GitHub returned incomplete repository metadata.");
+  const pushedAt =
+    repo.pushedAt === undefined
+      ? undefined
+      : repo.pushedAt === null
+        ? null
+        : timestamp(repo.pushedAt);
   return {
     id: string(repo.id),
     path: string(repo.nameWithOwner),
@@ -145,13 +162,41 @@ function repository(value: unknown): ContributionRepo {
     ownerKind: owner.__typename === "Organization" ? "organization" : "user",
     archived: repo.isArchived,
     fork: repo.isFork,
-    visibility: string(repo.visibility)
+    visibility: string(repo.visibility),
+    ...(pushedAt !== undefined ? { pushedAt } : {})
   };
 }
 function count(value: unknown): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
     throw new Error("GitHub did not report analytics page coverage.");
   return value;
+}
+const TIMELINE_EVENT_KINDS: Record<string, ContributionEvent["kind"]> = {
+  ClosedEvent: "closed",
+  ReopenedEvent: "reopened",
+  MergedEvent: "merged"
+};
+function parseTimelineConnection(value: unknown) {
+  const connection = object(value);
+  const result = page(connection, (item) => {
+    const event = object(item);
+    const kind =
+      typeof event.__typename === "string"
+        ? TIMELINE_EVENT_KINDS[event.__typename]
+        : undefined;
+    const id = string(event.id);
+    if (!kind)
+      throw new Error(
+        "GitHub returned an unexpected filtered lifecycle event."
+      );
+    return { id, kind, at: timestamp(event.createdAt) };
+  });
+  return {
+    events: result.nodes,
+    cursor: result.cursor,
+    more: result.more,
+    filteredCount: count(connection.filteredCount)
+  };
 }
 function pullRecord(
   value: unknown,
@@ -182,8 +227,8 @@ function pullRecord(
     mergedBy: actorId(pull.mergedBy),
     author
   };
-  if (author === identity.id)
-    record.lifecycle = {
+  if (author === identity.id) {
+    const lifecycle: NonNullable<ContributionRecord["lifecycle"]> = {
       createdAt,
       updatedAt,
       closedAt: pull.closedAt === null ? null : timestamp(pull.closedAt),
@@ -192,6 +237,27 @@ function pullRecord(
       complete: false,
       cursor: null
     };
+    if (pull.timelineItems !== undefined) {
+      const timeline = parseTimelineConnection(pull.timelineItems);
+      const unique = new Set<string>();
+      for (const event of timeline.events) {
+        if (unique.has(event.id)) break;
+        unique.add(event.id);
+      }
+      const consistent =
+        unique.size === timeline.events.length &&
+        timeline.events.length <= timeline.filteredCount &&
+        (!timeline.more
+          ? timeline.events.length === timeline.filteredCount
+          : timeline.cursor !== null);
+      if (consistent) {
+        lifecycle.events = timeline.events;
+        lifecycle.cursor = timeline.more ? timeline.cursor : null;
+        lifecycle.expected = timeline.filteredCount;
+      }
+    }
+    record.lifecycle = lifecycle;
+  }
   return record;
 }
 function page<T>(
@@ -226,6 +292,11 @@ export class ContributionSsoError extends Error {
     );
   }
 }
+export class ContributionNodeMissingError extends Error {
+  constructor(message: string) {
+    super(message);
+  }
+}
 function isSsoRefusal(error: Record<string, unknown>): boolean {
   return (
     error.type === "FORBIDDEN" &&
@@ -235,6 +306,9 @@ function isSsoRefusal(error: Record<string, unknown>): boolean {
       (typeof error.message === "string" &&
         /\bSAML\b|\bSSO\b|single.sign.on/i.test(error.message)))
   );
+}
+function isNotFound(error: Record<string, unknown>): boolean {
+  return error.type === "NOT_FOUND";
 }
 type QueryResult = {
   data: Record<string, unknown>;
@@ -250,13 +324,19 @@ function graphqlFailure(response: Record<string, unknown>): Error | null {
           error !== null && typeof error === "object" && !Array.isArray(error)
       )
     : [];
-  if (
-    errors.length &&
+  const allStructured =
+    errors.length > 0 &&
     Array.isArray(response.errors) &&
-    errors.length === response.errors.length &&
-    errors.every(isSsoRefusal)
-  )
+    errors.length === response.errors.length;
+  if (allStructured && errors.every(isSsoRefusal))
     return new ContributionSsoError();
+  if (
+    allStructured &&
+    errors.every((error) => isNotFound(error) || isSsoRefusal(error))
+  )
+    return new ContributionNodeMissingError(
+      "GitHub node could not be resolved."
+    );
   if (errors.some((error) => error.type === "FORBIDDEN"))
     return new Error(
       "GitHub denied access to analytics metadata. Check organization access policies and repository permissions for GitHub CLI, then resume collection."
@@ -581,9 +661,11 @@ export class GitHubContributionProvider implements ContributionProvider {
     return new Map(repos.map((repo, index) => [repo.id, this.mergedPage(data[`r${index}`], repo, identity)]));
   }
   private mergedPage(value: unknown, repo: ContributionRepo, identity: ContributionIdentity) {
+    if (value === null)
+      throw new ContributionNodeMissingError("GitHub repository identity changed or access was lost.");
     const node = object(value);
     if (node.id !== repo.id)
-      throw new Error("GitHub repository identity changed or access was lost.");
+      throw new ContributionNodeMissingError("GitHub repository identity changed or access was lost.");
     const updates: string[] = [];
     const result = page(node.pullRequests, (value) => {
       const pull = object(value);
@@ -653,12 +735,7 @@ export class GitHubContributionProvider implements ContributionProvider {
         return `p${index}:node(id:${id}) { ... on PullRequest { id
           timelineItems(first:100, after:${after},
             itemTypes:[CLOSED_EVENT,REOPENED_EVENT,MERGED_EVENT]) {
-              filteredCount
-              nodes { __typename ... on Node { id }
-                ... on ClosedEvent { createdAt }
-                ... on ReopenedEvent { createdAt }
-                ... on MergedEvent { createdAt } }
-              pageInfo { hasNextPage endCursor }
+              ${TIMELINE_ITEMS_FIELDS}
         } } }`;
       })
       .join("\n");
@@ -669,34 +746,15 @@ export class GitHubContributionProvider implements ContributionProvider {
       identity
     );
     return records.map((record, index) => {
-      const node = object(data[`p${index}`]);
+      const rawNode = data[`p${index}`];
+      if (rawNode === null)
+        throw new ContributionNodeMissingError("PR lifecycle identity could not be resolved.");
+      const node = object(rawNode);
       if (node.id !== record.id)
-        throw new Error("PR lifecycle identity could not be resolved.");
-      const connection = object(node.timelineItems);
-      const result = page(connection, (value) => {
-        const event = object(value);
-        const kinds: Record<string, ContributionEvent["kind"]> = {
-          ClosedEvent: "closed",
-          ReopenedEvent: "reopened",
-          MergedEvent: "merged"
-        };
-        const kind =
-          typeof event.__typename === "string"
-            ? kinds[event.__typename]
-            : undefined;
-        const id = string(event.id);
-        if (!kind)
-          throw new Error(
-            "GitHub returned an unexpected filtered lifecycle event."
-          );
-        return { id, kind, at: timestamp(event.createdAt) };
-      });
+        throw new ContributionNodeMissingError("PR lifecycle identity could not be resolved.");
       return {
         id: record.id,
-        events: result.nodes,
-        cursor: result.cursor,
-        more: result.more,
-        filteredCount: count(connection.filteredCount)
+        ...parseTimelineConnection(node.timelineItems)
       };
     });
   }
