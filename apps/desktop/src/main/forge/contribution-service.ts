@@ -289,6 +289,8 @@ export class ContributionService {
     // interruptions: an item updated while paused moves ahead of the cursor.
     if (resumePass && snapshot.recentOnly && !snapshot.inventoryComplete)
       snapshot.repoCursor = null;
+    if (resumePass && snapshot.prCursor !== null)
+      snapshot.prCursor = null;
     if (
       resumePass &&
       recentFirst &&
@@ -318,6 +320,7 @@ export class ContributionService {
     checkpoint(snapshot);
     const outcome = await this.collect(scope, snapshot, provider, signal, checkpoint, recentFirst, retryTargets);
     if (signal.aborted || !this.db.prepare("SELECT 1 FROM profiles WHERE id=?").get(scope.profileId)) return null;
+    let ledger: ContributionLedger | null;
     if (outcome.staleCheckpoint) {
       this.ledger.clearCheckpoint(scope);
       if (!driftRetried) {
@@ -328,7 +331,7 @@ export class ContributionService {
                 end: snapshot.window.end
               })
             : requested;
-        return this.collectLedger(
+        ledger = await this.collectLedger(
           scope,
           activeMode,
           timezone,
@@ -336,16 +339,22 @@ export class ContributionService {
           retryRequested,
           true
         );
+      } else {
+        // Do not persist unverified partial records when discarding the checkpoint
+        // after repeated drift, or incomplete lifecycles would be orphaned.
+        snapshot.records = [];
+        this.ledger.commit(scope, snapshot, activeMode,
+          activeMode !== "backfill" && activeMode !== "retry-sso" &&
+            (snapshot.window.start <= settleStart || !saved?.syncedThrough), recentFirst, retryTargets);
+        this.ledger.clearCheckpoint(scope);
+        ledger = this.ledger.read(scope);
       }
-      // Do not persist unverified partial records when discarding the checkpoint
-      // after repeated drift, or incomplete lifecycles would be orphaned.
-      snapshot.records = [];
+    } else {
+      this.ledger.commit(scope, snapshot, activeMode,
+        activeMode !== "backfill" && activeMode !== "retry-sso" &&
+          (snapshot.window.start <= settleStart || !saved?.syncedThrough), recentFirst, retryTargets);
+      ledger = this.ledger.read(scope);
     }
-    this.ledger.commit(scope, snapshot, activeMode,
-      activeMode !== "backfill" && activeMode !== "retry-sso" &&
-        (snapshot.window.start <= settleStart || !saved?.syncedThrough), recentFirst, retryTargets);
-    if (outcome.staleCheckpoint) this.ledger.clearCheckpoint(scope);
-    const ledger = this.ledger.read(scope);
     // A resumed pass keeps its frozen end. Once it lands, carry on to now, so
     // Refresh after a cancelled pass never stops short of the present.
     if (resumePass && mode !== "backfill" && mode !== "retry-sso" &&

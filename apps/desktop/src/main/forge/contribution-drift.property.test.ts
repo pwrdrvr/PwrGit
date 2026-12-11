@@ -6,6 +6,7 @@ import {
   type ContributionRecord,
   type ContributionRepo
 } from "@pwrgit/shared";
+import { combineContributionRecord } from "./contribution-ledger";
 import {
   ContributionNodeMissingError,
   ContributionSsoError,
@@ -179,15 +180,18 @@ function applyMutation(world: DriftWorld, mutation: Mutation) {
     });
     return;
   }
+  if (mutation.kind === "editPr") {
+    const allLive = activePrs(world);
+    if (!allLive.length) return;
+    const target = allLive[mutation.pick % allLive.length]!;
+    target.updatedAt = Math.max(target.updatedAt + 1000, now);
+    return;
+  }
   const live = activePrs(world).filter((pr) => pr.author === identity.id);
   if (!live.length) return;
   const target = live[mutation.pick % live.length]!;
   if (mutation.kind === "deletePr") {
     target.deleted = true;
-    return;
-  }
-  if (mutation.kind === "editPr") {
-    target.updatedAt = Math.max(target.updatedAt + 1000, now);
     return;
   }
   if (mutation.kind === "closePr" && target.state === "OPEN") {
@@ -1025,8 +1029,13 @@ describe("contribution ledger drift and recovery model", () => {
     });
     expect(partial?.status).toBe("partial");
 
-    // Resume via Refresh while R3 disappears (triggering staleCheckpoint restart).
-    // The drift retry MUST preserve backfill mode and its historical range!
+    // Resume via Refresh 20 minutes later (after a new merge landed at +15m) while R3
+    // disappears (triggering staleCheckpoint restart). The drift retry MUST
+    // preserve backfill mode AND still run the Refresh follow-up up to now!
+    vi.setSystemTime(Date.now() + 15 * MINUTE);
+    applyMutation(world, { kind: "otherMerge", repoIdx: 0, byMe: true });
+    const latestMergeId = world.prs.at(-1)!.id;
+    vi.setSystemTime(Date.now() + 5 * MINUTE);
     step = 0;
     interruptMode = "deleteRepo";
     const resumed = await service.syncLedger(scope, "refresh", ZONE);
@@ -1034,6 +1043,8 @@ describe("contribution ledger drift and recovery model", () => {
     expect(resumed?.accessibleComplete).toBe(true);
     expect(resumed?.records.some((r) => r.id === "PR_OLD_BACKFILL")).toBe(true);
     expect(resumed!.coveredFrom! <= backfillStart).toBe(true);
+    expect(resumed?.syncedThrough).toBe(new Date(Date.now()).toISOString());
+    expect(resumed?.records.some((r) => r.id === latestMergeId)).toBe(true);
   });
 
   it("recovers from a same-second merge between authored inventory and timelines", async () => {
@@ -1097,4 +1108,90 @@ describe("contribution ledger drift and recovery model", () => {
       },
       { kind: "advance", minutes: 1 }
     ]));
+
+  it("resuming an interrupted pass with non-null prCursor does not lose a non-authored merge edited while paused", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(START);
+    const world = seedWorld();
+    // Seed 3 merged PRs by another author (merged by viewer) in R0 (PAGE=2 -> 2 pages).
+    for (let i = 0; i < 3; i++) {
+      const mergedAt = START - (5 + i) * 86_400_000;
+      world.prs.push({
+        id: `OTHER_M${i}`,
+        repoId: "R0",
+        number: 500 + i,
+        author: "U2",
+        createdAt: mergedAt - 60_000,
+        updatedAt: mergedAt,
+        closedAt: mergedAt,
+        mergedAt,
+        mergedBy: identity.id,
+        state: "MERGED",
+        events: []
+      });
+    }
+    let step = 0;
+    const service = ledgerService(driftProvider(world), () => {
+      step++;
+      // repos (2) + orgs (1) + authored (3) + R0 pulls page 1 (1) = 7; fail on R0 pulls page 2 (step 8).
+      if (step === 8) world.failNext = "network";
+    });
+    const partial = await service.syncLedger(scope, "automatic", ZONE);
+    expect(partial?.status).toBe("partial");
+    expect(partial?.records.some((r) => r.id === "OTHER_M2")).toBe(false);
+
+    // While paused, OTHER_M2 (which was on page 2 behind prCursor) gets edited,
+    // moving its updatedAt to the front of UPDATED_AT DESC!
+    vi.setSystemTime(Date.now() + 20 * MINUTE);
+    const edited = world.prs.find((pr) => pr.id === "OTHER_M2")!;
+    edited.updatedAt = Date.now();
+
+    step = 100;
+    const resumed = await service.syncLedger(scope, "refresh", ZONE);
+    expect(resumed?.status).toBe("complete");
+    expect(resumed?.records.some((r) => r.id === "OTHER_M2")).toBe(true);
+  });
+
+  it("combineContributionRecord prefers newer incomplete lifecycles over stale complete ones and rejects older complete lifecycles", () => {
+    const repo = makeRepo(0);
+    const baseRecord: ContributionRecord = {
+      id: "PR_LIFECYCLE",
+      repo,
+      number: 42,
+      mergedAt: null,
+      mergedBy: null,
+      author: identity.id,
+      lifecycle: {
+        createdAt: "2026-10-01T00:00:00Z",
+        updatedAt: "2026-10-05T00:00:00Z",
+        closedAt: null,
+        state: "OPEN",
+        events: [],
+        complete: true,
+        cursor: null
+      }
+    };
+    const newerIncomplete: ContributionRecord = {
+      ...baseRecord,
+      mergedAt: "2026-10-10T00:00:00Z",
+      mergedBy: identity.id,
+      lifecycle: {
+        createdAt: "2026-10-01T00:00:00Z",
+        updatedAt: "2026-10-10T00:00:00Z",
+        closedAt: "2026-10-10T00:00:00Z",
+        state: "MERGED",
+        events: [],
+        complete: false,
+        cursor: null
+      }
+    };
+    const forward = combineContributionRecord(baseRecord, newerIncomplete);
+    expect(forward.lifecycle?.updatedAt).toBe("2026-10-10T00:00:00Z");
+    expect(forward.lifecycle?.complete).toBe(false);
+
+    // An older complete snapshot must not overwrite a newer incomplete lifecycle.
+    const backward = combineContributionRecord(newerIncomplete, baseRecord);
+    expect(backward.lifecycle?.updatedAt).toBe("2026-10-10T00:00:00Z");
+    expect(backward.lifecycle?.complete).toBe(false);
+  });
 });

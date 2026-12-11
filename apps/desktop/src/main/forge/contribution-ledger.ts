@@ -151,12 +151,11 @@ export function combineContributionRecord(
   const takeIncoming =
     incoming &&
     (!saved ||
-      (incoming.complete && !saved.complete) ||
-      ((incoming.complete || !saved.complete) &&
-        (Date.parse(incoming.updatedAt) > Date.parse(saved.updatedAt) ||
-          (Date.parse(incoming.updatedAt) === Date.parse(saved.updatedAt) &&
-            incoming.complete &&
-            Boolean(saved.frozenState && !incoming.frozenState)))));
+      Date.parse(incoming.updatedAt) > Date.parse(saved.updatedAt) ||
+      (Date.parse(incoming.updatedAt) === Date.parse(saved.updatedAt) &&
+        incoming.complete &&
+        (!saved.complete ||
+          Boolean(saved.frozenState && !incoming.frozenState))));
   const lifecycle = takeIncoming ? incoming : saved;
   return {
     ...next,
