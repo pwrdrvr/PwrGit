@@ -334,6 +334,31 @@ textarea,
   margin-left: 16px;
 }
 
+/* The main window's Contributions button; contributions.css loads only
+   with the Contributions window. */
+.contributions-nav {
+  -webkit-app-region: no-drag;
+  display: inline-flex;
+  width: 28px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  margin: 0 12px 0 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.contributions-nav:hover {
+  color: var(--text-primary);
+  background: var(--bg-row-active);
+}
+.contributions-nav:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
 .titlebar__spacer {
   flex: 1;
   min-width: 12px;

@@ -1,10 +1,9 @@
 import { AgentConsentWindow } from "./features/settings/AgentConsentWindow";
-import { StrictMode } from "react";
+import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { AppDocumentWindow } from "./features/documents/AppDocumentWindow";
 import { RootErrorFallback } from "./features/shell/ErrorFallbacks";
-import { ContributionsWindow } from "./features/contributions/ContributionsWindow";
 import { LogsWindow } from "./features/logs/LogsWindow";
 import { SettingsWindow } from "./features/settings/SettingsWindow";
 import { isSettingsHash } from "@pwrgit/shared";
@@ -16,6 +15,15 @@ import {
 } from "./lib/renderer-errors";
 import { startWindowFrameSync } from "./lib/window-frame";
 import "./styles/app.css";
+
+// The Contributions window loads as its own chunk: its charts and analytics
+// are large and no other window uses them, and the main bundle's top-level
+// code sits near the renderer bytecode budget (docs/renderer-bytecode.md).
+const ContributionsWindow = lazy(() =>
+  import("./features/contributions/ContributionsWindow").then((module) => ({
+    default: module.ContributionsWindow
+  }))
+);
 
 // Before the setup calls below, so an error in any of them reaches the app
 // log rather than only this window's DevTools console.
@@ -65,7 +73,9 @@ createRoot(container, rendererRootErrorOptions).render(
       ) : isSettingsHash(hash) ? (
         <SettingsWindow />
       ) : contributionProfile ? (
-        <ContributionsWindow profileId={contributionProfile} />
+        <Suspense fallback={null}>
+          <ContributionsWindow profileId={contributionProfile} />
+        </Suspense>
       ) : hash === "#logs" ? (
         <LogsWindow />
       ) : hash === "#document-license" ? (
