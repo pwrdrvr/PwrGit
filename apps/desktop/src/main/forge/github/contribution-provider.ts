@@ -226,6 +226,11 @@ export class ContributionSsoError extends Error {
     );
   }
 }
+export class ContributionNodeMissingError extends Error {
+  constructor(message: string) {
+    super(message);
+  }
+}
 function isSsoRefusal(error: Record<string, unknown>): boolean {
   return (
     error.type === "FORBIDDEN" &&
@@ -235,6 +240,9 @@ function isSsoRefusal(error: Record<string, unknown>): boolean {
       (typeof error.message === "string" &&
         /\bSAML\b|\bSSO\b|single.sign.on/i.test(error.message)))
   );
+}
+function isNotFound(error: Record<string, unknown>): boolean {
+  return error.type === "NOT_FOUND";
 }
 type QueryResult = {
   data: Record<string, unknown>;
@@ -250,13 +258,19 @@ function graphqlFailure(response: Record<string, unknown>): Error | null {
           error !== null && typeof error === "object" && !Array.isArray(error)
       )
     : [];
-  if (
-    errors.length &&
+  const allStructured =
+    errors.length > 0 &&
     Array.isArray(response.errors) &&
-    errors.length === response.errors.length &&
-    errors.every(isSsoRefusal)
-  )
+    errors.length === response.errors.length;
+  if (allStructured && errors.every(isSsoRefusal))
     return new ContributionSsoError();
+  if (
+    allStructured &&
+    errors.every((error) => isNotFound(error) || isSsoRefusal(error))
+  )
+    return new ContributionNodeMissingError(
+      "GitHub node could not be resolved."
+    );
   if (errors.some((error) => error.type === "FORBIDDEN"))
     return new Error(
       "GitHub denied access to analytics metadata. Check organization access policies and repository permissions for GitHub CLI, then resume collection."
@@ -581,9 +595,11 @@ export class GitHubContributionProvider implements ContributionProvider {
     return new Map(repos.map((repo, index) => [repo.id, this.mergedPage(data[`r${index}`], repo, identity)]));
   }
   private mergedPage(value: unknown, repo: ContributionRepo, identity: ContributionIdentity) {
+    if (value === null)
+      throw new ContributionNodeMissingError("GitHub repository identity changed or access was lost.");
     const node = object(value);
     if (node.id !== repo.id)
-      throw new Error("GitHub repository identity changed or access was lost.");
+      throw new ContributionNodeMissingError("GitHub repository identity changed or access was lost.");
     const updates: string[] = [];
     const result = page(node.pullRequests, (value) => {
       const pull = object(value);
@@ -669,9 +685,12 @@ export class GitHubContributionProvider implements ContributionProvider {
       identity
     );
     return records.map((record, index) => {
-      const node = object(data[`p${index}`]);
+      const rawNode = data[`p${index}`];
+      if (rawNode === null)
+        throw new ContributionNodeMissingError("PR lifecycle identity could not be resolved.");
+      const node = object(rawNode);
       if (node.id !== record.id)
-        throw new Error("PR lifecycle identity could not be resolved.");
+        throw new ContributionNodeMissingError("PR lifecycle identity could not be resolved.");
       const connection = object(node.timelineItems);
       const result = page(connection, (value) => {
         const event = object(value);

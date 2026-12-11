@@ -223,6 +223,7 @@ export class LegacyContributionHarness extends ContributionService {
       controller.signal,
       (value) => this.save(value)
     )
+      .then(() => undefined)
       .catch(() => {
         // Failed checkpoint writes leave the last stored page incomplete; no payload logging.
       })

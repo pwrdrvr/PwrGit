@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   GitHubContributionProvider,
+  ContributionNodeMissingError,
   CONTRIBUTION_REPOS_QUERY,
   CONTRIBUTION_PULLS_QUERY,
   CONTRIBUTION_AUTHORED_QUERY
@@ -395,4 +396,91 @@ it("lists only repositories pushed since a top-up's start, newest push first, an
   expect(run.mock.calls[0]?.[0]).toContainEqual(
     expect.stringContaining("ownerAffiliations:[OWNER,ORGANIZATION_MEMBER,COLLABORATOR]")
   );
+});
+
+it("throws ContributionNodeMissingError when a repository or PR node is null or returns GraphQL NOT_FOUND", async () => {
+  const nullRepoProvider = new GitHubContributionProvider(
+    identity.host,
+    async () => response({ node: null })
+  );
+  await expect(
+    nullRepoProvider.pulls(identity, repo, null, signal)
+  ).rejects.toBeInstanceOf(ContributionNodeMissingError);
+
+  const notFoundPayload = JSON.stringify({
+    data: {
+      viewer: { id: "U1", login: "sample-user" },
+      rateLimit: { remaining: 4000, resetAt: "2026-10-11T15:00:00Z" },
+      node: null
+    },
+    errors: [
+      {
+        type: "NOT_FOUND",
+        path: ["node"],
+        message: "Could not resolve to a node with the global id of 'R1'."
+      }
+    ]
+  });
+  for (const transport of ["resolved", "cli failure"] as const) {
+    const provider = new GitHubContributionProvider(identity.host, async () => {
+      if (transport === "cli failure")
+        throw new GhCliError("private stderr", "command_failed", notFoundPayload, "private stderr");
+      return notFoundPayload;
+    });
+    await expect(
+      provider.pulls(identity, repo, null, signal)
+    ).rejects.toBeInstanceOf(ContributionNodeMissingError);
+  }
+
+  // Mixed NOT_FOUND + SAML SSO batch returns ContributionNodeMissingError so
+  // the caller isolates the batch to single nodes and attributes each accurately.
+  const mixedBatch = JSON.stringify({
+    data: {
+      viewer: { id: "U1", login: "sample-user" },
+      rateLimit: { remaining: 4000, resetAt: "2026-10-11T15:00:00Z" },
+      r0: null,
+      r1: null
+    },
+    errors: [
+      { type: "NOT_FOUND", path: ["r0"], message: "Could not resolve node" },
+      {
+        type: "FORBIDDEN",
+        path: ["r1"],
+        extensions: { saml_failure: true },
+        message: "Resource protected by organization SAML enforcement"
+      }
+    ]
+  });
+  const mixedProvider = new GitHubContributionProvider(
+    identity.host,
+    async () => mixedBatch
+  );
+  await expect(
+    mixedProvider.firstMergedPages(
+      identity,
+      [repo, { ...repo, id: "R2", path: "sample-org/other" }],
+      signal
+    )
+  ).rejects.toBeInstanceOf(ContributionNodeMissingError);
+
+  const nullPrProvider = new GitHubContributionProvider(
+    identity.host,
+    async () => response({ p0: null })
+  );
+  await expect(
+    nullPrProvider.timelines(
+      identity,
+      [
+        {
+          id: "A1",
+          repo,
+          author: "U1",
+          mergedBy: null,
+          mergedAt: null,
+          number: 1
+        }
+      ],
+      signal
+    )
+  ).rejects.toBeInstanceOf(ContributionNodeMissingError);
 });

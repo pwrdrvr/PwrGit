@@ -291,6 +291,57 @@ describe("live Contributions window", () => {
     );
   });
 
+  it("keeps saved activity visible when a running pass is stopped and sync resolves to null", async () => {
+    await mount();
+    const beforeTotal = total();
+    expect(Number(beforeTotal)).toBeGreaterThan(0);
+    let resolveSync!: (value: ContributionLedger | null) => void;
+    syncResult = () => new Promise((resolve) => (resolveSync = resolve));
+    await click("Refresh");
+    await act(async () => resolveSync(null));
+    expect(total()).toBe(beforeTotal);
+  });
+
+  it("does not resurrect a cleared ledger when an aborted sync resolves to null during clear", async () => {
+    await mount();
+    expect(Number(total())).toBeGreaterThan(0);
+    let resolveSync!: (value: ContributionLedger | null) => void;
+    let resolveClear!: () => void;
+    let resolveRead: ((value: ContributionLedger | null) => void) | undefined;
+    syncResult = () => new Promise((resolve) => (resolveSync = resolve));
+    const originalImpl = mocks.dispatchOrThrow.getMockImplementation()!;
+    mocks.dispatchOrThrow.mockImplementation(async (name, payload) => {
+      if (name === "contribution:ledger-clear")
+        return new Promise<null>((resolve) => {
+          resolveClear = () => resolve(null);
+        });
+      if (name === "contribution:ledger-read")
+        return new Promise<ContributionLedger | null>((resolve) => {
+          resolveRead = resolve;
+        });
+      return originalImpl(name, payload);
+    });
+    // Open Clear confirmation dialog, then a periodic auto-sync starts before Confirm.
+    await act(async () => {
+      container.querySelector<HTMLElement>(".activity-about summary")!.click();
+    });
+    await click("Clear saved data…");
+    await act(async () => vi.advanceTimersByTimeAsync(300_000));
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>(
+          '[role="dialog"] .activity-control--primary'
+        )!
+        .click();
+    });
+    // Sync aborts and resolves to null before clear finishes, then clear finishes.
+    await act(async () => resolveSync(null));
+    await act(async () => resolveClear());
+    // Even if a stale ledger-read resolves after clear, the UI must stay cleared.
+    if (resolveRead) await act(async () => resolveRead!(fixture));
+    expect(total()).toBe("0");
+  });
+
   it("cycles a namespace from include to exclude to neutral without changing saved data", async () => {
     await mount();
     const first = container.querySelector<HTMLButtonElement>(

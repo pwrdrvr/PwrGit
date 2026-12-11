@@ -151,11 +151,12 @@ export function combineContributionRecord(
   const takeIncoming =
     incoming &&
     (!saved ||
-      Date.parse(incoming.updatedAt) > Date.parse(saved.updatedAt) ||
-      (Date.parse(incoming.updatedAt) === Date.parse(saved.updatedAt) &&
-        incoming.complete &&
-        (!saved.complete ||
-          Boolean(saved.frozenState && !incoming.frozenState))));
+      (incoming.complete && !saved.complete) ||
+      ((incoming.complete || !saved.complete) &&
+        (Date.parse(incoming.updatedAt) > Date.parse(saved.updatedAt) ||
+          (Date.parse(incoming.updatedAt) === Date.parse(saved.updatedAt) &&
+            incoming.complete &&
+            Boolean(saved.frozenState && !incoming.frozenState)))));
   const lifecycle = takeIncoming ? incoming : saved;
   return {
     ...next,
@@ -326,6 +327,14 @@ export class ContributionLedgerStore {
     return row?.checkpoint ? decodeCheckpoint(row.checkpoint) : null;
   }
 
+  clearCheckpoint(scope: ContributionAccountScope) {
+    this.db
+      .prepare(
+        "UPDATE contribution_ledger SET checkpoint=NULL WHERE profile_id=? AND host=? AND viewer_id=?"
+      )
+      .run(...accountArgs(scope));
+  }
+
   saveCheckpoint(scope: ContributionAccountScope, checkpoint: Checkpoint) {
     this.ensure(scope, checkpoint.snapshot.identity);
     this.db
@@ -457,7 +466,12 @@ export class ContributionLedgerStore {
       const records = new Map(
         ledger.records.map((record) => [contributionRecordKey(record), record])
       );
-      for (const record of snapshot.records) {
+      const persistableRecords = ledger.accessibleComplete
+        ? snapshot.records
+        : snapshot.records.filter(
+            (record) => !record.lifecycle || record.lifecycle.complete
+          );
+      for (const record of persistableRecords) {
         const key = contributionRecordKey(record);
         records.set(key, combineContributionRecord(records.get(key), record));
       }
@@ -510,7 +524,7 @@ export class ContributionLedgerStore {
         if (!retainedKeys.has(contributionRecordKey(record)))
           deleteRecord.run(...args, record.repo.id, record.id);
       }
-      const incomingKeys = new Set(snapshot.records.map(contributionRecordKey));
+      const incomingKeys = new Set(persistableRecords.map(contributionRecordKey));
       for (const repo of repos.values())
         upsertRepo.run(...args, repo.id, JSON.stringify(repo));
       for (const record of retained) {
