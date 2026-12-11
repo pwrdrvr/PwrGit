@@ -417,28 +417,68 @@ export function aggregateAuthorFlow(
     end = Date.parse(window.end);
   const rows = authored.filter((row) => row.lifecycle?.complete);
   type State = "OPEN" | "CLOSED" | "MERGED";
+  const mergeCloseIdsOf = (row: ContributionRecord): Set<string> => {
+    const ids = new Set<string>();
+    const list = row.lifecycle!.events;
+    let mergeIndex = -1;
+    let anyMergeAt: number | null = null;
+    let floor = row.mergedAt !== null ? Date.parse(row.mergedAt) : Infinity;
+    let lastReopenIdx = -1;
+    let lastReopenAt = -Infinity;
+    for (let i = 0; i < list.length; i++) {
+      const event = list[i]!;
+      const at = Date.parse(event.at);
+      if (event.kind === "merged") {
+        if (mergeIndex === -1) {
+          mergeIndex = i;
+          anyMergeAt = at;
+        }
+        if (at < floor) floor = at;
+      }
+      if (
+        event.kind === "reopened" &&
+        (at > lastReopenAt || (at === lastReopenAt && i > lastReopenIdx))
+      ) {
+        lastReopenAt = at;
+        lastReopenIdx = i;
+      }
+    }
+    if (!Number.isFinite(floor)) return ids;
+    let hasAfterMerge = false;
+    let trailingBefore: ContributionEvent | null = null;
+    for (let i = 0; i < list.length; i++) {
+      const event = list[i]!;
+      if (event.kind !== "closed") continue;
+      const at = Date.parse(event.at);
+      const isAfterMerge =
+        anyMergeAt !== null
+          ? at > anyMergeAt || (at === anyMergeAt && i > mergeIndex)
+          : at >= floor;
+      if (isAfterMerge) {
+        hasAfterMerge = true;
+        ids.add(event.id);
+      } else {
+        const isAfterLastReopen =
+          at > lastReopenAt || (at === lastReopenAt && i > lastReopenIdx);
+        if (isAfterLastReopen && floor - at <= 5_000) {
+          trailingBefore = event;
+        }
+      }
+    }
+    if (!hasAfterMerge && trailingBefore) ids.add(trailingBefore.id);
+    return ids;
+  };
   const stateAt = (row: ContributionRecord, cutoff: number): State | null => {
     if (Date.parse(row.lifecycle!.createdAt) >= cutoff) return null;
     if (row.mergedAt && Date.parse(row.mergedAt) < cutoff) return "MERGED";
     if (row.lifecycle!.frozenState) return row.lifecycle!.frozenState;
     let state: State = "OPEN";
-    const mergeEventTimes = new Set(
-      row
-        .lifecycle!.events.filter((event) => event.kind === "merged")
-        .map((event) => Date.parse(event.at))
-    );
+    const mergeCloseIds = mergeCloseIdsOf(row);
     for (const event of [...row.lifecycle!.events].sort(
       (a, b) => Date.parse(a.at) - Date.parse(b.at)
     )) {
       if (Date.parse(event.at) >= cutoff) break;
-      if (
-        event.kind === "merged" ||
-        (event.kind === "closed" &&
-          (mergeEventTimes.has(Date.parse(event.at)) ||
-            (row.mergedAt !== null &&
-              Date.parse(event.at) === Date.parse(row.mergedAt))))
-      )
-        continue;
+      if (event.kind === "merged" || mergeCloseIds.has(event.id)) continue;
       state = event.kind === "closed" ? "CLOSED" : "OPEN";
     }
     return state;
@@ -459,21 +499,9 @@ export function aggregateAuthorFlow(
       if (state === "OPEN") open++;
     }
     events.push({ row, kind: "created", at: row.lifecycle!.createdAt });
-    const mergeEventTimes = new Set(
-      row
-        .lifecycle!.events.filter((event) => event.kind === "merged")
-        .map((event) => Date.parse(event.at))
-    );
+    const mergeCloseIds = mergeCloseIdsOf(row);
     for (const event of row.lifecycle!.events)
-      if (
-        event.kind !== "merged" &&
-        !(
-          event.kind === "closed" &&
-          (mergeEventTimes.has(Date.parse(event.at)) ||
-            (row.mergedAt !== null &&
-              Date.parse(event.at) === Date.parse(row.mergedAt)))
-        )
-      )
+      if (event.kind !== "merged" && !mergeCloseIds.has(event.id))
         events.push({ row, kind: event.kind, at: event.at });
     if (row.mergedAt) events.push({ row, kind: "merged", at: row.mergedAt });
   }

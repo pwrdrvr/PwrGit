@@ -38,6 +38,58 @@ const MAX_AUTHORED_HEAD_RECONCILES = 5;
 const MAX_AUTHORED_HEAD_PAGES = 5;
 const MAX_AUTHORED_HEAD_NODES = 500;
 
+function findMergeCloseEventIds(
+  events: readonly ContributionEvent[],
+  mergeIndex: number,
+  anyMergeAt: number | null,
+  scalarMergeAt: number | null
+): Set<string> {
+  const ids = new Set<string>();
+  const mergeFloor =
+    anyMergeAt !== null && scalarMergeAt !== null
+      ? Math.min(anyMergeAt, scalarMergeAt)
+      : (anyMergeAt ?? scalarMergeAt);
+  if (mergeFloor === null) return ids;
+  let lastReopenIdx = -1;
+  let lastReopenAt = -Infinity;
+  for (let i = 0; i < events.length; i++) {
+    const event = events[i]!;
+    if (event.kind === "reopened") {
+      const at = Date.parse(event.at);
+      if (at > lastReopenAt || (at === lastReopenAt && i > lastReopenIdx)) {
+        lastReopenAt = at;
+        lastReopenIdx = i;
+      }
+    }
+  }
+  const afterMerge: ContributionEvent[] = [];
+  let trailingBefore: ContributionEvent | null = null;
+  for (let i = 0; i < events.length; i++) {
+    const event = events[i]!;
+    if (event.kind !== "closed") continue;
+    const at = Date.parse(event.at);
+    const isAfterMerge =
+      anyMergeAt !== null
+        ? at > anyMergeAt || (at === anyMergeAt && i > mergeIndex)
+        : at >= mergeFloor;
+    if (isAfterMerge) {
+      afterMerge.push(event);
+    } else {
+      const isAfterLastReopen =
+        at > lastReopenAt || (at === lastReopenAt && i > lastReopenIdx);
+      if (isAfterLastReopen && mergeFloor - at <= 5_000) {
+        trailingBefore = event;
+      }
+    }
+  }
+  for (const event of afterMerge) ids.add(event.id);
+  // If GitHub stamped the merge's accompanying ClosedEvent slightly before
+  // MergedEvent/mergedAt (with no subsequent reopen and no post-merge close),
+  // recognize it as the merge-close event rather than an unmerged close.
+  if (afterMerge.length === 0 && trailingBefore) ids.add(trailingBefore.id);
+  return ids;
+}
+
 function reconcileCompletedLifecycle(
   row: ContributionSnapshot["records"][number],
   lifecycle: NonNullable<ContributionSnapshot["records"][number]["lifecycle"]>,
@@ -50,23 +102,33 @@ function reconcileCompletedLifecycle(
       "PR history must contain exactly one terminal merge event for a merged PR."
     );
   const anyMergeEvent = allMerges[0];
-  if (
-    anyMergeEvent &&
-    events.some(
-      (event) =>
-        event.kind !== "merged" &&
-        !(
-          event.kind === "closed" &&
-          (Date.parse(event.at) === Date.parse(anyMergeEvent.at) ||
-            (row.mergedAt !== null &&
-              Date.parse(event.at) === Date.parse(row.mergedAt)))
-        ) &&
-        Date.parse(event.at) >= Date.parse(anyMergeEvent.at)
-    )
-  )
-    throw new Error(
-      "PR lifecycle contains a state transition after its terminal merge event."
-    );
+  const mergeIndex = anyMergeEvent ? events.indexOf(anyMergeEvent) : -1;
+  const anyMergeAt = anyMergeEvent ? Date.parse(anyMergeEvent.at) : null;
+  const scalarMergeAt = row.mergedAt !== null ? Date.parse(row.mergedAt) : null;
+  if (anyMergeAt !== null) {
+    let closedAfterMerge = 0;
+    for (let i = 0; i < events.length; i++) {
+      const event = events[i]!;
+      if (event.kind === "merged") continue;
+      const at = Date.parse(event.at);
+      if (at < anyMergeAt || (at === anyMergeAt && i < mergeIndex)) continue;
+      if (event.kind === "closed") {
+        // GitHub emits an accompanying ClosedEvent for every merge, often 1s
+        // after MergedEvent. Allow at most one such merge-close event.
+        closedAfterMerge++;
+        if (closedAfterMerge <= 1) continue;
+      }
+      throw new Error(
+        "PR lifecycle contains a state transition after its terminal merge event."
+      );
+    }
+  }
+  const mergeCloseIds = findMergeCloseEventIds(
+    events,
+    mergeIndex,
+    anyMergeAt,
+    scalarMergeAt
+  );
   let mergeEvent: (typeof allMerges)[number] | undefined;
   if (row.mergedAt !== null) {
     if (allMerges.length !== 1)
@@ -84,22 +146,20 @@ function reconcileCompletedLifecycle(
       );
   }
   let state: "OPEN" | "CLOSED" | "MERGED" = "OPEN";
-  const transitions = events.map((event) =>
-    event.kind === "merged" && row.mergedAt
-      ? { ...event, at: row.mergedAt }
-      : event
-  );
-  for (const event of transitions.sort(
-    (a, b) => Date.parse(a.at) - Date.parse(b.at)
-  )) {
-    if (Date.parse(event.at) > updatedAtMs) break;
-    if (
-      event.kind === "closed" &&
-      mergeEvent &&
-      (Date.parse(event.at) === Date.parse(mergeEvent.at) ||
-        Date.parse(event.at) === Date.parse(row.mergedAt!))
+  const transitions = events
+    .map((event) =>
+      event.kind === "merged" && row.mergedAt
+        ? { ...event, at: row.mergedAt }
+        : event
     )
-      continue;
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const includedIds = new Set<string>();
+  let nextIndex = 0;
+  for (; nextIndex < transitions.length; nextIndex++) {
+    const event = transitions[nextIndex]!;
+    if (Date.parse(event.at) > updatedAtMs) break;
+    if (mergeCloseIds.has(event.id)) continue;
+    includedIds.add(event.id);
     state =
       event.kind === "closed"
         ? "CLOSED"
@@ -109,20 +169,33 @@ function reconcileCompletedLifecycle(
   }
   if (row.mergedAt && Date.parse(row.mergedAt) <= updatedAtMs)
     state = "MERGED";
+  // GitHub writes ClosedEvent/ReopenedEvent rows separately from pull.updatedAt,
+  // so a PR's final transition can land a few seconds after updatedAt/closedAt.
+  // Only consume events in that lag window when the <= updatedAt replay has not
+  // yet reached lifecycle.state (never when state already matches).
+  if (state !== lifecycle.state && lifecycle.state !== "MERGED") {
+    const closedAtMs = lifecycle.closedAt
+      ? Date.parse(lifecycle.closedAt)
+      : -Infinity;
+    const lagLimitMs = Math.max(updatedAtMs, closedAtMs) + 5_000;
+    for (; nextIndex < transitions.length; nextIndex++) {
+      const event = transitions[nextIndex]!;
+      const at = Date.parse(event.at);
+      if (at > lagLimitMs) break;
+      if (mergeCloseIds.has(event.id) || event.kind === "merged") continue;
+      includedIds.add(event.id);
+      state = event.kind === "closed" ? "CLOSED" : "OPEN";
+      if (state === lifecycle.state) break;
+    }
+  }
   if (state !== lifecycle.state)
     throw new ContributionDriftError(
       "Lifecycle history does not reconcile with the PR's recorded state. Refresh to collect a consistent snapshot."
     );
-  const mergeAt = row.mergedAt ? Date.parse(row.mergedAt) : null;
-  const mergeEventAt = mergeEvent ? Date.parse(mergeEvent.at) : null;
-  return events.filter((event) => {
-    const at = Date.parse(event.at);
-    if (at <= updatedAtMs) return true;
-    return (
-      mergeAt !== null &&
-      (at === mergeAt || (mergeEventAt !== null && at === mergeEventAt))
-    );
-  });
+  if (mergeEvent) includedIds.add(mergeEvent.id);
+  return events.filter(
+    (event) => !mergeCloseIds.has(event.id) && includedIds.has(event.id)
+  );
 }
 
 function assertEventCap(
