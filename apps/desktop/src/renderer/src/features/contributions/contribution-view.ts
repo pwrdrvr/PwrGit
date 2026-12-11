@@ -1,7 +1,9 @@
 import {
   aggregateAuthorFlow,
   aggregateContributions,
+  contributionChurn,
   contributionCoverageGap,
+  contributionLineCounts,
   contributionRows,
   dayStart,
   localContributionDate,
@@ -10,6 +12,7 @@ import {
   type ContributionCollectionStage,
   type ContributionShareIdentity,
   type ContributionLedger,
+  type ContributionLines,
   type ContributionOptions,
   type ContributionProgress,
   type ContributionRecord,
@@ -79,18 +82,18 @@ function passesOrgFilter(
   return hasIncludes ? filter === "include" : filter !== "exclude";
 }
 
-export function completeDayStatistics(
-  days: { date: string; total: number }[],
-  today: string,
-  isCovered: (date: string) => boolean
-) {
+export function completeDayStatistics<
+  Day extends { date: string; total: number; added?: number; deleted?: number }
+>(days: Day[], today: string, isCovered: (date: string) => boolean) {
   let count = 0,
     total = 0,
+    added = 0,
+    deleted = 0,
     active = 0,
     current = 0,
     longest = 0;
   let streakEnd: string | null = null;
-  let busiest: { date: string; total: number } | null = null;
+  let busiest: Day | null = null;
   for (const day of days) {
     if (day.date >= today || !isCovered(day.date)) {
       current = 0;
@@ -98,6 +101,8 @@ export function completeDayStatistics(
     }
     count++;
     total += day.total;
+    added += day.added ?? 0;
+    deleted += day.deleted ?? 0;
     if (day.total) {
       active++;
       current++;
@@ -114,7 +119,9 @@ export function completeDayStatistics(
     longest,
     streakEnd,
     busiest,
-    average: count ? total / count : null
+    average: count ? total / count : null,
+    averageAdded: count ? added / count : null,
+    averageDeleted: count ? deleted / count : null
   };
 }
 
@@ -153,27 +160,48 @@ export function contributionView(
     window,
     options
   );
+  // Unknown counts stay out of every sum; `counted < total` marks the gap.
+  const lines = contributionLineCounts(records);
+  const linesOf = (record: ContributionRecord): ContributionLines | undefined =>
+    lines.get(`${record.repo.id}\n${record.id}`);
+  const lineUnit = options.unit === "lines";
   const ranked = new Map<
     string,
-    { id: string; name: string; kind: string; total: number }
+    {
+      id: string;
+      name: string;
+      kind: string;
+      total: number;
+      added: number;
+      deleted: number;
+      counted: number;
+    }
   >();
-  for (const { repo } of contributionRows(
-    recentAll,
-    identity.id,
-    window,
-    options
-  )) {
+  for (const record of contributionRows(recentAll, identity.id, window, options)) {
+    const { repo } = record;
     const entry = ranked.get(repo.ownerId) ?? {
       id: repo.ownerId,
       name: repo.owner,
       kind: repo.ownerKind === "user" ? "personal" : "",
-      total: 0
+      total: 0,
+      added: 0,
+      deleted: 0,
+      counted: 0
     };
     entry.total++;
+    const counts = linesOf(record);
+    if (counts) {
+      entry.counted++;
+      entry.added += counts.added;
+      entry.deleted += counts.deleted;
+    }
     ranked.set(repo.ownerId, entry);
   }
   const orgs = [...ranked.values()].sort(
-    (a, b) => b.total - a.total || a.name.localeCompare(b.name)
+    (a, b) =>
+      (lineUnit ? contributionChurn(b) - contributionChurn(a) : 0) ||
+      b.total - a.total ||
+      a.name.localeCompare(b.name)
   );
   const todayRecords = contributionRows(
     recent,
@@ -209,11 +237,19 @@ export function contributionView(
           interval: "day"
         }).days
       : windowAggregate.days;
-  const stats = completeDayStatistics(
-    statsDays,
-    todayWindow.startDate,
-    isCovered
-  );
+  // Active days and streaks stay about landings (PRs and direct commits); in
+  // Lines the busiest day is the one with the most lines changed.
+  const counts = completeDayStatistics(statsDays, todayWindow.startDate, isCovered);
+  const stats = lineUnit
+    ? {
+        ...counts,
+        busiest: completeDayStatistics(
+          statsDays.map((day) => ({ ...day, total: contributionChurn(day) })),
+          todayWindow.startDate,
+          isCovered
+        ).busiest
+      }
+    : counts;
   const clock = new Intl.DateTimeFormat("en-GB", {
     timeZone: timezone,
     hour: "2-digit",
@@ -230,7 +266,8 @@ export function contributionView(
   ) {
     if (isCovered(day)) paceDays.add(day);
   }
-  let priorAtThisTime = 0;
+  let priorAtThisTime = 0,
+    priorAdded = 0;
   for (const record of contributionRows(
     recent,
     identity.id,
@@ -241,9 +278,30 @@ export function contributionView(
     if (
       paceDays.has(localContributionDate(date, timezone)) &&
       clock.format(date) <= cutoffClock
-    )
+    ) {
       priorAtThisTime++;
+      priorAdded += linesOf(record)?.added ?? 0;
+    }
   }
+  const todayLines = { added: 0, deleted: 0, counted: 0 };
+  for (const record of todayRecords) {
+    const counts = linesOf(record);
+    if (!counts) continue;
+    todayLines.counted++;
+    todayLines.added += counts.added;
+    todayLines.deleted += counts.deleted;
+  }
+  // How each repository and owner landed work in the window, for the Via
+  // column: pull requests, direct commits, or both.
+  const via = new Map<string, { prs: number; commits: number }>();
+  const { via: _via, ...unfiltered } = options;
+  for (const record of contributionRows(recent, identity.id, window, unfiltered))
+    for (const key of [record.repo.id, record.repo.ownerId]) {
+      const entry = via.get(key) ?? { prs: 0, commits: 0 };
+      if (record.kind === "commit") entry.commits++;
+      else entry.prs++;
+      via.set(key, entry);
+    }
   const flow = aggregateAuthorFlow(filtered, identity.id, window);
   return {
     identity,
@@ -258,6 +316,10 @@ export function contributionView(
     }).length,
     authoredMerges: windowAggregate.authored,
     typical: paceDays.size ? priorAtThisTime / paceDays.size : null,
+    typicalAdded: paceDays.size ? priorAdded / paceDays.size : null,
+    todayLines,
+    linesOf,
+    via,
     flowComplete:
       accounts.length > 0 &&
       accounts.every((account) => account.authoredComplete) &&
@@ -269,13 +331,17 @@ const STAGE_ORDER: readonly ContributionCollectionStage[] = [
   "discovering",
   "authored",
   "repositories",
-  "timelines"
+  "timelines",
+  "lines",
+  "commits"
 ];
 
 export function summarizeCollectionProgress(
-  ledgers: readonly ContributionLedger[]
+  ledgers: readonly ContributionLedger[],
+  /** Progress polled during a short pass, whose ledger reads carry none. */
+  polled: readonly ContributionProgress[] = []
 ): ContributionProgress | null {
-  const active: ContributionProgress[] = [];
+  const active: ContributionProgress[] = [...polled];
   for (const ledger of ledgers) {
     if (ledger.progress) {
       active.push(ledger.progress);
@@ -323,6 +389,10 @@ export function formatProgressStamp(progress: ContributionProgress): string {
         : "Reading PRs…";
   if (stage === "timelines")
     return limit ? `${count} of ${limit} histories` : "Reading histories…";
+  if (stage === "lines")
+    return limit ? `${count} of ${limit} line counts` : "Adding line counts…";
+  if (stage === "commits")
+    return limit ? `Direct commits · ${count} of ${limit} repos` : "Finding direct commits…";
   return limit ? `${count} of ${limit} repos` : "Scanning repos…";
 }
 
@@ -342,7 +412,33 @@ export function formatProgressBanner(progress: ContributionProgress): string {
     return limit
       ? `Reading PR histories (${count} of ${limit})…`
       : "Reading PR histories…";
+  if (stage === "lines")
+    return limit
+      ? `Adding line counts to saved PRs (${count} of ${limit}). PR totals are already up to date.`
+      : "Adding line counts to saved PRs. PR totals are already up to date.";
+  if (stage === "commits")
+    return limit
+      ? `Reading commits pushed straight to default branches (${count} of ${limit} repositories). PR totals are already up to date.`
+      : "Finding repositories with commits pushed straight to default branches. PR totals are already up to date.";
   return limit
     ? `Scanning repositories (${count} of ${limit})…`
     : "Scanning repositories…";
+}
+
+/** Saved pull requests (never direct commits) and how many have line counts. */
+export function lineCoverage(ledgers: readonly ContributionLedger[]) {
+  let total = 0,
+    counted = 0,
+    commits = 0;
+  for (const ledger of ledgers)
+    for (const record of ledger.records) {
+      if (record.kind === "commit") {
+        commits++;
+        continue;
+      }
+      total++;
+      if (typeof record.additions === "number" && typeof record.deletions === "number")
+        counted++;
+    }
+  return { total, counted, commits };
 }

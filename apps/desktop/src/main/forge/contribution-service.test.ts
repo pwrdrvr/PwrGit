@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import fc from "fast-check";
 import { openDatabase, type DB } from "../persistence/db";
 import {
   LegacyContributionHarness,
@@ -1103,6 +1104,105 @@ describe("account ledger sync model", () => {
       vi.useRealTimers();
     }
   });
+});
+
+describe("line counts and direct commits", () => {
+  it("fills unknown counts once and keeps one row per commit across overlapping scans", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-10-11T16:00:00Z"));
+      const provider = base();
+      provider.pulls = async () => ({
+        ...page([row("P1", "2026-10-01T12:00:00Z")]),
+        oldestUpdatedAt: "2026-10-01T12:00:00Z",
+        openCount: 0
+      });
+      provider.lines = vi.fn<NonNullable<ContributionProvider["lines"]>>(async (_identity, ids) =>
+        new Map(ids.map((id) => [id, { additions: 40, deletions: 2, changedFiles: 3, baseRef: "main", headRef: "topic" }]))
+      );
+      const commit = (id: string, at: string): ContributionRecord => ({
+        id, kind: "commit", repo, number: 0, mergedAt: at, mergedBy: "U1", author: "U1",
+        additions: 7, deletions: 1, changedFiles: 1
+      });
+      provider.defaultBranchCommits = vi.fn<NonNullable<ContributionProvider["defaultBranchCommits"]>>(
+        async () => ({
+          commits: [commit("c1", "2026-10-10T12:00:00Z"), commit("c2", "2026-10-11T15:00:00Z")],
+          repoIds: [repo.id]
+        })
+      );
+      const { service } = setup(provider);
+      const first = await service.syncLedger(scope, "automatic", "America/New_York");
+      vi.setSystemTime(new Date("2026-10-11T16:30:00Z"));
+      const second = await service.syncLedger(scope, "automatic", "America/New_York");
+      for (const ledger of [first, second]) {
+        const records = ledger?.records ?? [];
+        expect(records.filter((r) => r.kind === "commit").map((r) => r.id).sort()).toEqual(["c1", "c2"]);
+        expect(records.find((r) => r.id === "P1")).toMatchObject({ additions: 40, deletions: 2, headRef: "topic" });
+      }
+      // Counts are asked for once: the second pass finds nothing unknown.
+      expect(provider.lines).toHaveBeenCalledTimes(1);
+      expect(provider.defaultBranchCommits).toHaveBeenCalledTimes(2);
+      // The rescan starts two weeks before the last one ended, not at the beginning.
+      const [, since] = vi.mocked(provider.defaultBranchCommits).mock.calls[1]!;
+      expect(since).toBe("2026-09-27T16:00:00.000Z");
+      expect(service.readLedger({ ...scope, profileId: "profile2" })).toBeNull();
+      // Another profile's scan of the same account keeps its own commits.
+      vi.mocked(provider.defaultBranchCommits).mockResolvedValue({
+        commits: [commit("c9", "2026-10-11T15:10:00Z")],
+        repoIds: [repo.id]
+      });
+      const other = await service.syncLedger({ ...scope, profileId: "profile2" }, "automatic", "America/New_York");
+      expect(other?.records.filter((r) => r.kind === "commit").map((r) => r.id)).toEqual(["c9"]);
+      expect(service.readLedger(scope)?.records.filter((r) => r.kind === "commit").map((r) => r.id).sort()).toEqual(["c1", "c2"]);
+      // Commits never become saved PRs.
+      expect(contributionRows(second?.records ?? [], "U1", contributionWindow(scope.startDate, scope.endDate, scope.timezone), { metric: "merged" }).map((r) => r.id)).toEqual(["P1"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("fills every PR GitHub can answer when some line-count requests fail", () =>
+    fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 1, max: 260 }),
+        fc.uniqueArray(fc.nat(259), { maxLength: 4 }),
+        async (count, poisonIndexes) => {
+          vi.useFakeTimers({ toFake: ["Date"] });
+          try {
+            vi.setSystemTime(new Date("2026-10-11T16:00:00Z"));
+            const ids = Array.from({ length: count }, (_, i) => `P${i}`);
+            const poison = new Set(poisonIndexes.filter((i) => i < count).map((i) => `P${i}`));
+            const provider = base();
+            provider.pulls = async () => ({
+              ...page(ids.map((id) => row(id, "2026-10-01T12:00:00Z"))),
+              oldestUpdatedAt: "2026-10-01T12:00:00Z",
+              openCount: 0
+            });
+            // A batch holding a PR GitHub cannot answer fails as a whole.
+            provider.lines = async (_identity, batch) => {
+              if (batch.some((id) => poison.has(id))) throw new Error("GitHub analytics read failed.");
+              return new Map(batch.map((id) => [id, { additions: 5, deletions: 1, changedFiles: 1 }]));
+            };
+            provider.defaultBranchCommits = vi.fn<NonNullable<ContributionProvider["defaultBranchCommits"]>>(
+              async () => ({ commits: [], repoIds: [repo.id] })
+            );
+            const { service } = setup(provider);
+            const ledger = await service.syncLedger(scope, "automatic", "America/New_York");
+            for (const record of ledger?.records ?? []) {
+              // Unknown stays unknown; everything else is filled despite its neighbours.
+              if (poison.has(record.id)) expect(record.additions).toBeUndefined();
+              else expect(record.additions).toBe(5);
+            }
+            expect(ledger?.records).toHaveLength(count);
+            // A few failing PRs do not stop the direct-commit scan.
+            if (poison.size < 5) expect(provider.defaultBranchCommits).toHaveBeenCalledTimes(1);
+          } finally {
+            vi.useRealTimers();
+          }
+        }
+      ),
+      { numRuns: 25 }
+    ));
 });
 
 it("retries known SSO repositories without re-reading unrelated merge connections or advancing the cursor", async () => {

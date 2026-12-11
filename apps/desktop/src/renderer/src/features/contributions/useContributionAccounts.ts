@@ -4,6 +4,7 @@ import {
   type ContributionCoverage,
   type ContributionIdentity,
   type ContributionLedger,
+  type ContributionProgress,
   type ContributionSyncMode,
   type ForgeHostRow
 } from "@pwrgit/shared";
@@ -20,6 +21,8 @@ export type ContributionAccount = {
   error?: string | undefined;
   retryAt?: string | undefined;
   autoPaused?: boolean | undefined;
+  /** A short pass's progress, polled on its own (its ledger reads carry none). */
+  progress?: ContributionProgress | null | undefined;
 };
 
 const message = (cause: unknown) =>
@@ -106,7 +109,20 @@ export function useContributionAccounts(profileId: string, timezone: string) {
             })
             .catch(() => undefined);
         }, 1_000)
-      : undefined;
+      : // A refresh is a few requests, but the line-count pass after it can
+        // take minutes; poll its progress alone, not the whole ledger.
+        setInterval(() => {
+          void dispatchOrThrow("contribution:ledger-progress", scope)
+            .then((progress) => {
+              const was = current.current.find((item) => item.row.host === row.host)?.progress;
+              const same =
+                was?.stage === progress?.stage &&
+                was?.completed === progress?.completed &&
+                was?.total === progress?.total;
+              if (running && !stale() && !same) patch(row.host, { progress });
+            })
+            .catch(() => undefined);
+        }, 1_000);
     try {
       const ledger = await dispatchOrThrow("contribution:ledger-sync", {
         ...scope,
@@ -137,7 +153,7 @@ export function useContributionAccounts(profileId: string, timezone: string) {
       running = false;
       clearInterval(poll);
       if (!stale()) {
-        patch(row.host, { busy: false });
+        patch(row.host, { busy: false, progress: undefined });
         const next = queued.current.get(row.host);
         queued.current.delete(row.host);
         const fresh = current.current.find((item) => item.row.host === row.host);

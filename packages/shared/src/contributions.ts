@@ -43,6 +43,18 @@ export type ContributionRecord = {
   mergedBy: string | null;
   author: string | null;
   lifecycle?: ContributionLifecycle;
+  /** Absent means a pull request. A direct commit is a non-merge commit on
+   *  the default branch that no merged pull request brought in: `id` is its
+   *  oid, `number` is 0, `mergedAt` is its committed date, and `author` and
+   *  `mergedBy` are both the viewer. */
+  kind?: "pr" | "commit";
+  /** Line counts. `undefined` means not asked yet, `null` means the forge
+   *  gave none. Unknown is never 0. */
+  additions?: number | null;
+  deletions?: number | null;
+  changedFiles?: number | null;
+  baseRef?: string;
+  headRef?: string;
 };
 export type ContributionWindow = {
   startDate: string;
@@ -101,8 +113,14 @@ export type ContributionSnapshot = {
   issues: { repoId: string | null; message: string }[];
 };
 export type ContributionMetric = "merged" | "authored" | "overlap" | "created";
+export type ContributionUnit = "prs" | "lines";
+export type ContributionVia = "pr" | "commit";
 export type ContributionOptions = {
   metric?: ContributionMetric;
+  /** "prs" (default) counts pull requests only; "lines" also counts direct
+   *  commits, which land lines but are not pull requests. */
+  unit?: ContributionUnit;
+  via?: ContributionVia;
   group?: "org" | "repo";
   interval?: "hour" | "day" | "week" | "month";
   topN?: number;
@@ -251,6 +269,10 @@ export function contributionRows(
       return false;
     if (options.ownerId && row.repo.ownerId !== options.ownerId) return false;
     if (options.repoId && row.repo.id !== options.repoId) return false;
+    const via = row.kind ?? "pr";
+    if (via === "commit" && (options.unit !== "lines" || options.metric === "created"))
+      return false;
+    if (options.via && via !== options.via) return false;
     switch (options.metric ?? "merged") {
       case "merged":
         return row.mergedBy === viewerId;
@@ -264,6 +286,176 @@ export function contributionRows(
   });
 }
 
+export type ContributionLines = { added: number; deleted: number };
+
+const merged = (row: ContributionRecord) =>
+  (row.kind ?? "pr") === "pr" && row.mergedAt !== null;
+const knownLines = (row: ContributionRecord): ContributionLines | null =>
+  typeof row.additions === "number" && typeof row.deletions === "number"
+    ? { added: row.additions, deleted: row.deletions }
+    : null;
+
+/**
+ * Lines each record landed, keyed like `contributionRows` dedupes (repo id,
+ * newline, record id); a missing key means unknown, never 0.
+ *
+ * A pull request whose head branch is the base of other merged pull requests
+ * (develop → main, or the bottom of a stack) re-lands their lines. It counts
+ * only what it adds beyond the pull requests merged into its head since that
+ * head last landed, clamped at 0, so a promotion counts 0 and a feature is
+ * never counted twice. If one of those pull requests is uncounted, so is the
+ * promotion.
+ */
+export function contributionLineCounts(
+  records: readonly ContributionRecord[]
+): Map<string, ContributionLines> {
+  const unique = new Map<string, ContributionRecord>();
+  for (const row of records) if (!unique.has(rowKey(row))) unique.set(rowKey(row), row);
+  // repo id → base ref → merged pull requests, in merge order.
+  const intoBranch = new Map<string, Map<string, ContributionRecord[]>>();
+  const fromBranch = new Map<string, Map<string, ContributionRecord[]>>();
+  const index = (
+    map: Map<string, Map<string, ContributionRecord[]>>,
+    row: ContributionRecord,
+    ref: string | undefined
+  ) => {
+    if (!ref) return;
+    const repo = map.get(row.repo.id) ?? new Map<string, ContributionRecord[]>();
+    map.set(row.repo.id, repo);
+    repo.set(ref, [...(repo.get(ref) ?? []), row]);
+  };
+  for (const row of unique.values())
+    if (merged(row)) {
+      index(intoBranch, row, row.baseRef);
+      index(fromBranch, row, row.headRef);
+    }
+  const at = (row: ContributionRecord) => Date.parse(row.mergedAt!);
+  const counts = new Map<string, ContributionLines>();
+  for (const [key, row] of unique) {
+    const own = knownLines(row);
+    if (!own) continue;
+    if (!merged(row) || !row.headRef) {
+      counts.set(key, own);
+      continue;
+    }
+    const landed = intoBranch.get(row.repo.id)?.get(row.headRef) ?? [];
+    if (!landed.length) {
+      counts.set(key, own);
+      continue;
+    }
+    const end = at(row);
+    const previous = (fromBranch.get(row.repo.id)?.get(row.headRef) ?? [])
+      .map(at)
+      .filter((time) => time < end)
+      .reduce((latest, time) => Math.max(latest, time), -Infinity);
+    let added = own.added,
+      deleted = own.deleted,
+      unknown = false;
+    for (const feature of landed) {
+      const time = at(feature);
+      if (feature === row || !(time > previous && time <= end)) continue;
+      const lines = knownLines(feature);
+      if (!lines) unknown = true;
+      else {
+        added -= lines.added;
+        deleted -= lines.deleted;
+      }
+    }
+    if (!unknown)
+      counts.set(key, { added: Math.max(0, added), deleted: Math.max(0, deleted) });
+  }
+  return counts;
+}
+
+export type ContributionLargest = {
+  path: string;
+  number: number;
+  kind: "pr" | "commit";
+  added: number;
+  deleted: number;
+};
+export type ContributionBucket = {
+  date: string;
+  total: number;
+  values: Record<string, number>;
+  added: number;
+  deleted: number;
+  addedValues: Record<string, number>;
+  deletedValues: Record<string, number>;
+  /** Records whose lines are known; `total - counted` are not. */
+  counted: number;
+  /** Direct commits among `total` (Lines unit only). */
+  commits: number;
+  largest: ContributionLargest | null;
+};
+export type ContributionSeriesTotal = {
+  key: string;
+  label: string;
+  total: number;
+  added: number;
+  deleted: number;
+  counted: number;
+};
+const emptyBucket = (date: string): ContributionBucket => ({
+  date,
+  total: 0,
+  values: {},
+  added: 0,
+  deleted: 0,
+  addedValues: {},
+  deletedValues: {},
+  counted: 0,
+  commits: 0,
+  largest: null
+});
+function addToBucket(
+  bucket: ContributionBucket,
+  key: string,
+  row: ContributionRecord,
+  lines: ContributionLines | undefined
+) {
+  bucket.total++;
+  if (row.kind === "commit") bucket.commits++;
+  bucket.values[key] = (bucket.values[key] ?? 0) + 1;
+  if (!lines) return;
+  bucket.counted++;
+  bucket.added += lines.added;
+  bucket.deleted += lines.deleted;
+  bucket.addedValues[key] = (bucket.addedValues[key] ?? 0) + lines.added;
+  bucket.deletedValues[key] = (bucket.deletedValues[key] ?? 0) + lines.deleted;
+  const churn = lines.added + lines.deleted;
+  if (!bucket.largest || churn > bucket.largest.added + bucket.largest.deleted)
+    bucket.largest = {
+      path: row.repo.path,
+      number: row.number,
+      kind: row.kind ?? "pr",
+      ...lines
+    };
+}
+function mergeBucket(into: ContributionBucket, from: ContributionBucket) {
+  into.total += from.total;
+  into.added += from.added;
+  into.deleted += from.deleted;
+  into.counted += from.counted;
+  into.commits += from.commits;
+  for (const [target, source] of [
+    [into.values, from.values],
+    [into.addedValues, from.addedValues],
+    [into.deletedValues, from.deletedValues]
+  ] as const)
+    for (const [key, value] of Object.entries(source))
+      target[key] = (target[key] ?? 0) + value;
+  if (
+    from.largest &&
+    (!into.largest ||
+      from.largest.added + from.largest.deleted >
+        into.largest.added + into.largest.deleted)
+  )
+    into.largest = from.largest;
+}
+export const contributionChurn = (value: { added: number; deleted: number }) =>
+  value.added + value.deleted;
+
 export function aggregateContributions(
   records: ContributionRecord[],
   viewerId: string,
@@ -271,54 +463,79 @@ export function aggregateContributions(
   options: ContributionOptions = {}
 ) {
   const rows = contributionRows(records, viewerId, window, options);
+  const lineCounts = contributionLineCounts(records);
+  const linesOf = (row: ContributionRecord) => lineCounts.get(rowKey(row));
+  const lineUnit = options.unit === "lines";
   const groupKey = (row: ContributionRecord) =>
     options.group === "repo" ? row.repo.id : row.repo.ownerId;
   const groupLabel = (row: ContributionRecord) =>
     options.group === "repo"
       ? row.repo.path
       : `${row.repo.ownerKind === "user" ? "Personal" : "Org"}: ${row.repo.owner}`;
-  const totals = new Map<
-    string,
-    { key: string; label: string; total: number }
-  >();
+  const totals = new Map<string, ContributionSeriesTotal>();
   for (const row of rows) {
     const key = groupKey(row);
-    const value = totals.get(key) ?? { key, label: groupLabel(row), total: 0 };
+    const value = totals.get(key) ?? {
+      key,
+      label: groupLabel(row),
+      total: 0,
+      added: 0,
+      deleted: 0,
+      counted: 0
+    };
     value.total++;
+    const lines = linesOf(row);
+    if (lines) {
+      value.counted++;
+      value.added += lines.added;
+      value.deleted += lines.deleted;
+    }
     totals.set(key, value);
   }
   const ranked = [...totals.values()].sort(
-    (a, b) => b.total - a.total || a.label.localeCompare(b.label)
+    (a, b) =>
+      (lineUnit ? contributionChurn(b) - contributionChurn(a) : 0) ||
+      b.total - a.total ||
+      a.label.localeCompare(b.label)
   );
   const top = ranked.slice(0, Math.max(1, Math.min(12, options.topN ?? 6)));
   const topKeys = new Set(top.map((s) => s.key));
-  const other = ranked.slice(top.length).reduce((sum, s) => sum + s.total, 0);
-  const series = other
-    ? [...top, { key: "__other", label: "Other", total: other }]
+  const rest = ranked.slice(top.length);
+  const series: ContributionSeriesTotal[] = rest.length
+    ? [
+        ...top,
+        rest.reduce(
+          (sum, s) => ({
+            ...sum,
+            total: sum.total + s.total,
+            added: sum.added + s.added,
+            deleted: sum.deleted + s.deleted,
+            counted: sum.counted + s.counted
+          }),
+          { key: "__other", label: "Other", total: 0, added: 0, deleted: 0, counted: 0 }
+        )
+      ]
     : top;
-  const daily = new Map<
-    string,
-    { date: string; total: number; values: Record<string, number> }
-  >();
+  const seriesKey = (row: ContributionRecord) =>
+    topKeys.has(groupKey(row)) ? groupKey(row) : "__other";
+  const daily = new Map<string, ContributionBucket>();
   for (
     let day = window.startDate;
     day <= window.endDate;
     day = shiftContributionDate(day, 1)
   )
-    daily.set(day, { date: day, total: 0, values: {} });
+    daily.set(day, emptyBucket(day));
   const dayOf = contributionDayLookup(window);
+  const instant = (row: ContributionRecord) =>
+    Date.parse(options.metric === "created" ? row.lifecycle!.createdAt : row.mergedAt!);
   for (const row of rows) {
-    const date =
-      options.metric === "created" ? row.lifecycle!.createdAt : row.mergedAt!;
-    const local = dayOf(Date.parse(date));
+    const local = dayOf(instant(row));
     const day = local === null ? undefined : daily.get(local);
     if (!day) continue;
-    const key = topKeys.has(groupKey(row)) ? groupKey(row) : "__other";
-    day.total++;
-    day.values[key] = (day.values[key] ?? 0) + 1;
+    addToBucket(day, seriesKey(row), row, linesOf(row));
   }
   const days = [...daily.values()];
-  const buckets = new Map<string, (typeof days)[number]>();
+  const buckets = new Map<string, ContributionBucket>();
   for (const day of days) {
     const weekday = new Date(`${day.date}T12:00:00Z`).getUTCDay();
     const date =
@@ -327,10 +544,8 @@ export function aggregateContributions(
         : options.interval === "week"
           ? shiftContributionDate(day.date, -((weekday + 6) % 7))
           : day.date;
-    const bucket = buckets.get(date) ?? { date, total: 0, values: {} };
-    bucket.total += day.total;
-    for (const [key, value] of Object.entries(day.values))
-      bucket.values[key] = (bucket.values[key] ?? 0) + value;
+    const bucket = buckets.get(date) ?? emptyBucket(date);
+    mergeBucket(bucket, day);
     buckets.set(date, bucket);
   }
   if (options.interval === "hour") {
@@ -339,27 +554,34 @@ export function aggregateContributions(
     const nextMidnight = Date.parse(dayStart(shiftContributionDate(window.endDate, 1), window.timezone));
     for (let time = midnight; time < nextMidnight; time += 3_600_000) {
       const date = new Date(time).toISOString();
-      buckets.set(date, { date, total: 0, values: {} });
+      buckets.set(date, emptyBucket(date));
     }
     for (const row of rows) {
-      const at = Date.parse(options.metric === "created" ? row.lifecycle!.createdAt : row.mergedAt!);
-      const date = new Date(midnight + Math.floor((at - midnight) / 3_600_000) * 3_600_000).toISOString();
+      const date = new Date(midnight + Math.floor((instant(row) - midnight) / 3_600_000) * 3_600_000).toISOString();
       const bucket = buckets.get(date);
       if (!bucket) continue;
-      const key = topKeys.has(groupKey(row)) ? groupKey(row) : "__other";
-      bucket.total++;
-      bucket.values[key] = (bucket.values[key] ?? 0) + 1;
+      addToBucket(bucket, seriesKey(row), row, linesOf(row));
     }
   }
   const activeDays = days.filter((d) => d.total > 0).length;
   const completeDays = window.partialDay ? days.slice(0, -1) : days;
   const completeTotal = completeDays.reduce((sum, day) => sum + day.total, 0);
+  const sum = (list: ContributionBucket[], field: "added" | "deleted" | "counted") =>
+    list.reduce((total, day) => total + day[field], 0);
   const busiest = days.reduce(
-    (best, day) => (day.total > best.total ? day : best),
+    (best, day) =>
+      (lineUnit ? contributionChurn(day) > contributionChurn(best) : day.total > best.total)
+        ? day
+        : best,
     days[0]!
   );
   return {
     total: rows.length,
+    unit: options.unit ?? "prs",
+    added: sum(days, "added"),
+    deleted: sum(days, "deleted"),
+    counted: sum(days, "counted"),
+    commits: rows.filter((row) => row.kind === "commit").length,
     authored: contributionRows(records, viewerId, window, {
       ...options,
       metric: "authored"
@@ -373,6 +595,9 @@ export function aggregateContributions(
     perCalendarDay: rows.length / days.length,
     completeDays: completeDays.length,
     completeTotal,
+    completeAdded: sum(completeDays, "added"),
+    completeDeleted: sum(completeDays, "deleted"),
+    completeCounted: sum(completeDays, "counted"),
     perCompleteDay: completeDays.length
       ? completeTotal / completeDays.length
       : 0,
@@ -383,6 +608,45 @@ export function aggregateContributions(
     series,
     totals: ranked
   };
+}
+
+/**
+ * Where a diverging chart's axis breaks, judged for one side of zero. Sort the
+ * bucket totals descending and take the first k ≤ min(3, max(1, ⌊n/10⌋))
+ * where the k-th largest is at least 3× the next: the k giants get a short
+ * upper band and everything else keeps a readable lower band. null when no
+ * value towers over the rest.
+ */
+export type ContributionScaleCut = {
+  /** How many buckets sit above the cut. */
+  giants: number;
+  /** The tallest value below the cut; the lower band runs 0 → this, rounded up to a tick. */
+  lowerMax: number;
+  /** The upper band runs from here to `upperMax`. */
+  upperMin: number;
+  upperMax: number;
+};
+export function contributionScaleCut(values: readonly number[]): ContributionScaleCut | null {
+  const sorted = values.filter((value) => value > 0).sort((a, b) => b - a);
+  const limit = Math.min(3, Math.max(1, Math.floor(sorted.length / 10)));
+  for (let k = 1; k <= limit && k < sorted.length; k++) {
+    if (sorted[k - 1]! >= 3 * sorted[k]!)
+      return {
+        giants: k,
+        lowerMax: sorted[k]!,
+        upperMin: Math.floor(0.9 * sorted[k - 1]!),
+        upperMax: sorted[0]!
+      };
+  }
+  return null;
+}
+
+/** A 1/2/2.5/5 × 10ⁿ step so `ticks` steps cover `max`. */
+export function contributionTickStep(max: number, ticks = 3): number {
+  const raw = Math.max(1, max) / ticks;
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const factors = power >= 10 ? [1, 2, 2.5, 5, 10] : [1, 2, 5, 10];
+  return Math.max(1, factors.find((factor) => factor * power >= raw)! * power);
 }
 
 /** Spreadsheet-safe cells, including user-controlled forge namespace strings. */
@@ -409,6 +673,7 @@ export function aggregateAuthorFlow(
   );
   const authored = [...unique.values()].filter(
     (row) =>
+      (row.kind ?? "pr") === "pr" &&
       row.author === viewerId &&
       (!filters.ownerId || filters.ownerId === row.repo.ownerId) &&
       (!filters.repoId || filters.repoId === row.repo.id)
@@ -629,7 +894,11 @@ export type ContributionCollectionStage =
   | "discovering"
   | "authored"
   | "repositories"
-  | "timelines";
+  | "timelines"
+  /** Adding line counts to saved pull requests. */
+  | "lines"
+  /** Reading commits pushed straight to default branches; counts repositories. */
+  | "commits";
 export type ContributionProgress = {
   stage: ContributionCollectionStage;
   completed: number;

@@ -24,7 +24,7 @@ import type { CloneHistoryLimit, DeepenHistoryMode, DeepenHistoryResult } from "
 import { DEFAULT_HOT_CPU_RULES, type HotCpuCaptureRules, type HotCpuRuleOverride } from "./hot-cpu-rules";
 import type { StartupCpuProfileCapturedEvent } from "./startup-cpu-profile";
 import type { ForgeHostMap } from "./forge-remote";
-import type { ContributionAccountScope, ContributionCoverage, ContributionIdentity, ContributionLedger, ContributionSyncMode } from "./contributions";
+import type { ContributionAccountScope, ContributionCoverage, ContributionIdentity, ContributionLedger, ContributionProgress, ContributionSyncMode } from "./contributions";
 import type { GhDefaultRepository, HookRun, IgnoreDestination, IgnoreOptions, IgnorePatternChoice, IgnoredSummary, RepositorySetup, SetupIgnoreTest } from "./git-discovery";
 import type { MaintenanceScope, MaintenanceAction, MaintenanceSummary, MaintenanceProgress, MaintenanceCurrent, BranchCleanupKeepDays } from "./maintenance";
 import { DEFAULT_BRANCH_CLEANUP_OPTIONS } from "./maintenance";
@@ -985,6 +985,8 @@ export interface Commands {
     res: { identity: ContributionIdentity; ledger: ContributionLedger | null };
   };
   "contribution:ledger-read": { req: ContributionAccountScope; res: ContributionLedger | null };
+  /** The running pass's progress alone: cheap enough to poll during a refresh. */
+  "contribution:ledger-progress": { req: ContributionAccountScope; res: ContributionProgress | null };
   "contribution:ledger-sync": {
     req: ContributionAccountScope & { mode: ContributionSyncMode; timezone: string; requested?: ContributionCoverage };
     res: ContributionLedger | null;

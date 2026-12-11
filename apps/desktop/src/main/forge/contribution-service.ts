@@ -12,6 +12,7 @@ import {
   type ContributionCoverage,
   type ContributionSyncMode,
   type ContributionLedger,
+  type ContributionProgress,
   type ContributionBlockedOrganization,
   type ContributionRepo,
   type ContributionSnapshot,
@@ -330,9 +331,17 @@ export class ContributionService {
       return { host, enabled: kind === null ? false : CONTRIBUTION_CAPABILITIES[kind] && this.hosts.isEnabled(host).enabled };
     });
   }
+  /** The running line pass, per account; `readLedger` reports it as progress. */
+  private readonly lineProgress = new Map<string, ContributionProgress>();
+  ledgerProgress(scope: ContributionAccountScope): ContributionProgress | null {
+    this.validateLocalScope(scope.profileId, scope.host);
+    return this.lineProgress.get(accountKey(scope)) ?? null;
+  }
   readLedger(scope: ContributionAccountScope): ContributionLedger | null {
     this.validateLocalScope(scope.profileId, scope.host);
-    return this.ledger.read(scope, this.ledgerJobs.has(accountKey(scope)));
+    const ledger = this.ledger.read(scope, this.ledgerJobs.has(accountKey(scope)));
+    const progress = this.lineProgress.get(accountKey(scope));
+    return ledger && progress ? { ...ledger, progress } : ledger;
   }
   openLedger(scope: ContributionAccountScope, identity: ContributionIdentity): ContributionLedger | null {
     this.validateLocalScope(scope.profileId, scope.host);
@@ -365,12 +374,117 @@ export class ContributionService {
     const existing = this.ledgerJobs.get(key);
     if (existing) return existing.done;
     const controller = new AbortController();
-    const done = this.ledgerTail.then(() =>
-      this.collectLedger(scope, mode, timezone, controller.signal, requested)
-    ).finally(() => this.ledgerJobs.delete(key));
+    const done = this.ledgerTail.then(async () => {
+      const ledger = await this.collectLedger(scope, mode, timezone, controller.signal, requested);
+      if (!ledger || controller.signal.aborted) return ledger;
+      await this.landLines(scope, ledger, controller.signal);
+      return controller.signal.aborted ? ledger : this.ledger.read(scope, true);
+    }).finally(() => this.ledgerJobs.delete(key));
     this.ledgerJobs.set(key, { controller, done });
     this.ledgerTail = done.catch(() => undefined);
     return done;
+  }
+
+  /**
+   * After a sync: add line counts to saved pull requests that lack them, then
+   * read direct commits. Best effort: a failure is logged and leaves counts
+   * unknown (never 0); PR totals are already saved either way.
+   */
+  private async landLines(
+    scope: ContributionAccountScope,
+    ledger: ContributionLedger,
+    signal: AbortSignal
+  ): Promise<void> {
+    const key = accountKey(scope);
+    const started = Date.now();
+    let filled = 0,
+      skipped = 0,
+      asked = 0,
+      direct: number | null = null;
+    try {
+      const provider = this.provider(scope.profileId, scope.host);
+      const missing = this.ledger.missingLines(scope);
+      asked = missing.length;
+      if (provider.lines && missing.length) {
+        const lines = provider.lines.bind(provider);
+        let completed = 0,
+          failedInARow = 0;
+        this.lineProgress.set(key, { stage: "lines", completed, total: missing.length });
+        // GitHub sometimes refuses a whole batch (a 502 while it diffs one
+        // huge PR). Halve a refused batch until one PR is left, and skip a
+        // PR that fails alone: its count stays unknown and is asked again on
+        // the next pass. Several lone failures in a row mean GitHub itself is
+        // refusing (sign-in, rate limit), so the pass stops.
+        const fill = async (batch: typeof missing): Promise<void> => {
+          signal.throwIfAborted();
+          try {
+            const counts = await lines(ledger.identity, batch.map((row) => row.id), signal);
+            const updates = batch.flatMap((row) => {
+              const found = counts.get(row.id);
+              return found ? [{ ...row, ...found }] : [];
+            });
+            this.ledger.updateLines(scope, updates);
+            filled += updates.length;
+            failedInARow = 0;
+          } catch (cause) {
+            if (signal.aborted || cause instanceof ContributionRateLimitError) throw cause;
+            if (batch.length > 1) {
+              const half = Math.ceil(batch.length / 2);
+              await fill(batch.slice(0, half));
+              await fill(batch.slice(half));
+              return;
+            }
+            skipped++;
+            if (++failedInARow >= 5) throw cause;
+          }
+          completed += batch.length;
+          this.lineProgress.set(key, { stage: "lines", completed, total: missing.length });
+        };
+        for (let start = 0; start < missing.length; start += 100)
+          await fill(missing.slice(start, start + 100));
+      }
+      const scan = this.ledger.commitScan(scope);
+      const now = Date.now();
+      const from = ledger.coveredFrom;
+      if (
+        provider.defaultBranchCommits &&
+        from &&
+        (!scan || Date.parse(scan.through) < now - 10 * 60_000 || scan.from > from)
+      ) {
+        this.lineProgress.set(key, { stage: "commits", completed: 0, total: null });
+        // Re-read two weeks back: a commit pushed late keeps its commit date.
+        const since =
+          scan && scan.from <= from
+            ? new Date(Math.max(Date.parse(from), Date.parse(scan.through) - 14 * 86_400_000)).toISOString()
+            : from;
+        const until = new Date(now).toISOString();
+        const { commits, repoIds } = await provider.defaultBranchCommits(
+          ledger.identity,
+          since,
+          until,
+          signal,
+          (completed, total) => this.lineProgress.set(key, { stage: "commits", completed, total })
+        );
+        signal.throwIfAborted();
+        this.ledger.saveCommits(scope, { from: since, through: until, repoIds }, commits);
+        direct = commits.length;
+      }
+    } catch (cause) {
+      if (!signal.aborted)
+        logMain("warn", "contributions", "line counts stopped; unknown counts stay unknown",
+          cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      this.lineProgress.delete(key);
+      if (asked || direct !== null)
+        logMain(
+          "info",
+          "contributions",
+          `line pass ${signal.aborted ? "cancelled" : "ended"} after ${Math.round((Date.now() - started) / 1000)}s: ` +
+            `${filled} of ${asked} PR line counts filled` +
+            (skipped ? ` (${skipped} skipped after GitHub refused them)` : "") +
+            (direct === null ? "; direct commits not read" : `; ${direct} direct commits`)
+        );
+    }
   }
 
   private async collectLedger(

@@ -51,6 +51,13 @@ export function registerContributionHandlers(
       return failure(cause);
     }
   });
+  bus.register("contribution:ledger-progress", (req) => {
+    try {
+      return ok(service.ledgerProgress(req));
+    } catch (cause) {
+      return failure(cause);
+    }
+  });
   bus.register("contribution:ledger-sync", async (req) => {
     try {
       return ok(
