@@ -334,7 +334,9 @@ export function contributionLineCounts(
   for (const [key, row] of unique) {
     const own = knownLines(row);
     if (!own) continue;
-    if (!merged(row) || !row.headRef) {
+    // A pull request into its own branch name (a fork's `main` into `main`)
+    // promotes nothing.
+    if (!merged(row) || !row.headRef || row.headRef === row.baseRef) {
       counts.set(key, own);
       continue;
     }

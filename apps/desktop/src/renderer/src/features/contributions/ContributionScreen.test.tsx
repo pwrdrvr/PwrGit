@@ -463,10 +463,71 @@ describe("live Contributions window", () => {
           if (counted.has(id)) expect(cell).toMatch(/^\+\d/);
           else expect(cell).toBe("—");
         }
+        // A bar whose landings are all uncounted says so, in its label and
+        // its tooltip, instead of +0 −0.
+        if (!counted.size) {
+          const bars = [
+            ...container.querySelectorAll<HTMLElement>(".usage-overview__bar")
+          ].filter((bar) => /without line counts/.test(bar.getAttribute("aria-label")!));
+          expect(bars.length).toBeGreaterThan(0);
+          for (const bar of bars) {
+            expect(bar.getAttribute("aria-label")).not.toMatch(/\b0 lines added/);
+            await act(async () => {
+              bar.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+            });
+            const heading = document.querySelector(".contributions-chart-tip strong")!;
+            expect(heading.textContent).not.toMatch(/\+0/);
+            for (const row of document.querySelectorAll(".contributions-chart-tip > span"))
+              expect(row.textContent).not.toMatch(/\+0/);
+            await act(async () => {
+              bar.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+            });
+          }
+        }
         await click("PRs");
+        // The PR unit's readout of the same PRs' lines.
+        const readout = container.querySelector(".lines-readout")?.textContent ?? "";
+        if (!counted.size) expect(readout).not.toMatch(/\+0/);
+        else if (readout) expect(readout).toMatch(/\+\d/);
       }),
       { numRuns: 8 }
     );
+  });
+
+  it("exports a Lines series with activity but no counts as an empty cell, never 0", async () => {
+    const base = contributionLedgerFixture();
+    const owners = [...new Set(base.records.map((r) => r.repo.ownerId))];
+    const counted = owners[0]!;
+    fixture = {
+      ...base,
+      records: base.records.map((record, index) =>
+        record.repo.ownerId === counted
+          ? { ...record, additions: 10 + (index % 7), deletions: index % 3, changedFiles: 1 }
+          : record
+      )
+    };
+    await mount();
+    await click("Lines");
+    await click("Share");
+    await click("Export CSV");
+    await click("Share");
+    const text = await blobText([...urls.minted.values()][0]!);
+    const rows = text
+      .trim()
+      .split("\n")
+      .map((line) => line.slice(1, -1).split('","'));
+    const header = rows[0]!;
+    expect(header.slice(5, 7)).toEqual(["Landed", "Counted"]);
+    const uncountedLogin = base.records.find((r) => r.repo.ownerId !== counted)!.repo.owner;
+    const column = header.findIndex((cell) => cell === `${uncountedLogin} +`);
+    expect(column).toBeGreaterThan(0);
+    const cells = rows.slice(1).map((row) => row[column]);
+    // Nothing of this owner's was counted: a cell is empty where it landed
+    // work, and 0 only where it landed none, even in a period where another
+    // owner's lines were counted.
+    expect(cells.every((cell) => cell === "" || cell === "0")).toBe(true);
+    const mixed = rows.slice(1).filter((row) => Number(row[6]) > 0 && Number(row[6]) < Number(row[5]));
+    expect(mixed.map((row) => row[column])).toContain("");
   });
 
   it("renders live multi-stage progress and a determinate progress bar during initial collection", async () => {

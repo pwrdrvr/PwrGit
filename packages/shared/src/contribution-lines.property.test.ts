@@ -171,6 +171,56 @@ describe("line counts", () => {
       )
     );
   });
+
+  it("never takes a pull request into its own branch name for a promotion", () => {
+    // A fork's `main` into this `main` names the same branch twice but brings
+    // in no other pull request's lines.
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            added: fc.integer({ min: 0, max: 900 }),
+            minute: fc.integer({ min: 0, max: 600 })
+          }),
+          { maxLength: 8 }
+        ),
+        fc.integer({ min: 0, max: 900 }),
+        fc.integer({ min: 0, max: 700 }),
+        (others, ownAdded, minute) => {
+          const repo = repos[0]!;
+          const base = Date.UTC(2026, 10, 10);
+          const rows: ContributionRecord[] = others.map((other, index) => ({
+            id: `F${index}`,
+            repo,
+            number: index + 1,
+            mergedAt: new Date(base + other.minute * 60_000).toISOString(),
+            mergedBy: "U1",
+            author: "U1",
+            baseRef: "main",
+            headRef: `feature-${index}`,
+            additions: other.added,
+            deletions: 0
+          }));
+          rows.push({
+            id: "SAME",
+            repo,
+            number: 99,
+            mergedAt: new Date(base + minute * 60_000).toISOString(),
+            mergedBy: "U1",
+            author: "U1",
+            baseRef: "main",
+            headRef: "main",
+            additions: ownAdded,
+            deletions: 3
+          });
+          expect(contributionLineCounts(rows).get(`${repo.id}\nSAME`)).toEqual({
+            added: ownAdded,
+            deleted: 3
+          });
+        }
+      )
+    );
+  });
 });
 
 describe("scale cut", () => {

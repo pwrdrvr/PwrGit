@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fc from "fast-check";
+import { ContributionLedgerStore } from "./contribution-ledger";
 import { openDatabase, type DB } from "../persistence/db";
 import {
   LegacyContributionHarness,
@@ -1203,6 +1204,71 @@ describe("line counts and direct commits", () => {
       ),
       { numRuns: 25 }
     ));
+
+  it("remembers a PR GitHub answered without, and asks again only after a while", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-10-11T16:00:00Z"));
+      const provider = base();
+      provider.pulls = async () => ({
+        ...page(["P1", "P2", "GONE"].map((id) => row(id, "2026-10-01T12:00:00Z"))),
+        oldestUpdatedAt: "2026-10-01T12:00:00Z",
+        openCount: 0
+      });
+      const asked: string[][] = [];
+      // GONE resolves to a null node: the batch succeeds without it.
+      provider.lines = async (_identity, batch) => {
+        asked.push([...batch]);
+        return new Map(
+          batch
+            .filter((id) => id !== "GONE")
+            .map((id) => [id, { additions: 5, deletions: 1, changedFiles: 1 }])
+        );
+      };
+      const { service } = setup(provider);
+      const first = await service.syncLedger(scope, "automatic", "America/New_York");
+      expect(first?.records.find((record) => record.id === "GONE")?.additions).toBeUndefined();
+      expect(asked.flat().sort()).toEqual(["GONE", "P1", "P2"]);
+      asked.length = 0;
+      vi.setSystemTime(new Date("2026-10-11T16:30:00Z"));
+      await service.syncLedger(scope, "refresh", "America/New_York");
+      expect(asked.flat()).toEqual([]);
+      vi.setSystemTime(new Date("2026-10-11T23:00:00Z"));
+      await service.syncLedger(scope, "refresh", "America/New_York");
+      expect(asked.flat()).toEqual(["GONE"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not take a database failure for GitHub refusing a batch", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-10-11T16:00:00Z"));
+      const ids = Array.from({ length: 8 }, (_, i) => `P${i}`);
+      const provider = base();
+      provider.pulls = async () => ({
+        ...page(ids.map((id) => row(id, "2026-10-01T12:00:00Z"))),
+        oldestUpdatedAt: "2026-10-01T12:00:00Z",
+        openCount: 0
+      });
+      const lines = vi.fn<NonNullable<ContributionProvider["lines"]>>(async (_identity, batch) =>
+        new Map(batch.map((id) => [id, { additions: 5, deletions: 1, changedFiles: 1 }]))
+      );
+      provider.lines = lines;
+      const { service } = setup(provider);
+      const update = vi.spyOn(ContributionLedgerStore.prototype, "updateLines").mockImplementation(() => {
+        throw new Error("database is locked");
+      });
+      await service.syncLedger(scope, "automatic", "America/New_York");
+      // One request; the failure is not split into single-PR retries.
+      expect(lines).toHaveBeenCalledTimes(1);
+      update.mockRestore();
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
 });
 
 it("retries known SSO repositories without re-reading unrelated merge connections or advancing the cursor", async () => {

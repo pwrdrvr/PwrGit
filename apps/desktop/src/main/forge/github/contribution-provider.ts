@@ -84,7 +84,8 @@ export interface ContributionProvider {
   /**
    * The viewer's direct commits since `since`: non-merge commits on each
    * non-fork repository's default branch that no merged pull request brought
-   * in. `repoIds` lists every repository read, including those with none.
+   * in. `repoIds` lists every repository read in full, including those with
+   * none; one GitHub would not read (SSO, lost access) is left out.
    */
   defaultBranchCommits?(
     identity: ContributionIdentity,
@@ -112,7 +113,7 @@ function logFailureClass(cause: unknown) {
 const VIEWER = "viewer { id login } rateLimit { remaining resetAt }";
 const REPO_FIELDS =
   "id nameWithOwner visibility isArchived isFork owner { id login __typename }";
-const LINE_FIELDS = "additions deletions changedFiles baseRefName headRefName";
+const LINE_FIELDS = "additions deletions changedFiles baseRefName headRefName isCrossRepository";
 // Line counts are not read here: GitHub computes them from each diff, and a
 // 100-PR page with them times out on busy repositories. `lines` fills them in
 // afterwards, in node batches.
@@ -248,7 +249,13 @@ function lineCounts(pull: Record<string, unknown>): ContributionLineCounts {
     deletions: lineCount(pull.deletions),
     changedFiles: lineCount(pull.changedFiles)
   };
-  if (typeof pull.baseRefName === "string" && typeof pull.headRefName === "string") {
+  // A fork's head branch is not a branch of this repository: a PR from a
+  // fork's `main` is no promotion of `main`, so it keeps no refs.
+  if (
+    pull.isCrossRepository === false &&
+    typeof pull.baseRefName === "string" &&
+    typeof pull.headRefName === "string"
+  ) {
     counts.baseRef = pull.baseRefName;
     counts.headRef = pull.headRefName;
   }
@@ -893,8 +900,16 @@ export class GitHubContributionProvider implements ContributionProvider {
     const branchHistory = (alias: string, repoId: string, fields: string) =>
       `${alias}: node(id:${JSON.stringify(repoId)}) { ... on Repository {
         defaultBranchRef { target { ... on Commit { ${fields} } } } } }`;
-    const historyOf = (node: unknown) =>
-      object(object(object(object(node).defaultBranchRef).target).history);
+    // null when GitHub would not read the repository (SSO, lost access: the
+    // node resolves null); an empty repository has no default branch and no
+    // commits.
+    const historyOf = (node: unknown): Record<string, unknown> | null => {
+      if (node === null || node === undefined) return null;
+      const branch = object(node).defaultBranchRef;
+      if (branch === null) return { totalCount: 0 };
+      const history = object(object(branch).target).history;
+      return history && typeof history === "object" ? object(history) : null;
+    };
     // A cheap count first: most affiliated repositories have no commits by the
     // viewer in the range, and the detailed page below costs ~1.5s each.
     const all = [...repos.values()];
@@ -905,6 +920,7 @@ export class GitHubContributionProvider implements ContributionProvider {
       end = Date.parse(until);
     let finished = 0;
     const pending = new Map<string, number>();
+    const unread = new Set<string>();
     const report = () => onProgress?.(finished, all.length);
     report();
     for (let offset = 0; offset < all.length; offset += 25) {
@@ -926,9 +942,15 @@ export class GitHubContributionProvider implements ContributionProvider {
         true
       );
       batch.forEach((repo, index) => {
-        // An empty repository or one we lost access to has no history.
-        const total = historyOf(data[`r${index}`]).totalCount;
-        if (typeof total !== "number" || total <= 0) {
+        const total = historyOf(data[`r${index}`])?.totalCount;
+        // A repository GitHub would not read is not one with no commits:
+        // leave it out of `repoIds`, so its saved commits stay.
+        if (typeof total !== "number") {
+          unread.add(repo.id);
+          finished++;
+          return;
+        }
+        if (total <= 0) {
           finished++;
           return;
         }
@@ -967,7 +989,10 @@ export class GitHubContributionProvider implements ContributionProvider {
           true
         );
         const history = historyOf(data.r);
-        if (!Array.isArray(history.nodes)) return;
+        if (!history || !Array.isArray(history.nodes)) {
+          unread.add(repo.id);
+          return;
+        }
         const result = page(history, (value) => object(value));
         for (const commit of result.nodes) {
           // Merge commits and commits a merged PR brought in are already
@@ -1011,6 +1036,11 @@ export class GitHubContributionProvider implements ContributionProvider {
         }
       })
     );
-    return { commits: [...commits.values()], repoIds: [...repos.keys()] };
+    // Only repositories read in full replace what was saved for them; the
+    // commits a partly read one did return are still upserted.
+    return {
+      commits: [...commits.values()],
+      repoIds: [...repos.keys()].filter((id) => !unread.has(id))
+    };
   }
 }

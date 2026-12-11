@@ -41,6 +41,7 @@ export type LinesGeometry = {
  * at the largest ordinary value, a gap marked ≈ follows, and the giants share
  * a short band above it. Values inside the gap only occur part-way up a
  * stacked giant, so they are spread across the gap, which the chart hides.
+ * A cut is kept only when its giants are past the side's top tick.
  */
 export function linesGeometry(
   buckets: readonly Pick<ContributionBucket, "added" | "deleted">[],
@@ -48,26 +49,44 @@ export function linesGeometry(
 ): LinesGeometry {
   const adds = buckets.map((bucket) => bucket.added);
   const dels = buckets.map((bucket) => bucket.deleted);
-  const upCut = cutScale ? contributionScaleCut(adds) : null;
-  const downCut = cutScale ? contributionScaleCut(dels) : null;
-  const upMax = upCut ? upCut.lowerMax : Math.max(0, ...adds);
-  const downMax = downCut ? downCut.lowerMax : Math.max(0, ...dels);
-  const step = contributionTickStep(Math.max(1, upMax, downMax));
-  const up = Math.max(1, Math.ceil(upMax / step));
-  const down = downMax > 0 ? Math.max(1, Math.ceil(downMax / step)) : 0;
+  let upCut = cutScale ? contributionScaleCut(adds) : null;
+  let downCut = cutScale ? contributionScaleCut(dels) : null;
+  const scale = () => {
+    const upMax = upCut ? upCut.lowerMax : Math.max(0, ...adds);
+    const downMax = downCut ? downCut.lowerMax : Math.max(0, ...dels);
+    const step = contributionTickStep(Math.max(1, upMax, downMax));
+    return {
+      step,
+      up: Math.max(1, Math.ceil(upMax / step)),
+      down: downMax > 0 ? Math.max(1, Math.ceil(downMax / step)) : 0
+    };
+  };
+  let { step, up, down } = scale();
+  // The other side's step can be big enough that a side's giants fit under
+  // its top tick; a cut there would lift them over a larger label. Dropping
+  // one cut can grow the step, so check again until neither changes.
+  for (;;) {
+    const dropUp = upCut !== null && upCut.upperMin <= up * step;
+    const dropDown = downCut !== null && downCut.upperMin <= down * step;
+    if (!dropUp && !dropDown) break;
+    if (dropUp) upCut = null;
+    if (dropDown) downCut = null;
+    ({ step, up, down } = scale());
+  }
   const linear = upCut || downCut ? LINES_PLOT.linear : LINES_PLOT.full;
   const px = linear / (up + down);
   const downExtra = downCut ? LINES_PLOT.gap + LINES_PLOT.lowerBand : 0;
   const upExtra = upCut ? LINES_PLOT.gap + LINES_PLOT.upperBand : 0;
   const map =
     (cut: ScaleCut | null, steps: number, band: number) => (value: number) => {
-      const top = steps * px;
-      if (!cut || value <= cut.lowerMax) return (value / step) * px;
+      // The linear part runs to the top tick, past the largest ordinary value.
+      const top = steps * px,
+        linearMax = steps * step;
+      if (!cut || value <= linearMax) return (value / step) * px;
       if (value < cut.upperMin)
         return (
           top +
-          ((value - cut.lowerMax) / (cut.upperMin - cut.lowerMax)) *
-            LINES_PLOT.gap
+          ((value - linearMax) / (cut.upperMin - linearMax)) * LINES_PLOT.gap
         );
       const range = cut.upperMax - cut.upperMin;
       return (

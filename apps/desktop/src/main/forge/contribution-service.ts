@@ -43,6 +43,8 @@ const MAX_STAGE_DRIFT_RETRIES = 2;
 const MAX_AUTHORED_HEAD_RECONCILES = 5;
 const MAX_AUTHORED_HEAD_PAGES = 5;
 const MAX_AUTHORED_HEAD_NODES = 500;
+/** How long a PR GitHub answered without (a null node) waits to be asked again. */
+const LINES_UNANSWERED_RETRY_MS = 6 * 3_600_000;
 
 function findMergeCloseEventIds(
   events: readonly ContributionEvent[],
@@ -333,6 +335,10 @@ export class ContributionService {
   }
   /** The running line pass, per account; `readLedger` reports it as progress. */
   private readonly lineProgress = new Map<string, ContributionProgress>();
+  /** When GitHub last answered a line-count batch without one of its PRs
+   *  (a null node: lost access, SSO, deleted), per account. The attempt is
+   *  remembered, never a count, so the PR is asked again after a while. */
+  private readonly linesUnanswered = new Map<string, Map<string, number>>();
   ledgerProgress(scope: ContributionAccountScope): ContributionProgress | null {
     this.validateLocalScope(scope.profileId, scope.host);
     return this.lineProgress.get(accountKey(scope)) ?? null;
@@ -378,7 +384,8 @@ export class ContributionService {
       const ledger = await this.collectLedger(scope, mode, timezone, controller.signal, requested);
       if (!ledger || controller.signal.aborted) return ledger;
       await this.landLines(scope, ledger, controller.signal);
-      return controller.signal.aborted ? ledger : this.ledger.read(scope, true);
+      // The job is over once this returns, so read it as not running.
+      return controller.signal.aborted ? ledger : this.ledger.read(scope);
     }).finally(() => this.ledgerJobs.delete(key));
     this.ledgerJobs.set(key, { controller, done });
     this.ledgerTail = done.catch(() => undefined);
@@ -403,7 +410,12 @@ export class ContributionService {
       direct: number | null = null;
     try {
       const provider = this.provider(scope.profileId, scope.host);
-      const missing = this.ledger.missingLines(scope);
+      const unanswered = this.linesUnanswered.get(key) ?? new Map<string, number>();
+      this.linesUnanswered.set(key, unanswered);
+      const rowKey = (row: { repoId: string; id: string }) => `${row.repoId}\n${row.id}`;
+      const missing = this.ledger
+        .missingLines(scope)
+        .filter((row) => (unanswered.get(rowKey(row)) ?? -Infinity) < started - LINES_UNANSWERED_RETRY_MS);
       asked = missing.length;
       if (provider.lines && missing.length) {
         const lines = provider.lines.bind(provider);
@@ -417,15 +429,9 @@ export class ContributionService {
         // refusing (sign-in, rate limit), so the pass stops.
         const fill = async (batch: typeof missing): Promise<void> => {
           signal.throwIfAborted();
+          let counts: Awaited<ReturnType<typeof lines>>;
           try {
-            const counts = await lines(ledger.identity, batch.map((row) => row.id), signal);
-            const updates = batch.flatMap((row) => {
-              const found = counts.get(row.id);
-              return found ? [{ ...row, ...found }] : [];
-            });
-            this.ledger.updateLines(scope, updates);
-            filled += updates.length;
-            failedInARow = 0;
+            counts = await lines(ledger.identity, batch.map((row) => row.id), signal);
           } catch (cause) {
             if (signal.aborted || cause instanceof ContributionRateLimitError) throw cause;
             if (batch.length > 1) {
@@ -436,7 +442,19 @@ export class ContributionService {
             }
             skipped++;
             if (++failedInARow >= 5) throw cause;
+            completed += batch.length;
+            this.lineProgress.set(key, { stage: "lines", completed, total: missing.length });
+            return;
           }
+          // Outside the try: a database failure is not GitHub refusing.
+          const updates = batch.flatMap((row) => {
+            const found = counts.get(row.id);
+            if (!found) unanswered.set(rowKey(row), Date.now());
+            return found ? [{ ...row, ...found }] : [];
+          });
+          this.ledger.updateLines(scope, updates);
+          filled += updates.length;
+          failedInARow = 0;
           completed += batch.length;
           this.lineProgress.set(key, { stage: "lines", completed, total: missing.length });
         };
@@ -661,6 +679,7 @@ export class ContributionService {
     job?.controller.abort();
     await job?.done.catch(() => undefined);
     this.ledger.clear(scope);
+    this.linesUnanswered.delete(accountKey(scope));
   }
   protected async collect(
     scope: Pick<ContributionAccountScope, "profileId" | "host">,

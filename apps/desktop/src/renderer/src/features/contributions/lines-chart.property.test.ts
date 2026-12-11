@@ -49,6 +49,25 @@ describe("lines chart geometry", () => {
     );
   });
 
+  it("never draws a value above a tick label larger than it", () => {
+    // The other side's large step can make a cut side's giants fit under its
+    // top tick; a cut there would lift them over a bigger label.
+    const check = (values: { added: number; deleted: number }[]) => {
+      const g = linesGeometry(values, true);
+      for (const { added, deleted } of values) {
+        if (added <= g.up * g.step) expect(g.add(added)).toBeLessThanOrEqual(g.up * g.px + 1e-6);
+        if (deleted <= g.down * g.step)
+          expect(g.del(deleted)).toBeLessThanOrEqual(g.down * g.px + 1e-6);
+      }
+    };
+    check([
+      ...Array.from({ length: 10 }, () => ({ added: 10, deleted: 0 })),
+      { added: 30, deleted: 0 },
+      { added: 0, deleted: 1_500 }
+    ]);
+    fc.assert(fc.property(buckets, check));
+  });
+
   it("never draws an empty bar's diffstat as additions or deletions", () => {
     expect(diffBlocks(0, 0)).toEqual({ added: 0, deleted: 0, empty: 5 });
     fc.assert(

@@ -597,7 +597,11 @@ function LinesBar({
       <strong>
         {heading}{" "}
         <b>
-          <LineCounts added={bucket.added} deleted={bucket.deleted} />
+          <LineCounts
+            added={bucket.added}
+            deleted={bucket.deleted}
+            unknown={bucket.total > 0 && bucket.counted === 0}
+          />
         </b>
       </strong>
       {data.series
@@ -615,6 +619,7 @@ function LinesBar({
               <LineCounts
                 added={bucket.addedValues[series.key] ?? 0}
                 deleted={bucket.deletedValues[series.key] ?? 0}
+                unknown={bucket.addedValues[series.key] === undefined}
               />
             </b>
           </span>
@@ -645,7 +650,7 @@ function LinesBar({
     <div
       className={className}
       tabIndex={focusable ? 0 : -1}
-      aria-label={`${label}, ${bucket.added.toLocaleString()} lines added, ${bucket.deleted.toLocaleString()} deleted, ${landings}${current ? " so far" : ""}${uncounted ? `, ${uncounted} without line counts` : ""}${uncovered ? ", partial coverage" : ""}`}
+      aria-label={`${label}, ${bucket.total > 0 && bucket.counted === 0 ? "lines not counted yet" : `${bucket.added.toLocaleString()} lines added, ${bucket.deleted.toLocaleString()} deleted`}, ${landings}${current ? " so far" : ""}${uncounted ? `, ${uncounted} without line counts` : ""}${uncovered ? ", partial coverage" : ""}`}
       {...hoverTooltip(tip, detail)}
     >
       {segments(bucket.addedValues, crossesUp, geometry.add).map((seg) => (
@@ -1370,10 +1375,16 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
         "text/csv"
       );
     } else {
-      // Sums cover the counted PRs ("PRs counted"); a period with activity
-      // but no counted PR leaves the cell empty, never 0.
+      // Sums cover the counted landings ("Counted": PRs and, in Lines, direct
+      // commits); a period or series with activity but nothing counted
+      // leaves the cell empty, never 0.
       const known = (bucket: (typeof view.data.buckets)[number], value: number) =>
         bucket.total > 0 && bucket.counted === 0 ? null : value;
+      const knownSeries = (
+        bucket: (typeof view.data.buckets)[number],
+        key: string,
+        values: Record<string, number>
+      ) => (bucket.values[key] && values[key] === undefined ? null : (values[key] ?? 0));
       const csv = lineUnit
         ? contributionCsv(
             [
@@ -1382,8 +1393,8 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
               "Measure",
               "Unit",
               "Coverage",
-              "PRs",
-              "PRs counted",
+              "Landed",
+              "Counted",
               "Additions",
               "Deletions",
               ...view.data.series.flatMap((series) => [
@@ -1402,8 +1413,8 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
               known(bucket, bucket.added),
               known(bucket, bucket.deleted),
               ...view.data.series.flatMap((series) => [
-                known(bucket, bucket.addedValues[series.key] ?? 0),
-                known(bucket, bucket.deletedValues[series.key] ?? 0)
+                knownSeries(bucket, series.key, bucket.addedValues),
+                knownSeries(bucket, series.key, bucket.deletedValues)
               ])
             ])
           )
@@ -2102,6 +2113,7 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                           added={readout.added}
                           deleted={readout.deleted}
                           short
+                          unknown={readout.counted === 0}
                         />{" "}
                         lines
                         {readout.counted < readout.total &&
