@@ -609,4 +609,207 @@ describe("contribution progress, initial batching, and inline timeline propertie
       { numRuns: RUNS }
     );
   });
+
+  it("skips dormant repositories (pushedAt before window start or null), batches scattered active repos in O(active/20), and reports active progress total", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 40, max: 100 }),
+        fc.integer({ min: 1, max: 25 }),
+        fc.integer({ min: 0, max: 10_000 }),
+        async (dormantCount, activeCount, shuffleSeed) => {
+          vi.setSystemTime(new Date(NOW_ISO));
+          // 90-day window starting 2026-07-17 America/New_York = 2026-07-17T04:00:00.000Z.
+          const windowStartMs = Date.parse("2026-07-17T04:00:00.000Z");
+          const allRepos: ContributionRepo[] = [];
+          const activeIds = new Set<string>();
+          const dormantIds = new Set<string>();
+          for (let i = 0; i < dormantCount; i++) {
+            const id = `D_${String(i).padStart(3, "0")}`;
+            dormantIds.add(id);
+            allRepos.push({
+              ...makeRepo(id, false),
+              pushedAt:
+                i % 3 === 0
+                  ? null
+                  : new Date(windowStartMs - (i + 2) * 86_400_000).toISOString()
+            });
+          }
+          for (let i = 0; i < activeCount; i++) {
+            const id = `A_${String(i).padStart(3, "0")}`;
+            activeIds.add(id);
+            allRepos.push({
+              ...makeRepo(id, false),
+              // First active repo tests the 60s skew safety margin (30s before window.start).
+              pushedAt:
+                i === 0
+                  ? new Date(windowStartMs - 30_000).toISOString()
+                  : new Date(windowStartMs + i * 3_600_000).toISOString()
+            });
+          }
+          // Deterministically interleave dormant and active repos so active repos are scattered.
+          allRepos.sort((a, b) => {
+            const ha = (a.id.charCodeAt(0) * 31 + a.id.charCodeAt(4) * 17 + shuffleSeed) % 997;
+            const hb = (b.id.charCodeAt(0) * 31 + b.id.charCodeAt(4) * 17 + shuffleSeed) % 997;
+            return ha - hb || a.id.localeCompare(b.id);
+          });
+
+          const mergesByRepo = new Map<string, ContributionRecord[]>();
+          for (const repo of allRepos) {
+            if (!activeIds.has(repo.id)) continue;
+            const mergedAt = "2026-09-20T12:00:00.000Z";
+            mergesByRepo.set(repo.id, [
+              {
+                id: `M_${repo.id}`,
+                repo,
+                number: 1,
+                mergedAt,
+                mergedBy: identity.id,
+                author: "U_OTHER"
+              }
+            ]);
+          }
+
+          const runWith = async (stripPushedAt: boolean) => {
+            const db: DB = openDatabase(":memory:");
+            db.prepare("INSERT INTO profiles(id,name,email) VALUES (?,?,?)").run(
+              "profile1",
+              "Work",
+              "sample@example.test"
+            );
+            const queriedRepoIds: string[] = [];
+            let pullCalls = 0;
+            let batchCalls = 0;
+            const repoStageTotals: (number | null)[] = [];
+            const provider: ContributionProvider = {
+              verify: async () => identity,
+              repositories: async (_id, cursor) => {
+                const offset = cursor ? Number(cursor) : 0;
+                const slice = allRepos.slice(offset, offset + 50).map((repo) => {
+                  if (!stripPushedAt) return { ...repo };
+                  const { pushedAt: _drop, ...rest } = repo;
+                  return rest;
+                });
+                const next = offset + slice.length;
+                return {
+                  nodes: slice,
+                  cursor: next < allRepos.length ? String(next) : null,
+                  more: next < allRepos.length,
+                  totalCount: allRepos.length
+                };
+              },
+              organizations: async () => ({
+                nodes: ["team-org"],
+                cursor: null,
+                more: false
+              }),
+              pulls: async (_id, target) => {
+                pullCalls++;
+                queriedRepoIds.push(target.id);
+                const nodes = mergesByRepo.get(target.id) ?? [];
+                return {
+                  nodes,
+                  cursor: null,
+                  more: false,
+                  oldestUpdatedAt: nodes[0]?.mergedAt ?? null
+                };
+              },
+              firstMergedPages: async (_id, batch) => {
+                batchCalls++;
+                return new Map(
+                  batch.map((target) => {
+                    queriedRepoIds.push(target.id);
+                    const nodes = mergesByRepo.get(target.id) ?? [];
+                    return [
+                      target.id,
+                      {
+                        nodes,
+                        cursor: null,
+                        more: false,
+                        oldestUpdatedAt: nodes[0]?.mergedAt ?? null
+                      }
+                    ];
+                  })
+                );
+              },
+              authored: async () => ({
+                nodes: [],
+                cursor: null,
+                more: false,
+                totalCount: 0
+              }),
+              timelines: async () => []
+            };
+            const hosts = {
+              kindFor: () => ({ kind: "github" as const, source: "auto" as const }),
+              isEnabled: () => ({ enabled: true, source: "auto" as const })
+            };
+            const service = new ContributionService(
+              db,
+              hosts,
+              () => provider,
+              async () => {
+                vi.setSystemTime(new Date(Date.now() + 1_000));
+              }
+            );
+            const ledgerStore = (
+              service as unknown as {
+                ledger: {
+                  saveCheckpoint: (...args: unknown[]) => void;
+                  read: (
+                    s: typeof scope,
+                    running: boolean
+                  ) => ContributionLedger | null;
+                };
+              }
+            ).ledger;
+            const origSave = ledgerStore.saveCheckpoint.bind(ledgerStore);
+            ledgerStore.saveCheckpoint = (...args: unknown[]) => {
+              origSave(...args);
+              const live = ledgerStore.read(scope, true);
+              if (live?.progress?.stage === "repositories") {
+                repoStageTotals.push(live.progress.total);
+              }
+            };
+            try {
+              vi.setSystemTime(new Date(NOW_ISO));
+              const ledger = await service.syncLedger(scope, "automatic", ZONE);
+              return {
+                ledger,
+                queriedRepoIds,
+                repoRequests: pullCalls + batchCalls,
+                repoStageTotals
+              };
+            } finally {
+              db.close();
+            }
+          };
+
+          const actual = await runWith(false);
+          const oracle = await runWith(true);
+          expect(actual.ledger?.status).toBe("complete");
+          expect(oracle.ledger?.status).toBe("complete");
+
+          // Zero dormant repos are ever queried; all scattered active repos are batched in O(active/20).
+          for (const id of actual.queriedRepoIds) {
+            expect(dormantIds.has(id)).toBe(false);
+          }
+          expect([...actual.queriedRepoIds].sort()).toEqual([...activeIds].sort());
+          expect(actual.repoRequests).toBeLessThanOrEqual(
+            Math.ceil(activeCount / 20)
+          );
+
+          // Progress total during repository scan reflects only active repos, never dormant ones.
+          for (const total of actual.repoStageTotals) {
+            expect(total).toBe(activeCount);
+          }
+
+          // Oracle equivalence: final collected records match full unskipped scan identically.
+          expect(
+            actual.ledger!.records.map((r) => r.id).sort()
+          ).toEqual(oracle.ledger!.records.map((r) => r.id).sort());
+        }
+      ),
+      { numRuns: RUNS }
+    );
+  });
 });

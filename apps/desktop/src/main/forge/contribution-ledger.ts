@@ -168,14 +168,36 @@ export function combineContributionRecord(
   };
 }
 
-function affiliatedCounts(snapshot: ContributionSnapshot): {
+const REPO_PUSHED_AT_SKEW_MS = 60_000;
+
+export function isRepoDormantForWindow(
+  repo: ContributionRepo,
+  windowStart: string
+): boolean {
+  if (repo.pushedAt === undefined) return false;
+  if (repo.pushedAt === null) return true;
+  const pushedMs = Date.parse(repo.pushedAt);
+  const startMs = Date.parse(windowStart);
+  return (
+    Number.isFinite(pushedMs) &&
+    Number.isFinite(startMs) &&
+    pushedMs < startMs - REPO_PUSHED_AT_SKEW_MS
+  );
+}
+
+function scannableRepoCounts(snapshot: ContributionSnapshot): {
   done: number;
   total: number;
 } {
   let total = 0;
   let done = 0;
   for (let index = 0; index < snapshot.repos.length; index++) {
-    if (snapshot.repos[index]!.source === "authored_inventory") continue;
+    const repo = snapshot.repos[index]!;
+    if (
+      repo.source === "authored_inventory" ||
+      isRepoDormantForWindow(repo, snapshot.window.start)
+    )
+      continue;
     total++;
     if (index < snapshot.repoIndex) done++;
   }
@@ -187,7 +209,7 @@ export function snapshotProgress(
   recentFirst = false
 ): ContributionProgress | null {
   if (snapshot.accessibleComplete || snapshot.status === "complete") return null;
-  const { done: reposDone, total: reposTotal } = affiliatedCounts(snapshot);
+  const { done: reposDone, total: reposTotal } = scannableRepoCounts(snapshot);
   const discoveryIssue = snapshot.issues.some(
     (issue) =>
       issue.message.startsWith("Repository discovery:") ||
@@ -280,16 +302,16 @@ function checkpointProgress(
   snapshot: ContributionSnapshot,
   recentFirst = false
 ) {
-  const { done: reposDone, total: reposTotal } = affiliatedCounts(snapshot);
+  const { done: reposDone, total: reposTotal } = scannableRepoCounts(snapshot);
   return {
     ...ledger,
     status: snapshot.status,
     issues: snapshot.issues,
     retryAt: snapshot.retryAt,
     repoIndex: reposDone,
-    repoCount:
-      snapshot.inventoryExpected ??
-      (snapshot.inventoryComplete ? reposTotal : null),
+    repoCount: snapshot.inventoryComplete
+      ? reposTotal
+      : snapshot.inventoryExpected,
     progress: snapshotProgress(snapshot, recentFirst),
     blockedOrganizations:
       snapshot.blockedOrganizations ??

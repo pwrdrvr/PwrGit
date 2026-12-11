@@ -18,7 +18,12 @@ import {
   type ContributionWindow,
   type ForgeKind
 } from "@pwrgit/shared";
-import { CONTRIBUTION_RETENTION_MS, ContributionLedgerStore, type ContributionRetryTargets } from "./contribution-ledger";
+import {
+  CONTRIBUTION_RETENTION_MS,
+  ContributionLedgerStore,
+  isRepoDormantForWindow,
+  type ContributionRetryTargets
+} from "./contribution-ledger";
 import type { DB } from "../persistence/db";
 import type { ForgeHosts } from "./hosts";
 import {
@@ -808,6 +813,8 @@ export class ContributionService {
       }
       const collectRepoPulls = async () => {
         stage = "Repository PR collection";
+        const isDormant = (repo: ContributionRepo) =>
+          isRepoDormantForWindow(repo, snapshot.window.start);
         let prefetched = new Map<string, Awaited<ReturnType<ContributionProvider["pulls"]>>>();
         let singlePageThrough = -1;
         while (snapshot.repoIndex < snapshot.repos.length) {
@@ -828,14 +835,36 @@ export class ContributionService {
             save(snapshot);
             continue;
           }
+          // A merge always pushes to its base branch, so a repository untouched
+          // since before the window start cannot hold a merge inside the window.
+          if (isDormant(repo)) {
+            snapshot.repoIndex++;
+            snapshot.prCursor = null;
+            continue;
+          }
           let page: Awaited<ReturnType<ContributionProvider["pulls"]>>;
           let usedPrefetch = false;
           try {
             if (!snapshot.prCursor && !prefetched.has(repo.id) &&
                 provider.firstMergedPages && snapshot.repoIndex > singlePageThrough) {
-              const end = snapshot.repoIndex + 20;
-              const batch = snapshot.repos.slice(snapshot.repoIndex, end)
-                .filter(candidate => inRetry(candidate) && candidate.source !== "authored_inventory" && !blocked(candidate));
+              const batch: ContributionRepo[] = [];
+              let batchLastIndex = snapshot.repoIndex;
+              for (
+                let idx = snapshot.repoIndex;
+                idx < snapshot.repos.length && batch.length < 20;
+                idx++
+              ) {
+                const candidate = snapshot.repos[idx]!;
+                if (
+                  inRetry(candidate) &&
+                  candidate.source !== "authored_inventory" &&
+                  !blocked(candidate) &&
+                  !isDormant(candidate)
+                ) {
+                  batch.push(candidate);
+                  batchLastIndex = idx;
+                }
+              }
               if (batch.length > 1) {
                 await request();
                 try {
@@ -850,7 +879,7 @@ export class ContributionService {
                   )
                     throw cause;
                   // Re-read this batch individually to attribute the SSO refusal or missing repo.
-                  singlePageThrough = end - 1;
+                  singlePageThrough = batchLastIndex;
                 }
               }
             }

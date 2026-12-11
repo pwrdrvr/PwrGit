@@ -589,3 +589,42 @@ it("fetches inline lifecycle timelines in authored() and falls back cleanly on i
   expect(result.nodes[2]!.lifecycle?.events).toEqual([]);
   expect(result.nodes[2]!.lifecycle?.cursor).toBeNull();
 });
+
+it("fetches pushedAt in CONTRIBUTION_REPOS_QUERY and parses both timestamps and null", async () => {
+  expect(CONTRIBUTION_REPOS_QUERY).toContain("pushedAt");
+  const provider = new GitHubContributionProvider(identity.host, async () =>
+    response({
+      viewer: {
+        id: "U1",
+        login: "sample-user",
+        repositories: {
+          totalCount: 2,
+          pageInfo: info,
+          nodes: [
+            {
+              id: "R_ACTIVE",
+              nameWithOwner: "sample-org/active",
+              owner: { id: "O1", login: "sample-org", __typename: "Organization" },
+              isArchived: false,
+              isFork: false,
+              visibility: "PRIVATE",
+              pushedAt: "2026-10-10T12:00:00Z"
+            },
+            {
+              id: "R_EMPTY",
+              nameWithOwner: "sample-org/empty",
+              owner: { id: "O1", login: "sample-org", __typename: "Organization" },
+              isArchived: false,
+              isFork: false,
+              visibility: "PRIVATE",
+              pushedAt: null
+            }
+          ]
+        }
+      }
+    })
+  );
+  const result = await provider.repositories(identity, null, signal);
+  expect(result.nodes[0]?.pushedAt).toBe("2026-10-10T12:00:00Z");
+  expect(result.nodes[1]?.pushedAt).toBeNull();
+});

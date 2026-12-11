@@ -16,6 +16,7 @@ export type ContributionRepo = {
   visibility: string;
   archived: boolean;
   fork: boolean;
+  pushedAt?: string | null;
   source?: "affiliated" | "authored_inventory";
 };
 export type ContributionEvent = {

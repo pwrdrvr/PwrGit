@@ -24,7 +24,7 @@ import {
 type MutableRepo = ContributionRepo & {
   deleted?: boolean;
   external?: boolean;
-  pushedAt?: number;
+  pushedAtMs?: number;
 };
 type MutablePr = {
   id: string;
@@ -139,7 +139,7 @@ function applyMutation(world: DriftWorld, mutation: Mutation) {
   }
   if (mutation.kind === "pushRepo") {
     const target = liveRepos[mutation.pick % liveRepos.length]!;
-    target.pushedAt = Math.max(target.pushedAt ?? 0, now);
+    target.pushedAtMs = Math.max(target.pushedAtMs ?? 0, now);
     return;
   }
   if (mutation.kind === "otherMerge") {
@@ -158,7 +158,7 @@ function applyMutation(world: DriftWorld, mutation: Mutation) {
       state: "MERGED",
       events: []
     });
-    repo.pushedAt = Math.max(repo.pushedAt ?? 0, now);
+    repo.pushedAtMs = Math.max(repo.pushedAtMs ?? 0, now);
     return;
   }
   if (mutation.kind === "authorPr") {
@@ -231,7 +231,7 @@ function applyMutation(world: DriftWorld, mutation: Mutation) {
       { id: `E${world.nextEvent++}`, kind: "merged", at: iso }
     );
     const repo = repoById(world, target.repoId);
-    if (repo) repo.pushedAt = Math.max(repo.pushedAt ?? 0, at);
+    if (repo) repo.pushedAtMs = Math.max(repo.pushedAtMs ?? 0, at);
   }
 }
 
@@ -251,7 +251,7 @@ function driftProvider(world: DriftWorld): ContributionProvider {
   };
   const toRecord = (pr: MutablePr): ContributionRecord => {
     const repo = repoById(world, pr.repoId)!;
-    const { deleted: _deleted, external: _external, pushedAt: _pushedAt, ...cleanRepo } = repo;
+    const { deleted: _deleted, external: _external, pushedAtMs: _pushedAtMs, ...cleanRepo } = repo;
     return {
       id: pr.id,
       repo: cleanRepo,
@@ -324,7 +324,7 @@ function driftProvider(world: DriftWorld): ContributionProvider {
       const more = start + PAGE < all.length;
       const last = slice.at(-1);
       return {
-        nodes: slice.map(({ deleted: _deleted, external: _external, pushedAt: _pushedAt, ...clean }) => clean),
+        nodes: slice.map(({ deleted: _deleted, external: _external, pushedAtMs: _pushedAtMs, ...clean }) => clean),
         cursor: more && last ? JSON.stringify([last.path, last.id]) : null,
         more,
         totalCount: all.length
@@ -334,7 +334,7 @@ function driftProvider(world: DriftWorld): ContributionProvider {
       maybeFail("sso-pushed");
       const pushed = new Map<string, number>();
       for (const repo of activeRepos(world)) {
-        if (repo.pushedAt !== undefined) pushed.set(repo.id, repo.pushedAt);
+        if (repo.pushedAtMs !== undefined) pushed.set(repo.id, repo.pushedAtMs);
       }
       for (const pr of activePrs(world)) {
         if (pr.mergedAt !== null && !repoById(world, pr.repoId)?.external) {
@@ -368,7 +368,7 @@ function driftProvider(world: DriftWorld): ContributionProvider {
         start + PAGE < ordered.length && recent.length === slice.length;
       const last = recent.at(-1);
       return {
-        nodes: recent.map(({ deleted: _deleted, external: _external, pushedAt: _pushedAt, ...clean }) => clean),
+        nodes: recent.map(({ deleted: _deleted, external: _external, pushedAtMs: _pushedAtMs, ...clean }) => clean),
         cursor:
           more && last ? JSON.stringify([pushed.get(last.id)!, last.id]) : null,
         more

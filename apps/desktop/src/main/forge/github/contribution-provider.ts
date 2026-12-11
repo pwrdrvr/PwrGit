@@ -103,13 +103,14 @@ export const CONTRIBUTION_REPOS_QUERY = `query($cursor:String) {
     affiliations:[OWNER,ORGANIZATION_MEMBER,COLLABORATOR],
     ownerAffiliations:[OWNER,ORGANIZATION_MEMBER,COLLABORATOR],
     orderBy:{field:NAME,direction:ASC}) {
-      totalCount nodes { ${REPO_FIELDS} }
+      totalCount nodes { ${REPO_FIELDS} pushedAt }
       pageInfo { hasNextPage endCursor }
   } } rateLimit { remaining resetAt }
 }`;
-export const CONTRIBUTION_PUSHED_REPOS_QUERY = CONTRIBUTION_REPOS_QUERY
-  .replace("orderBy:{field:NAME,direction:ASC}", "orderBy:{field:PUSHED_AT,direction:DESC}")
-  .replace(`nodes { ${REPO_FIELDS} }`, `nodes { ${REPO_FIELDS} pushedAt }`);
+export const CONTRIBUTION_PUSHED_REPOS_QUERY = CONTRIBUTION_REPOS_QUERY.replace(
+  "orderBy:{field:NAME,direction:ASC}",
+  "orderBy:{field:PUSHED_AT,direction:DESC}"
+);
 const MERGED_CONNECTION = `states:MERGED,orderBy:{field:UPDATED_AT,direction:DESC}) {
   nodes { ${PULL_FIELDS} }
   pageInfo { hasNextPage endCursor }
@@ -147,6 +148,12 @@ function repository(value: unknown): ContributionRepo {
     throw new Error("GitHub returned an unknown repository namespace.");
   if (typeof repo.isArchived !== "boolean" || typeof repo.isFork !== "boolean")
     throw new Error("GitHub returned incomplete repository metadata.");
+  const pushedAt =
+    repo.pushedAt === undefined
+      ? undefined
+      : repo.pushedAt === null
+        ? null
+        : timestamp(repo.pushedAt);
   return {
     id: string(repo.id),
     path: string(repo.nameWithOwner),
@@ -155,7 +162,8 @@ function repository(value: unknown): ContributionRepo {
     ownerKind: owner.__typename === "Organization" ? "organization" : "user",
     archived: repo.isArchived,
     fork: repo.isFork,
-    visibility: string(repo.visibility)
+    visibility: string(repo.visibility),
+    ...(pushedAt !== undefined ? { pushedAt } : {})
   };
 }
 function count(value: unknown): number {
