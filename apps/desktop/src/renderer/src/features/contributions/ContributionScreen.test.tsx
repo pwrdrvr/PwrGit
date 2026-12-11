@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
+import fc from "fast-check";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ContributionLedger, ContributionRecord } from "@pwrgit/shared";
+import type {
+  ContributionCollectionStage,
+  ContributionLedger,
+  ContributionRecord
+} from "@pwrgit/shared";
+import { summarizeCollectionProgress } from "./contribution-view";
 import { installObjectUrlLedger } from "../../test-support/object-urls";
 import {
   contributionLedgerFixture,
@@ -394,5 +400,154 @@ describe("live Contributions window", () => {
     expect(
       container.querySelector('main[aria-label="Contributions"]')
     ).not.toBeNull();
+  });
+
+  it("renders live multi-stage progress and a determinate progress bar during initial collection", async () => {
+    fixture = {
+      ...contributionLedgerFixture("collecting"),
+      repoIndex: 0,
+      repoCount: 623,
+      progress: { stage: "authored", completed: 420, total: 650 }
+    };
+    let resolveSync!: (value: ContributionLedger | null) => void;
+    syncResult = () => new Promise((resolve) => (resolveSync = resolve));
+    await mount();
+
+    const stamp = () => container.querySelector(".activity-stamp small")?.textContent;
+    const banner = () => container.querySelector(".activity-banner--collecting");
+    const bar = () =>
+      container.querySelector<HTMLProgressElement>(
+        ".activity-banner--collecting progress"
+      );
+
+    expect(stamp()).toBe("420 of 650 PRs");
+    expect(stamp()).not.toContain("0 of 623 repos");
+    expect(banner()?.textContent).toContain("Reading authored PRs (420 of 650)…");
+    expect(bar()?.value).toBe(420);
+    expect(bar()?.max).toBe(650);
+
+    // Advance to repository scanning via the 1s progress poll.
+    fixture = {
+      ...fixture,
+      repoIndex: 240,
+      progress: { stage: "repositories", completed: 240, total: 623 }
+    };
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    expect(stamp()).toBe("240 of 623 repos");
+    expect(banner()?.textContent).toContain("Scanning repositories (240 of 623)…");
+    expect(bar()?.value).toBe(240);
+    expect(bar()?.max).toBe(623);
+
+    // Advance to PR timelines stage.
+    fixture = {
+      ...fixture,
+      repoIndex: 623,
+      progress: { stage: "timelines", completed: 12, total: 20 }
+    };
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    expect(stamp()).toBe("12 of 20 histories");
+    expect(banner()?.textContent).toContain("Reading PR histories (12 of 20)…");
+    expect(bar()?.value).toBe(12);
+    expect(bar()?.max).toBe(20);
+
+    // Indeterminate stage renders native indeterminate progress (no value attr).
+    fixture = {
+      ...fixture,
+      progress: { stage: "discovering", completed: 0, total: null }
+    };
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    expect(stamp()).toBe("Finding repos…");
+    expect(bar()?.hasAttribute("value")).toBe(false);
+
+    fixture = contributionLedgerFixture();
+    await act(async () => resolveSync(fixture));
+    expect(banner()).toBeNull();
+  });
+
+  it("summarizeCollectionProgress ignores completed accounts and clamps totals across multi-account states", () => {
+    const stageArb = fc.constantFrom<ContributionCollectionStage>(
+      "discovering",
+      "authored",
+      "repositories",
+      "timelines"
+    );
+    let nextId = 0;
+    const ledgerArb = fc
+      .record({
+        complete: fc.boolean(),
+        stage: stageArb,
+        total: fc.option(fc.integer({ min: 1, max: 1000 }), { nil: null }),
+        completed: fc.integer({ min: 0, max: 1200 }),
+        legacy: fc.boolean()
+      })
+      .map((item): ContributionLedger => {
+        const idx = nextId++;
+        const base = contributionLedgerFixture("collecting");
+        const identity = {
+          id: `U${idx}`,
+          login: `user${idx}`,
+          host: `host${idx}.test`
+        };
+        if (item.complete) {
+          return {
+            ...base,
+            identity,
+            status: "complete",
+            accessibleComplete: true,
+            repoIndex: 50,
+            repoCount: 50,
+            progress: null
+          };
+        }
+        if (item.legacy) {
+          const { progress: _omit, ...withoutProgress } = base;
+          return {
+            ...withoutProgress,
+            identity,
+            status: "collecting",
+            accessibleComplete: false,
+            repoIndex: item.completed,
+            repoCount: item.total ?? 100
+          };
+        }
+        return {
+          ...base,
+          identity,
+          status: "collecting",
+          accessibleComplete: false,
+          progress: {
+            stage: item.stage,
+            completed: item.completed,
+            total: item.total
+          }
+        };
+      });
+
+    fc.assert(
+      fc.property(fc.array(ledgerArb, { minLength: 0, maxLength: 5 }), (ledgers) => {
+        const summary = summarizeCollectionProgress(ledgers);
+        const activeLedgers = ledgers.filter((ledger) => !ledger.accessibleComplete);
+        if (!activeLedgers.length) {
+          expect(summary).toBeNull();
+          return;
+        }
+        expect(summary).not.toBeNull();
+        expect(summary!.completed).toBeGreaterThanOrEqual(0);
+        if (summary!.total !== null) {
+          expect(summary!.completed).toBeLessThanOrEqual(summary!.total);
+        }
+        const withExtraComplete = [
+          ...ledgers,
+          {
+            ...contributionLedgerFixture("complete"),
+            repoIndex: 999,
+            repoCount: 999,
+            progress: null
+          }
+        ];
+        expect(summarizeCollectionProgress(withExtraComplete)).toEqual(summary);
+      }),
+      { numRuns: 100 }
+    );
   });
 });

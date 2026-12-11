@@ -7,6 +7,7 @@ import {
   localContributionDate,
   shiftContributionDate,
   type ContributionAccountScope,
+  type ContributionEvent,
   type ContributionIdentity,
   type ContributionCoverage,
   type ContributionSyncMode,
@@ -36,6 +37,104 @@ const MAX_STAGE_DRIFT_RETRIES = 2;
 const MAX_AUTHORED_HEAD_RECONCILES = 5;
 const MAX_AUTHORED_HEAD_PAGES = 5;
 const MAX_AUTHORED_HEAD_NODES = 500;
+
+function reconcileCompletedLifecycle(
+  row: ContributionSnapshot["records"][number],
+  lifecycle: NonNullable<ContributionSnapshot["records"][number]["lifecycle"]>,
+  events: ContributionEvent[]
+): ContributionEvent[] {
+  const updatedAtMs = Date.parse(lifecycle.updatedAt);
+  const allMerges = events.filter((event) => event.kind === "merged");
+  if (allMerges.length > 1)
+    throw new Error(
+      "PR history must contain exactly one terminal merge event for a merged PR."
+    );
+  const anyMergeEvent = allMerges[0];
+  if (
+    anyMergeEvent &&
+    events.some(
+      (event) =>
+        event.kind !== "merged" &&
+        !(
+          event.kind === "closed" &&
+          (Date.parse(event.at) === Date.parse(anyMergeEvent.at) ||
+            (row.mergedAt !== null &&
+              Date.parse(event.at) === Date.parse(row.mergedAt)))
+        ) &&
+        Date.parse(event.at) >= Date.parse(anyMergeEvent.at)
+    )
+  )
+    throw new Error(
+      "PR lifecycle contains a state transition after its terminal merge event."
+    );
+  let mergeEvent: (typeof allMerges)[number] | undefined;
+  if (row.mergedAt !== null) {
+    if (allMerges.length !== 1)
+      throw new Error(
+        "PR history must contain exactly one terminal merge event for a merged PR."
+      );
+    mergeEvent = allMerges[0];
+  } else {
+    const mergesAtSnapshot = allMerges.filter(
+      (event) => Date.parse(event.at) <= updatedAtMs
+    );
+    if (mergesAtSnapshot.length > 0)
+      throw new ContributionDriftError(
+        "PR lifecycle changed since authored inventory was read. Refresh to collect a consistent snapshot."
+      );
+  }
+  let state: "OPEN" | "CLOSED" | "MERGED" = "OPEN";
+  const transitions = events.map((event) =>
+    event.kind === "merged" && row.mergedAt
+      ? { ...event, at: row.mergedAt }
+      : event
+  );
+  for (const event of transitions.sort(
+    (a, b) => Date.parse(a.at) - Date.parse(b.at)
+  )) {
+    if (Date.parse(event.at) > updatedAtMs) break;
+    if (
+      event.kind === "closed" &&
+      mergeEvent &&
+      (Date.parse(event.at) === Date.parse(mergeEvent.at) ||
+        Date.parse(event.at) === Date.parse(row.mergedAt!))
+    )
+      continue;
+    state =
+      event.kind === "closed"
+        ? "CLOSED"
+        : event.kind === "merged"
+          ? "MERGED"
+          : "OPEN";
+  }
+  if (row.mergedAt && Date.parse(row.mergedAt) <= updatedAtMs)
+    state = "MERGED";
+  if (state !== lifecycle.state)
+    throw new ContributionDriftError(
+      "Lifecycle history does not reconcile with the PR's recorded state. Refresh to collect a consistent snapshot."
+    );
+  const mergeAt = row.mergedAt ? Date.parse(row.mergedAt) : null;
+  const mergeEventAt = mergeEvent ? Date.parse(mergeEvent.at) : null;
+  return events.filter((event) => {
+    const at = Date.parse(event.at);
+    if (at <= updatedAtMs) return true;
+    return (
+      mergeAt !== null &&
+      (at === mergeAt || (mergeEventAt !== null && at === mergeEventAt))
+    );
+  });
+}
+
+function assertEventCap(
+  records: Iterable<ContributionSnapshot["records"][number]>
+): void {
+  let eventCount = 0;
+  for (const row of records) eventCount += row.lifecycle?.events.length ?? 0;
+  if (eventCount > 50_000)
+    throw new Error(
+      "Lifecycle metadata exceeds the 50,000-event storage limit. Select a shorter range."
+    );
+}
 
 function pruneAuthoredOnlyRecords(snapshot: ContributionSnapshot): void {
   const start = Date.parse(snapshot.window.start);
@@ -657,8 +756,9 @@ export class ContributionService {
             continue;
           }
           let page: Awaited<ReturnType<ContributionProvider["pulls"]>>;
+          let usedPrefetch = false;
           try {
-            if (recentFirst && !snapshot.prCursor && !prefetched.has(repo.id) &&
+            if (!snapshot.prCursor && !prefetched.has(repo.id) &&
                 provider.firstMergedPages && snapshot.repoIndex > singlePageThrough) {
               const end = snapshot.repoIndex + 20;
               const batch = snapshot.repos.slice(snapshot.repoIndex, end)
@@ -683,6 +783,7 @@ export class ContributionService {
             }
             const cached = snapshot.prCursor ? undefined : prefetched.get(repo.id);
             if (cached) {
+              usedPrefetch = true;
               page = cached;
               prefetched.delete(repo.id);
             } else {
@@ -723,7 +824,8 @@ export class ContributionService {
             snapshot.prCursor = null;
           } else snapshot.prCursor = cursor;
           snapshot.pages++;
-          save(snapshot);
+          if (!usedPrefetch || prefetched.size === 0 || snapshot.prCursor !== null)
+            save(snapshot);
         }
       };
       if (recentFirst) await collectRepoPulls();
@@ -765,7 +867,30 @@ export class ContributionService {
             row.lifecycle.state === "CLOSED"
           ) {
             row.lifecycle.frozenState = row.lifecycle.state;
+            row.lifecycle.events = [];
+            row.lifecycle.cursor = null;
+            delete row.lifecycle.expected;
             row.lifecycle.complete = true;
+          } else if (
+            row.lifecycle.expected !== undefined &&
+            row.lifecycle.cursor === null
+          ) {
+            try {
+              row.lifecycle.events = reconcileCompletedLifecycle(
+                row,
+                row.lifecycle,
+                row.lifecycle.events
+              );
+              row.lifecycle.complete = true;
+            } catch {
+              // If inline timelineItems disagrees with scalar PR fields, fall
+              // back to the authoritative timelines() read rather than aborting
+              // authored discovery.
+              row.lifecycle.events = [];
+              row.lifecycle.cursor = null;
+              delete row.lifecycle.expected;
+              row.lifecycle.complete = false;
+            }
           }
           additions.set(JSON.stringify([row.repo.id, row.id]), row);
         }
@@ -834,6 +959,7 @@ export class ContributionService {
           throw new Error(
             "Authored repositories exceed the 10,000-repository limit."
           );
+        assertEventCap(additions.values());
         snapshot.repos = [...repos.values()];
         inventory.expected = headExpected;
         inventory.received += added.length;
@@ -929,6 +1055,7 @@ export class ContributionService {
               throw new Error(
                 "Authored repositories exceed the 10,000-repository limit."
               );
+            assertEventCap(additions.values());
             const cursor = nextCursor(inventory.cursor, page.cursor, page.more);
             snapshot.repos = [...repos.values()];
             if (skipped) {
@@ -1060,94 +1187,12 @@ export class ContributionService {
           if (events.size > 2000)
             throw new Error("A PR exceeds the 2,000 lifecycle event limit.");
           let persistedEvents = [...events.values()];
-          if (!page.more) {
-            const updatedAtMs = Date.parse(lifecycle.updatedAt);
-            const allMerges = persistedEvents.filter(
-              (event) => event.kind === "merged"
+          if (!page.more)
+            persistedEvents = reconcileCompletedLifecycle(
+              row,
+              lifecycle,
+              persistedEvents
             );
-            if (allMerges.length > 1)
-              throw new Error(
-                "PR history must contain exactly one terminal merge event for a merged PR."
-              );
-            const anyMergeEvent = allMerges[0];
-            if (
-              anyMergeEvent &&
-              persistedEvents.some(
-                (event) =>
-                  event.kind !== "merged" &&
-                  !(
-                    event.kind === "closed" &&
-                    (Date.parse(event.at) === Date.parse(anyMergeEvent.at) ||
-                      (row.mergedAt !== null &&
-                        Date.parse(event.at) === Date.parse(row.mergedAt)))
-                  ) &&
-                  Date.parse(event.at) >= Date.parse(anyMergeEvent.at)
-              )
-            )
-              throw new Error(
-                "PR lifecycle contains a state transition after its terminal merge event."
-              );
-            let mergeEvent: (typeof allMerges)[number] | undefined;
-            if (row.mergedAt !== null) {
-              if (allMerges.length !== 1)
-                throw new Error(
-                  "PR history must contain exactly one terminal merge event for a merged PR."
-                );
-              mergeEvent = allMerges[0];
-            } else {
-              const mergesAtSnapshot = allMerges.filter(
-                (event) => Date.parse(event.at) <= updatedAtMs
-              );
-              if (mergesAtSnapshot.length > 0)
-                throw new ContributionDriftError(
-                  "PR lifecycle changed since authored inventory was read. Refresh to collect a consistent snapshot."
-                );
-            }
-            let state: "OPEN" | "CLOSED" | "MERGED" = "OPEN";
-            const transitions = persistedEvents.map((event) =>
-              event.kind === "merged" && row.mergedAt
-                ? { ...event, at: row.mergedAt }
-                : event
-            );
-            for (const event of transitions.sort(
-              (a, b) => Date.parse(a.at) - Date.parse(b.at)
-            )) {
-              if (Date.parse(event.at) > updatedAtMs) break;
-              if (
-                event.kind === "closed" &&
-                mergeEvent &&
-                (Date.parse(event.at) === Date.parse(mergeEvent.at) ||
-                  Date.parse(event.at) === Date.parse(row.mergedAt!))
-              )
-                continue;
-              state =
-                event.kind === "closed"
-                  ? "CLOSED"
-                  : event.kind === "merged"
-                    ? "MERGED"
-                    : "OPEN";
-            }
-            if (
-              row.mergedAt &&
-              Date.parse(row.mergedAt) <= updatedAtMs
-            )
-              state = "MERGED";
-            if (state !== lifecycle.state)
-              throw new ContributionDriftError(
-                "Lifecycle history does not reconcile with the PR's recorded state. Refresh to collect a consistent snapshot."
-              );
-            const mergeAt = row.mergedAt ? Date.parse(row.mergedAt) : null;
-            const mergeEventAt = mergeEvent ? Date.parse(mergeEvent.at) : null;
-            persistedEvents = persistedEvents.filter((event) => {
-              const at = Date.parse(event.at);
-              if (at <= updatedAtMs) return true;
-              return (
-                mergeAt !== null &&
-                (at === mergeAt ||
-                  (mergeEventAt !== null && at === mergeEventAt))
-              );
-            });
-          }
           return {
             row,
             lifecycle: {

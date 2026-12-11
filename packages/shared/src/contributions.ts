@@ -596,6 +596,16 @@ export function aggregateAuthorFlow(
 export type ContributionAccountScope = { profileId: string; host: string; viewerId: string };
 export type ContributionCoverage = { start: string; end: string };
 export type ContributionSyncMode = "automatic" | "refresh" | "recheck" | "retry-sso" | "backfill" | "rebuild";
+export type ContributionCollectionStage =
+  | "discovering"
+  | "authored"
+  | "repositories"
+  | "timelines";
+export type ContributionProgress = {
+  stage: ContributionCollectionStage;
+  completed: number;
+  total: number | null;
+};
 export type ContributionLedger = {
   identity: ContributionIdentity;
   records: ContributionRecord[];
@@ -612,6 +622,7 @@ export type ContributionLedger = {
   retryAt: string | null;
   repoIndex: number;
   repoCount: number | null;
+  progress?: ContributionProgress | null;
   accessibleComplete: boolean;
   authoredComplete: boolean;
   lostRepoCount: number;

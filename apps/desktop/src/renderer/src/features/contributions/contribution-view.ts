@@ -7,9 +7,11 @@ import {
   localContributionDate,
   shiftContributionDate,
   type ContributionCoverage,
+  type ContributionCollectionStage,
   type ContributionShareIdentity,
   type ContributionLedger,
   type ContributionOptions,
+  type ContributionProgress,
   type ContributionRecord,
   type ContributionWindow
 } from "@pwrgit/shared";
@@ -261,4 +263,86 @@ export function contributionView(
       accounts.every((account) => account.authoredComplete) &&
       flow.complete
   };
+}
+
+const STAGE_ORDER: readonly ContributionCollectionStage[] = [
+  "discovering",
+  "authored",
+  "repositories",
+  "timelines"
+];
+
+export function summarizeCollectionProgress(
+  ledgers: readonly ContributionLedger[]
+): ContributionProgress | null {
+  const active: ContributionProgress[] = [];
+  for (const ledger of ledgers) {
+    if (ledger.progress) {
+      active.push(ledger.progress);
+    } else if (
+      ledger.progress === undefined &&
+      !ledger.accessibleComplete &&
+      ledger.repoCount !== null &&
+      ledger.repoCount > 0
+    ) {
+      active.push({
+        stage: "repositories",
+        completed: Math.min(ledger.repoIndex, ledger.repoCount),
+        total: ledger.repoCount
+      });
+    }
+  }
+  if (!active.length) return null;
+  const stage =
+    STAGE_ORDER.find((candidate) =>
+      active.some((item) => item.stage === candidate)
+    ) ?? active[0]!.stage;
+  const matching = active.filter((item) => item.stage === stage);
+  const completed = matching.reduce((sum, item) => sum + item.completed, 0);
+  const total = matching.every((item) => item.total !== null)
+    ? matching.reduce((sum, item) => sum + item.total!, 0)
+    : null;
+  return {
+    stage,
+    completed: total !== null ? Math.min(completed, total) : completed,
+    total
+  };
+}
+
+export function formatProgressStamp(progress: ContributionProgress): string {
+  const { stage, completed, total } = progress;
+  const count = completed.toLocaleString();
+  const limit = total !== null && total > 0 ? total.toLocaleString() : null;
+  if (stage === "discovering")
+    return limit ? `${count} of ${limit} repos` : "Finding repos…";
+  if (stage === "authored")
+    return limit
+      ? `${count} of ${limit} PRs`
+      : completed > 0
+        ? `${count} PRs read`
+        : "Reading PRs…";
+  if (stage === "timelines")
+    return limit ? `${count} of ${limit} histories` : "Reading histories…";
+  return limit ? `${count} of ${limit} repos` : "Scanning repos…";
+}
+
+export function formatProgressBanner(progress: ContributionProgress): string {
+  const { stage, completed, total } = progress;
+  const count = completed.toLocaleString();
+  const limit = total !== null && total > 0 ? total.toLocaleString() : null;
+  if (stage === "discovering")
+    return limit
+      ? `Finding repositories (${count} of ${limit})…`
+      : "Finding repositories…";
+  if (stage === "authored")
+    return limit
+      ? `Reading authored PRs (${count} of ${limit})…`
+      : "Reading authored PRs…";
+  if (stage === "timelines")
+    return limit
+      ? `Reading PR histories (${count} of ${limit})…`
+      : "Reading PR histories…";
+  return limit
+    ? `Scanning repositories (${count} of ${limit})…`
+    : "Scanning repositories…";
 }

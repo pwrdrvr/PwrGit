@@ -78,12 +78,22 @@ const REPO_FIELDS =
 const PULL_FIELDS = `id number createdAt closedAt state mergedAt updatedAt
   mergedBy { ... on Node { id } login }
   author { ... on Node { id } login }`;
+const TIMELINE_ITEMS_FIELDS = `filteredCount
+  nodes { __typename ... on Node { id }
+    ... on ClosedEvent { createdAt }
+    ... on ReopenedEvent { createdAt }
+    ... on MergedEvent { createdAt } }
+  pageInfo { hasNextPage endCursor }`;
 export const CONTRIBUTION_AUTHORED_QUERY = `query($cursor:String) {
   viewer { id login pullRequests(first:100, after:$cursor,
     states:[OPEN,CLOSED,MERGED],
     orderBy:{field:CREATED_AT,direction:DESC}) {
       totalCount
-      nodes { ${PULL_FIELDS} repository { ${REPO_FIELDS} } }
+      nodes { ${PULL_FIELDS}
+        timelineItems(first:10, itemTypes:[CLOSED_EVENT,REOPENED_EVENT,MERGED_EVENT]) {
+          ${TIMELINE_ITEMS_FIELDS}
+        }
+        repository { ${REPO_FIELDS} } }
       pageInfo { hasNextPage endCursor }
   } } rateLimit { remaining resetAt }
 }`;
@@ -153,6 +163,33 @@ function count(value: unknown): number {
     throw new Error("GitHub did not report analytics page coverage.");
   return value;
 }
+const TIMELINE_EVENT_KINDS: Record<string, ContributionEvent["kind"]> = {
+  ClosedEvent: "closed",
+  ReopenedEvent: "reopened",
+  MergedEvent: "merged"
+};
+function parseTimelineConnection(value: unknown) {
+  const connection = object(value);
+  const result = page(connection, (item) => {
+    const event = object(item);
+    const kind =
+      typeof event.__typename === "string"
+        ? TIMELINE_EVENT_KINDS[event.__typename]
+        : undefined;
+    const id = string(event.id);
+    if (!kind)
+      throw new Error(
+        "GitHub returned an unexpected filtered lifecycle event."
+      );
+    return { id, kind, at: timestamp(event.createdAt) };
+  });
+  return {
+    events: result.nodes,
+    cursor: result.cursor,
+    more: result.more,
+    filteredCount: count(connection.filteredCount)
+  };
+}
 function pullRecord(
   value: unknown,
   repo: ContributionRepo,
@@ -182,8 +219,8 @@ function pullRecord(
     mergedBy: actorId(pull.mergedBy),
     author
   };
-  if (author === identity.id)
-    record.lifecycle = {
+  if (author === identity.id) {
+    const lifecycle: NonNullable<ContributionRecord["lifecycle"]> = {
       createdAt,
       updatedAt,
       closedAt: pull.closedAt === null ? null : timestamp(pull.closedAt),
@@ -192,6 +229,27 @@ function pullRecord(
       complete: false,
       cursor: null
     };
+    if (pull.timelineItems !== undefined) {
+      const timeline = parseTimelineConnection(pull.timelineItems);
+      const unique = new Set<string>();
+      for (const event of timeline.events) {
+        if (unique.has(event.id)) break;
+        unique.add(event.id);
+      }
+      const consistent =
+        unique.size === timeline.events.length &&
+        timeline.events.length <= timeline.filteredCount &&
+        (!timeline.more
+          ? timeline.events.length === timeline.filteredCount
+          : timeline.cursor !== null);
+      if (consistent) {
+        lifecycle.events = timeline.events;
+        lifecycle.cursor = timeline.more ? timeline.cursor : null;
+        lifecycle.expected = timeline.filteredCount;
+      }
+    }
+    record.lifecycle = lifecycle;
+  }
   return record;
 }
 function page<T>(
@@ -669,12 +727,7 @@ export class GitHubContributionProvider implements ContributionProvider {
         return `p${index}:node(id:${id}) { ... on PullRequest { id
           timelineItems(first:100, after:${after},
             itemTypes:[CLOSED_EVENT,REOPENED_EVENT,MERGED_EVENT]) {
-              filteredCount
-              nodes { __typename ... on Node { id }
-                ... on ClosedEvent { createdAt }
-                ... on ReopenedEvent { createdAt }
-                ... on MergedEvent { createdAt } }
-              pageInfo { hasNextPage endCursor }
+              ${TIMELINE_ITEMS_FIELDS}
         } } }`;
       })
       .join("\n");
@@ -691,31 +744,9 @@ export class GitHubContributionProvider implements ContributionProvider {
       const node = object(rawNode);
       if (node.id !== record.id)
         throw new ContributionNodeMissingError("PR lifecycle identity could not be resolved.");
-      const connection = object(node.timelineItems);
-      const result = page(connection, (value) => {
-        const event = object(value);
-        const kinds: Record<string, ContributionEvent["kind"]> = {
-          ClosedEvent: "closed",
-          ReopenedEvent: "reopened",
-          MergedEvent: "merged"
-        };
-        const kind =
-          typeof event.__typename === "string"
-            ? kinds[event.__typename]
-            : undefined;
-        const id = string(event.id);
-        if (!kind)
-          throw new Error(
-            "GitHub returned an unexpected filtered lifecycle event."
-          );
-        return { id, kind, at: timestamp(event.createdAt) };
-      });
       return {
         id: record.id,
-        events: result.nodes,
-        cursor: result.cursor,
-        more: result.more,
-        filteredCount: count(connection.filteredCount)
+        ...parseTimelineConnection(node.timelineItems)
       };
     });
   }

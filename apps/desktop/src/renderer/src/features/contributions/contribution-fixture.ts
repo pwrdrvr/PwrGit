@@ -175,8 +175,11 @@ export function contributionLedgerFixture(
     blockedRepoIds: state === "partial" ? ["DEMO_SSO_REPO"] : [],
     retryAt: state === "rate-limited" ? "2026-10-11T19:05:00Z" : null,
     issues: [],
-    repoIndex: pulse ? 38 : 8,
+    repoIndex: pulse ? 0 : 8,
     repoCount: pulse ? 140 : 8,
+    progress: pulse
+      ? { stage: "authored", completed: 420, total: 650 }
+      : null,
     accessibleComplete: !pulse,
     authoredComplete: !pulse && state !== "partial",
     lostRepoCount: 0
