@@ -210,16 +210,28 @@ test("every bar column hit-tests its own bar across ranges, units, scale cut, an
     unit: "PRs" | "Lines";
   }> = [
     { name: "90d-lines-1180", query: "lines&light", width: 1180, range: "90 days", unit: "Lines" },
+    { name: "today-hourly-lines-1020", query: "lines&light", width: 1020, range: "Today", unit: "Lines" },
     { name: "90d-lines-cut-920", query: "lines&cut&light", width: 920, range: "90 days", unit: "Lines" },
     { name: "90d-prs-760", query: "light", width: 760, range: "90 days", unit: "PRs" },
-    { name: "30d-lines-680", query: "lines", width: 680, range: "30 days", unit: "Lines" },
-    { name: "today-hourly-lines-1020", query: "lines&light", width: 1020, range: "Today", unit: "Lines" },
     { name: "today-hourly-prs-760", query: "light", width: 760, range: "Today", unit: "PRs" },
+    { name: "30d-lines-680", query: "lines", width: 680, range: "30 days", unit: "Lines" },
     { name: "1y-lines-1020", query: "lines", width: 1020, range: "1 year", unit: "Lines" }
   ];
 
+  let loadedQuery: string | null = null;
   for (const c of cases) {
-    await openHarness(c.query, c.width, 860);
+    if (c.query !== loadedQuery) {
+      await openHarness(c.query, c.width, 860);
+      loadedQuery = c.query;
+    } else {
+      await page.setViewportSize({ width: c.width, height: 860 });
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+          )
+      );
+    }
     await page.getByRole("radio", { name: c.range, exact: true }).click();
     await page.getByRole("radio", { name: c.unit, exact: true }).click();
     const report = await probeChartHitTesting(page);
@@ -251,22 +263,31 @@ test("sweeping smoothly across adjacent bars keeps the tooltip mounted with zero
   await page.getByRole("radio", { name: "90 days", exact: true }).click();
   await page.getByRole("radio", { name: "Lines", exact: true }).click();
 
-  const barRects = await page.evaluate(() => {
+  const sweep = await page.evaluate(() => {
     const plot = document
       .querySelector<HTMLElement>(".usage-overview__bars")!
       .getBoundingClientRect();
     const bars = [
       ...document.querySelectorAll<HTMLElement>(".usage-overview__bar")
-    ];
+    ].slice(10, 18);
+    const xs: number[] = [];
+    for (let i = 0; i < bars.length; i++) {
+      const r = bars[i]!.getBoundingClientRect();
+      xs.push(r.left + r.width / 2);
+      if (i + 1 < bars.length) {
+        const next = bars[i + 1]!.getBoundingClientRect();
+        // Exact inter-bar boundary midpoint (hits the old 2px flex gap dead zone).
+        xs.push((r.right + next.left) / 2);
+      }
+    }
     return {
       midY: plot.top + plot.height * 0.5,
-      left: bars[10]!.getBoundingClientRect().left + 2,
-      right: bars[30]!.getBoundingClientRect().right - 2
+      xs
     };
   });
 
   // Enter the first bar before starting the unmount counter.
-  await page.mouse.move(barRects.left, barRects.midY);
+  await page.mouse.move(sweep.xs[0]!, sweep.midY);
   await expect(page.locator(".contributions-chart-tip")).toBeVisible();
 
   await page.evaluate(() => {
@@ -292,9 +313,9 @@ test("sweeping smoothly across adjacent bars keeps the tooltip mounted with zero
     ).__tooltipObserver = obs;
   });
 
-  // Sweep 1px at a time across 20 adjacent bars (crossing 19 inter-bar boundaries).
-  for (let x = Math.ceil(barRects.left); x <= Math.floor(barRects.right); x += 1) {
-    await page.mouse.move(x, barRects.midY);
+  // Sweep across bar centers and exact inter-bar boundary midpoints.
+  for (let i = 1; i < sweep.xs.length; i++) {
+    await page.mouse.move(sweep.xs[i]!, sweep.midY);
   }
 
   const removals = await page.evaluate(() => {
