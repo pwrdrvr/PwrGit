@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import fc from "fast-check";
 import {
   aggregateContributions,
@@ -278,7 +278,18 @@ describe("typical-by-now pace oracle and prepared-account reuse", () => {
   });
 
   it("reusing prepareContributionAccounts matches uncached contributionView and avoids full-ledger Date.parse churn", () => {
-    const ledger = contributionLedgerFixture();
+    const base = contributionLedgerFixture();
+    // Give every merged PR a baseRef so contributionLineCounts parses all of them.
+    const ledger = {
+      ...base,
+      records: base.records.map((record) =>
+        record.mergedAt
+          ? { ...record, baseRef: "main", additions: 42, deletions: 7 }
+          : record
+      )
+    };
+    const mergedCount = ledger.records.filter((r) => r.mergedAt !== null).length;
+    expect(mergedCount).toBeGreaterThan(100);
     const now = new Date("2026-10-11T16:00:00Z");
     const tz = "America/New_York";
     const todayWin = contributionWindow("2026-10-11", "2026-10-11", tz, now);
@@ -289,19 +300,35 @@ describe("typical-by-now pace oracle and prepared-account reuse", () => {
       now
     );
     const prepared = prepareContributionAccounts([ledger]);
-    const direct = contributionView([ledger], w30, todayWin, new Map(), {
-      metric: "merged",
-      interval: "day",
-      unit: "lines"
-    });
-    const reused = contributionView(
-      [ledger],
-      w30,
-      todayWin,
-      new Map(),
-      { metric: "merged", interval: "day", unit: "lines" },
-      prepared
-    );
+    const parseSpy = vi.spyOn(Date, "parse");
+    let direct: ReturnType<typeof contributionView>;
+    let reused: ReturnType<typeof contributionView>;
+    let directParseCalls = 0;
+    let reusedParseCalls = 0;
+    try {
+      parseSpy.mockClear();
+      direct = contributionView([ledger], w30, todayWin, new Map(), {
+        metric: "merged",
+        interval: "day",
+        unit: "lines"
+      });
+      directParseCalls = parseSpy.mock.calls.length;
+
+      parseSpy.mockClear();
+      reused = contributionView(
+        [ledger],
+        w30,
+        todayWin,
+        new Map(),
+        { metric: "merged", interval: "day", unit: "lines" },
+        prepared
+      );
+      reusedParseCalls = parseSpy.mock.calls.length;
+    } finally {
+      parseSpy.mockRestore();
+    }
+    expect(reused.lines).toBe(prepared.lines);
+    expect(directParseCalls - reusedParseCalls).toBeGreaterThanOrEqual(mergedCount);
     expect(reused.data).toEqual(direct.data);
     expect(reused.stats).toEqual(direct.stats);
     expect(reused.typical).toBe(direct.typical);
