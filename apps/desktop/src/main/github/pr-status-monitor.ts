@@ -21,6 +21,8 @@ export class PrStatusMonitor {
   private readonly setTimer: typeof globalThis.setTimeout;
   private readonly clearTimer: typeof globalThis.clearTimeout;
   private timer: ReturnType<typeof globalThis.setTimeout> | null = null;
+  // A replacement can arm the next timer while a slow refresh is outstanding.
+  private readonly polling = new Set<string>();
   private stopped = false;
 
   constructor(private readonly deps: PrStatusMonitorDeps) {
@@ -55,7 +57,15 @@ export class PrStatusMonitor {
   async pollNow(): Promise<void> {
     if (this.stopped) return;
     await Promise.all([...this.watchedByRepo()].map(
-      async ([repoId, numbers]) => await this.deps.refresh(repoId, [...numbers])
+      async ([repoId, targets]) => {
+        if (this.polling.has(repoId)) return;
+        this.polling.add(repoId);
+        try {
+          await this.deps.refresh(repoId, [...targets]);
+        } finally {
+          this.polling.delete(repoId);
+        }
+      }
     ));
   }
 
