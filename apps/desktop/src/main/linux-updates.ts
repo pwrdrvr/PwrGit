@@ -1,3 +1,4 @@
+import childProcess from "node:child_process";
 import electronUpdater from "electron-updater";
 import type { AppManualUpdateInstructions } from "@pwrgit/shared";
 
@@ -42,4 +43,32 @@ export function linuxManualUpdateInstructions(tag?: string): AppManualUpdateInst
     description: `Close PwrGit and run this command in a terminal to install ${selectedTag ?? "the latest stable release"}. Installation requires administrator authorization.`,
     command: `curl -fL -o "${filename}" "https://github.com/pwrdrvr/PwrGit/releases/${source}" && sudo ${install} "./${filename}"`
   };
+}
+
+// Keep the pinned updater's download verification, install latch and quit
+// sequencing. Its dpkg fallback can report success after a failed authorization
+// by repairing unrelated dependencies without installing the staged archive.
+export function createDebUpdater(app?: ConstructorParameters<typeof electronUpdater.DebUpdater>[1]) {
+  class PwrGitDebUpdater extends electronUpdater.DebUpdater {
+    protected override doInstall(): boolean {
+      // LinuxUpdater.installerPath is shell-escaped. Pass the raw file to APT.
+      const archive = this.downloadedUpdateHelper?.file;
+      if (!archive) throw new Error("No Debian update file is ready.");
+      const result = childProcess.spawnSync("/usr/bin/pkexec", [
+        "--disable-internal-agent", "/usr/bin/apt-get", "install", "-y", "--allow-downgrades", archive
+      ], {
+        shell: false,
+        encoding: "utf8",
+        stdio: ["ignore", "ignore", "pipe"],
+        env: { LC_ALL: "C" }
+      });
+      if (result.error) throw result.error;
+      if (result.status === 126) throw new Error("The authorization dialog was dismissed.");
+      if (result.status !== 0) {
+        throw new Error(result.stderr?.trim() || `Debian update failed (${result.signal ?? result.status}).`);
+      }
+      return true;
+    }
+  }
+  return new PwrGitDebUpdater(null, app);
 }
