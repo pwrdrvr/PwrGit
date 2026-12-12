@@ -192,6 +192,26 @@ const harness = {
     }
     await frame();
   },
+  /** `n` standing, ungrouped cards: enough of them overflow the column. */
+  async crowd(n: number) {
+    for (let i = 0; i < n; i++) {
+      showInfoToast({
+        key: `crowd:${i}`,
+        title: `widget-${String(i + 1).padStart(2, "0")} needs attention`,
+        message: "Its origin could not be reached. Fetch again once the network is back.",
+        sticky: true
+      });
+    }
+    await frame();
+  },
+  /** The host's scroll state and whether it takes the pointer itself. */
+  hostPointer() {
+    const host = document.querySelector<HTMLElement>(".toast-host")!;
+    return {
+      overflows: host.scrollHeight > host.clientHeight,
+      pointerEvents: getComputedStyle(host).pointerEvents
+    };
+  },
   measure
 };
 (window as unknown as { __harness: typeof harness }).__harness = harness;

@@ -110,7 +110,8 @@ export function updateProgressCopy(
         ? undefined
         : percent === undefined
           ? DOWNLOADING_LINE
-          : `${Math.round(percent)}% downloaded`,
+          : // Floored: "100% downloaded" only once it is.
+            `${Math.floor(percent)}% downloaded`,
     percent,
     meter,
     cancelable: true,

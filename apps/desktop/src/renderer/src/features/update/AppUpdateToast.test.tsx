@@ -246,6 +246,21 @@ describe("AppUpdateToast", () => {
     expect(toasts[0]?.showLogsAction).toBe(false);
   });
 
+  it("keeps keyboard focus on the way out when the download lands", async () => {
+    // The trailing slot is Cancel while downloading and Dismiss once ready.
+    // A keypress meant for Cancel as the download finishes must dismiss, not
+    // restart into the update the user was trying to stop.
+    await mount({ status: "idle" });
+    await emit("app:updateCheckResult", { status: "checking" });
+    await emit("app:updateStatus", { status: "downloading", version: "1.0.0", percent: 99 });
+    button("Cancel")?.focus();
+    expect(document.activeElement).toBe(button("Cancel"));
+
+    await emit("app:updateStatus", { status: "downloaded", version: "1.0.0" });
+
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Dismiss update notification");
+  });
+
   it("stays silent while a background check downloads", async () => {
     await mount({ status: "idle" });
 

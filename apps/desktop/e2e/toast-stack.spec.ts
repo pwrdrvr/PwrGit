@@ -40,6 +40,8 @@ type Harness = {
   checkPhases: (version: string) => Phase[];
   emit: (events: Phase["events"]) => Promise<void>;
   notice: (on: boolean) => Promise<void>;
+  crowd: (n: number) => Promise<void>;
+  hostPointer: () => { overflows: boolean; pointerEvents: string };
   measure: () => Measure;
 };
 
@@ -165,6 +167,26 @@ for (const width of WIDTHS) {
     }
   });
 }
+
+test("the stack's scrollbar takes the pointer exactly while it scrolls", async () => {
+  // The host lets the pointer through its padding so the shadow room around
+  // the cards clicks through to the app. Its scrollbar is part of it, so an
+  // overflowing column must take the pointer back or the bar can't be dragged.
+  await boot(1280);
+  const hostPointer = () =>
+    page.evaluate(() => (window as unknown as { __harness: Harness }).__harness.hostPointer());
+  await emitEvents([["app:updateStatus", { status: "downloaded", version: "0.75.1" }]]);
+  await expect.poll(hostPointer).toEqual({ overflows: false, pointerEvents: "none" });
+  await page.evaluate(() => (window as unknown as { __harness: Harness }).__harness.crowd(12));
+  await expect.poll(hostPointer).toEqual({ overflows: true, pointerEvents: "auto" });
+  // A full column scrolls; it never crushes a card below its own content.
+  const crushed = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>(".toast-host > *")]
+      .filter((card) => card.scrollHeight > card.clientHeight + 1)
+      .map((card) => card.textContent?.slice(0, 40))
+  );
+  expect(crushed).toEqual([]);
+});
 
 test("shots", async () => {
   const shots = process.env["PWRGIT_HARNESS_SHOTS"];

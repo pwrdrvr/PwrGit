@@ -223,7 +223,12 @@ export function AppUpdateToast() {
         {/* `checking` has nothing to cancel yet, but holds the row's space
             with a hidden copy, so Cancel arriving with the version does not
             grow the card a row. */}
+        {/* Keyed as the trailing slot, the same key Dismiss takes on the
+            offer: when the download lands, React turns this button INTO
+            Dismiss, so keyboard focus resting on Cancel stays on the way out
+            instead of being handed to Restart. */}
         <SlotButton
+          key="trailing"
           labels={TRAILING_LABELS}
           label={canceling ? "Canceling…" : "Cancel"}
           hidden={!progress.cancelable}
@@ -261,11 +266,15 @@ export function AppUpdateToast() {
       }
     >
       <SlotButton
+        key="restart"
         labels={RESTART_LABELS}
         label={restarting ? "Restarting…" : "Restart"}
         primary
-        disabled={restarting}
+        // aria-disabled, not `disabled`: a failed Restart re-enables it, and
+        // `disabled` would already have thrown focus to <body>.
+        ariaDisabled={restarting}
         onClick={() => {
+          if (restarting) return;
           void restart();
         }}
       />
@@ -275,6 +284,7 @@ export function AppUpdateToast() {
           Cancel under the pointer has to dismiss too. Restart there would
           install the update the click meant to stop. */}
       <SlotButton
+        key="trailing"
         labels={TRAILING_LABELS}
         label="Dismiss"
         ariaLabel="Dismiss update notification"

@@ -82,7 +82,12 @@ describe("updateProgressCopy", () => {
   it("states the percent in the line when the feed reports no bytes", () => {
     expect(
       updateProgressCopy({ status: "downloading", version: "1.0.0", percent: 41.6 }).message
-    ).toBe("42% downloaded");
+    ).toBe("41% downloaded");
+    // Not rounded up: "100% downloaded" beside a running download and a live
+    // Cancel would claim a finish that has not happened.
+    expect(
+      updateProgressCopy({ status: "downloading", version: "1.0.0", percent: 99.7 }).message
+    ).toBe("99% downloaded");
   });
 
   it("falls back to the sweep when the feed reports no percent", () => {

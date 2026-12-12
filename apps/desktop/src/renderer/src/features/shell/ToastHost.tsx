@@ -85,10 +85,37 @@ export function ToastHost({
     return () => { live = false; offCaptured(); offDismissed(); };
   }, []);
 
+  const hostRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // `.toast-host` lets the pointer through its padding, which also makes
+    // its scrollbar unreachable. Mark the column while it actually scrolls,
+    // so the CSS can hand the pointer back to it then. Cards resize on their
+    // own (progress ticks, wrapping) and come and go, so watch both.
+    const host = hostRef.current;
+    if (host === null || typeof ResizeObserver === "undefined") return;
+    const update = () => {
+      host.dataset["overflowing"] = String(host.scrollHeight > host.clientHeight);
+    };
+    const sizes = new ResizeObserver(update);
+    const watch = () => {
+      sizes.disconnect();
+      sizes.observe(host);
+      for (const card of host.children) sizes.observe(card);
+      update();
+    };
+    const cards = new MutationObserver(watch);
+    cards.observe(host, { childList: true });
+    watch();
+    return () => {
+      sizes.disconnect();
+      cards.disconnect();
+    };
+  }, []);
+
   const seenGroups = new Set<string>();
 
   return (
-    <div className="toast-host">
+    <div className="toast-host" ref={hostRef}>
       {/* Keyed by `key` where there is one, so a replacement updates the card
           in place: remounting would drop the hover-pause of a pointer that is
           already resting on it and never fires onMouseEnter again.
