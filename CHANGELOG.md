@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.75.0 - 2026-12-11
+
+- Contributions - Switch between pull request counts and lines added or deleted. The Lines view includes a chart, breakdowns, and CSV exports, and counts direct commits to default branches without double-counting PR merges.
+- Contributions - Sync recovers when GitHub data changes during a pass or a saved checkpoint is stale.
+
 ## v0.74.1 - 2026-12-10
 
 - Worktree refresh - Run background Git status checks less often in slow checkouts to reduce CPU use, while keeping refresh responsive when you return to PwrGit.
