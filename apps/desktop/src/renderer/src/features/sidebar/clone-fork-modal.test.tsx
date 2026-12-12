@@ -2,7 +2,7 @@
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ok, type Profile } from "@pwrgit/shared";
+import { err, ok, type Profile } from "@pwrgit/shared";
 
 const dispatchMock = vi.hoisted(() => vi.fn());
 vi.mock("../../lib/pwrgit", () => ({
@@ -11,6 +11,7 @@ vi.mock("../../lib/pwrgit", () => ({
 }));
 import { CloneRepoDialog } from "./CloneRepoDialog";
 import { ForkRepoDialog } from "./ForkRepoDialog";
+import { ForkCheckoutDialog } from "./ForkCheckoutDialog";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
@@ -33,6 +34,9 @@ beforeEach(() => {
   dispatchMock.mockImplementation((channel: string) => {
     if (channel === "repo:cloneCatalog") return Promise.resolve(ok({ owners: [], forges: [] }));
     if (channel === "forge:hosts") return Promise.resolve(ok({ hosts: [], overrides: {} }));
+    if (channel === "repo:forkCheckoutPreflight") {
+      return Promise.resolve(err({ kind: "remote", code: "failed", message: "No forge here." }));
+    }
     return Promise.resolve(ok([]));
   });
   opener = document.createElement("button");
@@ -123,5 +127,81 @@ describe.each([
     button("Cancel").focus();
     press(document.activeElement!, "Escape");
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+});
+
+// These dialogs are forms: closing one throws away the search, the pick and
+// the destination. A click that lands past the panel's edge, or a text
+// selection dragged out of a field and released over the backdrop (the browser
+// fires that click on the backdrop), used to close it. Only Close, Cancel and
+// Escape may.
+describe.each([
+  {
+    title: "CloneRepoDialog",
+    render: (onClose: () => void): ReactElement =>
+      createElement(CloneRepoDialog, {
+        profile,
+        onCloned: () => undefined,
+        onReveal: () => undefined,
+        onClose
+      })
+  },
+  {
+    title: "ForkRepoDialog",
+    render: (onClose: () => void): ReactElement =>
+      createElement(ForkRepoDialog, {
+        profile,
+        onForked: () => undefined,
+        onReveal: () => undefined,
+        onClose
+      })
+  },
+  {
+    title: "ForkCheckoutDialog",
+    render: (onClose: () => void): ReactElement =>
+      createElement(ForkCheckoutDialog, {
+        profileId: profile.id,
+        repoId: "r",
+        repoName: "repo",
+        onForked: () => undefined,
+        onClose
+      })
+  }
+])("$title keeps its form on an outside click", ({ render }) => {
+  const backdrop = (): HTMLElement =>
+    container.querySelector<HTMLElement>(".overlay-backdrop")!;
+
+  function pointer(target: Element, type: "mousedown" | "mouseup" | "click"): void {
+    act(() => {
+      target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+    });
+  }
+
+  it("stays open when the backdrop is clicked", async () => {
+    const onClose = vi.fn();
+    await act(async () => root.render(render(onClose)));
+    pointer(backdrop(), "mousedown");
+    pointer(backdrop(), "mouseup");
+    pointer(backdrop(), "click");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(dialog()).not.toBeNull();
+  });
+
+  it("stays open when a press inside is released over the backdrop", async () => {
+    const onClose = vi.fn();
+    await act(async () => root.render(render(onClose)));
+    const field = dialog().querySelector("input")!;
+    pointer(field, "mousedown");
+    pointer(backdrop(), "mouseup");
+    // The click goes to the nearest common ancestor: the backdrop itself.
+    pointer(backdrop(), "click");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("still closes from Close", async () => {
+    const onClose = vi.fn();
+    await act(async () => root.render(render(onClose)));
+    act(() => button("Close").click());
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

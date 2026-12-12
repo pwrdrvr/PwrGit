@@ -164,10 +164,11 @@ function ForkTrackingRecoveryPanel({
     slug: target.nameWithOwner, remote: target.remote, role: roleOf(target)
   });
 
-  return <div className="overlay-backdrop" onClick={() => { if (!busy) onClose(); }}>
+  // No backdrop dismissal, like ForkCheckoutDialog, which this flow can hand
+  // off to: a stray click past the edge would drop the fork you picked.
+  return <div className="overlay-backdrop">
     <div ref={modalRef} className="overlay-panel clone-dialog fork-checkout-dialog fork-tracking-dialog"
-      role="dialog" aria-modal="true" aria-label={title}
-      onClick={(event) => event.stopPropagation()}>
+      role="dialog" aria-modal="true" aria-label={title}>
       <div className="clone-dialog__title">
         <span className="clone-dialog__icon"><GitForkIcon size={17} /></span>
         <span><strong>{title}</strong>
