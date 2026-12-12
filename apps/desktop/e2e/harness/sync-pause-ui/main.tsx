@@ -169,11 +169,24 @@ function ToastStage() {
 function MenuStage({ paused }: { paused: boolean }) {
   const noop = (): void => undefined;
   const items = repoMenuItems({
-    repo: { name: "cinder-mono", path: "/Users/demo/src/cinder-mono", pinned: false },
+    // A fork, so the menu shows both copy entries.
+    repo: {
+      name: "cinder-mono",
+      path: "/Users/demo/src/cinder-mono",
+      pinned: false,
+      identity: {
+        host: "github",
+        hostname: "github.com",
+        owner: "demo",
+        name: "cinder-mono",
+        nameWithOwner: "demo/cinder-mono",
+        visibility: "public",
+        parent: { nameWithOwner: "cinder-org/cinder-mono", url: "https://github.com/cinder-org/cinder-mono" }
+      }
+    },
     platform: "darwin",
     arrangeable: false,
     moveRoom: { up: false, down: false },
-    removeHint: "Review, then move the checkout to the Trash.",
     syncPause: paused
       ? {
           repoId: "cinder",
