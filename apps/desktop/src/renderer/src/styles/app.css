@@ -13769,14 +13769,18 @@ body.is-col-resizing {
   background: var(--border-subtle);
   margin: 4px 8px;
 }
-/* A group label inside a menu, aligned with the labels of a checked group
-   (8px padding, the 14px check slot and the item's 6px gap). */
+/* A group label inside a menu, aligned with its entries' labels: at their
+   8px padding, or past the 14px check slot and 6px gap when the menu has a
+   check column (ContextMenu sets the modifier). */
 .pop-menu__heading {
-  padding: 6px 8px 2px 28px;
+  padding: 6px 8px 2px;
   color: var(--text-muted);
   font: 600 10px/14px var(--font-sans);
   letter-spacing: 0.06em;
   text-transform: uppercase;
+}
+.pop-menu--check-column .pop-menu__heading {
+  padding-left: 28px;
 }
 /* A sentence that applies to the whole group (Edit history from here's
    "already pushed" warning): sentence case and warning-toned, under the

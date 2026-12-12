@@ -259,7 +259,7 @@ export function ContextMenu({
   return createPortal(
     <div
       ref={ref}
-      className="pop-menu"
+      className={`pop-menu${checkColumn ? " pop-menu--check-column" : ""}`}
       role="menu"
       aria-label={label}
       style={{

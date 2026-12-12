@@ -138,6 +138,9 @@ describe("ContextMenu check column", () => {
         );
         const buttons = [...document.querySelectorAll<HTMLButtonElement>(".pop-menu__item")];
         const column = kinds.some((k) => k !== "plain" && k !== "inset");
+        // Headings indent to the column only when there is one (the
+        // geometry is checked in Chromium by e2e/menu-geometry.spec.ts).
+        expect(document.querySelector(".pop-menu")!.classList.contains("pop-menu--check-column")).toBe(column);
         buttons.forEach((button, i) => {
           const k = kinds[i]!;
           const slot = button.querySelector(".pop-menu__check");
