@@ -56,17 +56,17 @@ test("a menu check reports itself live and ends on an actionable offer", async (
   await expect(card.locator(".app-toast__timer")).toHaveCount(0);
 
   await expect(card).toContainText("Downloading update", { timeout: 15_000 });
-  await expect(card).toContainText(`PwrGit v${FAKE_VERSION}`);
-  await expect(card.locator(".app-toast__meter")).toContainText("MB of");
+  await expect(card.locator(".app-update__tag")).toHaveText(`v${FAKE_VERSION}`);
+  // `:not(.app-update__reserve)`: the card stacks every line it can show,
+  // invisibly, to hold its height, and the reserved meter says "MB of" too.
+  await expect(card.locator(".app-update__meter:not(.app-update__reserve)")).toContainText("MB of");
   await expect(
     card.locator("[role='progressbar']")
   ).toHaveAttribute("aria-valuenow", /\d+/);
 
-  // And it ends on the one thing there is to do about it.
-  await expect(window.locator(".toast-host")).toContainText(
-    `Restart to update to v${FAKE_VERSION}.`,
-    { timeout: 30_000 }
-  );
+  // And it ends on the one thing there is to do about it, in the same card.
+  await expect(card.locator(".app-toast__eyebrow")).toHaveText("Update ready", { timeout: 30_000 });
+  await expect(card.locator(".app-update__tag")).toHaveText(`v${FAKE_VERSION}`);
   await expect(
     window.getByRole("button", { name: "Restart" })
   ).toBeVisible();
