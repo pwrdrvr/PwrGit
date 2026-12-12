@@ -1,7 +1,7 @@
 import { setImmediate } from "node:timers/promises";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { openDatabase } from "../persistence/db";
-import { fakeGitHub, identity, repos, scope, ZONE } from "./contribution-ledger.test-support";
+import { fakeGitHub, identity, ledgerService, repos, scope, START, ZONE } from "./contribution-ledger.test-support";
 import { ContributionService } from "./contribution-service";
 
 async function replay(blocked: "active" | "queued", action: "cancel" | "clear", restarts: number) {
@@ -74,3 +74,36 @@ it("withdraws queued passes without consuming a provider turn", async () => {
 
 it("treats an aborted identity check as cancellation during repeated restarts", () =>
   replay("active", "cancel", 2));
+
+it("rebuilds the same coverage when refresh arrives before clear finishes", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(START);
+  const earlier = START - 3 * 86_400_000;
+  const provider = fakeGitHub({
+    repos: repos(1), calls: {}, pushedAt: new Map(),
+    merges: [{ id: "P1", repo: 0, mergedAt: earlier, updatedAt: earlier, visibleAt: earlier, byMe: true }]
+  });
+  const service = ledgerService(provider);
+  const sync = () => service.syncLedger(scope, "refresh", ZONE);
+  const initial = await sync();
+  expect(initial?.records).toHaveLength(1);
+  vi.setSystemTime(START + 1_000);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let started!: () => void;
+  const ready = new Promise<void>((resolve) => { started = resolve; });
+  provider.verify = async () => {
+    started();
+    await gate;
+    return identity;
+  };
+  const active = sync();
+  await ready;
+  const clearing = service.clearLedger(scope);
+  const next = sync();
+  release();
+  await Promise.all([active, clearing, next]);
+  // A fresh account must include the older merge even though it is
+  // outside the incremental lookback of the now-cleared account.
+  expect(service.readLedger(scope)?.records).toEqual(initial?.records);
+});
