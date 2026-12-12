@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.75.1 - 2026-12-12
+
+- Repositories - Preserve pins when a rescan cannot read a checkout or is superseded by a newer scan.
+- Contributions - Make it safe to restart a sync after canceling it or clearing saved coverage.
+- Pull request status - Avoid overlapping polls for the same repository and skip writes when branch and commit status are unchanged.
+- Desktop - Updated Electron to 44.12.1.
+
 ## v0.75.0 - 2026-12-11
 
 - Contributions - Switch between pull request counts and lines added or deleted. The Lines view includes a chart, breakdowns, and CSV exports, and counts direct commits to default branches without double-counting PR merges.
