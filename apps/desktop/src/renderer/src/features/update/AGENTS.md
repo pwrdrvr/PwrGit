@@ -62,8 +62,11 @@ bottom-anchored, so any pixel the card gains lifts every card above it.
 
 `e2e/toast-stack.spec.ts` (hidden harness, runs locally) holds the card's
 box and trailing slot still across every phase and width, and checks that
-`.toast-host` clips no card's shadow. Design: PwrAgnt's Update Banner Phases
-and Download Progress Stable Height reviews.
+`.toast-host` clips no card's shadow. Its models replay generated update
+sequences and stack operations; raise `PWRGIT_MODEL_RUNS` for a local search.
+`AppUpdateToast.focus.property.test.tsx` is the keyboard half of the trailing
+slot rule. Design: PwrAgnt's Update Banner Phases and Download Progress
+Stable Height reviews.
 
 ## Cancel is offered from `available`, so main must be ready by then
 

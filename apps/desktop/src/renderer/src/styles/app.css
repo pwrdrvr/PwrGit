@@ -19924,6 +19924,16 @@ button.agent-auth-node:focus-visible,
   flex-shrink: 0;
 }
 
+/* The house scrollbar (`::-webkit-scrollbar`, 9px) takes layout space on
+   every platform, so the column filling up pushed every card 9px in and
+   narrowed the update card, which rewrapped. While it scrolls, the right
+   padding gives the bar its 9px back and the cards keep their 16px inset.
+   Not a permanent `scrollbar-gutter`: content clips at the padding box, so a
+   standing gutter would cut every card's shadow 9px from the window edge. */
+.toast-host[data-overflowing="true"] {
+  padding-right: 7px;
+}
+
 .toast-host > *,
 /* Only while it scrolls does the host take the pointer itself: its scrollbar
    is part of it, and `pointer-events: none` would leave the bar undraggable

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import fc from "fast-check";
 import { cleanEnv } from "./fixtures/electron-app";
 import { buildHarness } from "./harness/build";
 import type { Box, Measure, Phase } from "./harness/toast-stack/main";
@@ -37,11 +38,18 @@ const HEIGHT = 720;
 
 type Harness = {
   ready: Promise<void>;
+  reset: () => Promise<void>;
   checkPhases: (version: string) => Phase[];
   emit: (events: Phase["events"]) => Promise<void>;
   notice: (on: boolean) => Promise<void>;
   crowd: (n: number) => Promise<void>;
-  hostPointer: () => { overflows: boolean; pointerEvents: string };
+  add: (i: number) => Promise<void>;
+  remove: (i: number) => Promise<void>;
+  restartFails: (message: string | undefined) => void;
+  click: (label: string) => Promise<boolean>;
+  counts: () => { observe: number; hostWrites: number };
+  resetCounts: () => void;
+  hostPointer: () => { overflows: boolean; pointerEvents: string; attr: string | undefined; insets: number[]; crushed: string[] };
   measure: () => Measure;
 };
 
@@ -176,16 +184,17 @@ test("the stack's scrollbar takes the pointer exactly while it scrolls", async (
   const hostPointer = () =>
     page.evaluate(() => (window as unknown as { __harness: Harness }).__harness.hostPointer());
   await emitEvents([["app:updateStatus", { status: "downloaded", version: "0.75.1" }]]);
-  await expect.poll(hostPointer).toEqual({ overflows: false, pointerEvents: "none" });
+  await expect.poll(hostPointer).toMatchObject({ overflows: false, pointerEvents: "none", insets: [16], crushed: [] });
+  const offer = (await measure()).card!;
   await page.evaluate(() => (window as unknown as { __harness: Harness }).__harness.crowd(12));
-  await expect.poll(hostPointer).toEqual({ overflows: true, pointerEvents: "auto" });
-  // A full column scrolls; it never crushes a card below its own content.
-  const crushed = await page.evaluate(() =>
-    [...document.querySelectorAll<HTMLElement>(".toast-host > *")]
-      .filter((card) => card.scrollHeight > card.clientHeight + 1)
-      .map((card) => card.textContent?.slice(0, 40))
-  );
-  expect(crushed).toEqual([]);
+  // A full column scrolls: it never crushes a card below its own content,
+  // and the 9px scrollbar it grows does not push the cards in (the update
+  // card would narrow and rewrap).
+  await expect.poll(hostPointer).toMatchObject({ overflows: true, pointerEvents: "auto", crushed: [] });
+  const state = await hostPointer();
+  expect(state.insets, JSON.stringify(state.insets)).toEqual(state.insets.map(() => 16));
+  const crowded = (await measure()).card!;
+  expect(crowded.width).toBeCloseTo(offer.width, 1);
 });
 
 test("shots", async () => {
@@ -206,3 +215,206 @@ test("shots", async () => {
     });
   }
 });
+
+// ---------------------------------------------------------------------------
+// Models. Committed run counts stay small (each run reloads the page);
+// PWRGIT_MODEL_RUNS raises them for a local search.
+
+// The card model settles every step in Chromium (about 6 s a run), so CI
+// keeps three; the 144-run local search found nothing past the pinned cases.
+const CARD_RUNS = Number(process.env["PWRGIT_MODEL_RUNS"] ?? 3);
+const RUNS = Number(process.env["PWRGIT_MODEL_RUNS"] ?? 10);
+const call = <K extends keyof Harness>(name: K, ...args: unknown[]) =>
+  page.evaluate(
+    ([n, a]) => {
+      const harness = (window as unknown as { __harness: Record<string, (...x: unknown[]) => unknown> }).__harness;
+      return harness[n as string]!(...(a as unknown[]));
+    },
+    [name, args] as const
+  ) as Promise<Harness[K] extends (...x: never[]) => infer R ? Awaited<R> : never>;
+
+async function setHeight(width: number, height: number): Promise<void> {
+  await app.evaluate(({ BrowserWindow }, [w, hh]) => {
+    BrowserWindow.getAllWindows()[0]!.setContentSize(w!, hh!);
+  }, [width, height]);
+  await expect.poll(() => page.evaluate(() => innerHeight)).toBe(height);
+}
+
+const VERSION = fc.oneof(
+  fc.constantFrom("0.75.1", "1.0.0"),
+  fc.tuple(fc.nat(999), fc.nat(999), fc.nat(999), fc.option(fc.tuple(fc.constantFrom("alpha", "beta", "rc"), fc.nat(999)), { nil: undefined }))
+    .map(([a, b, c, pre]) => `${a}.${b}.${c}${pre === undefined ? "" : `-${pre[0]}.${pre[1]}`}`)
+);
+const MB = 1024 * 1024;
+type UpdateOp =
+  | { kind: "menuCheck" }
+  | { kind: "available"; version: string }
+  | { kind: "downloading"; version: string; percent?: number; bytes?: { transferred: number; total: number; rate: number } }
+  | { kind: "downloaded"; version: string; viaMenu: boolean }
+  | { kind: "canceled"; version: string }
+  | { kind: "failed" }
+  | { kind: "restartFails" }
+  | { kind: "dismiss" }
+  | { kind: "cancelClick" };
+const UPDATE_OP: fc.Arbitrary<UpdateOp> = fc.oneof(
+  { arbitrary: fc.constant({ kind: "menuCheck" } as const), weight: 2 },
+  { arbitrary: VERSION.map((version) => ({ kind: "available", version }) as const), weight: 1 },
+  {
+    arbitrary: fc.record({
+      version: VERSION,
+      percent: fc.option(fc.double({ min: -5, max: 120, noNaN: true }), { nil: undefined }),
+      bytes: fc.option(fc.record({
+        transferred: fc.integer({ min: 0, max: 4_000 * MB }),
+        total: fc.integer({ min: 1, max: 4_000 * MB }),
+        rate: fc.integer({ min: 0, max: 90 * MB })
+      }), { nil: undefined })
+    }).map((r) => ({ kind: "downloading", ...r }) as UpdateOp),
+    weight: 4
+  },
+  { arbitrary: fc.record({ version: VERSION, viaMenu: fc.boolean() }).map((r) => ({ kind: "downloaded", ...r }) as const), weight: 2 },
+  { arbitrary: VERSION.map((version) => ({ kind: "canceled", version }) as const), weight: 1 },
+  { arbitrary: fc.constant({ kind: "failed" } as const), weight: 1 },
+  { arbitrary: fc.constant({ kind: "restartFails" } as const), weight: 1 },
+  { arbitrary: fc.constant({ kind: "dismiss" } as const), weight: 1 },
+  { arbitrary: fc.constant({ kind: "cancelClick" } as const), weight: 1 }
+);
+
+/** What the app's two channels and the card's own buttons can do. */
+async function apply(op: UpdateOp): Promise<void> {
+  switch (op.kind) {
+    case "menuCheck":
+      return emitEvents([["app:updateCheckResult", { status: "checking" }], ["app:updateStatus", { status: "checking" }]]);
+    case "available":
+      return emitEvents([["app:updateStatus", { status: "available", version: op.version }]]);
+    case "downloading":
+      return emitEvents([["app:updateStatus", {
+        status: "downloading", version: op.version,
+        ...(op.percent === undefined ? {} : { percent: op.percent }),
+        ...(op.bytes === undefined ? {} : { transferred: op.bytes.transferred, total: op.bytes.total, bytesPerSecond: op.bytes.rate })
+      }]]);
+    case "downloaded":
+      return emitEvents([
+        ["app:updateStatus", { status: "downloaded", version: op.version }],
+        ...(op.viaMenu ? [["app:updateCheckResult", { status: "downloaded", version: op.version }] as [string, unknown]] : [])
+      ]);
+    case "canceled":
+      return emitEvents([["app:updateStatus", { status: "canceled", version: op.version }], ["app:updateCheckResult", { status: "canceled", version: op.version }]]);
+    case "failed":
+      return emitEvents([["app:updateStatus", { status: "error", message: "Network down" }], ["app:updateCheckResult", { status: "error", message: "Network down" }]]);
+    case "restartFails":
+      await call("restartFails", "Restart refused.");
+      await call("click", "Restart");
+      return;
+    case "dismiss":
+      await call("click", "Dismiss");
+      return;
+    case "cancelClick":
+      await call("click", "Cancel");
+      return;
+  }
+}
+
+test("model: any sequence the updater can send keeps the update card in one unclipped box", async () => {
+  test.setTimeout(30_000 + CARD_RUNS * 10_000);
+  await boot(1280);
+  await fc.assert(
+    fc.asyncProperty(
+      fc.integer({ min: 440, max: 1600 }),
+      fc.array(UPDATE_OP, { minLength: 1, maxLength: 12 }),
+      async (width, ops) => {
+        // A remount per run (shrinking included), not a reload: same clean
+        // state, a fraction of the time.
+        if ((await page.evaluate(() => innerWidth)) !== width) {
+          await app.evaluate(({ BrowserWindow }, [w, hh]) => {
+            BrowserWindow.getAllWindows()[0]!.setContentSize(w!, hh!);
+          }, [width, HEIGHT]);
+          await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+        }
+        await call("reset");
+        let canonical: Measure | null = null;
+        for (const [i, op] of ops.entries()) {
+          await apply(op);
+          const m = await measure();
+          if (m.card === null || m.failure) continue;
+          const where = `step ${i} ${JSON.stringify(op)}`;
+          expect(m.clipped, where).toEqual([]);
+          if (canonical === null) {
+            canonical = m;
+            continue;
+          }
+          expect(near(m.card, canonical.card!), `${where}: card ${JSON.stringify(m.card)} vs ${JSON.stringify(canonical.card)}`).toBe(true);
+          expect(m.trailing, where).not.toBeNull();
+          expect(near(m.trailing!.box, canonical.trailing!.box), `${where}: trailing ${JSON.stringify(m.trailing)} vs ${JSON.stringify(canonical.trailing)}`).toBe(true);
+        }
+      }
+    ),
+    { numRuns: CARD_RUNS }
+  );
+});
+
+type StackOp = { kind: "add" } | { kind: "remove"; pick: number } | { kind: "height"; height: number } | { kind: "offer"; on: boolean };
+const STACK_OP: fc.Arbitrary<StackOp> = fc.oneof(
+  { arbitrary: fc.constant({ kind: "add" } as const), weight: 4 },
+  { arbitrary: fc.nat().map((pick) => ({ kind: "remove", pick }) as const), weight: 2 },
+  { arbitrary: fc.integer({ min: 600, max: 1100 }).map((height) => ({ kind: "height", height }) as const), weight: 1 },
+  { arbitrary: fc.boolean().map((on) => ({ kind: "offer", on }) as const), weight: 1 }
+);
+
+test("model: the stack takes the pointer exactly while it scrolls, and never crushes a card", async () => {
+  test.setTimeout(30_000 + RUNS * 10_000);
+  await boot(1280);
+  await fc.assert(
+    fc.asyncProperty(fc.array(STACK_OP, { minLength: 1, maxLength: 24 }), async (ops) => {
+      await setHeight(1280, HEIGHT);
+      await call("reset");
+      let next = 0;
+      const live: number[] = [];
+      for (const [i, op] of ops.entries()) {
+        if (op.kind === "add") {
+          live.push(next);
+          await call("add", next++);
+        } else if (op.kind === "remove") {
+          if (live.length === 0) continue;
+          await call("remove", live.splice(op.pick % live.length, 1)[0]!);
+        } else if (op.kind === "height") {
+          await setHeight(1280, op.height);
+        } else {
+          await emitEvents([["app:updateStatus", op.on ? { status: "downloaded", version: "0.75.1" } : { status: "idle" }]]);
+        }
+        const state = await call("hostPointer");
+        const where = `step ${i} ${JSON.stringify(op)}: ${JSON.stringify(state)}`;
+        expect(state.attr ?? "false", where).toBe(String(state.overflows));
+        expect(state.pointerEvents, where).toBe(state.overflows ? "auto" : "none");
+        expect(state.crushed, where).toEqual([]);
+        // The column's scrollbar must not push the cards in when it appears:
+        // every card keeps its 16px inset, scrolling or not.
+        expect(state.insets.every((inset) => Math.abs(inset - 16) < 0.5), where).toBe(true);
+      }
+      await setHeight(1280, HEIGHT);
+    }),
+    { numRuns: RUNS }
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Scaling: the host's overflow watch is work per card added, not per card
+// standing. Re-observing every card on each arrival is O(n²) over a burst.
+
+for (const n of [4, 8, 16]) {
+  test(`adding ${n} cards one at a time observes each card once and writes only on a flip`, async () => {
+    await boot(1280);
+    await call("resetCounts");
+    for (let i = 0; i < n; i++) await call("add", i);
+    // Then a running download, which resizes nothing.
+    await apply({ kind: "menuCheck" });
+    for (let p = 0; p <= 100; p += 5) {
+      await apply({ kind: "downloading", version: "0.75.1", percent: p, bytes: { transferred: p * MB, total: 100 * MB, rate: 8 * MB } });
+    }
+    const counts = await call("counts");
+    test.info().annotations.push({ type: "work", description: `n=${n} ${JSON.stringify(counts)}` });
+    // One observe per card that arrived (n cards, then the update card).
+    expect(counts.observe, JSON.stringify(counts)).toBeLessThanOrEqual(n + 1);
+    // The attribute changes at most once (false -> true when the column fills).
+    expect(counts.hostWrites, JSON.stringify(counts)).toBeLessThanOrEqual(1);
+  });
+}

@@ -91,21 +91,29 @@ export function ToastHost({
     // its scrollbar unreachable. Mark the column while it actually scrolls,
     // so the CSS can hand the pointer back to it then. Cards resize on their
     // own (progress ticks, wrapping) and come and go, so watch both.
+    //
+    // Work is per card that arrives or leaves, never per card standing:
+    // re-observing the whole column on each arrival was O(n²) over a burst
+    // (`toast-stack.spec.ts` counts it). The attribute is written only when
+    // it flips, since an unchanged write still invalidates style.
     const host = hostRef.current;
     if (host === null || typeof ResizeObserver === "undefined") return;
     const update = () => {
-      host.dataset["overflowing"] = String(host.scrollHeight > host.clientHeight);
+      const next = String(host.scrollHeight > host.clientHeight);
+      if (host.dataset["overflowing"] !== next) host.dataset["overflowing"] = next;
     };
     const sizes = new ResizeObserver(update);
-    const watch = () => {
-      sizes.disconnect();
-      sizes.observe(host);
-      for (const card of host.children) sizes.observe(card);
+    sizes.observe(host);
+    for (const card of host.children) sizes.observe(card);
+    const cards = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.removedNodes) if (node instanceof Element) sizes.unobserve(node);
+        for (const node of record.addedNodes) if (node instanceof Element) sizes.observe(node);
+      }
       update();
-    };
-    const cards = new MutationObserver(watch);
+    });
     cards.observe(host, { childList: true });
-    watch();
+    update();
     return () => {
       sizes.disconnect();
       cards.disconnect();
