@@ -1118,8 +1118,11 @@ export class PrService {
           const pr = prs.get(row.number);
           if (pr == null) continue;
           const next = cachedFromSummary(pr);
+          // A status poll doesn't renew association freshness. Even an
+          // identical branch UPDATE would fire the search index triggers.
+          if (sameCachedPr(row, next)) continue;
           const key = keyOf(row);
-          if (!sameCachedPr(row, next)) output.set(key, pr);
+          output.set(key, pr);
           update.run({ repo_id: repoId, key, ...next });
         }
       };
