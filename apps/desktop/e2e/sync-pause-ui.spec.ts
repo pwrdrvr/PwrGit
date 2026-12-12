@@ -112,16 +112,29 @@ test("RepoIndex pause indicator and stacked pause toast close button layout", as
       await shoot(`pause-toast-${theme}`, ".app-toast");
     }
 
-    // 3. Repository context menu offers Pause scheduled sync when active and Resume scheduled sync when paused.
+    // 3. Repository context menu offers Pause scheduled sync as one checkbox:
+    // unchecked when active, checked when paused.
     await mount(page, "menu-active", "light");
     const activeMenu = page.locator(".pop-menu").first();
-    await expect(activeMenu).toContainText("Pause scheduled sync");
+    await expect(
+      activeMenu.getByRole("menuitemcheckbox", { name: "Pause scheduled sync" })
+    ).toHaveAttribute("aria-checked", "false");
+    await expect(activeMenu).toContainText("Copy forge URL");
+    await expect(activeMenu).toContainText("Copy fork parent URL");
+    // PwrAgnt's native density: every one-line entry is a 24px row.
+    const rowHeights = await activeMenu.evaluate((menu) =>
+      [...menu.querySelectorAll<HTMLElement>('[role^="menuitem"]')]
+        .filter((row) => row.querySelector(".pop-menu__stack") === null)
+        .map((row) => Math.round(row.getBoundingClientRect().height))
+    );
+    expect(new Set(rowHeights)).toEqual(new Set([24]));
     await shoot("repo-menu-active-light", ".pop-menu");
 
     await mount(page, "menu-paused", "light");
     const pausedMenu = page.locator(".pop-menu").first();
-    await expect(pausedMenu).toContainText("Resume scheduled sync");
-    await expect(pausedMenu).toContainText("Paused by you.");
+    await expect(
+      pausedMenu.getByRole("menuitemcheckbox", { name: "Pause scheduled sync" })
+    ).toHaveAttribute("aria-checked", "true");
     await shoot("repo-menu-paused-light", ".pop-menu");
   } finally {
     await app.close();

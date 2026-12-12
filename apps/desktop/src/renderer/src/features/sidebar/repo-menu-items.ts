@@ -1,4 +1,4 @@
-import type { AutomaticSyncPause, Repo } from "@pwrgit/shared";
+import type { AutomaticSyncPause, Repo, RepoIdentity } from "@pwrgit/shared";
 import { copyText } from "../../lib/copyText";
 import { ariaKeyShortcuts, shortcutLabel } from "../../lib/platform";
 import type { MenuItem } from "../shell/ContextMenu";
@@ -23,6 +23,39 @@ export type RepoMenuActions = {
 };
 
 /**
+ * The repository's page on its forge, which is what a browser, an issue or a
+ * chat wants; the clone URLs are on Manage remotes. Built the way main fills a
+ * parent row stored without its URL (`repo-indexer.ts`).
+ */
+export function forgeRepoUrl(identity: Pick<RepoIdentity, "hostname" | "nameWithOwner">): string {
+  return `https://${identity.hostname}/${identity.nameWithOwner}`;
+}
+
+/** Copy forge URL once the forge has named the repository, and Copy fork
+ *  parent URL when it is a fork. No identity yet: neither, rather than a URL
+ *  guessed from the folder name. */
+function copyUrlItems(identity: RepoIdentity | undefined): MenuItem[] {
+  if (identity === undefined) return [];
+  const parent = identity.parent;
+  return [
+    {
+      type: "item",
+      label: "Copy forge URL",
+      onSelect: () => void copyText(forgeRepoUrl(identity))
+    },
+    ...(parent === undefined
+      ? []
+      : [
+          {
+            type: "item",
+            label: "Copy fork parent URL",
+            onSelect: () => void copyText(parent.url)
+          } satisfies MenuItem
+        ])
+  ];
+}
+
+/**
  * One repository's actions, in one order, for every surface that offers them:
  * the tree row's kebab, its right-click and Menu key, and a right-click on its
  * name in the repository index. PwrAgnt's project index opens the project
@@ -31,14 +64,15 @@ export type RepoMenuActions = {
  *
  * The order is PwrAgnt's: pin first (and, for a pin, the moves), then the
  * path, then the repository's own verbs, and leaving the list last.
- * Design: `design/Repo Index Context Menu - UX Review.dc.html`, 2a and 2b.
+ * Design: `design/Repo Index Context Menu - UX Review.dc.html`, 2a and 2b;
+ * density and the copy entries: `design/Compact Menus - UX Review.dc.html`,
+ * 1b and 2a.
  */
 export function repoMenuItems({
   repo,
   platform,
   arrangeable,
   moveRoom,
-  removeHint,
   syncPause = null,
   actions
 }: {
@@ -48,7 +82,6 @@ export function repoMenuItems({
   arrangeable: boolean;
   /** Whether a pin has a neighbour above and below it in the lens. */
   moveRoom: { up: boolean; down: boolean };
-  removeHint: string;
   /** Main paused scheduled fetch and pull for this repository. */
   syncPause?: AutomaticSyncPause | null;
   actions: RepoMenuActions;
@@ -78,6 +111,7 @@ export function repoMenuItems({
       onSelect: () => revealPath(repo.path)
     },
     { type: "item", label: "Copy path", onSelect: () => void copyText(repo.path) },
+    ...copyUrlItems(repo.identity),
     { type: "sep" },
     { type: "item", label: forkMenuLabel(repo), onSelect: actions.onFork },
     { type: "item", label: "Manage remotes…", onSelect: actions.onManageRemotes },
@@ -88,34 +122,23 @@ export function repoMenuItems({
       label: "Refresh forge info",
       onSelect: actions.onRefreshForgeInfo
     },
-    syncPause === null
-      ? {
-          type: "item",
-          label: "Pause scheduled sync",
-          hint: "Skip timed fetch and pull. Manual Fetch and Pull still work.",
-          onSelect: actions.onPauseScheduledSync
-        }
-      : {
-          type: "item",
-          label: "Resume scheduled sync",
-          hint:
-            syncPause.source === "manual"
-              ? "Paused by you. Manual Fetch and Pull still work."
-              : `Paused after Git used ${cpuSecondsLabel(syncPause.cpuMs)}. Manual Fetch and Pull still work.`,
-          onSelect: actions.onResumeScheduledSync
-        },
-    { type: "sep" },
     {
       type: "item",
-      label: "Hide repository",
-      hint: "Stays on disk. Unhide from the sidebar's Hidden list.",
-      onSelect: actions.onHide
+      label: "Pause scheduled sync",
+      checked: syncPause !== null,
+      // The check says a pause the user set; one main set says why.
+      ...(syncPause === null || syncPause.source === "manual"
+        ? {}
+        : { hint: `Paused after Git used ${cpuSecondsLabel(syncPause.cpuMs)}` }),
+      onSelect:
+        syncPause === null ? actions.onPauseScheduledSync : actions.onResumeScheduledSync
     },
+    { type: "sep" },
+    { type: "item", label: "Hide repository", onSelect: actions.onHide },
     {
       type: "item",
       label: "Remove repository…",
       danger: true,
-      hint: removeHint,
       onSelect: actions.onRemove
     }
   ];

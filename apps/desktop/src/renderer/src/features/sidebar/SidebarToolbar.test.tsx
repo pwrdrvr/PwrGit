@@ -343,7 +343,7 @@ describe("SidebarToolbar", () => {
       el.textContent?.startsWith("Sync forks with upstream")
     )!;
     expect(toggle.getAttribute("aria-checked")).toBe("true");
-    expect(toggle.textContent).toContain("fast-forward clean fork branches");
+    expect(toggle.textContent).toContain("Fast-forward clean fork branches");
     act(() => toggle.click());
     expect(onToggleSyncForks).toHaveBeenCalledWith(false);
     expect(document.querySelector('[role="menu"]')).not.toBeNull();
