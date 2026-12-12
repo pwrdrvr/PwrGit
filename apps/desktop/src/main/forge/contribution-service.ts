@@ -292,7 +292,8 @@ export class ContributionService {
     job?.controller.abort();
     await job?.done.catch(() => undefined);
   }
-  private ledgerTail: Promise<unknown> = Promise.resolve();
+  private activeLedger: Promise<ContributionLedger | null> | undefined;
+  private readonly waitingLedgers = new Set<() => void>();
   constructor(
     private readonly db: DB,
     private readonly hosts: Pick<ForgeHosts, "kindFor" | "isEnabled">,
@@ -378,17 +379,40 @@ export class ContributionService {
   ): Promise<ContributionLedger | null> {
     const key = accountKey(scope);
     const existing = this.ledgerJobs.get(key);
-    if (existing) return existing.done;
+    if (existing && !existing.controller.signal.aborted) return existing.done;
     const controller = new AbortController();
-    const done = this.ledgerTail.then(async () => {
+    // A queued account can withdraw without waiting for another profile's
+    // network call. Once admitted, keep the turn until the provider unwinds.
+    const turn = new Promise<void>((resolve) => {
+      const withdraw = () => {
+        this.waitingLedgers.delete(start);
+        resolve();
+      };
+      const start = () => {
+        this.waitingLedgers.delete(start);
+        controller.signal.removeEventListener("abort", withdraw);
+        this.activeLedger = done;
+        resolve();
+      };
+      this.waitingLedgers.add(start);
+      controller.signal.addEventListener("abort", withdraw, { once: true });
+    });
+    const done: Promise<ContributionLedger | null> = turn.then(async () => {
+      if (controller.signal.aborted) return null;
       const ledger = await this.collectLedger(scope, mode, timezone, controller.signal, requested);
       if (!ledger || controller.signal.aborted) return ledger;
       await this.landLines(scope, ledger, controller.signal);
       // The job is over once this returns, so read it as not running.
       return controller.signal.aborted ? ledger : this.ledger.read(scope);
-    }).finally(() => this.ledgerJobs.delete(key));
+    }).finally(() => {
+      if (this.ledgerJobs.get(key)?.done === done) this.ledgerJobs.delete(key);
+      if (this.activeLedger === done) {
+        this.activeLedger = undefined;
+        this.waitingLedgers.values().next().value?.();
+      }
+    });
     this.ledgerJobs.set(key, { controller, done });
-    this.ledgerTail = done.catch(() => undefined);
+    if (!this.activeLedger) this.waitingLedgers.values().next().value?.();
     return done;
   }
 
@@ -578,7 +602,11 @@ export class ContributionService {
     if (bounds.start < floor) bounds.start = floor;
     if (bounds.start >= bounds.end) return saved;
     const provider = this.provider(scope.profileId, scope.host);
-    const identity = await provider.verify(signal);
+    const identity = await provider.verify(signal).catch((cause: unknown) => {
+      if (signal.aborted) return null;
+      throw cause;
+    });
+    if (!identity || signal.aborted) return null;
     if (identity.id !== scope.viewerId || identity.host !== scope.host)
       throw new Error("The active account changed. Reconnect Contributions.");
     const window = {
@@ -1519,6 +1547,6 @@ export class ContributionService {
     for (const job of this.ledgerJobs.values()) job.controller.abort();
   }
   async settled(): Promise<void> {
-    await Promise.allSettled([...this.ledgerJobs.values()].map((job) => job.done));
+    await Promise.allSettled([this.activeLedger, ...[...this.ledgerJobs.values()].map((job) => job.done)]);
   }
 }

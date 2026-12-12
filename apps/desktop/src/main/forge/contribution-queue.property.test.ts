@@ -15,10 +15,11 @@ async function replay(blocked: "active" | "queued", action: "cancel" | "clear", 
   let started!: () => void;
   const ready = new Promise<void>((resolve) => { started = resolve; });
   let calls = 0;
-  provider.verify = async () => {
+  provider.verify = async (signal) => {
     if (++calls === 1) {
       started();
       await gate;
+      if (restarts > 1) signal.throwIfAborted();
     }
     return identity;
   };
@@ -49,7 +50,8 @@ async function replay(blocked: "active" | "queued", action: "cancel" | "clear", 
     }
     expect(calls).toBe(1);
     release();
-    await Promise.all(cancelled);
+    const results = await Promise.all(cancelled);
+    expect(results[0]).toBeNull();
     if (blocked === "queued") expect((await first)?.accessibleComplete).toBe(true);
     expect((await current)?.accessibleComplete).toBe(true);
     expect(calls).toBe(2);
@@ -69,3 +71,6 @@ it("withdraws queued passes without consuming a provider turn", async () => {
     for (const restarts of [2, 4]) await replay("queued", action, restarts);
   }
 });
+
+it("treats an aborted identity check as cancellation during repeated restarts", () =>
+  replay("active", "cancel", 2));
