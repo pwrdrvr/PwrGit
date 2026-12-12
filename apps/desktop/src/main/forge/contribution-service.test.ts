@@ -1196,7 +1196,7 @@ describe("line counts and direct commits", () => {
             }
             expect(ledger?.records).toHaveLength(count);
             // A few failing PRs do not stop the direct-commit scan.
-            if (poison.size < 5) expect(provider.defaultBranchCommits).toHaveBeenCalledTimes(1);
+            expect(provider.defaultBranchCommits).toHaveBeenCalledTimes(1);
           } finally {
             vi.useRealTimers();
           }
@@ -1236,6 +1236,148 @@ describe("line counts and direct commits", () => {
       vi.setSystemTime(new Date("2026-10-11T23:00:00Z"));
       await service.syncLedger(scope, "refresh", "America/New_York");
       expect(asked.flat()).toEqual(["GONE"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /** Syncs `ids` at each of `minutes` (after 16:00), against a GitHub that
+   *  refuses any batch holding a `refused` PR and answers `unanswered` ones
+   *  with a null node. */
+  async function replayLinePasses(
+    ids: readonly string[],
+    refused: ReadonlySet<string>,
+    unanswered: ReadonlySet<string>,
+    minutes: readonly number[]
+  ) {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const start = Date.parse("2026-10-11T16:00:00Z");
+      vi.setSystemTime(new Date(start));
+      const provider = base();
+      provider.pulls = async () => ({
+        ...page(ids.map((id) => row(id, "2026-10-01T12:00:00Z"))),
+        oldestUpdatedAt: "2026-10-01T12:00:00Z",
+        openCount: 0
+      });
+      // When each PR was asked in a request whose reply settles it: alone, or
+      // in a batch GitHub answered. A refused batch says nothing about its
+      // other PRs.
+      const asked = new Map<string, number[]>();
+      provider.lines = async (_identity, batch) => {
+        const fails = batch.some((id) => refused.has(id));
+        if (batch.length === 1 || !fails)
+          for (const id of batch) asked.set(id, [...(asked.get(id) ?? []), Date.now()]);
+        if (fails) throw new Error("GitHub returned 502.");
+        return new Map(
+          batch
+            .filter((id) => !unanswered.has(id))
+            .map((id) => [id, { additions: 5, deletions: 1, changedFiles: 1 }])
+        );
+      };
+      const scans: number[] = [];
+      provider.defaultBranchCommits = async () => {
+        scans.push(Date.now());
+        return { commits: [], repoIds: [repo.id] };
+      };
+      const { service } = setup(provider);
+      const passes = [];
+      for (const minute of minutes) {
+        vi.setSystemTime(new Date(start + minute * 60_000));
+        const before = scans.length;
+        const ledger = await service.syncLedger(scope, "automatic", "America/New_York");
+        passes.push({ at: Date.now(), ledger, scanned: scans.length > before });
+      }
+      return { asked, passes };
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it("asks a PR GitHub cannot answer once per retry window, and still reads direct commits", () =>
+    fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 1, max: 140 }),
+        fc.uniqueArray(fc.nat(139), { maxLength: 9 }),
+        fc.uniqueArray(fc.nat(139), { maxLength: 3 }),
+        fc.array(fc.constantFrom(15, 45, 400), { minLength: 1, maxLength: 4 }),
+        async (count, refusedIndexes, nullIndexes, gaps) => {
+          const ids = Array.from({ length: count }, (_, i) => `P${i}`);
+          const refused = new Set(refusedIndexes.filter((i) => i < count).map((i) => `P${i}`));
+          const unanswered = new Set(
+            nullIndexes.filter((i) => i < count && !refused.has(`P${i}`)).map((i) => `P${i}`)
+          );
+          const minutes = gaps.reduce<number[]>((list, gap) => [...list, (list.at(-1) ?? 0) + gap], [0]);
+          const { asked, passes } = await replayLinePasses(ids, refused, unanswered, minutes);
+          for (const { at, ledger, scanned } of passes) {
+            // Five lone refusals in a row stop the fill, leaving later PRs for
+            // the next pass; nothing else leaves an answerable PR unknown.
+            const stopped =
+              [...refused].filter((id) => asked.get(id)?.includes(at)).length >= 5;
+            for (const record of ledger?.records ?? [])
+              if (refused.has(record.id) || unanswered.has(record.id))
+                expect(record.additions).toBeUndefined();
+              else if (!stopped) expect(record.additions).toBe(5);
+            // Every pass here is due a scan: each is ≥ 10 minutes after the last.
+            expect(scanned).toBe(true);
+          }
+          // A PR without an answer is asked again only after the retry window.
+          // (A refused batch's other PRs may be asked again sooner.)
+          for (const id of [...refused, ...unanswered]) {
+            const passesAsked = [...new Set(asked.get(id) ?? [])];
+            for (let i = 1; i < passesAsked.length; i++)
+              expect(passesAsked[i]! - passesAsked[i - 1]!).toBeGreaterThanOrEqual(6 * 3_600_000);
+          }
+        }
+      ),
+      { numRuns: 40 }
+    ));
+
+  it("waits out the retry window before asking again for a PR GitHub refuses alone", async () => {
+    // A PR GitHub 502s on every time was asked again on every sync.
+    const { asked, passes } = await replayLinePasses(["P0", "P1", "P2"], new Set(["P0"]), new Set(), [0, 15, 400]);
+    expect(asked.get("P0")).toEqual([passes[0]!.at, passes[2]!.at]);
+  });
+
+  it("reads direct commits after five lone refusals stop the line fill", async () => {
+    // The stopped fill threw past the commit scan, so a repository with five
+    // PRs GitHub cannot diff never had its direct commits read.
+    const ids = ["P0", "P1", "P2", "P3", "P4", "P5"];
+    const { passes } = await replayLinePasses(ids, new Set(ids.slice(0, 5)), new Set(), [0]);
+    expect(passes[0]!.scanned).toBe(true);
+    expect(passes[0]!.ledger?.records.find((record) => record.id === "P5")?.additions).toBeUndefined();
+  });
+
+  it("keeps line counts and refused attempts to the profile that asked", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-10-11T16:00:00Z"));
+      const provider = base();
+      provider.pulls = async () => ({
+        ...page([row("P1", "2026-10-01T12:00:00Z")]),
+        oldestUpdatedAt: "2026-10-01T12:00:00Z",
+        openCount: 0
+      });
+      let refuse = true;
+      const asked: string[] = [];
+      provider.lines = async (_identity, batch) => {
+        asked.push(...batch);
+        if (refuse) throw new Error("GitHub returned 502.");
+        return new Map(batch.map((id) => [id, { additions: 5, deletions: 1, changedFiles: 1 }]));
+      };
+      const { service } = setup(provider);
+      const other = { ...scope, profileId: "profile2" };
+      const additions = (account: typeof scope) =>
+        service.readLedger(account)?.records.find((record) => record.id === "P1")?.additions;
+      await service.syncLedger(scope, "automatic", "America/New_York");
+      expect(asked).toEqual(["P1"]);
+      refuse = false;
+      // profile1's refused attempt does not hold back profile2's question …
+      await service.syncLedger(other, "automatic", "America/New_York");
+      expect(asked).toEqual(["P1", "P1"]);
+      expect(additions(other)).toBe(5);
+      // … and profile2's answer is not written into profile1's ledger.
+      expect(additions(scope)).toBeUndefined();
     } finally {
       vi.useRealTimers();
     }

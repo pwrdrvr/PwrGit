@@ -424,9 +424,10 @@ export class ContributionService {
         this.lineProgress.set(key, { stage: "lines", completed, total: missing.length });
         // GitHub sometimes refuses a whole batch (a 502 while it diffs one
         // huge PR). Halve a refused batch until one PR is left, and skip a
-        // PR that fails alone: its count stays unknown and is asked again on
-        // the next pass. Several lone failures in a row mean GitHub itself is
-        // refusing (sign-in, rate limit), so the pass stops.
+        // PR that fails alone: its count stays unknown, and the attempt is
+        // remembered like an unanswered PR's so it is not asked every pass.
+        // Several lone failures in a row mean GitHub itself is refusing
+        // (sign-in, outage), so the fill stops; direct commits are still read.
         const fill = async (batch: typeof missing): Promise<void> => {
           signal.throwIfAborted();
           let counts: Awaited<ReturnType<typeof lines>>;
@@ -441,6 +442,7 @@ export class ContributionService {
               return;
             }
             skipped++;
+            unanswered.set(rowKey(batch[0]!), Date.now());
             if (++failedInARow >= 5) throw cause;
             completed += batch.length;
             this.lineProgress.set(key, { stage: "lines", completed, total: missing.length });
@@ -458,8 +460,14 @@ export class ContributionService {
           completed += batch.length;
           this.lineProgress.set(key, { stage: "lines", completed, total: missing.length });
         };
-        for (let start = 0; start < missing.length; start += 100)
-          await fill(missing.slice(start, start + 100));
+        try {
+          for (let start = 0; start < missing.length; start += 100)
+            await fill(missing.slice(start, start + 100));
+        } catch (cause) {
+          if (signal.aborted || cause instanceof ContributionRateLimitError) throw cause;
+          logMain("warn", "contributions", "line counts stopped; unknown counts stay unknown",
+            cause instanceof Error ? cause.message : String(cause));
+        }
       }
       const scan = this.ledger.commitScan(scope);
       const now = Date.now();
@@ -489,7 +497,7 @@ export class ContributionService {
       }
     } catch (cause) {
       if (!signal.aborted)
-        logMain("warn", "contributions", "line counts stopped; unknown counts stay unknown",
+        logMain("warn", "contributions", "line pass stopped; unknown counts stay unknown",
           cause instanceof Error ? cause.message : String(cause));
     } finally {
       this.lineProgress.delete(key);

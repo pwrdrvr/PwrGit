@@ -899,7 +899,7 @@ export class GitHubContributionProvider implements ContributionProvider {
       `since:${JSON.stringify(from)}, until:${JSON.stringify(to)}`;
     const branchHistory = (alias: string, repoId: string, fields: string) =>
       `${alias}: node(id:${JSON.stringify(repoId)}) { ... on Repository {
-        defaultBranchRef { target { ... on Commit { ${fields} } } } } }`;
+        defaultBranchRef { name target { ... on Commit { ${fields} } } } } }`;
     // null when GitHub would not read the repository (SSO, lost access: the
     // node resolves null); an empty repository has no default branch and no
     // commits.
@@ -994,6 +994,8 @@ export class GitHubContributionProvider implements ContributionProvider {
           return;
         }
         const result = page(history, (value) => object(value));
+        // The branch a promotion of it (main → production) re-lands.
+        const branch = object(object(data.r).defaultBranchRef).name;
         for (const commit of result.nodes) {
           // Merge commits and commits a merged PR brought in are already
           // counted by that PR.
@@ -1013,6 +1015,7 @@ export class GitHubContributionProvider implements ContributionProvider {
             mergedAt: timestamp(commit.committedDate),
             mergedBy: identity.id,
             author: identity.id,
+            ...(typeof branch === "string" && branch ? { baseRef: branch } : {}),
             additions: lineCount(commit.additions),
             deletions: lineCount(commit.deletions),
             changedFiles: lineCount(commit.changedFilesIfAvailable)

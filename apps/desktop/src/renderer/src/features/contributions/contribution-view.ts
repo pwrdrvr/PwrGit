@@ -154,14 +154,17 @@ export function contributionView(
     (record.lifecycle !== undefined && Date.parse(record.lifecycle.createdAt) >= earliest);
   const recent = filtered.filter(inView);
   const recentAll = filters.size ? records.filter(inView) : recent;
+  // Unknown counts stay out of every sum; `counted < total` marks the gap.
+  // Counted over the whole ledger, never `recent`: a promotion subtracts
+  // landings from before the view's start.
+  const lines = contributionLineCounts(records);
   const windowAggregate = aggregateContributions(
     recent,
     identity.id,
     window,
-    options
+    options,
+    lines
   );
-  // Unknown counts stay out of every sum; `counted < total` marks the gap.
-  const lines = contributionLineCounts(records);
   const linesOf = (record: ContributionRecord): ContributionLines | undefined =>
     lines.get(`${record.repo.id}\n${record.id}`);
   const lineUnit = options.unit === "lines";
@@ -235,7 +238,7 @@ export function contributionView(
       ? aggregateContributions(recent, identity.id, paceWindow, {
           ...options,
           interval: "day"
-        }).days
+        }, lines).days
       : windowAggregate.days;
   // Active days and streaks stay about landings (PRs and direct commits); in
   // Lines the busiest day is the one with the most lines changed.
@@ -318,6 +321,7 @@ export function contributionView(
     typical: paceDays.size ? priorAtThisTime / paceDays.size : null,
     typicalAdded: paceDays.size ? priorAdded / paceDays.size : null,
     todayLines,
+    lines,
     linesOf,
     via,
     flowComplete:

@@ -1144,7 +1144,7 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
         ? aggregateContributions(view.filtered, view.identity.id, viewWindow, {
             ...options,
             group: "repo"
-          }).totals
+          }, view.lines).totals
         : [],
     [mode, view, viewWindow, options]
   );

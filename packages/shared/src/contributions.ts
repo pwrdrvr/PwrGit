@@ -288,83 +288,112 @@ export function contributionRows(
 
 export type ContributionLines = { added: number; deleted: number };
 
-const merged = (row: ContributionRecord) =>
-  (row.kind ?? "pr") === "pr" && row.mergedAt !== null;
 const knownLines = (row: ContributionRecord): ContributionLines | null =>
   typeof row.additions === "number" && typeof row.deletions === "number"
     ? { added: row.additions, deleted: row.deletions }
     : null;
+/** What landed on `baseRef` when: a merged pull request, or a direct commit
+ *  (its `baseRef` is the default branch it was pushed to). */
+const landing = (row: ContributionRecord) =>
+  row.mergedAt !== null && !!row.baseRef && ((row.kind ?? "pr") === "pr" || row.kind === "commit");
+/** First index whose value is greater than `value`. */
+function after(sorted: readonly number[], value: number) {
+  let low = 0,
+    high = sorted.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (sorted[middle]! <= value) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+/** Lines in time order with prefix sums, so any window costs two binary
+ *  searches. Append only in time order. */
+type Lane = { times: number[]; added: number[]; deleted: number[]; unknown: number[] };
+const emptyLane = (): Lane => ({ times: [], added: [0], deleted: [0], unknown: [0] });
+function extendLane(lane: Lane, time: number, lines: ContributionLines | null) {
+  const last = lane.times.length;
+  lane.times.push(time);
+  lane.added.push(lane.added[last]! + (lines?.added ?? 0));
+  lane.deleted.push(lane.deleted[last]! + (lines?.deleted ?? 0));
+  lane.unknown.push(lane.unknown[last]! + (lines ? 0 : 1));
+}
+/** What landed in (`from`, `through`]; null when any of it is unknown. */
+function laneWindow(lane: Lane, from: number, through: number): ContributionLines | null {
+  const low = after(lane.times, from),
+    high = Math.max(low, after(lane.times, through));
+  if (lane.unknown[high]! - lane.unknown[low]! > 0) return null;
+  return {
+    added: lane.added[high]! - lane.added[low]!,
+    deleted: lane.deleted[high]! - lane.deleted[low]!
+  };
+}
+const time = (row: ContributionRecord) => Date.parse(row.mergedAt!);
+const byTime = (a: ContributionRecord, b: ContributionRecord) => time(a) - time(b);
 
 /**
  * Lines each record landed, keyed like `contributionRows` dedupes (repo id,
  * newline, record id); a missing key means unknown, never 0.
  *
- * A pull request whose head branch is the base of other merged pull requests
- * (develop → main, or the bottom of a stack) re-lands their lines. It counts
- * only what it adds beyond the pull requests merged into its head since that
- * head last landed, clamped at 0, so a promotion counts 0 and a feature is
- * never counted twice. If one of those pull requests is uncounted, so is the
- * promotion.
+ * A pull request whose head branch is the base of other landings (develop →
+ * main, main → production, or the bottom of a stack) re-lands their lines.
+ * Over the window since its head last merged into the same base, it counts
+ * only what it adds beyond the pull requests and direct commits that landed
+ * on its head and beyond what other pull requests from that head already
+ * counted (release → main, then release → develop), clamped at 0. So a
+ * promotion counts 0 and nothing is counted twice. If anything it subtracts
+ * is uncounted, so is the promotion.
  */
 export function contributionLineCounts(
   records: readonly ContributionRecord[]
 ): Map<string, ContributionLines> {
   const unique = new Map<string, ContributionRecord>();
   for (const row of records) if (!unique.has(rowKey(row))) unique.set(rowKey(row), row);
-  // repo id → base ref → merged pull requests, in merge order.
-  const intoBranch = new Map<string, Map<string, ContributionRecord[]>>();
-  const fromBranch = new Map<string, Map<string, ContributionRecord[]>>();
-  const index = (
-    map: Map<string, Map<string, ContributionRecord[]>>,
-    row: ContributionRecord,
-    ref: string | undefined
-  ) => {
-    if (!ref) return;
-    const repo = map.get(row.repo.id) ?? new Map<string, ContributionRecord[]>();
-    map.set(row.repo.id, repo);
-    repo.set(ref, [...(repo.get(ref) ?? []), row]);
-  };
-  for (const row of unique.values())
-    if (merged(row)) {
-      index(intoBranch, row, row.baseRef);
-      index(fromBranch, row, row.headRef);
-    }
-  const at = (row: ContributionRecord) => Date.parse(row.mergedAt!);
   const counts = new Map<string, ContributionLines>();
-  for (const [key, row] of unique) {
-    const own = knownLines(row);
-    if (!own) continue;
+  // repo id, base ref → what landed there; repo id, head ref → the pull
+  // requests that merged it somewhere, each in time order.
+  const into = new Map<string, Lane>();
+  const from = new Map<string, ContributionRecord[]>();
+  const branch = (row: ContributionRecord, ref: string | undefined) => `${row.repo.id}\n${ref}`;
+  for (const row of [...unique.values()].filter(landing).sort(byTime)) {
+    const lane = into.get(branch(row, row.baseRef)) ?? emptyLane();
+    into.set(branch(row, row.baseRef), lane);
+    extendLane(lane, time(row), knownLines(row));
     // A pull request into its own branch name (a fork's `main` into `main`)
     // promotes nothing.
-    if (!merged(row) || !row.headRef || row.headRef === row.baseRef) {
-      counts.set(key, own);
-      continue;
+    if (row.kind !== "commit" && row.headRef && row.headRef !== row.baseRef) {
+      const list = from.get(branch(row, row.headRef));
+      if (list) list.push(row);
+      else from.set(branch(row, row.headRef), [row]);
     }
-    const landed = intoBranch.get(row.repo.id)?.get(row.headRef) ?? [];
-    if (!landed.length) {
-      counts.set(key, own);
-      continue;
+  }
+  const promoted = new Set<string>();
+  for (const [head, pulls] of from) {
+    const landed = into.get(head) ?? emptyLane();
+    const carried = emptyLane();
+    const lastInto = new Map<string | undefined, number>();
+    for (const row of pulls) {
+      const end = time(row);
+      const since = lastInto.get(row.baseRef) ?? -Infinity;
+      lastInto.set(row.baseRef, end);
+      const own = knownLines(row);
+      promoted.add(rowKey(row));
+      const before = laneWindow(landed, since, end);
+      const already = laneWindow(carried, since, end);
+      const lines =
+        own && before && already
+          ? {
+              added: Math.max(0, own.added - before.added - already.added),
+              deleted: Math.max(0, own.deleted - before.deleted - already.deleted)
+            }
+          : null;
+      if (lines) counts.set(rowKey(row), lines);
+      extendLane(carried, end, lines);
     }
-    const end = at(row);
-    const previous = (fromBranch.get(row.repo.id)?.get(row.headRef) ?? [])
-      .map(at)
-      .filter((time) => time < end)
-      .reduce((latest, time) => Math.max(latest, time), -Infinity);
-    let added = own.added,
-      deleted = own.deleted,
-      unknown = false;
-    for (const feature of landed) {
-      const time = at(feature);
-      if (feature === row || !(time > previous && time <= end)) continue;
-      const lines = knownLines(feature);
-      if (!lines) unknown = true;
-      else {
-        added -= lines.added;
-        deleted -= lines.deleted;
-      }
-    }
-    if (!unknown)
-      counts.set(key, { added: Math.max(0, added), deleted: Math.max(0, deleted) });
+  }
+  for (const [key, row] of unique) {
+    const own = knownLines(row);
+    if (own && !promoted.has(key)) counts.set(key, own);
   }
   return counts;
 }
@@ -458,14 +487,18 @@ function mergeBucket(into: ContributionBucket, from: ContributionBucket) {
 export const contributionChurn = (value: { added: number; deleted: number }) =>
   value.added + value.deleted;
 
+/**
+ * `lineCounts` must come from the whole ledger when `records` is a slice of
+ * it: a promotion's count subtracts landings that may fall outside the slice.
+ */
 export function aggregateContributions(
   records: ContributionRecord[],
   viewerId: string,
   window: ContributionWindow,
-  options: ContributionOptions = {}
+  options: ContributionOptions = {},
+  lineCounts: ReadonlyMap<string, ContributionLines> = contributionLineCounts(records)
 ) {
   const rows = contributionRows(records, viewerId, window, options);
-  const lineCounts = contributionLineCounts(records);
   const linesOf = (row: ContributionRecord) => lineCounts.get(rowKey(row));
   const lineUnit = options.unit === "lines";
   const groupKey = (row: ContributionRecord) =>

@@ -639,7 +639,9 @@ it("leaves a repository GitHub would not read out of a direct-commit scan's repl
     visibility: "PRIVATE",
     pushedAt: "2026-10-11T15:00:00Z"
   });
-  const history = (value: unknown) => ({ defaultBranchRef: { target: { history: value } } });
+  const history = (value: unknown) => ({
+    defaultBranchRef: { name: "trunk", target: { history: value } }
+  });
   const run = vi.fn<typeof runGh>(async (args) => {
     const query = args.find((arg) => arg.startsWith("query=")) ?? "";
     if (query.includes("contributionsCollection"))
@@ -700,6 +702,8 @@ it("leaves a repository GitHub would not read out of a direct-commit scan's repl
     signal
   );
   expect(result.commits.map((commit) => commit.id)).toEqual(["abc"]);
+  // A promotion of the default branch (trunk → production) subtracts it.
+  expect(result.commits[0]?.baseRef).toBe("trunk");
   // Reporting BLOCKED as read would delete its saved commits.
   expect(result.repoIds).toEqual(["READ"]);
 });
