@@ -11,6 +11,8 @@ export class CommitAssociationMonitor {
     { repoId: string; commitHashes: Set<string> }
   >();
   private timer: ReturnType<typeof globalThis.setTimeout> | null = null;
+  // A replacement can arm the next timer while a slow refresh is outstanding.
+  private readonly polling = new Set<string>();
   private stopped = false;
 
   constructor(private readonly deps: CommitAssociationMonitorDeps) {}
@@ -37,7 +39,15 @@ export class CommitAssociationMonitor {
       byRepo.set(repoId, hashes);
     }
     await Promise.all([...byRepo].map(
-      async ([repoId, hashes]) => await this.deps.refresh(repoId, [...hashes])
+      async ([repoId, targets]) => {
+        if (this.polling.has(repoId)) return;
+        this.polling.add(repoId);
+        try {
+          await this.deps.refresh(repoId, [...targets]);
+        } finally {
+          this.polling.delete(repoId);
+        }
+      }
     ));
   }
 

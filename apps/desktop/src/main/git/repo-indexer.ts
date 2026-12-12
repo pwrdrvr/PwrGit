@@ -250,6 +250,12 @@ export type RepoRescanOptions = {
   signal?: AbortSignal;
 };
 
+type ProfileScan = {
+  controller: AbortController;
+  result: Promise<Repo[]>;
+  replacement?: Promise<Repo[]>;
+};
+
 const defaultYieldToEventLoop = (): Promise<void> =>
   new Promise((resolve) => setImmediate(resolve));
 
@@ -294,6 +300,7 @@ type ChangeRequestMatch = {
  */
 export class RepoIndexer {
   private readonly repoDeletedListeners = new Set<(repoId: string) => void>();
+  private readonly scans = new Map<ProfileId, ProfileScan>();
   private readonly branchIndexTurns = new Map<string, Promise<void>>();
   private readonly branchIndexSequences = new Map<string, number>();
   private branchListingSequence = 0;
@@ -375,9 +382,50 @@ export class RepoIndexer {
     profile: Profile,
     options: RepoRescanOptions = {}
   ): Promise<Repo[]> {
-    const { signal } = options;
+    options.signal?.throwIfAborted();
+    const previous = this.scans.get(profile.id);
+    // Discovery may have spent a whole directory walk holding an old
+    // profile. Check the saved roots before displacing a newer scan.
+    const saved = this.db.prepare("SELECT roots FROM profiles WHERE id = ?")
+      .get(profile.id) as { roots: string } | undefined;
+    if (!saved) return [];
+    const roots = parseJsonStringList(saved.roots);
+    if (!roots || roots.length !== profile.roots.length ||
+        roots.some((root, i) => root !== profile.roots[i])) {
+      return previous?.result ?? this.listRepos(profile.id);
+    }
+
+    const controller = new AbortController();
+    const signal = options.signal
+      ? AbortSignal.any([options.signal, controller.signal])
+      : controller.signal;
+    const scan: ProfileScan = {
+      controller,
+      result: this.scanProfile(profile, signal).catch((cause: unknown) => {
+        if (!scan.replacement || cause !== controller.signal.reason) throw cause;
+        options.signal?.throwIfAborted();
+        return scan.replacement;
+      })
+    };
+    this.scans.set(profile.id, scan);
+    if (previous) {
+      // Keep the successor's result even if it finishes before the old
+      // probe unwinds. A manual rescan computes additions from this answer.
+      previous.replacement = scan.result;
+      previous.controller.abort();
+    }
+    try {
+      const repos = await scan.result;
+      options.signal?.throwIfAborted();
+      return repos;
+    } finally {
+      if (this.scans.get(profile.id) === scan) this.scans.delete(profile.id);
+    }
+  }
+
+  private async scanProfile(profile: Profile, signal: AbortSignal): Promise<Repo[]> {
     const { found, everyRootReadable } = await this.walkRoots(profile);
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
 
     // Resolve each found dir to its canonical (primary worktree) path via git,
     // deduping repos reachable from more than one worktree dir.
@@ -417,7 +465,7 @@ export class RepoIndexer {
         existing.dirs.push(dir);
       }
     });
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
 
     const dirGroups: string[][] = [
       ...[...groupsByCommon.values()].map(({ primary, dirs }) =>
@@ -426,13 +474,16 @@ export class RepoIndexer {
       ...ungroupedDirs.map((dir) => [dir])
     ];
 
-    const resolveComparablePath = async (dir: string): Promise<string> => {
-      const normalized = await realpath(dir).catch(() => resolve(dir));
+    const comparablePath = (dir: string): string => {
+      const normalized = resolve(dir);
       return process.platform === "win32" ? normalized.toLowerCase() : normalized;
     };
+    const resolveComparablePath = async (dir: string): Promise<string> =>
+      comparablePath(await realpath(dir).catch(() => dir));
 
     const probeDir = async (dir: string): Promise<WorktreeInfo[] | null> => {
       const listed = await listWorktrees(this.git, dir);
+      if (signal.aborted) return null;
       if (!listed.ok) {
         unread.add(dir);
         return null;
@@ -462,7 +513,7 @@ export class RepoIndexer {
 
     await mapLimit(dirGroups, GIT_CONCURRENCY, async (group) => {
       const remaining = [...group];
-      while (remaining.length > 0) {
+      while (remaining.length > 0 && !signal.aborted) {
         const dir = remaining.shift()!;
         const listed = await probeDir(dir);
         if (listed === null || remaining.length === 0) continue;
@@ -482,30 +533,49 @@ export class RepoIndexer {
         remaining.push(...uncovered);
       }
     });
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
 
-    const seenRepoIds: string[] = [];
+    const seenRepoIds = new Set<string>();
     for (const { path, worktrees, indexedBranches } of canonical.values()) {
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
       const repoId = hashId(path);
       await this.syncWorktreeIndex(repoId, path, worktrees, indexedBranches, {
         signal,
         saveRepo: () => this.upsertRepoRow(repoId, profile.id, basename(path), path, "scan")
       });
-      seenRepoIds.push(repoId);
+      seenRepoIds.add(repoId);
       if (indexedBranches === null) {
         // Record the attempt so one temporarily unreadable repo does not turn
         // the one-time migration repair into an every-launch full rescan. The
         // daily scan (or an explicit refresh) retries it normally.
-        signal?.throwIfAborted();
+        signal.throwIfAborted();
         this.markRemoteBranchesIndexed(repoId);
       }
       await this.yieldToEventLoop();
     }
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
+    // Failure to list a discovered checkout isn't evidence of deletion.
+    // Match primary and linked paths in one pass; an unrelated broken clone
+    // must not prevent pruning repositories genuinely removed from the roots.
+    const resolvedCount = seenRepoIds.size;
+    if (unread.size > 0 && everyRootReadable && resolvedCount > 0) {
+      const paths = new Set(await mapLimit([...unread], DISCOVERY_CONCURRENCY, resolveComparablePath));
+      signal.throwIfAborted();
+      const rows = this.db.prepare(`
+        SELECT r.id, r.path, w.path AS checkout FROM repos r
+        LEFT JOIN worktrees w ON w.repo_id = r.id AND w.is_primary = 0
+        WHERE r.profile_id = ? AND r.source = 'scan'
+      `).all(profile.id) as { id: string; path: string; checkout: string | null }[];
+      for (const row of rows) {
+        if (paths.has(comparablePath(row.path)) ||
+            (row.checkout !== null && paths.has(comparablePath(row.checkout)))) {
+          seenRepoIds.add(row.id);
+        }
+      }
+    }
     const pruned = this.db.transaction(() => {
-      const removed = canPruneFromScan(profile, everyRootReadable, seenRepoIds.length)
-        ? this.pruneScannedRepos(profile.id, seenRepoIds)
+      const removed = canPruneFromScan(profile, everyRootReadable, resolvedCount)
+        ? this.pruneScannedRepos(profile.id, [...seenRepoIds])
         : [];
       // The scan clock records that a discovery pass got to look, which is a
       // weaker claim than the one pruning needs: a readable root that holds no
