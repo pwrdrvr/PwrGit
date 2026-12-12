@@ -44,16 +44,14 @@ type Harness = {
 };
 
 async function measureMenu(page: Page, entries: EntrySpec[]): Promise<MenuGeometry> {
-  await page.evaluate((list) => (window as unknown as { __harness: Harness }).__harness.mount(list), entries);
-  // Placement runs in a layout effect; read after the next two frames.
-  const geometry = await page.evaluate(
-    () =>
-      new Promise<MenuGeometry | null>((resolve) =>
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() => resolve((window as unknown as { __harness: Harness }).__harness.measure()))
-        )
-      )
-  );
+  // `mount` commits synchronously, placement (a layout effect) included, so
+  // the menu is measured in the same task. Waiting for animation frames
+  // instead took 1-2s per menu in CI's hidden windows.
+  const geometry = await page.evaluate((list) => {
+    const h = (window as unknown as { __harness: Harness }).__harness;
+    h.mount(list);
+    return h.measure();
+  }, entries);
   if (geometry === null) throw new Error("the menu did not render");
   return geometry;
 }
@@ -186,7 +184,7 @@ test.describe("Context menu geometry", () => {
 
   test("any menu keeps its rows, labels and headings on the grid", async () => {
     const runs = Number(process.env["MBT_RUNS"] ?? 40);
-    test.setTimeout(30_000 + runs * 500);
+    test.setTimeout(30_000 + runs * 1_000);
     await fc.assert(
       fc.asyncProperty(menu, async (entries) => check(entries, await measureMenu(page, entries))),
       { numRuns: runs }

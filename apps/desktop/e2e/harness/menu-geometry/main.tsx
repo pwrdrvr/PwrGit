@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import "../../../src/renderer/src/styles/app.css";
 import { ContextMenu, type MenuItem } from "../../../src/renderer/src/features/shell/ContextMenu";
@@ -82,7 +83,11 @@ const harness = {
     const items: MenuItem[] = entries.map((entry) =>
       entry.type === "item" ? { ...entry, onSelect: noop } : entry
     );
-    root.render(<ContextMenu x={16} y={16} label="Generated menu" items={items} onClose={noop} />);
+    // Synchronous, so the caller can measure in the same task: the layout
+    // effect that places the menu runs inside this commit.
+    flushSync(() => {
+      root!.render(<ContextMenu x={16} y={16} label="Generated menu" items={items} onClose={noop} />);
+    });
   },
   measure(): MenuGeometry | null {
     const menu = document.querySelector<HTMLElement>(".pop-menu");
