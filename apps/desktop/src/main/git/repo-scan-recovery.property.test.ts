@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -27,31 +27,43 @@ function fixture() {
   };
 }
 
-it("retains a pinned checkout through partial Git failure while pruning removed roots", async () => {
-  const { a, b, mine, other, db, profiles, close } = fixture();
-  const indexer = new RepoIndexer(db, createSystemGit());
-  try {
-    await indexer.rescanProfile(other);
-    const initial = await indexer.rescanProfile(mine);
-    const id = initial.find((repo) => repo.name === "b")!.id;
-    indexer.setRepoPinned(id, true);
-    indexer.setRepoOrder(mine.id, [id]);
-    const current = profiles.setRoots(mine.id, [a, b])!;
-    // The walk still sees .git, but Git cannot list this checkout.
-    const head = join(b, ".git", "HEAD");
-    renameSync(head, head + ".saved");
-    const partial = await indexer.rescanProfile(current);
-    expect(await indexer.unscannedRepoDirs(current)).toEqual([b]);
-    renameSync(head + ".saved", head);
-    const recovered = await indexer.rescanProfile(current);
-    expect(recovered.find((repo) => repo.id === id)).toMatchObject({ pinned: true, order: 0 });
-    expect(partial.map((repo) => repo.name).sort()).toEqual(["a", "b"]);
-    expect(indexer.listRepos(other.id).map((repo) => repo.name)).toEqual(["sibling"]);
-    expect(await indexer.unscannedRepoDirs(current)).toEqual([]);
-  } finally {
-    close();
+it.each(["primary", "linked"] as const)(
+  "retains a pinned %s checkout through partial Git failure while pruning removed roots",
+  async (kind) => {
+    const { a, b, mine, other, db, profiles, close } = fixture();
+    const indexer = new RepoIndexer(db, createSystemGit());
+    try {
+      await indexer.rescanProfile(other);
+      let path = b;
+      if (kind === "linked") {
+        path = join(b, "..", "linked");
+        execFileSync("git", ["-C", b, "-c", "user.name=Test", "-c", "user.email=test@example.test",
+          "-c", "commit.gpgSign=false", "commit", "--allow-empty", "-m", "root"]);
+        execFileSync("git", ["-C", b, "worktree", "add", "-q", "--detach", path]);
+      }
+      const initial = await indexer.rescanProfile(mine);
+      const id = initial.find((repo) => repo.name === "b")!.id;
+      indexer.setRepoPinned(id, true);
+      indexer.setRepoOrder(mine.id, [id]);
+      const current = profiles.setRoots(mine.id, [a, path])!;
+      // The walk still sees .git, but Git cannot list this checkout.
+      const head = kind === "linked" ? join(path, ".git") : join(path, ".git", "HEAD");
+      renameSync(head, head + ".saved");
+      if (kind === "linked") writeFileSync(head, "gitdir: missing\n");
+      const partial = await indexer.rescanProfile(current);
+      expect(await indexer.unscannedRepoDirs(current)).toEqual([path]);
+      if (kind === "linked") rmSync(head);
+      renameSync(head + ".saved", head);
+      const recovered = await indexer.rescanProfile(current);
+      expect(recovered.find((repo) => repo.id === id)).toMatchObject({ pinned: true, order: 0 });
+      expect(partial.map((repo) => repo.name).sort()).toEqual(["a", "b"]);
+      expect(indexer.listRepos(other.id).map((repo) => repo.name)).toEqual(["sibling"]);
+      expect(await indexer.unscannedRepoDirs(current)).toEqual([]);
+    } finally {
+      close();
+    }
   }
-});
+);
 
 async function replayRootChange(block: "probe" | "write") {
   const { a, b, mine, other, db, profiles, close } = fixture();
