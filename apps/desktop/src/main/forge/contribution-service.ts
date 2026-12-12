@@ -713,9 +713,11 @@ export class ContributionService {
     this.validateLocalScope(scope.profileId, scope.host);
     const job = this.ledgerJobs.get(accountKey(scope));
     job?.controller.abort();
-    await job?.done.catch(() => undefined);
+    // Abort fences checkpoint and commit writes. Clear before yielding so a
+    // restart cannot plan an incremental sync from coverage about to vanish.
     this.ledger.clear(scope);
     this.linesUnanswered.delete(accountKey(scope));
+    await job?.done.catch(() => undefined);
   }
   protected async collect(
     scope: Pick<ContributionAccountScope, "profileId" | "host">,
