@@ -18,7 +18,7 @@ import { useFocusTrap } from "./useFocusTrap";
  *
  * Dismissal here means "the user asked to leave". A dialog mid-flight (a push
  * running, a clone in progress) should pass an `onClose` that refuses, exactly
- * as its backdrop click already does — this hook does not decide that.
+ * as its disabled Close button does — this hook does not decide that.
  */
 export function useModal<T extends HTMLElement = HTMLDivElement>({
   onClose,

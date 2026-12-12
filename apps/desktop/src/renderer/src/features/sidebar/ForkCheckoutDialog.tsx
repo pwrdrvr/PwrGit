@@ -261,7 +261,8 @@ export function ForkCheckoutDialog({
   return (
     // A click on the backdrop does nothing: this is a form, and closing it
     // throws away what was typed. A stray click past the panel's edge is
-    // easy, so only Close, Cancel and Escape leave.
+    // easy, so only Close, the footer's Not now (Cancel while a fork runs)
+    // and Escape leave.
     <div className="overlay-backdrop clone-backdrop">
       <div
         ref={modalRef}

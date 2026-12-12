@@ -37,13 +37,17 @@ afterEach(async () => {
   container.remove();
   vi.resetAllMocks();
 });
-const open = async (answer: ForkTrackingOffer | null, entry: ForkTrackingEntry = { from: "pull" }) => {
+const open = async (
+  answer: ForkTrackingOffer | null,
+  entry: ForkTrackingEntry = { from: "pull" },
+  onClose: () => void = () => undefined
+) => {
   dispatchMock.mockImplementation((name: string) => Promise.resolve(
     name === "repo:refreshIdentities" ? ok({ changed: 0, outcomes: [] })
       : name === "remote:inspectForkTracking" ? ok(answer) : ok(null)
   ));
   await act(async () => root.render(<ForkTrackingRecoveryDialog repo={repo} worktreeId="wt-a"
-    entry={entry} onRepaired={onRepaired} onClose={() => undefined} />));
+    entry={entry} onRepaired={onRepaired} onClose={onClose} />));
 };
 const dialog = () => container.querySelector(".fork-tracking-dialog")!;
 const button = (label: string) =>
@@ -92,4 +96,17 @@ it("says there is nothing to change when the branch no longer tracks the origina
   expect(dialog().textContent).toContain("Nothing to change");
   expect(button("Use my fork")).toBeUndefined();
   expect(button("Re-check")).toBeDefined();
+});
+
+it("keeps the fork you picked when a click lands on the backdrop", async () => {
+  const onClose = vi.fn();
+  await open(offer([fork("origin", "riverbend"), fork("lumen", "lumen-co")]), { from: "pull" }, onClose);
+  const radios = [...dialog().querySelectorAll<HTMLInputElement>(".fork-tracking-pick input[type=radio]")];
+  await act(async () => radios[1]!.click());
+  const backdrop = container.querySelector<HTMLElement>(".overlay-backdrop")!;
+  await act(async () => backdrop.click());
+  expect(onClose).not.toHaveBeenCalled();
+  expect(afterFork()).toBe("lumen-co/sparkline");
+  await act(async () => dialog().querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click());
+  expect(onClose).toHaveBeenCalledTimes(1);
 });
