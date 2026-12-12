@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.76.0 - 2026-12-12
+
+- Menus - Use more compact menus and copy a repository’s forge URL or its fork parent URL from the repository menu.
+- Clone and Fork - Keep the form open when you click outside it.
+- Notifications - Restore toast shadows and keep the update card steady as its contents change.
+- Contributions - Count closes and reopens that occur in the same second as a pull request merge.
+
 ## v0.75.1 - 2026-12-12
 
 - Repositories - Preserve pins when a rescan cannot read a checkout or is superseded by a newer scan.
