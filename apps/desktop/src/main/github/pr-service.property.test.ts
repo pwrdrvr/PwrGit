@@ -382,3 +382,49 @@ it("polls PR numbers during ref discovery and serializes branch and commit write
     close();
   }
 });
+
+// A number poll changes status only. It does not renew the branch/SHA
+// association TTL, so an identical answer should cause no writes at all.
+async function replayStatusPoll(history: number, states: PrSummary["state"][]) {
+  let answer = pr;
+  const { db, prs, close } = fixture(async () => stdoutOk(origin), async () => new Map(), {
+    fetchPrsByNumbers: async () => new Map([[answer.number, answer]])
+  });
+  try {
+    const insert = db.prepare(`INSERT INTO commit_pr (repo_id, commit_sha, number, url, title, state)
+      VALUES (?, ?, @number, @url, @title, @state)`);
+    const hashes = Array.from({ length: history }, (_, i) => i.toString(16).padStart(40, "0"));
+    for (const hash of hashes) insert.run("repo", hash, pr);
+    insert.run("other", hashes[0]!, pr);
+    db.prepare(`INSERT INTO local_branches (id, repo_id, name, full_name)
+      VALUES ('local', 'repo', ?, ?)`).run(branch, "refs/heads/" + branch);
+    db.prepare(`INSERT INTO branch_pr (repo_id, branch, number, url, title, state)
+      VALUES ('repo', ?, @number, @url, @title, @state)`).run(branch, pr);
+    const changes = db.prepare("SELECT total_changes()").pluck();
+    for (const state of states) {
+      const moved = state !== answer.state;
+      answer = { ...pr, state };
+      const before = Number(changes.get());
+      const delta = await prs.refreshPrNumbers("repo", [pr.number]);
+      const writes = Number(changes.get()) - before;
+      expect(delta.branches.size).toBe(Number(moved));
+      expect(delta.commits.size).toBe(moved ? history : 0);
+      expect(prs.cachedBranchPr("repo", branch)?.state).toBe(state);
+      expect(prs.cachedCommitPrs("repo", hashes).get(hashes[0]!)?.state).toBe(state);
+      expect(prs.cachedCommitPrs("other", hashes).get(hashes[0]!)?.state).toBe(pr.state);
+      if (!moved) expect(writes).toBe(0);
+    }
+  } finally {
+    close();
+  }
+}
+
+it("does not rewrite history or the search index for an unchanged PR", async () => {
+  await replayStatusPoll(1, ["open"]);
+});
+
+it("only writes status transitions across repeated history polls", async () => {
+  for (const history of [2, 4, 8]) {
+    await replayStatusPoll(history, ["closed", "closed", "open", "merged", "merged"]);
+  }
+});
