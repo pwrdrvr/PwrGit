@@ -522,7 +522,6 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
   position: relative;
   display: flex;
   align-items: stretch;
-  gap: 2px;
   height: 156px;
   isolation: isolate;
 }
@@ -532,6 +531,7 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
   inset: 0;
   border-block-end: 1px solid var(--border-default);
   background: repeating-linear-gradient(to bottom, var(--border-subtle) 0 1px, transparent 1px 25%);
+  pointer-events: none;
 }
 .usage-overview__bar {
   flex: 1 1 0;
@@ -539,9 +539,10 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
   position: relative;
   border-radius: 2px 2px 0 0;
 }
-.usage-overview__bar:is(:hover, :focus-visible) { background: var(--accent-tint); z-index: 1; }
+.usage-overview__bar:is(:hover, :focus-visible) { background: var(--accent-tint); }
+.usage-overview__bar:focus-visible { outline-offset: -1px; }
 .usage-overview__bar.is-uncovered { background: repeating-linear-gradient(135deg, var(--border-subtle) 0 1px, transparent 1px 6px); }
-.usage-overview__stack { display: flex; flex-direction: column-reverse; height: 100%; overflow: hidden; border-radius: inherit; }
+.usage-overview__stack { display: flex; flex-direction: column-reverse; height: 100%; margin-inline: 1px; overflow: hidden; border-radius: inherit; }
 .usage-overview__stack span { width: 100%; }
 .usage-overview__bar.is-current .usage-overview__stack span {
   background-image: repeating-linear-gradient(135deg, transparent 0 3px, color-mix(in srgb, var(--bg-app) 55%, transparent) 3px 5px);
@@ -552,11 +553,17 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
 /* Sits on top of the current bar's stack; `bottom` is set from its height. */
 .usage-overview__sofar {
   position: absolute;
+  z-index: 3;
   left: 50%;
   transform: translateX(-50%);
+  padding: 0 2px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--bg-app) 84%, transparent);
   white-space: nowrap;
   color: var(--accent);
   font: 600 10px var(--font-mono);
+  pointer-events: none;
+  user-select: none;
 }
 .usage-overview__tick {
   position: absolute;
@@ -566,6 +573,8 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
   white-space: nowrap;
   font: 10px var(--font-mono);
   color: var(--text-secondary);
+  pointer-events: none;
+  user-select: none;
 }
 .usage-overview__tick.is-first { left: 0; transform: none; }
 .usage-overview__tick.is-last { left: auto; right: 0; transform: none; }
@@ -672,6 +681,7 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
   inset-inline: 0;
   height: 1px;
   background: var(--border-subtle);
+  pointer-events: none;
 }
 .lines-chart__rule.is-zero { background: var(--border-default); }
 /* The scale cut: a band in the page color that breaks every bar crossing it. */
@@ -683,7 +693,7 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
   border-block: 1px dashed var(--border-default);
   pointer-events: none;
 }
-.lines-chart__seg { position: absolute; inset-inline: 0; }
+.lines-chart__seg { position: absolute; inset-inline: 1px; }
 .lines-chart__seg.is-deleted { opacity: .5; }
 .usage-overview__bar.is-current .lines-chart__seg {
   background-image: repeating-linear-gradient(135deg, transparent 0 3px, color-mix(in srgb, var(--bg-app) 55%, transparent) 3px 5px);
@@ -691,7 +701,7 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
 /* Some of this bar's PRs have no line count yet: a dotted cap, never a 0. */
 .lines-chart__cap {
   position: absolute;
-  inset-inline: 0;
+  inset-inline: 1px;
   height: 4px;
   border-top: 2px dotted var(--status-warning);
 }

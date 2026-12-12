@@ -678,4 +678,49 @@ describe("live Contributions window", () => {
       { numRuns: 100 }
     );
   });
+
+  it("keeps the chart tooltip mounted when moving directly between sibling bars and hides on chart exit", async () => {
+    await mount();
+    const bars = [
+      ...container.querySelectorAll<HTMLElement>(".usage-overview__bar")
+    ];
+    expect(bars.length).toBeGreaterThan(2);
+    const first = bars[0]!;
+    const second = bars[1]!;
+
+    await act(async () => {
+      first.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    const tooltipEl = document.querySelector("[data-viewport-tooltip]");
+    expect(tooltipEl).not.toBeNull();
+    const firstHeading = document.querySelector(
+      ".contributions-chart-tip strong"
+    )?.textContent;
+    expect(firstHeading).toBeTruthy();
+
+    // Moving directly from bar 0 into sibling bar 1 updates the tooltip in place
+    // without unmounting and remounting the portalled tooltip node.
+    await act(async () => {
+      first.dispatchEvent(
+        new MouseEvent("mouseout", { bubbles: true, relatedTarget: second })
+      );
+      second.dispatchEvent(
+        new MouseEvent("mouseover", { bubbles: true, relatedTarget: first })
+      );
+    });
+    expect(document.querySelector("[data-viewport-tooltip]")).toBe(tooltipEl);
+    const secondHeading = document.querySelector(
+      ".contributions-chart-tip strong"
+    )?.textContent;
+    expect(secondHeading).toBeTruthy();
+    expect(secondHeading).not.toBe(firstHeading);
+
+    // Leaving the chart altogether dismisses the tooltip.
+    await act(async () => {
+      second.dispatchEvent(
+        new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })
+      );
+    });
+    expect(document.querySelector(".contributions-chart-tip")).toBeNull();
+  });
 });

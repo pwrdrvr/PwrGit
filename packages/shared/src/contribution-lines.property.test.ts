@@ -1,11 +1,14 @@
 import fc from "fast-check";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  aggregateAuthorFlow,
   aggregateContributions,
   contributionLineCounts,
+  contributionRows,
   contributionScaleCut,
   contributionTickStep,
   contributionWindow,
+  type ContributionEvent,
   type ContributionRecord
 } from "./contributions";
 
@@ -264,5 +267,175 @@ describe("scale cut", () => {
       })
     );
     expect(contributionTickStep(1_400)).toBe(500);
+  });
+});
+
+describe("scaling work bounds and author flow oracle", () => {
+  it("parses each landing timestamp at most once in contributionLineCounts and hoists bounds in contributionRows", () => {
+    const records: ContributionRecord[] = Array.from({ length: 400 }, (_, i) => ({
+      id: `SC_${i}`,
+      repo: repos[i % repos.length]!,
+      number: i + 1,
+      mergedAt: new Date(Date.UTC(2026, 10, 1 + (i % 28), i % 24, i % 60)).toISOString(),
+      mergedBy: "U1",
+      author: "U1",
+      baseRef: i % 15 === 0 ? "main" : "develop",
+      headRef: i % 15 === 0 ? "develop" : `feat-${i}`,
+      additions: 100 + i,
+      deletions: 20 + (i % 30)
+    }));
+
+    const parseSpy = vi.spyOn(Date, "parse");
+    try {
+      parseSpy.mockClear();
+      contributionLineCounts(records);
+      // Schwartzian pre-parse: O(N) Date.parse calls, never O(N log N) inside sort.
+      expect(parseSpy.mock.calls.length).toBeLessThanOrEqual(records.length);
+
+      parseSpy.mockClear();
+      contributionRows(records, "U1", window, { unit: "lines" });
+      // Window start/end parsed once, not per row.
+      expect(parseSpy.mock.calls.length).toBeLessThanOrEqual(records.length + 2);
+    } finally {
+      parseSpy.mockRestore();
+    }
+  });
+
+  it("aggregateAuthorFlow matches an independent per-PR state oracle across lifecycles and bounds Date.parse", () => {
+    const baseMs = Date.UTC(2026, 9, 25, 0, 0, 0);
+    const prArb = fc.record({
+      // Spans before start (Oct 25), inside window (Nov 1..30), and after end (Dec 1..5).
+      createdOffsetH: fc.integer({ min: 0, max: 42 * 24 }),
+      transitions: fc.array(
+        fc.record({
+          kind: fc.constantFrom<"closed" | "reopened">("closed", "reopened"),
+          deltaH: fc.integer({ min: 1, max: 48 })
+        }),
+        { maxLength: 4 }
+      ),
+      reverseEvents: fc.boolean(),
+      frozen: fc.option(fc.constantFrom<"OPEN" | "CLOSED">("OPEN", "CLOSED"), { nil: undefined }),
+      mergeDeltaH: fc.option(fc.integer({ min: 1, max: 72 }), { nil: null }),
+      mergeCloseLagMs: fc.option(fc.integer({ min: -3_000, max: 3_000 }), { nil: null })
+    });
+
+    const naiveStateAt = (row: ContributionRecord, cutoff: number): "OPEN" | "CLOSED" | "MERGED" | null => {
+      if (Date.parse(row.lifecycle!.createdAt) >= cutoff) return null;
+      if (row.mergedAt && Date.parse(row.mergedAt) < cutoff) return "MERGED";
+      if (row.lifecycle!.frozenState) return row.lifecycle!.frozenState;
+      let state: "OPEN" | "CLOSED" = "OPEN";
+      const mergeMs = row.mergedAt ? Date.parse(row.mergedAt) : null;
+      for (const ev of [...row.lifecycle!.events].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
+        const at = Date.parse(ev.at);
+        if (at >= cutoff) break;
+        if (ev.kind === "merged") continue;
+        if (ev.kind === "closed" && mergeMs !== null && Math.abs(at - mergeMs) <= 5_000) continue;
+        state = ev.kind === "closed" ? "CLOSED" : "OPEN";
+      }
+      return state;
+    };
+
+    fc.assert(
+      fc.property(fc.array(prArb, { maxLength: 30 }), (specs) => {
+        const records: ContributionRecord[] = specs.map((spec, index) => {
+          let t = baseMs + spec.createdOffsetH * 3_600_000;
+          const createdAt = new Date(t).toISOString();
+          // frozenState only exists on historical PRs created before the window start.
+          const frozen = t < Date.parse(window.start) ? spec.frozen : undefined;
+          const events: ContributionEvent[] = [];
+          let state: "OPEN" | "CLOSED" | "MERGED" = "OPEN";
+          let evIdx = 0;
+          if (!frozen) {
+            for (const tr of spec.transitions) {
+              t += tr.deltaH * 3_600_000;
+              if (tr.kind === "closed" && state === "OPEN") {
+                events.push({ id: `E${index}_${evIdx++}`, kind: "closed", at: new Date(t).toISOString() });
+                state = "CLOSED";
+              } else if (tr.kind === "reopened" && state === "CLOSED") {
+                events.push({ id: `E${index}_${evIdx++}`, kind: "reopened", at: new Date(t).toISOString() });
+                state = "OPEN";
+              }
+            }
+          } else {
+            state = frozen;
+          }
+          let mergedAt: string | null = null;
+          if (!frozen && spec.mergeDeltaH !== null) {
+            if (state === "CLOSED") {
+              t += 3_600_000;
+              events.push({ id: `E${index}_${evIdx++}`, kind: "reopened", at: new Date(t).toISOString() });
+            }
+            t += spec.mergeDeltaH * 3_600_000;
+            mergedAt = new Date(t).toISOString();
+            events.push({ id: `E${index}_${evIdx++}`, kind: "merged", at: mergedAt });
+            if (spec.mergeCloseLagMs !== null) {
+              events.push({
+                id: `E${index}_${evIdx++}`,
+                kind: "closed",
+                at: new Date(t + spec.mergeCloseLagMs).toISOString()
+              });
+            }
+            state = "MERGED";
+          }
+          return {
+            id: `AF_${index}`,
+            repo: repos[index % repos.length]!,
+            number: index + 1,
+            mergedAt,
+            mergedBy: mergedAt ? "U1" : null,
+            author: "U1",
+            lifecycle: {
+              createdAt,
+              updatedAt: new Date(t).toISOString(),
+              closedAt: state === "OPEN" ? null : new Date(t).toISOString(),
+              state,
+              events: spec.reverseEvents ? [...events].reverse() : events,
+              complete: true,
+              cursor: null,
+              ...(frozen ? { frozenState: frozen } : {})
+            }
+          };
+        });
+
+        const totalEvents = records.reduce((sum, r) => sum + r.lifecycle!.events.length, 0);
+        const parseSpy = vi.spyOn(Date, "parse");
+        let flow: ReturnType<typeof aggregateAuthorFlow>;
+        try {
+          parseSpy.mockClear();
+          flow = aggregateAuthorFlow(records, "U1", window);
+          // Linear Date.parse bound: each record's createdAt/mergedAt and each event parsed at most once,
+          // plus window/dayStart lookups (never 6× stateAt per row).
+          expect(parseSpy.mock.calls.length).toBeLessThanOrEqual(
+            2 * records.length + totalEvents + 100
+          );
+        } finally {
+          parseSpy.mockRestore();
+        }
+
+        const start = Date.parse(window.start);
+        const end = Date.parse(window.end);
+        const startStates = records.map((r) => naiveStateAt(r, start));
+        const endStates = records.map((r) => naiveStateAt(r, end));
+        const cohort = records.filter((r) => {
+          const c = Date.parse(r.lifecycle!.createdAt);
+          return c >= start && c < end;
+        });
+
+        expect(flow.baseline).toBe(startStates.filter((s) => s === "OPEN").length);
+        expect(flow.ending).toBe(endStates.filter((s) => s === "OPEN").length);
+        expect(flow.closedBaseline).toBe(startStates.filter((s) => s === "CLOSED").length);
+        expect(flow.closedEnding).toBe(endStates.filter((s) => s === "CLOSED").length);
+        expect(flow.unmergedBaseline).toBe(startStates.filter((s) => s === "OPEN" || s === "CLOSED").length);
+        expect(flow.unmergedEnding).toBe(endStates.filter((s) => s === "OPEN" || s === "CLOSED").length);
+        expect(flow.cohortCreated).toBe(cohort.length);
+        expect(flow.cohortMerged).toBe(
+          cohort.filter((r) => r.mergedAt && Date.parse(r.mergedAt) < end).length
+        );
+        expect(flow.cohortClosed).toBe(
+          cohort.filter((r) => naiveStateAt(r, end) === "CLOSED").length
+        );
+      }),
+      { numRuns: 100 }
+    );
   });
 });

@@ -1,10 +1,13 @@
 import {
+  memo,
   useEffect,
   useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type FocusEvent as ReactFocusEvent,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
   type RefObject
 } from "react";
@@ -34,7 +37,7 @@ import { WarningGlyph } from "../../lib/WarningGlyph";
 import { dispatch } from "../../lib/pwrgit";
 import { restoreFocus, useDismissable } from "../../lib/useDismissable";
 import { useModal } from "../../lib/useModal";
-import { hoverTooltip, useViewportTooltip } from "../../lib/useViewportTooltip";
+import { useViewportTooltip } from "../../lib/useViewportTooltip";
 import { SettingsSegmented } from "../settings/SettingsLayout";
 import {
   ContextMenu,
@@ -47,6 +50,7 @@ import {
   formatProgressBanner,
   formatProgressStamp,
   lineCoverage,
+  prepareContributionAccounts,
   summarizeCollectionProgress,
   type OrgFilter
 } from "./contribution-view";
@@ -531,12 +535,51 @@ const landingText = (prs: number, commits: number) =>
     .filter(Boolean)
     .join(" and ") || "0 pull requests";
 
+/**
+ * Lazy hover/focus tooltip handlers for sibling chart bars inside `barsRef`.
+ * Builds the tooltip JSX only on enter/focus for the active bar (instead of
+ * eagerly for every bar on every render) and avoids unmounting the tooltip
+ * when moving directly between sibling bars.
+ */
+function barTooltipHandlers(
+  tip: ReturnType<typeof useViewportTooltip>,
+  barsRef: RefObject<HTMLDivElement | null>,
+  renderDetail: () => ReactNode
+) {
+  const open = (
+    event: ReactMouseEvent<HTMLElement> | ReactFocusEvent<HTMLElement>
+  ) => {
+    if (!tip.show(event.currentTarget, renderDetail())) tip.hide();
+  };
+  return {
+    onMouseEnter: open,
+    onMouseLeave: (event: ReactMouseEvent<HTMLElement>) => {
+      if (
+        event.relatedTarget instanceof Node &&
+        barsRef.current?.contains(event.relatedTarget)
+      )
+        return;
+      tip.hideFrom(event);
+    },
+    onFocus: open,
+    onBlur: (event: ReactFocusEvent<HTMLElement>) => {
+      if (
+        event.relatedTarget instanceof Node &&
+        barsRef.current?.contains(event.relatedTarget)
+      )
+        return;
+      tip.blurFrom(event);
+    }
+  };
+}
+
 function LinesBar({
   bucket,
   data,
   geometry,
   colors,
   tip,
+  barsRef,
   heading,
   label,
   className,
@@ -551,6 +594,7 @@ function LinesBar({
   geometry: LinesGeometry;
   colors: ReadonlyMap<string, string>;
   tip: ReturnType<typeof useViewportTooltip>;
+  barsRef: RefObject<HTMLDivElement | null>;
   heading: string;
   label: string;
   className: string;
@@ -592,7 +636,7 @@ function LinesBar({
   const top = geometry.zero + geometry.add(bucket.added);
   const landings = landingText(bucket.total - bucket.commits, bucket.commits);
   const largest = bucket.largest;
-  const detail = (
+  const renderDetail = () => (
     <div className="contributions-chart-tip">
       <strong>
         {heading}{" "}
@@ -651,7 +695,7 @@ function LinesBar({
       className={className}
       tabIndex={focusable ? 0 : -1}
       aria-label={`${label}, ${bucket.total > 0 && bucket.counted === 0 ? "lines not counted yet" : `${bucket.added.toLocaleString()} lines added, ${bucket.deleted.toLocaleString()} deleted`}, ${landings}${current ? " so far" : ""}${uncounted ? `, ${uncounted} without line counts` : ""}${uncovered ? ", partial coverage" : ""}`}
-      {...hoverTooltip(tip, detail)}
+      {...barTooltipHandlers(tip, barsRef, renderDetail)}
     >
       {segments(bucket.addedValues, crossesUp, geometry.add).map((seg) => (
         <span
@@ -691,7 +735,7 @@ function LinesBar({
   );
 }
 
-function ContributionChart({
+const ContributionChart = memo(function ContributionChart({
   data,
   options,
   window,
@@ -699,7 +743,9 @@ function ContributionChart({
   collect,
   clock,
   colors,
-  lines
+  lineUnit,
+  scaleCut,
+  onScaleCut
 }: {
   data: ActivityData;
   options: ContributionOptions;
@@ -708,14 +754,17 @@ function ContributionChart({
   collect: boolean;
   clock: Intl.DateTimeFormat;
   colors: ReadonlyMap<string, string>;
-  /** The Lines unit: diverging bars, and whether a scale cut is wanted. */
-  lines: { cut: boolean; onCut: (cut: boolean) => void } | null;
+  /** Whether the chart is in the diverging Lines unit. */
+  lineUnit: boolean;
+  scaleCut: boolean;
+  onScaleCut: (cut: boolean) => void;
 }) {
   const tip = useViewportTooltip();
-  const geometry = lines ? linesGeometry(data.buckets, lines.cut) : null;
+  const barsRef = useRef<HTMLDivElement>(null);
+  const geometry = lineUnit ? linesGeometry(data.buckets, scaleCut) : null;
   // Whether a cut would apply with the chip on, so the chip can stay put.
-  const cuttable = lines
-    ? lines.cut
+  const cuttable = lineUnit
+    ? scaleCut
       ? Boolean(geometry!.upCut || geometry!.downCut)
       : Boolean(
           contributionScaleCut(data.buckets.map((bucket) => bucket.added)) ||
@@ -763,13 +812,13 @@ function ContributionChart({
               : "Daily activity"}
         </h3>
         <span className="usage-overview__chart-meta">
-          {lines && cuttable && (
+          {lineUnit && cuttable && (
             <button
               type="button"
               className="activity-control lines-cut-chip"
-              aria-pressed={lines.cut}
+              aria-pressed={scaleCut}
               title={cutText}
-              onClick={() => lines.onCut(!lines.cut)}
+              onClick={() => onScaleCut(!scaleCut)}
             >
               ≈ Scale cut
             </button>
@@ -859,11 +908,13 @@ function ContributionChart({
           </div>
         )}
         <div
+          ref={barsRef}
           className="usage-overview__bars"
           role="group"
           aria-label="Contribution chart"
           aria-description={geometry?.upCut || geometry?.downCut ? cutText : undefined}
           style={geometry ? { height: geometry.height } : undefined}
+          onMouseLeave={tip.hide}
           onKeyDown={(event) => {
             const step =
               event.key === "ArrowRight"
@@ -932,6 +983,7 @@ function ContributionChart({
                   geometry={geometry}
                   colors={colors}
                   tip={tip}
+                  barsRef={barsRef}
                   heading={`${weekly ? "Week of " : ""}${label}${current ? " · so far" : ""}`}
                   label={label}
                   className={`usage-overview__bar${current ? " is-current" : ""}${future ? " is-future" : ""}${uncovered || collect ? " is-uncovered" : ""}`}
@@ -950,7 +1002,7 @@ function ContributionChart({
                   }
                 />
               );
-            const detail = (
+            const renderDetail = () => (
               <div className="contributions-chart-tip">
                 <strong>
                   {weekly ? "Week of " : ""}
@@ -981,7 +1033,7 @@ function ContributionChart({
                 className={`usage-overview__bar${current ? " is-current" : ""}${future ? " is-future" : ""}${uncovered || collect ? " is-uncovered" : ""}`}
                 tabIndex={index === 0 || current ? 0 : -1}
                 aria-label={`${label}, ${bucket.total} pull requests${current ? " so far" : ""}${uncovered ? ", partial coverage" : ""}`}
-                {...hoverTooltip(tip, detail)}
+                {...barTooltipHandlers(tip, barsRef, renderDetail)}
               >
                 <div className="usage-overview__stack">
                   {data.series.map(
@@ -1023,7 +1075,7 @@ function ContributionChart({
       {tip.tooltipNode}
     </div>
   );
-}
+});
 
 export function ContributionScreen({ profileId }: { profileId: string }) {
   const [timezone, setTimezone] = useState(systemZone);
@@ -1129,10 +1181,22 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
       }) satisfies ContributionOptions,
     [metric, interval, unit, via]
   );
+  const prepared = useMemo(
+    () => prepareContributionAccounts(saved),
+    [saved]
+  );
   const viewWindow = bounds.window ?? todayWindow;
   const view = useMemo(
-    () => contributionView(saved, viewWindow, todayWindow, filters, options),
-    [saved, viewWindow, todayWindow, filters, options]
+    () =>
+      contributionView(
+        saved,
+        viewWindow,
+        todayWindow,
+        filters,
+        options,
+        prepared
+      ),
+    [saved, viewWindow, todayWindow, filters, options, prepared]
   );
   const colors = useMemo(
     () => new Map(view.orgs.map((org, index) => [org.id, laneColor(index)])),
@@ -2222,7 +2286,9 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
               collect={initialCollection || checking}
               clock={clock}
               colors={colors}
-              lines={lineUnit ? { cut: scaleCut, onCut: setScaleCut } : null}
+              lineUnit={lineUnit}
+              scaleCut={scaleCut}
+              onScaleCut={setScaleCut}
             />
           </div>
           <div
