@@ -200,7 +200,8 @@ export function ForkCheckoutDialog({
   }, [targets]);
 
   // Escape, the focus trap, and handing focus back to whatever opened this.
-  // It refuses while a fork is running, the same answer the backdrop gives.
+  // It refuses while a fork is running, the same answer the disabled Close
+  // button gives.
   const modalRef = useModal<HTMLDivElement>({
     onClose: () => {
       if (!busy) onClose();
@@ -258,19 +259,16 @@ export function ForkCheckoutDialog({
   };
 
   return (
-    <div
-      className="overlay-backdrop clone-backdrop"
-      onClick={() => {
-        if (!busy) onClose();
-      }}
-    >
+    // A click on the backdrop does nothing: this is a form, and closing it
+    // throws away what was typed. A stray click past the panel's edge is
+    // easy, so only Close, Cancel and Escape leave.
+    <div className="overlay-backdrop clone-backdrop">
       <div
         ref={modalRef}
         className="overlay-panel clone-dialog fork-checkout-dialog"
         role="dialog"
         aria-modal="true"
         aria-label={`Fork ${repoName}`}
-        onClick={(event) => event.stopPropagation()}
       >
         <div className="clone-dialog__title">
           <span className="clone-dialog__icon">

@@ -207,9 +207,10 @@ export function ForkRepoDialog({
 
   // Escape, the focus trap, and handing focus back to whatever opened this —
   // the contract ForkCheckoutDialog already had. It refuses while a fork is
-  // running, the same answer the backdrop gives. Without it Tab walked off the
-  // footer into the window behind the dialog (SC 2.4.3), and Escape worked only
-  // from the two search fields, each of which called onClose itself.
+  // running, the same answer the disabled Close button gives. Without it Tab
+  // walked off the footer into the window behind the dialog (SC 2.4.3), and
+  // Escape worked only from the two search fields, each of which called
+  // onClose itself.
   const modalRef = useModal<HTMLDivElement>({
     onClose: () => {
       if (!busy) onClose();
@@ -819,12 +820,10 @@ export function ForkRepoDialog({
   const cloning = action.kind !== "reveal_existing" && !inPlaceMode;
 
   return (
-    <div
-      className="overlay-backdrop clone-backdrop"
-      onClick={() => {
-        if (!busy) onClose();
-      }}
-    >
+    // A click on the backdrop does nothing: this is a form, and closing it
+    // throws away what was typed. A stray click past the panel's edge is
+    // easy, so only Close, Cancel and Escape leave.
+    <div className="overlay-backdrop clone-backdrop">
       <div
         ref={modalRef}
         tabIndex={-1}
@@ -832,7 +831,6 @@ export function ForkRepoDialog({
         role="dialog"
         aria-modal="true"
         aria-label="Fork a repository"
-        onClick={(event) => event.stopPropagation()}
       >
         <div className="clone-dialog__title">
           <span className="clone-dialog__icon">
