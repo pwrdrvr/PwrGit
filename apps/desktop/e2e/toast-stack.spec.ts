@@ -47,9 +47,9 @@ type Harness = {
   remove: (i: number) => Promise<void>;
   restartFails: (message: string | undefined) => void;
   click: (label: string) => Promise<boolean>;
-  counts: () => { observe: number; hostWrites: number };
+  counts: () => Promise<{ observe: number; hostWrites: number }>;
   resetCounts: () => void;
-  hostPointer: () => { overflows: boolean; pointerEvents: string; attr: string | undefined; insets: number[]; crushed: string[] };
+  hostPointer: () => Promise<{ overflows: boolean; pointerEvents: string; attr: string | undefined; insets: number[]; crushed: string[] }>;
   measure: () => Measure;
 };
 
@@ -62,7 +62,12 @@ async function boot(width: number, theme: "light" | "dark" = "light"): Promise<v
     BrowserWindow.getAllWindows()[0]!.setContentSize(w!, h!);
   }, [width, HEIGHT]);
   const url = new URL(page.url());
-  url.search = theme === "dark" ? "?theme=dark" : "";
+  // PWRGIT_HARNESS_SLOWRAF=<ms> rehearses a CI runner's starved frames.
+  const search = new URLSearchParams();
+  if (theme === "dark") search.set("theme", "dark");
+  const slowRaf = process.env["PWRGIT_HARNESS_SLOWRAF"];
+  if (slowRaf !== undefined && slowRaf !== "") search.set("slowraf", slowRaf);
+  url.search = search.toString();
   await page.goto(url.toString());
   await page.waitForFunction(() => "__harness" in window);
   await page.evaluate(() => (window as unknown as { __harness: Harness }).__harness.ready);
@@ -220,10 +225,12 @@ test("shots", async () => {
 // Models. Committed run counts stay small (each run reloads the page);
 // PWRGIT_MODEL_RUNS raises them for a local search.
 
-// The card model settles every step in Chromium (about 6 s a run), so CI
-// keeps three; the 144-run local search found nothing past the pinned cases.
-const CARD_RUNS = Number(process.env["PWRGIT_MODEL_RUNS"] ?? 3);
-const RUNS = Number(process.env["PWRGIT_MODEL_RUNS"] ?? 10);
+// The card model needs no frames, so it stays cheap even on a CI runner that
+// draws about one frame a second; the stack model waits a frame per step, so
+// CI keeps it short. Locally: 500 card and 200 stack runs found nothing past
+// the pinned cases.
+const CARD_RUNS = Number(process.env["PWRGIT_MODEL_RUNS"] ?? 25);
+const RUNS = Number(process.env["PWRGIT_MODEL_RUNS"] ?? 4);
 const call = <K extends keyof Harness>(name: K, ...args: unknown[]) =>
   page.evaluate(
     ([n, a]) => {
@@ -402,6 +409,7 @@ test("model: the stack takes the pointer exactly while it scrolls, and never cru
 
 for (const n of [4, 8, 16]) {
   test(`adding ${n} cards one at a time observes each card once and writes only on a flip`, async () => {
+    test.setTimeout(120_000);
     await boot(1280);
     await call("resetCounts");
     for (let i = 0; i < n; i++) await call("add", i);

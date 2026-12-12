@@ -1,4 +1,5 @@
 import { StrictMode } from "react";
+import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { ToastHost } from "../../../src/renderer/src/features/shell/ToastHost";
 import { dismissToast, dismissToastGroup, dismissToastKey, showInfoToast, subscribeToasts } from "../../../src/renderer/src/lib/toast";
@@ -14,6 +15,24 @@ if (new URLSearchParams(location.search).get("theme") === "dark") {
   delete document.documentElement.dataset["theme"];
 }
 document.documentElement.dataset["platform"] = "darwin";
+
+// A hidden window on a CI runner gets animation frames about once a second,
+// so nothing here may wait on frames it does not need: React commits through
+// `flushSync`, promise work settles on macrotasks, and the cards' enter slide
+// and transitions are off (a card mid-slide would read as a shift anyway).
+// Only the ResizeObserver-driven checks wait for one rendering step.
+// `?slowraf=<ms>` delays every frame callback, to rehearse that runner here.
+const style = document.createElement("style");
+style.textContent = ".app-toast, .app-notice-toast { animation: none !important; } *, *::before, *::after { transition: none !important; }";
+document.head.append(style);
+const slowRaf = Number(new URLSearchParams(location.search).get("slowraf") ?? 0);
+if (slowRaf > 0) {
+  const raf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (callback) => {
+    setTimeout(() => raf(callback), slowRaf);
+    return 0;
+  };
+}
 
 /** Work counters for the scaling probes: `ResizeObserver.observe` calls, and
  *  writes to the host's `data-overflowing` attribute (a write of an unchanged
@@ -98,7 +117,7 @@ export type Measure = {
   clipped: string[];
   /** A failed Restart is explaining itself: the one state allowed to grow. */
   failure: boolean;
-  /** The update card (the stack's last child), or null when none is drawn. */
+  /** The update card, or null when none is drawn. */
   card: Box | null;
   /** The card's trailing button — the slot a click aimed at Cancel lands in. */
   trailing: { box: Box; label: string } | null;
@@ -139,7 +158,9 @@ function measure(): Measure {
   const right = Math.min(innerWidth, r.left + parseFloat(style.borderLeftWidth) + host.clientWidth);
   const bottom = Math.min(innerHeight, r.top + parseFloat(style.borderTopWidth) + host.clientHeight);
   const children = [...host.children].filter((child) => child.getBoundingClientRect().height > 0);
-  const card = children.at(-1) ?? null;
+  // The update card by name: the stack's last card can be an outcome notice
+  // ("Download canceled") standing on its own countdown.
+  const card = host.querySelector<HTMLElement>(".app-update");
   let trailing: Measure["trailing"] = null;
   if (card !== null) {
     for (const button of card.querySelectorAll("button")) {
@@ -188,17 +209,14 @@ function measure(): Measure {
   };
 }
 
-/** Two frames, then every finite animation (a card's enter slide) at rest:
- *  a transform mid-flight would read as a shift. The indeterminate sweep is
- *  infinite and moves only its own bar. */
-const frame = async () => {
-  await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-  await Promise.all(
-    document.getAnimations()
-      .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
-      .map((animation) => animation.finished.catch(() => undefined))
-  );
+/** Let promise work and any scheduled React render finish: a few macrotasks,
+ *  no frames. */
+const settle = async () => {
+  for (let i = 0; i < 3; i++) await new Promise<void>((resolve) => setTimeout(resolve, 0));
 };
+
+/** One rendering step: where ResizeObserver delivers. */
+const rendered = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 let root: Root | undefined;
 let hostWatch: MutationObserver | undefined;
@@ -213,12 +231,13 @@ async function mount(): Promise<void> {
   unsubscribe();
   restartFailure = undefined;
   root = createRoot(document.getElementById("root")!);
-  root.render(
+  const next = root;
+  flushSync(() => next.render(
     <StrictMode>
       <ToastHost repos={[]} onReveal={() => {}} />
     </StrictMode>
-  );
-  await frame();
+  ));
+  await settle();
   hostWatch = new MutationObserver((records) => {
     counts.hostWrites += records.length;
   });
@@ -238,55 +257,31 @@ const harness = {
   reset: mount,
   checkPhases,
   async emit(events: Phase["events"]) {
-    for (const [channel, payload] of events) emit(channel, payload);
-    await frame();
+    flushSync(() => {
+      for (const [channel, payload] of events) emit(channel, payload);
+    });
+    await settle();
   },
   /** A standing, grouped notice above the update card — the screenshot's CPU capture. */
   async notice(on: boolean) {
-    if (!on) {
-      dismissToastGroup("hot-cpu-profile");
-    } else {
-      showInfoToast({
-        key: "hot-cpu-profile:/example/renderer-hot-0001.cpuprofile",
-        title: "Renderer CPU profile captured",
-        message: "Saved renderer-hot-0001.cpuprofile. Matched Spike (threshold 50% over one 2 s sample; measured 69.0% at trigger, 69.0% peak).",
-        facts: [
-          { label: "Source", value: "Local app on widget-studio.local" },
-          { label: "Captured", value: "Dec 12, 2026, 12:36:19 AM EST" },
-          { label: "Session", value: "hot-cpu-2026-12-11-2304-a56fa3" }
-        ],
-        sticky: true,
-        dismissGroup: { key: "hot-cpu-profile", label: "CPU profile notices" },
-        copyText: "renderer-hot-0001.cpuprofile"
-      });
-    }
-    await frame();
+    flushSync(() => notice(on));
+    await settle();
   },
   /** `n` standing, ungrouped cards: enough of them overflow the column. */
   async crowd(n: number) {
-    for (let i = 0; i < n; i++) {
-      showInfoToast({
-        key: `crowd:${i}`,
-        title: `widget-${String(i + 1).padStart(2, "0")} needs attention`,
-        message: "Its origin could not be reached. Fetch again once the network is back.",
-        sticky: true
-      });
-    }
-    await frame();
+    flushSync(() => {
+      for (let i = 0; i < n; i++) standing(i);
+    });
+    await settle();
   },
   /** One standing card, keyed by `i`, and its removal. */
   async add(i: number) {
-    showInfoToast({
-      key: `crowd:${i}`,
-      title: `widget-${String(i + 1).padStart(2, "0")} needs attention`,
-      message: "Its origin could not be reached. Fetch again once the network is back.",
-      sticky: true
-    });
-    await frame();
+    flushSync(() => standing(i));
+    await settle();
   },
   async remove(i: number) {
-    dismissToastKey(`crowd:${i}`);
-    await frame();
+    flushSync(() => dismissToastKey(`crowd:${i}`));
+    await settle();
   },
   restartFails(message: string | undefined) {
     restartFailure = message;
@@ -297,17 +292,22 @@ const harness = {
       .find((b) => b.getAttribute("aria-hidden") !== "true" && b.firstChild?.textContent === label);
     if (button === undefined) return false;
     button.click();
-    await frame();
-    await frame();
+    await settle();
     return true;
   },
-  counts: () => ({ ...counts }),
+  /** After one rendering step, so the overflow watch has run. */
+  async counts() {
+    await rendered();
+    return { ...counts };
+  },
   resetCounts() {
     counts.observe = 0;
     counts.hostWrites = 0;
   },
-  /** The host's scroll state and whether it takes the pointer itself. */
-  hostPointer() {
+  /** The host's scroll state and whether it takes the pointer itself, after
+   *  one rendering step (the attribute comes from a ResizeObserver). */
+  async hostPointer() {
+    await rendered();
     const host = document.querySelector<HTMLElement>(".toast-host")!;
     return {
       overflows: host.scrollHeight > host.clientHeight,
@@ -323,3 +323,33 @@ const harness = {
   measure
 };
 (window as unknown as { __harness: typeof harness }).__harness = harness;
+
+function standing(i: number): void {
+  showInfoToast({
+    key: `crowd:${i}`,
+    title: `widget-${String(i + 1).padStart(2, "0")} needs attention`,
+    message: "Its origin could not be reached. Fetch again once the network is back.",
+    sticky: true
+  });
+}
+
+/** A standing, grouped notice above the update card — the screenshot's CPU capture. */
+function notice(on: boolean): void {
+  if (!on) {
+    dismissToastGroup("hot-cpu-profile");
+  } else {
+    showInfoToast({
+      key: "hot-cpu-profile:/example/renderer-hot-0001.cpuprofile",
+      title: "Renderer CPU profile captured",
+      message: "Saved renderer-hot-0001.cpuprofile. Matched Spike (threshold 50% over one 2 s sample; measured 69.0% at trigger, 69.0% peak).",
+      facts: [
+        { label: "Source", value: "Local app on widget-studio.local" },
+        { label: "Captured", value: "Dec 12, 2026, 12:36:19 AM EST" },
+        { label: "Session", value: "hot-cpu-2026-12-11-2304-a56fa3" }
+      ],
+      sticky: true,
+      dismissGroup: { key: "hot-cpu-profile", label: "CPU profile notices" },
+      copyText: "renderer-hot-0001.cpuprofile"
+    });
+  }
+}
