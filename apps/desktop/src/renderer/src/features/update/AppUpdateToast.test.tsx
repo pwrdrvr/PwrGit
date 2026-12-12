@@ -29,10 +29,28 @@ function emit(channel: EventChannel, payload: unknown): Promise<void> {
   });
 }
 
+/** What is drawn, without the copies the card stacks invisibly to hold its
+ *  height (every status line, every label a button slot can hold). */
+function visibleText(node: Element = container): string {
+  const copy = node.cloneNode(true) as Element;
+  for (const hidden of copy.querySelectorAll("[aria-hidden='true']")) hidden.remove();
+  return copy.textContent ?? "";
+}
+
 function button(label: string): HTMLButtonElement | undefined {
   return [...container.querySelectorAll("button")].find(
-    (candidate) => candidate.textContent === label
+    (candidate) =>
+      candidate.getAttribute("aria-hidden") !== "true" &&
+      visibleText(candidate) === label
   );
+}
+
+/** The Restart offer for `version`: the version rides in the tag, so the
+ *  status line is one every phase of the card can reserve. */
+function expectOffer(version: string): void {
+  expect(visibleText()).toContain("Update ready");
+  expect(visibleText()).toContain("Downloaded. Restart PwrGit to install it.");
+  expect(container.querySelector(".app-update__tag")?.textContent).toBe(`v${version}`);
 }
 
 function progressBar(): HTMLElement | null {
@@ -83,19 +101,18 @@ afterEach(async () => {
 describe("AppUpdateToast", () => {
   it("stays out of the way until an update is downloaded", async () => {
     await mount({ status: "idle" });
-    expect(container.textContent).toBe("");
+    expect(visibleText()).toBe("");
 
     await emit("app:updateStatus", { status: "downloading", version: "0.9.0" });
-    expect(container.textContent).toBe("");
+    expect(visibleText()).toBe("");
 
     await emit("app:updateStatus", { status: "downloaded", version: "0.9.0" });
-    expect(container.textContent).toContain("Update ready");
-    expect(container.textContent).toContain("Restart to update to v0.9.0.");
+    expectOffer("0.9.0");
   });
 
   it("shows a downloaded update that landed before the window mounted", async () => {
     await mount({ status: "downloaded", version: "0.9.0" });
-    expect(container.textContent).toContain("Restart to update to v0.9.0.");
+    expectOffer("0.9.0");
   });
 
   it("restarts through the install command and reports its refusal", async () => {
@@ -110,7 +127,7 @@ describe("AppUpdateToast", () => {
       "app:installUpdate",
       undefined
     );
-    expect(container.textContent).toContain("Dev preview (v420.0.0): no.");
+    expect(visibleText()).toContain("Dev preview (v420.0.0): no.");
     expect(button("Restart")?.disabled).toBe(false);
   });
 
@@ -118,19 +135,19 @@ describe("AppUpdateToast", () => {
     await mount({ status: "downloaded", version: "0.9.0" });
 
     await act(async () => button("Dismiss")?.click());
-    expect(container.textContent).toBe("");
+    expect(visibleText()).toBe("");
 
     await emit("app:updateStatus", { status: "downloaded", version: "0.9.0" });
-    expect(container.textContent).toBe("");
+    expect(visibleText()).toBe("");
 
     await emit("app:updateStatus", { status: "downloaded", version: "1.0.0" });
-    expect(container.textContent).toContain("Restart to update to v1.0.0.");
+    expectOffer("1.0.0");
   });
 
   it("brings a dismissed update back when the user asks the menu again", async () => {
     await mount({ status: "downloaded", version: "0.9.0" });
     await act(async () => button("Dismiss")?.click());
-    expect(container.textContent).toBe("");
+    expect(visibleText()).toBe("");
 
     await emit("app:updateCheckResult", { status: "checking" });
     await emit("app:updateCheckResult", {
@@ -138,7 +155,7 @@ describe("AppUpdateToast", () => {
       version: "0.9.0"
     });
 
-    expect(container.textContent).toContain("Restart to update to v0.9.0.");
+    expectOffer("0.9.0");
     // The sticky toast carries the outcome, so the transient notice must go
     // rather than claim a check is still running next to the answer.
     expect(toasts).toHaveLength(0);
@@ -150,7 +167,7 @@ describe("AppUpdateToast", () => {
       ok({ status: "error", message: "Restart refused." })
     );
     await act(async () => button("Restart")?.click());
-    expect(container.textContent).toContain("Restart refused.");
+    expect(visibleText()).toContain("Restart refused.");
 
     await act(async () => button("Dismiss")?.click());
     await emit("app:updateCheckResult", {
@@ -158,8 +175,8 @@ describe("AppUpdateToast", () => {
       version: "0.9.0"
     });
 
-    expect(container.textContent).toContain("Restart to update to v0.9.0.");
-    expect(container.textContent).not.toContain("Restart refused.");
+    expectOffer("0.9.0");
+    expect(visibleText()).not.toContain("Restart refused.");
   });
 
   it("reports a menu check live, then hands the outcome to the toast stack", async () => {
@@ -168,7 +185,7 @@ describe("AppUpdateToast", () => {
     await emit("app:updateCheckResult", { status: "checking" });
     // The live card, NOT a countdown toast: the check has no fixed duration,
     // so nothing may drain toward a dismissal while it is still working.
-    expect(container.textContent).toContain("Checking for updates");
+    expect(visibleText()).toContain("Checking for updates");
     expect(toasts).toHaveLength(0);
     expect(progressBar()?.getAttribute("aria-valuenow")).toBe(null);
 
@@ -177,7 +194,7 @@ describe("AppUpdateToast", () => {
       version: "0.8.0"
     });
 
-    expect(container.textContent).toBe("");
+    expect(visibleText()).toBe("");
     expect(toasts).toHaveLength(1);
     expect(toasts[0]?.title).toBe("PwrGit is up to date");
     expect(toasts[0]?.message).toBe("You’re running v0.8.0.");
@@ -190,7 +207,8 @@ describe("AppUpdateToast", () => {
     await emit("app:updateCheckResult", { status: "checking" });
 
     await emit("app:updateStatus", { status: "available", version: "1.0.0" });
-    expect(container.textContent).toContain("Starting download of v1.0.0…");
+    expect(visibleText()).toContain("Starting the download…");
+    expect(visibleText()).toContain("v1.0.0");
 
     await emit("app:updateStatus", {
       status: "downloading",
@@ -201,8 +219,10 @@ describe("AppUpdateToast", () => {
       bytesPerSecond: 3_300_000
     });
 
-    expect(container.textContent).toContain("PwrGit v1.0.0 — 42%");
-    expect(container.textContent).toContain("47.7 MB of 112.5 MB");
+    // The bar carries the percent; the line carries the bytes once there are
+    // any, and the version stays in the tag.
+    expect(visibleText()).toContain("47.7 MB of 112.5 MB · 3.1 MB/s");
+    expect(visibleText()).toContain("v1.0.0");
     expect(progressBar()?.getAttribute("aria-valuenow")).toBe("42");
     // Still not a countdown toast, and still nothing in the stack to expire.
     expect(toasts).toHaveLength(0);
@@ -219,11 +239,26 @@ describe("AppUpdateToast", () => {
       version: "1.0.0"
     });
 
-    expect(container.textContent).toBe("");
+    expect(visibleText()).toBe("");
     expect(toasts[0]?.title).toBe("Download canceled");
     // A cancel is not a failure: no danger eyebrow, no Logs button.
     expect(toasts[0]?.tone).toBe("info");
     expect(toasts[0]?.showLogsAction).toBe(false);
+  });
+
+  it("keeps keyboard focus on the way out when the download lands", async () => {
+    // The trailing slot is Cancel while downloading and Dismiss once ready.
+    // A keypress meant for Cancel as the download finishes must dismiss, not
+    // restart into the update the user was trying to stop.
+    await mount({ status: "idle" });
+    await emit("app:updateCheckResult", { status: "checking" });
+    await emit("app:updateStatus", { status: "downloading", version: "1.0.0", percent: 99 });
+    button("Cancel")?.focus();
+    expect(document.activeElement).toBe(button("Cancel"));
+
+    await emit("app:updateStatus", { status: "downloaded", version: "1.0.0" });
+
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Dismiss update notification");
   });
 
   it("stays silent while a background check downloads", async () => {
@@ -238,7 +273,7 @@ describe("AppUpdateToast", () => {
       percent: 30
     });
 
-    expect(container.textContent).toBe("");
+    expect(visibleText()).toBe("");
     expect(toasts).toHaveLength(0);
   });
 
@@ -251,8 +286,8 @@ describe("AppUpdateToast", () => {
 
     await emit("app:updateCheckResult", { status: "checking" });
 
-    expect(container.textContent).toContain("PwrGit v1.0.0 — 70%");
-    expect(container.textContent).not.toContain("Asking GitHub");
+    expect(visibleText()).toContain("70% downloaded");
+    expect(visibleText()).not.toContain("Asking GitHub");
   });
 
   it("drops the live card the moment the download is ready to install", async () => {
@@ -263,12 +298,12 @@ describe("AppUpdateToast", () => {
       version: "1.0.0",
       percent: 99
     });
-    expect(container.textContent).toContain("Downloading update");
+    expect(visibleText()).toContain("Downloading update");
 
     await emit("app:updateStatus", { status: "downloaded", version: "1.0.0" });
 
-    expect(container.textContent).not.toContain("Downloading update");
-    expect(container.textContent).toContain("Restart to update to v1.0.0.");
+    expect(visibleText()).not.toContain("Downloading update");
+    expectOffer("1.0.0");
   });
 
   it("reports an unavailable updater without dressing it as a failure", async () => {
@@ -307,7 +342,7 @@ describe("AppUpdateToast", () => {
       message: "GitHub releases request failed with 404"
     });
 
-    expect(container.textContent).toBe("");
+    expect(visibleText()).toBe("");
     expect(toasts[0]?.title).toBe("Update check failed");
     expect(toasts[0]?.showLogsAction).toBe(true);
   });
@@ -377,7 +412,7 @@ describe("AppUpdateToast", () => {
     // dev fake's `420.0.0` keeps its link and lands on GitHub's 404.
     await mount({ status: "downloaded", version: "main-dirty" });
 
-    expect(container.textContent).toContain("Restart to update to vmain-dirty.");
+    expectOffer("main-dirty");
     expect(button("Release notes")).toBeUndefined();
   });
 });
@@ -399,8 +434,8 @@ it("renders a failed installation's manual command next to the retry offer", asy
     description: "Close PwrGit and install manually.", command: "sudo apt install ./fixture.deb"
   } }));
   await act(async () => { button("Restart")?.click(); });
-  expect(container.textContent).toContain("Not authorized");
-  expect(container.textContent).toContain("sudo apt install ./fixture.deb");
+  expect(visibleText()).toContain("Not authorized");
+  expect(visibleText()).toContain("sudo apt install ./fixture.deb");
   expect(button("Restart")?.disabled).toBe(false);
   const clipboard = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: clipboard } });

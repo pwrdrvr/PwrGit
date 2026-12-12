@@ -41,6 +41,33 @@ and Copy copies only their runnable command. Don't move the in-flight card
 back into
 `showInfoToast`.
 
+## One card, one box, from Checking to Restart
+
+The live card and the Restart offer are one `UpdateCard`: the full
+`--toast-stack-width`, and four rows that never come, go or change height —
+eyebrow + version tag, status line, track, action row. The stack is
+bottom-anchored, so any pixel the card gains lifts every card above it.
+
+- The status line stacks every line it can show (`UPDATE_STATUS_LINES`, the
+  widest meter) invisibly in one grid cell. A new line goes in that list.
+  Never put the version in a line; it rides in the tag, so the lines are
+  known before the version is.
+- `checking` holds the action row with a hidden Cancel. Each button reserves
+  every label its slot can hold (`SlotButton`).
+- The trailing slot is the way out: Cancel while downloading, Dismiss once
+  ready, never Restart. A click aimed at Cancel as the download lands must
+  dismiss. Cancel and Dismiss reserve each other's labels, so one covers the
+  other exactly.
+- Only a failed Restart may grow the card.
+
+`e2e/toast-stack.spec.ts` (hidden harness, runs locally) holds the card's
+box and trailing slot still across every phase and width, and checks that
+`.toast-host` clips no card's shadow. Its models replay generated update
+sequences and stack operations; raise `PWRGIT_MODEL_RUNS` for a local search.
+`AppUpdateToast.focus.property.test.tsx` is the keyboard half of the trailing
+slot rule. Design: PwrAgnt's Update Banner Phases and Download Progress
+Stable Height reviews.
+
 ## Cancel is offered from `available`, so main must be ready by then
 
 `updateProgressCopy` turns Cancel on as soon as the status reaches

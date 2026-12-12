@@ -85,10 +85,45 @@ export function ToastHost({
     return () => { live = false; offCaptured(); offDismissed(); };
   }, []);
 
+  const hostRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // `.toast-host` lets the pointer through its padding, which also makes
+    // its scrollbar unreachable. Mark the column while it actually scrolls,
+    // so the CSS can hand the pointer back to it then. Cards resize on their
+    // own (progress ticks, wrapping) and come and go, so watch both.
+    //
+    // Work is per card that arrives or leaves, never per card standing:
+    // re-observing the whole column on each arrival was O(n²) over a burst
+    // (`toast-stack.spec.ts` counts it). The attribute is written only when
+    // it flips, since an unchanged write still invalidates style.
+    const host = hostRef.current;
+    if (host === null || typeof ResizeObserver === "undefined") return;
+    const update = () => {
+      const next = String(host.scrollHeight > host.clientHeight);
+      if (host.dataset["overflowing"] !== next) host.dataset["overflowing"] = next;
+    };
+    const sizes = new ResizeObserver(update);
+    sizes.observe(host);
+    for (const card of host.children) sizes.observe(card);
+    const cards = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.removedNodes) if (node instanceof Element) sizes.unobserve(node);
+        for (const node of record.addedNodes) if (node instanceof Element) sizes.observe(node);
+      }
+      update();
+    });
+    cards.observe(host, { childList: true });
+    update();
+    return () => {
+      sizes.disconnect();
+      cards.disconnect();
+    };
+  }, []);
+
   const seenGroups = new Set<string>();
 
   return (
-    <div className="toast-host">
+    <div className="toast-host" ref={hostRef}>
       {/* Keyed by `key` where there is one, so a replacement updates the card
           in place: remounting would drop the hover-pause of a pointer that is
           already resting on it and never fires onMouseEnter again.
