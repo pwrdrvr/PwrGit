@@ -2,7 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import type { RepoIdentity } from "@pwrgit/shared";
 import type { MenuItem } from "../shell/ContextMenu";
-import { forgeRepoUrl, repoMenuItems } from "./repo-menu-items";
+import { repoMenuItems } from "./repo-menu-items";
 
 const copied = vi.hoisted(() => [] as string[]);
 vi.mock("../../lib/copyText", () => ({
@@ -37,7 +37,7 @@ const input = fc.record({
   platform: fc.constantFrom("darwin", "win32", "linux"),
   name: fc.string({ minLength: 1, maxLength: 12 }),
   pauseState: fc.constantFrom("none" as const, "cpu" as const, "manual" as const),
-  forge: fc.constantFrom("unknown" as const, "repo" as const, "fork" as const),
+  forge: fc.constantFrom("unknown" as const, "other" as const, "repo" as const, "fork" as const),
   hostname: fc.constantFrom("github.com", "gitlab.example.com", "bitbucket.org"),
   owner: fc.stringMatching(/^[a-z][a-z0-9-]{0,8}$/)
 });
@@ -50,15 +50,17 @@ type Input = {
   platform: string;
   name: string;
   pauseState: "none" | "cpu" | "manual";
-  forge: "unknown" | "repo" | "fork";
+  forge: "unknown" | "other" | "repo" | "fork";
   hostname: string;
   owner: string;
 };
 
 const PARENT_URL = "https://github.com/upstream-org/project";
 
+// "other" is an origin no forge product claims: the row's chip has no link
+// for it, so the menu offers none either.
 const identityOf = (i: Input): RepoIdentity => ({
-  host: "github",
+  host: i.forge === "other" ? "other" : "github",
   hostname: i.hostname,
   owner: i.owner,
   name: "project",
@@ -137,7 +139,7 @@ describe("repoMenuItems", () => {
           .map((item) => item.label)
           .filter((label) => !/^(Un)?[Pp]in repository$|^Move /.test(label));
         const copies = [
-          ...(i.forge === "unknown" ? [] : ["Copy forge URL"]),
+          ...(i.forge === "repo" || i.forge === "fork" ? ["Copy forge URL"] : []),
           ...(i.forge === "fork" ? ["Copy fork parent URL"] : [])
         ];
         expect(rest.slice(2)).toEqual([
@@ -195,23 +197,19 @@ describe("repoMenuItems", () => {
           const items = entries(build(i));
           const forge = items.find((item) => item.label === "Copy forge URL");
           const parent = items.find((item) => item.label === "Copy fork parent URL");
-          // Nothing guessed before the forge has answered.
-          expect(forge === undefined).toBe(i.forge === "unknown");
+          // Nothing guessed before the forge has answered, or off a forge.
+          expect(forge === undefined).toBe(i.forge === "unknown" || i.forge === "other");
           expect(parent === undefined).toBe(i.forge !== "fork");
           forge?.onSelect();
           parent?.onSelect();
           expect(copied).toEqual([
-            ...(i.forge === "unknown" ? [] : [`https://${i.hostname}/${i.owner}/project`]),
+            ...(i.forge === "repo" || i.forge === "fork"
+              ? [`https://${i.hostname}/${i.owner}/project`]
+              : []),
             ...(i.forge === "fork" ? [PARENT_URL] : [])
           ]);
         })
       );
-    });
-
-    it("builds the page URL from hostname and owner/name, subgroups included", () => {
-      expect(
-        forgeRepoUrl({ hostname: "gitlab.example.com", nameWithOwner: "team/sub/app" })
-      ).toBe("https://gitlab.example.com/team/sub/app");
     });
   });
 });

@@ -5,6 +5,7 @@ import type { MenuItem } from "../shell/ContextMenu";
 import { revealLabel, revealPath } from "../shell/reveal";
 import { forkMenuLabel } from "../shell/worktree-menu-items";
 import { cpuSecondsLabel } from "./automatic-sync-pauses";
+import { repoWebUrl } from "./remote-info";
 
 export type RepoMenuActions = {
   onTogglePin: () => void;
@@ -22,26 +23,19 @@ export type RepoMenuActions = {
   onRemove: () => void;
 };
 
-/**
- * The repository's page on its forge, which is what a browser, an issue or a
- * chat wants; the clone URLs are on Manage remotes. Built the way main fills a
- * parent row stored without its URL (`repo-indexer.ts`).
- */
-export function forgeRepoUrl(identity: Pick<RepoIdentity, "hostname" | "nameWithOwner">): string {
-  return `https://${identity.hostname}/${identity.nameWithOwner}`;
-}
-
 /** Copy forge URL once the forge has named the repository, and Copy fork
- *  parent URL when it is a fork. No identity yet: neither, rather than a URL
- *  guessed from the folder name. */
+ *  parent URL when it is a fork. The page is the one the row's forge chip
+ *  links to (`repoWebUrl`): no identity, or one that is not a forge or fails
+ *  its safety checks, offers no URL rather than one guessed. */
 function copyUrlItems(identity: RepoIdentity | undefined): MenuItem[] {
-  if (identity === undefined) return [];
+  const url = repoWebUrl(identity);
+  if (identity === undefined || url === null) return [];
   const parent = identity.parent;
   return [
     {
       type: "item",
       label: "Copy forge URL",
-      onSelect: () => void copyText(forgeRepoUrl(identity))
+      onSelect: () => void copyText(url)
     },
     ...(parent === undefined
       ? []
