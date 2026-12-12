@@ -1649,16 +1649,18 @@ if (!gotSingleInstanceLock) {
     registerAgentAccessHandlers(bus, agentAccess);
     if (settings.get().localAgentAccessEnabled === true) await agentAccess.setEnabled(true);
     registerIpc(bus, {
-      onWebContentsDestroyed: (webContentsId) => {
+      onRendererReleased: (webContentsId) => {
         githubHandlers.releaseWebContents(webContentsId);
-        bulkSyncHandlers.releaseWebContents(webContentsId);
-        maintenanceHandlers.releaseWebContents(webContentsId);
-        pruneHandlers.releaseWebContents(webContentsId);
         repoRemovalHandlers.releaseWebContents(webContentsId);
         fileInsightHandlers.releaseWebContents(webContentsId);
         repoSearchHandlers.releaseWebContents(webContentsId);
         visibleRefresher.releaseWebContents(webContentsId);
         remoteTipChecker.releaseWebContents(webContentsId);
+      },
+      onWebContentsDestroyed: (webContentsId) => {
+        bulkSyncHandlers.releaseWebContents(webContentsId);
+        maintenanceHandlers.releaseWebContents(webContentsId);
+        pruneHandlers.releaseWebContents(webContentsId);
       }
     });
     const quitDrain = createQuitDrain({

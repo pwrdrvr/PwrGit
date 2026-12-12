@@ -78,7 +78,9 @@ export function registerGitHubHandlers(
       publishStatusDeltas(repoId, await prs.refreshPrNumbers(repoId, numbers));
     }
   });
-  const reasonGenerations = new Map<string, number>();
+  // A replacement document can reuse the same window and monitor IDs
+  // while a previous refresh is still unwinding.
+  const reasonGenerations = new Map<string, symbol>();
   const reasonsByWebContents = new Map<number, Set<string>>();
   const ownedReason = (
     kind: "commit-list" | "worktree" | "people",
@@ -96,15 +98,15 @@ export function registerGitHubHandlers(
   const replaceReason = (
     reasonId: string,
     targets: PrMonitorTarget[]
-  ): number => {
-    const generation = (reasonGenerations.get(reasonId) ?? 0) + 1;
+  ): symbol => {
+    const generation = Symbol();
     reasonGenerations.set(reasonId, generation);
     prStatusMonitor.replace(reasonId, targets);
     return generation;
   };
   const replaceReasonIfCurrent = (
     reasonId: string,
-    generation: number,
+    generation: symbol,
     targets: PrMonitorTarget[]
   ): void => {
     if (reasonGenerations.get(reasonId) === generation) {
@@ -123,7 +125,7 @@ export function registerGitHubHandlers(
   };
   const visibleCommitReasons = new Map<
     string,
-    { repoId: string; hashes: string[]; generation: number }
+    { repoId: string; hashes: string[]; generation: symbol }
   >();
   let commitAssociationMonitor: CommitAssociationMonitor;
   const syncVisibleReason = (reasonId: string): void => {
@@ -247,7 +249,7 @@ export function registerGitHubHandlers(
     // Install the replacement synchronously from cache before any network
     // work. Unknown associations remain in a visible-only discovery monitor;
     // known associations move into the PR-number status monitor.
-    const generation = (reasonGenerations.get(reasonId) ?? 0) + 1;
+    const generation = Symbol();
     reasonGenerations.set(reasonId, generation);
     visibleCommitReasons.set(reasonId, {
       repoId: req.repoId,

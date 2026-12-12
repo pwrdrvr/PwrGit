@@ -12,7 +12,10 @@ import type { CommandBus } from "./command-bus";
 /** Bridge the command bus onto ipcMain. Call once, after `app.whenReady`. */
 export function registerIpc(
   bus: CommandBus,
-  lifecycle: { onWebContentsDestroyed?: (webContentsId: number) => void } = {}
+  lifecycle: {
+    onRendererReleased?: (webContentsId: number) => void;
+    onWebContentsDestroyed?: (webContentsId: number) => void;
+  } = {}
 ): void {
   const trackedWebContents = new Set<number>();
   ipcMain.handle(
@@ -21,8 +24,14 @@ export function registerIpc(
       const webContentsId = event.sender.id;
       if (!trackedWebContents.has(webContentsId)) {
         trackedWebContents.add(webContentsId);
+        // The window survives a renderer crash or reload. Release reads on
+        // committed main-frame navigation, never a hash change or a veto.
+        const release = () => lifecycle.onRendererReleased?.(webContentsId);
+        event.sender.on("did-navigate", release);
+        event.sender.on("render-process-gone", release);
         event.sender.once("destroyed", () => {
           trackedWebContents.delete(webContentsId);
+          release();
           lifecycle.onWebContentsDestroyed?.(webContentsId);
         });
       }
