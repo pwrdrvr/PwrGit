@@ -1023,6 +1023,47 @@ describe("WorktreeHeader offers SSH when Git had no HTTPS credential", () => {
     expect(button("Pull")?.getAttribute("aria-busy")).toBe("true");
     expect(showErrorToast).not.toHaveBeenCalled();
   });
+
+  it("passes the chosen publish remote to SSH recovery when publishing an untracked branch fails auth", async () => {
+    const noUpstream = err({
+      kind: "remote" as const,
+      code: "no_upstream",
+      message: "no upstream"
+    });
+    let pushCalls = 0;
+    answer({
+      "repo:remotes": () =>
+        Promise.resolve(
+          ok([
+            {
+              name: "origin",
+              fetchUrl: "https://github.com/pwrdrvr/PwrAgent.git",
+              pushUrl: "https://github.com/pwrdrvr/PwrAgent.git"
+            }
+          ])
+        ),
+      "remote:push": () => {
+        pushCalls += 1;
+        return Promise.resolve(pushCalls === 1 ? noUpstream : noCredential);
+      },
+      "remote:inspectSshRecovery": () => Promise.resolve(ok(recovery))
+    });
+
+    await act(async () => button("Push")?.click());
+    await drain();
+    const publishButton = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+      (el) => el.textContent?.includes("Publish")
+    );
+    await act(async () => publishButton?.click());
+    await drain();
+
+    expect(bridge.dispatch).toHaveBeenCalledWith("remote:inspectSshRecovery", {
+      worktreeId: worktree.id,
+      operation: "push",
+      remote: "origin"
+    });
+    expect(dialog()?.textContent).toContain("Try this remote with SSH?");
+  });
 });
 
 /**
@@ -3031,7 +3072,8 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
     });
     expect(bridge.dispatch).toHaveBeenCalledWith("remote:inspectSshRecovery", {
       worktreeId: "worktree-1",
-      operation: "pull"
+      operation: "pull",
+      remotes: ["origin", "upstream"]
     });
     expect(container.querySelector('[role="dialog"]')?.textContent).toContain(
       recovery.sshUrl

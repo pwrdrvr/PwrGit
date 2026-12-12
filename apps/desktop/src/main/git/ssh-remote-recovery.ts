@@ -25,6 +25,7 @@ export function githubHttpsToSsh(url: string): string | null {
   if (
     parsed.protocol !== "https:" ||
     parsed.hostname.toLowerCase() !== "github.com" ||
+    parsed.port !== "" ||
     parsed.username !== "" ||
     parsed.password !== "" ||
     parsed.search !== "" ||
@@ -52,36 +53,33 @@ async function output(
   return checked.ok ? ok(checked.value.stdout.trim()) : checked;
 }
 
-/** Inspect only local Git config; this never contacts a remote. */
-export async function inspectSshRemoteRecovery(
+async function inspectNamedRemoteRecovery(
   git: GitExec,
-  cwd: string
+  cwd: string,
+  remoteName: string
 ): Promise<Result<SshRemoteRecovery | null>> {
-  const branch = await output(git, cwd, ["branch", "--show-current"]);
-  if (!branch.ok) return branch;
-  if (branch.value === "") return ok(null);
-
-  const remote = await output(git, cwd, [
-    "config",
-    "--get",
-    `branch.${branch.value}.remote`
-  ]);
-  if (!remote.ok) {
-    return remote.error.code === "exit_1" ? ok(null) : remote;
+  if (remoteName === "" || remoteName === "." || remoteName.startsWith("-")) {
+    return ok(null);
   }
-  if (remote.value === "" || remote.value === ".") return ok(null);
 
-  const fetchUrl = await output(git, cwd, [
-    "remote",
-    "get-url",
-    remote.value
-  ]);
-  if (!fetchUrl.ok) return fetchUrl;
-  const sshUrl = githubHttpsToSsh(fetchUrl.value);
+  const fetchUrlRaw = await git(["remote", "get-url", remoteName], cwd);
+  if (!fetchUrlRaw.ok) return fetchUrlRaw;
+  if (fetchUrlRaw.value.exitCode !== 0) {
+    // Exit 2 is Git's "No such remote" — nothing to recover.
+    if (fetchUrlRaw.value.exitCode === 2) return ok(null);
+    const checked = requireExit0(fetchUrlRaw.value, [
+      "remote",
+      "get-url",
+      remoteName
+    ]);
+    return checked.ok ? ok(null) : checked;
+  }
+  const fetchUrl = fetchUrlRaw.value.stdout.trim();
+  const sshUrl = githubHttpsToSsh(fetchUrl);
   if (sshUrl === null) return ok(null);
 
   const pushUrlsRaw = await git(
-    ["config", "--get-all", `remote.${remote.value}.pushurl`],
+    ["config", "--get-all", `remote.${remoteName}.pushurl`],
     cwd
   );
   if (!pushUrlsRaw.ok) return pushUrlsRaw;
@@ -89,7 +87,7 @@ export async function inspectSshRemoteRecovery(
     const checked = requireExit0(pushUrlsRaw.value, [
       "config",
       "--get-all",
-      `remote.${remote.value}.pushurl`
+      `remote.${remoteName}.pushurl`
     ]);
     if (!checked.ok) return err(checked.error);
     return err({
@@ -101,46 +99,219 @@ export async function inspectSshRemoteRecovery(
   const pushUrlWillAlsoChange = pushUrlsRaw.value.stdout.trim() === "";
 
   return ok({
-    remote: remote.value,
-    httpsUrl: fetchUrl.value,
+    remote: remoteName,
+    httpsUrl: fetchUrl,
     sshUrl,
     pushUrlWillAlsoChange
   });
+}
+
+/** Inspect only local Git config; this never contacts a remote. */
+export async function inspectSshRemoteRecovery(
+  git: GitExec,
+  cwd: string,
+  targetRemote?: string
+): Promise<Result<SshRemoteRecovery | null>> {
+  if (targetRemote !== undefined) {
+    return inspectNamedRemoteRecovery(git, cwd, targetRemote.trim());
+  }
+
+  const branch = await output(git, cwd, ["branch", "--show-current"]);
+  if (!branch.ok) return branch;
+
+  if (branch.value !== "") {
+    const remote = await output(git, cwd, [
+      "config",
+      "--get",
+      `branch.${branch.value}.remote`
+    ]);
+    if (!remote.ok) {
+      if (remote.error.code !== "exit_1") return remote;
+    } else if (remote.value !== "") {
+      return inspectNamedRemoteRecovery(git, cwd, remote.value);
+    }
+  }
+
+  // Git falls back to `origin` for bare `git fetch` on a detached HEAD or a
+  // branch with no configured tracking remote.
+  return inspectNamedRemoteRecovery(git, cwd, "origin");
+}
+
+/**
+ * Resolve the remote a bare `git push` actually targets, in Git's own order:
+ * `branch.<name>.pushRemote` -> `remote.pushDefault` -> `branch.<name>.remote`.
+ * Reads `branch --show-current` once.
+ */
+async function resolveBarePushRemote(
+  git: GitExec,
+  cwd: string
+): Promise<Result<string | null>> {
+  const branch = await output(git, cwd, ["branch", "--show-current"]);
+  if (!branch.ok) return branch;
+
+  const keys =
+    branch.value === ""
+      ? ["remote.pushDefault"]
+      : [
+          `branch.${branch.value}.pushRemote`,
+          "remote.pushDefault",
+          `branch.${branch.value}.remote`
+        ];
+  for (const key of keys) {
+    const value = await output(git, cwd, ["config", "--get", key]);
+    if (!value.ok) {
+      if (value.error.code === "exit_1") continue;
+      return value;
+    }
+    if (value.value !== "") return ok(value.value);
+  }
+  return ok(null);
 }
 
 /**
  * The same recovery, offered for a failed push only when applying it changes
  * the address that push used.
  *
- * The recovery rewrites the upstream remote's fetch URL, and a push can
- * travel by neither: a separate `pushurl` keeps HTTPS after the change, and
- * `branch.<name>.pushRemote` or `remote.pushDefault` send it to another
- * remote altogether. Offering the dialog there would test and change a URL
- * the failed push never used, and the next push would fail the same way.
+ * The recovery rewrites the destination remote's fetch URL. When `targetRemote`
+ * is omitted (bare `git push`), Git's actual push destination is resolved first
+ * (`branch.<name>.pushRemote` -> `remote.pushDefault` -> `branch.<name>.remote`),
+ * so triangular fork workflows still recover the remote that failed. A separate
+ * `remote.<dest>.pushurl` keeps HTTPS after changing the fetch URL, so no
+ * recovery is offered there.
  */
 export async function inspectSshPushRecovery(
   git: GitExec,
-  cwd: string
+  cwd: string,
+  targetRemote?: string
 ): Promise<Result<SshRemoteRecovery | null>> {
-  const inspected = await inspectSshRemoteRecovery(git, cwd);
-  if (!inspected.ok || inspected.value === null) return inspected;
-  const recovery = inspected.value;
-  if (!recovery.pushUrlWillAlsoChange) return ok(null);
-
-  const branch = await output(git, cwd, ["branch", "--show-current"]);
-  if (!branch.ok) return branch;
-  // Git's own order for a push with no remote named: the branch's push
-  // remote, then the repository default, then the upstream inspected above.
-  for (const key of [`branch.${branch.value}.pushRemote`, "remote.pushDefault"]) {
-    const pushRemote = await output(git, cwd, ["config", "--get", key]);
-    if (!pushRemote.ok) {
-      if (pushRemote.error.code === "exit_1") continue;
-      return pushRemote;
-    }
-    if (pushRemote.value === "") continue;
-    return ok(pushRemote.value === recovery.remote ? recovery : null);
+  let remoteName: string;
+  if (targetRemote !== undefined) {
+    remoteName = targetRemote.trim();
+  } else {
+    const resolved = await resolveBarePushRemote(git, cwd);
+    if (!resolved.ok) return resolved;
+    if (resolved.value === null) return ok(null);
+    remoteName = resolved.value;
   }
-  return ok(recovery);
+
+  const inspected = await inspectNamedRemoteRecovery(git, cwd, remoteName);
+  if (!inspected.ok || inspected.value === null) return inspected;
+  return ok(inspected.value.pushUrlWillAlsoChange ? inspected.value : null);
+}
+
+/**
+ * Inspect a list of candidate remotes in order, using a single `git config`
+ * read so multi-remote repositories stay O(1) in Git process starts.
+ */
+export async function inspectSshRemotesRecovery(
+  git: GitExec,
+  cwd: string,
+  remotes: readonly string[],
+  operation: "fetch" | "pull" | "push"
+): Promise<Result<SshRemoteRecovery | null>> {
+  const unique = [
+    ...new Set(
+      remotes
+        .map((r) => r.trim())
+        .filter((r) => r !== "" && r !== "." && !r.startsWith("-"))
+    )
+  ];
+  if (unique.length === 0) return ok(null);
+  if (unique.length === 1) {
+    return operation === "push"
+      ? inspectSshPushRecovery(git, cwd, unique[0]!)
+      : inspectSshRemoteRecovery(git, cwd, unique[0]!);
+  }
+
+  const raw = await git(
+    [
+      "config",
+      "--null",
+      "--get-regexp",
+      "^(remote\\..*\\.(url|pushurl)|url\\..*\\.(insteadOf|pushInsteadOf))$"
+    ],
+    cwd
+  );
+  if (!raw.ok) return raw;
+  if (raw.value.exitCode === 1) return ok(null);
+  if (raw.value.exitCode !== 0) {
+    const checked = requireExit0(raw.value, [
+      "config",
+      "--null",
+      "--get-regexp"
+    ]);
+    return checked.ok ? ok(null) : checked;
+  }
+
+  const fetchUrlByRemote = new Map<string, string>();
+  const hasPushUrl = new Set<string>();
+  const insteadOfPrefixes: string[] = [];
+  const pushInsteadOfPrefixes: string[] = [];
+
+  for (const record of raw.value.stdout.split("\0")) {
+    if (record === "") continue;
+    const sep = record.indexOf("\n");
+    if (sep < 0) continue;
+    const key = record.slice(0, sep);
+    const value = record.slice(sep + 1).trim();
+    if (key.startsWith("url.")) {
+      if (value !== "" && key.endsWith(".insteadof")) {
+        insteadOfPrefixes.push(value);
+      } else if (value !== "" && key.endsWith(".pushinsteadof")) {
+        pushInsteadOfPrefixes.push(value);
+      }
+      continue;
+    }
+    if (!key.startsWith("remote.")) continue;
+    if (key.endsWith(".url")) {
+      const name = key.slice("remote.".length, -".url".length);
+      if (value !== "") fetchUrlByRemote.set(name, value);
+    } else if (key.endsWith(".pushurl")) {
+      const name = key.slice("remote.".length, -".pushurl".length);
+      if (value === "") hasPushUrl.delete(name);
+      else hasPushUrl.add(name);
+    }
+  }
+
+  for (const name of unique) {
+    const pushUrlWillAlsoChange = !hasPushUrl.has(name);
+    if (operation === "push" && !pushUrlWillAlsoChange) continue;
+    const fetchUrl = fetchUrlByRemote.get(name);
+    if (fetchUrl === undefined) continue;
+    if (
+      operation === "push" &&
+      pushInsteadOfPrefixes.some((prefix) => fetchUrl.startsWith(prefix))
+    ) {
+      const effectivePush = await output(git, cwd, ["remote", "get-url", "--push", name]);
+      if (!effectivePush.ok) return effectivePush;
+      if (githubHttpsToSsh(effectivePush.value) === null) continue;
+    }
+    const affectedByInsteadOf = insteadOfPrefixes.some((prefix) =>
+      fetchUrl.startsWith(prefix)
+    );
+    if (affectedByInsteadOf) {
+      // Only ask Git to resolve `insteadOf` for remotes whose raw URL actually
+      // matches a configured `url.<base>.insteadOf` prefix.
+      const checked = await inspectNamedRemoteRecovery(git, cwd, name);
+      if (!checked.ok) return checked;
+      if (
+        checked.value !== null &&
+        (operation !== "push" || checked.value.pushUrlWillAlsoChange)
+      ) {
+        return ok(checked.value);
+      }
+      continue;
+    }
+    const sshUrl = githubHttpsToSsh(fetchUrl);
+    if (sshUrl === null) continue;
+    return ok({
+      remote: name,
+      httpsUrl: fetchUrl,
+      sshUrl,
+      pushUrlWillAlsoChange
+    });
+  }
+  return ok(null);
 }
 
 function sameRecovery(
@@ -161,7 +332,7 @@ async function revalidateRecovery(
   cwd: string,
   reviewed: SshRemoteRecovery
 ): Promise<Result<SshRemoteRecovery>> {
-  const inspected = await inspectSshRemoteRecovery(git, cwd);
+  const inspected = await inspectSshRemoteRecovery(git, cwd, reviewed.remote);
   if (!inspected.ok) return inspected;
   if (!sameRecovery(inspected.value, reviewed)) {
     return err({

@@ -1,8 +1,14 @@
-import { useState } from "react";
-import { DEEPEN_STEP, type DeepenHistoryMode, type ShallowHistory } from "@pwrgit/shared";
+import { useEffect, useRef, useState } from "react";
+import {
+  DEEPEN_STEP,
+  type DeepenHistoryMode,
+  type ShallowHistory,
+  type SshRemoteRecovery
+} from "@pwrgit/shared";
 import { dispatch } from "../../lib/pwrgit";
 import { hoverTooltip, useViewportTooltip } from "../../lib/useViewportTooltip";
 import { showErrorToast, showInfoToast } from "../../lib/toast";
+import { SshRemoteRecoveryDialog } from "./SshRemoteRecoveryDialog";
 
 const FULL_HISTORY_TIP =
   "Download every older commit of each fetched branch. Can be a large download; afterwards history, blame and merges work without limits.";
@@ -44,17 +50,44 @@ export function ShallowHistoryNote({
 }) {
   const tip = useViewportTooltip();
   const [running, setRunning] = useState<DeepenHistoryMode["kind"] | null>(null);
+  const [sshRecovery, setSshRecovery] = useState<SshRemoteRecovery | null>(null);
+  const currentWorktreeRef = useRef<string | null>(worktreeId);
   const remote = shallow.remote;
+
+  useEffect(() => {
+    currentWorktreeRef.current = worktreeId;
+    setSshRecovery(null);
+    return () => {
+      currentWorktreeRef.current = null;
+    };
+  }, [worktreeId]);
 
   const run = async (mode: DeepenHistoryMode): Promise<void> => {
     if (remote === null || running !== null) return;
+    const targetWorktreeId = worktreeId;
     setRunning(mode.kind);
     const key = `shallow-history:${repoId}`;
     try {
-      const result = await dispatch("remote:deepenHistory", { repoId, worktreeId, remote, mode });
+      const result = await dispatch("remote:deepenHistory", { repoId, worktreeId: targetWorktreeId, remote, mode });
       if (!result.ok) {
         if (result.error.code === "aborted") {
           showInfoToast({ key, title: "Stopped", message: `${result.error.message} ${repoName}’s history is as it was.` });
+        } else if (
+          currentWorktreeRef.current === targetWorktreeId &&
+          result.error.kind === "remote" &&
+          result.error.code === "authentication_required"
+        ) {
+          const inspected = await dispatch("remote:inspectSshRecovery", {
+            worktreeId: targetWorktreeId,
+            operation: "fetch",
+            remote
+          });
+          if (currentWorktreeRef.current !== targetWorktreeId) return;
+          if (inspected.ok && inspected.value !== null) {
+            setSshRecovery(inspected.value);
+            return;
+          }
+          showErrorToast({ key, title: "Couldn’t fetch older history", message: result.error.message, subject: { repoId } });
         } else {
           showErrorToast({ key, title: "Couldn’t fetch older history", message: result.error.message, subject: { repoId } });
         }
@@ -97,6 +130,15 @@ export function ShallowHistoryNote({
           </button>
           <span>from {remote}</span>
         </div>
+      )}
+      {sshRecovery !== null && (
+        <SshRemoteRecoveryDialog
+          worktreeId={worktreeId}
+          operation="fetch"
+          recovery={sshRecovery}
+          onClose={() => setSshRecovery(null)}
+          onChanged={() => setSshRecovery(null)}
+        />
       )}
       {tip.tooltipNode}
     </div>

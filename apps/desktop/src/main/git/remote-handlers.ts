@@ -90,6 +90,7 @@ import {
   applySshRemoteRecovery,
   inspectSshPushRecovery,
   inspectSshRemoteRecovery,
+  inspectSshRemotesRecovery,
   testSshRemoteRecovery
 } from "./ssh-remote-recovery";
 import { RemoteTipChecker, type RemoteCheckAnswer } from "./remote-tip-checker";
@@ -196,7 +197,7 @@ const NOT_AN_AUTH_FAILURE = new Set([
 function classifyAuthFailure(error: PwrGitError): PwrGitError {
   if (NOT_AN_AUTH_FAILURE.has(error.code)) return error;
   if (
-    /authentication failed|terminal prompts disabled|could not read (?:username|password)|username for ['"]|password for ['"]|permission denied \(publickey|credential[^\r\n]*(?:failed|unavailable)/i.test(
+    /authentication failed|authentication required|terminal prompts disabled|could not read (?:username|password)|username for ['"]|password for ['"]|permission denied \(publickey|credential[^\r\n]*(?:failed|unavailable)|git credentials for [^\r\n]+ not found/i.test(
       `${error.message}\n${error.detail ?? ""}`
     )
   ) {
@@ -820,7 +821,7 @@ export function registerRemoteHandlers(
         return fetched;
       }
     );
-    if (!result.ok) return result;
+    if (!result.ok) return err(classifyAuthFailure(result.error));
     logMain(
       "info",
       "remote",
@@ -991,9 +992,38 @@ export function registerRemoteHandlers(
     const live = worktreeOf(req.worktreeId);
     if (!live.ok) return live;
     const worktree = live.value;
-    return req.operation === "push"
-      ? inspectSshPushRecovery(execGit, worktree.path)
-      : inspectSshRemoteRecovery(execGit, worktree.path);
+    if (req.remotes !== undefined) {
+      return inspectSshRemotesRecovery(
+        execGit,
+        worktree.path,
+        req.remotes,
+        req.operation
+      );
+    }
+    if (req.operation === "push") {
+      return req.remote === undefined
+        ? inspectSshPushRecovery(execGit, worktree.path)
+        : inspectSshPushRecovery(execGit, worktree.path, req.remote);
+    }
+    if (req.remote !== undefined) {
+      return inspectSshRemoteRecovery(execGit, worktree.path, req.remote);
+    }
+    const primary = await inspectSshRemoteRecovery(execGit, worktree.path);
+    if (!primary.ok || primary.value !== null || req.operation !== "fetch") {
+      return primary;
+    }
+    // On a fork, a bare `remote:fetch` also fetches the fork source (e.g.
+    // `upstream`). If the tracked remote was already SSH, check the fork
+    // fetch remotes so an HTTPS upstream still offers SSH recovery.
+    const forkRemotes = await forkFetchRemotes(
+      execGit,
+      worktree.path,
+      forkParentOf(worktree.repoId),
+      readIdentity?.(worktree.repoId),
+      forkStatusOptionsOf(worktree.repoId)
+    );
+    if (forkRemotes === null || forkRemotes.length === 0) return primary;
+    return inspectSshRemotesRecovery(execGit, worktree.path, forkRemotes, "fetch");
   });
 
   bus.register("remote:testSshRecovery", async (req) => {
@@ -1963,12 +1993,20 @@ export function registerRemoteHandlers(
         );
         if (!fetched.ok) {
           stopped = fetched.error.code === "canceled";
-          pushes.push(stopped
-            ? { outcome: "stopped", remote: entry.remote, branch: entry.branch }
-            : {
-                outcome: "fetch_failed", remote: entry.remote, branch: entry.branch,
-                message: sanitizeGitLogDetail(classifyAuthFailure(fetched.error).message)
-              });
+          if (stopped) {
+            pushes.push({ outcome: "stopped", remote: entry.remote, branch: entry.branch });
+          } else {
+            const classified = classifyAuthFailure(fetched.error);
+            pushes.push({
+              outcome: "fetch_failed",
+              remote: entry.remote,
+              branch: entry.branch,
+              message: sanitizeGitLogDetail(classified.message),
+              ...(classified.code === "authentication_required"
+                ? { code: classified.code }
+                : {})
+            });
+          }
           continue;
         }
         current = await readCurrent();
@@ -2005,7 +2043,15 @@ export function registerRemoteHandlers(
         } else if (pushed.error.code === "fork_sync_stale") {
           pushes.push(skip(target));
         } else {
-          pushes.push({ outcome: "failed", remote, branch, message: pushed.error.message });
+          pushes.push({
+            outcome: "failed",
+            remote,
+            branch,
+            message: pushed.error.message,
+            ...(pushed.error.code === "authentication_required"
+              ? { code: pushed.error.code }
+              : {})
+          });
         }
       }
     }
@@ -2094,7 +2140,14 @@ export function registerRemoteHandlers(
     return ok({
       push: pushed.ok
         ? { outcome: "pushed" as const, ...target }
-        : { outcome: "failed" as const, ...target, message: pushed.error.message }
+        : {
+            outcome: "failed" as const,
+            ...target,
+            message: pushed.error.message,
+            ...(pushed.error.code === "authentication_required"
+              ? { code: pushed.error.code }
+              : {})
+          }
     });
   });
   return tipChecker;

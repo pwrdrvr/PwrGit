@@ -44,6 +44,7 @@ import {
   applySshRemoteRecovery,
   inspectSshPushRecovery,
   inspectSshRemoteRecovery,
+  inspectSshRemotesRecovery,
   testSshRemoteRecovery
 } from "./ssh-remote-recovery";
 import type { WorktreeRefresher } from "./worktree-handlers";
@@ -103,6 +104,7 @@ vi.mock("./ssh-remote-recovery", () => ({
   applySshRemoteRecovery: vi.fn(),
   inspectSshPushRecovery: vi.fn(),
   inspectSshRemoteRecovery: vi.fn(),
+  inspectSshRemotesRecovery: vi.fn(),
   testSshRemoteRecovery: vi.fn()
 }));
 
@@ -1374,6 +1376,64 @@ describe("remote handlers", () => {
         "/repos/project"
       );
       expect(inspectSshRemoteRecovery).toHaveBeenCalledOnce();
+
+      await bus.dispatch("remote:inspectSshRecovery", {
+        worktreeId: "worktree-1",
+        operation: "push",
+        remote: "origin"
+      });
+      expect(inspectSshPushRecovery).toHaveBeenLastCalledWith(
+        expect.any(Function),
+        "/repos/project",
+        "origin"
+      );
+
+      await bus.dispatch("remote:inspectSshRecovery", {
+        worktreeId: "worktree-1",
+        operation: "fetch",
+        remotes: ["origin", "upstream"]
+      });
+      expect(inspectSshRemotesRecovery).toHaveBeenCalledExactlyOnceWith(
+        expect.any(Function),
+        "/repos/project",
+        ["origin", "upstream"],
+        "fetch"
+      );
+    });
+
+    it("classifies remote:fetchRepo credential failures as authentication_required", async () => {
+      const db = {
+        prepare: vi.fn((sql: string) => ({
+          get: vi.fn(() =>
+            sql.includes("FROM repos")
+              ? { id: "repo-1", profileId: "p1", name: "project", path: "/repos/project" }
+              : { path: "/repos/project", repoId: "repo-1" }
+          )
+        }))
+      } as unknown as DB;
+      const refresher = {
+        refreshWorktree: vi.fn(async () => undefined),
+        refreshRepoWorktrees: vi.fn()
+      } satisfies WorktreeRefresher;
+      const bus = new CommandBus();
+      registerRemoteHandlers(bus, db, refresher, new WorktreeOperationQueue());
+      vi.mocked(fetchNamedRemote).mockResolvedValueOnce(
+        err({
+          kind: "git",
+          code: "exit_128",
+          message:
+            "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+        })
+      );
+
+      const res = await bus.dispatch("remote:fetchRepo", {
+        repoId: "repo-1",
+        remote: "origin"
+      });
+      expect(res).toMatchObject({
+        ok: false,
+        error: { kind: "remote", code: "authentication_required" }
+      });
     });
   });
 
@@ -2238,6 +2298,31 @@ describe("remote handlers", () => {
         });
       });
 
+      it("tags a failed follow-up push with authentication_required for SSH recovery", async () => {
+        vi.mocked(resolveForkStatus).mockResolvedValue(ok(behindSource()));
+        vi.mocked(execGit).mockResolvedValueOnce(ok({ exitCode: 0, stdout: "", stderr: "" }));
+        vi.mocked(pushBranchWithLease).mockResolvedValueOnce(
+          err({
+            kind: "remote",
+            code: "push_failed",
+            message:
+              "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+          })
+        );
+        const bus = new CommandBus();
+        registerRemoteHandlers(bus, db, refresher(), new WorktreeOperationQueue());
+
+        const synced = await bus.dispatch("remote:syncFork", request);
+        expect(synced.ok && synced.value.push).toEqual({
+          outcome: "failed",
+          remote: "origin",
+          branch: "main",
+          code: "authentication_required",
+          message:
+            "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+        });
+      });
+
       it("hands back a branch with commits of its own as Pull's refusal", async () => {
         vi.mocked(resolveForkStatus).mockResolvedValueOnce(ok(behindSource()));
         vi.mocked(pullFastForward).mockResolvedValueOnce(
@@ -2368,6 +2453,30 @@ describe("remote handlers", () => {
             remote: "origin",
             branch: "main",
             message: "origin/main moved after the review, so the lease stopped the push."
+          });
+        });
+
+        it("tags an unauthenticated rebase follow-up push with authentication_required", async () => {
+          vi.mocked(headCommit).mockResolvedValueOnce(rebasedTip);
+          vi.mocked(pushBranchWithLease).mockResolvedValueOnce(
+            err({
+              kind: "remote",
+              code: "push_failed",
+              message:
+                "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+            })
+          );
+          const bus = new CommandBus();
+          registerRemoteHandlers(bus, db, refresher(), new WorktreeOperationQueue());
+
+          const rebased = await bus.dispatch("remote:rebaseOntoUpstream", rebase);
+          expect(rebased.ok && rebased.value.push).toEqual({
+            outcome: "failed",
+            remote: "origin",
+            branch: "main",
+            code: "authentication_required",
+            message:
+              "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
           });
         });
 

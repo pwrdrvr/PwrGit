@@ -91,15 +91,17 @@ afterEach(() => {
 
 async function open(
   preselectRef?: string,
-  on: Worktree = worktree
+  on: Worktree = worktree,
+  onClose: () => void = () => undefined,
+  onComplete: (mode: "soft" | "hard", branch: string) => void = () => undefined
 ): Promise<void> {
   await act(async () => {
     root.render(
       <ResetToRemoteDialog
         worktree={on}
         {...(preselectRef === undefined ? {} : { preselectRef })}
-        onClose={() => undefined}
-        onComplete={() => undefined}
+        onClose={onClose}
+        onComplete={onComplete}
       />
     );
   });
@@ -680,6 +682,190 @@ describe("reset to remote — a fork and its source", () => {
       })
     );
     expect(showInfoToast).not.toHaveBeenCalled();
+  });
+
+  it("hands a failed HTTPS push to SSH remote recovery while reporting that the reset landed", async () => {
+    const recovery = {
+      remote: "origin",
+      httpsUrl: "https://github.com/huntharo/web-frameworks.git",
+      sshUrl: "git@github.com:huntharo/web-frameworks.git",
+      pushUrlWillAlsoChange: true
+    };
+    const onClose = vi.fn();
+    const onComplete = vi.fn();
+    dispatchMock.mockImplementation((command: string) => {
+      if (command === "remote:resetTargets") {
+        return Promise.resolve({ ok: true, value: forkTargets() });
+      }
+      if (command === "remote:inspectReset") {
+        return Promise.resolve({
+          ok: true,
+          value: {
+            snapshot: {
+              branch: "main",
+              head: tracked,
+              remoteRef: "refs/remotes/upstream/main",
+              remoteHead: sourceTip
+            },
+            leaving: [],
+            arriving: [],
+            alignedCommits: [],
+            dirty: 0
+          } satisfies RemoteResetPreview
+        });
+      }
+      if (command === "remote:pushBranchWithLease") {
+        return Promise.resolve({
+          ok: false,
+          error: {
+            kind: "remote",
+            code: "authentication_required",
+            message:
+              "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+          }
+        });
+      }
+      if (command === "remote:inspectSshRecovery") {
+        return Promise.resolve({ ok: true, value: recovery });
+      }
+      return Promise.resolve({ ok: true, value: null });
+    });
+
+    await open(undefined, main, onClose, onComplete);
+    await click(button());
+    await click(button());
+
+    expect(dispatchMock).toHaveBeenCalledWith("remote:inspectSshRecovery", {
+      worktreeId: "worktree-1",
+      operation: "push",
+      remote: "origin"
+    });
+    expect(onComplete).toHaveBeenCalledWith("soft", "upstream/main");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(showErrorToast).not.toHaveBeenCalled();
+    expect(showInfoToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Soft reset complete — push needs SSH",
+        message: expect.stringContaining("origin/main was not pushed yet.")
+      })
+    );
+    expect(text()).toContain("Try this remote with SSH?");
+    expect(text()).toContain(recovery.sshUrl);
+
+    // Dismissing SSH recovery closes the reset dialog.
+    const notNow = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "Not now"
+    );
+    await click(notNow);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("punctuates unrecoverable push failures cleanly before naming the unchanged remote", async () => {
+    dispatchMock.mockImplementation((command: string) => {
+      if (command === "remote:resetTargets") {
+        return Promise.resolve({ ok: true, value: forkTargets() });
+      }
+      if (command === "remote:inspectReset") {
+        return Promise.resolve({
+          ok: true,
+          value: {
+            snapshot: {
+              branch: "main",
+              head: tracked,
+              remoteRef: "refs/remotes/upstream/main",
+              remoteHead: sourceTip
+            },
+            leaving: [],
+            arriving: [],
+            alignedCommits: [],
+            dirty: 0
+          } satisfies RemoteResetPreview
+        });
+      }
+      if (command === "remote:pushBranchWithLease") {
+        return Promise.resolve({
+          ok: false,
+          error: {
+            kind: "remote",
+            code: "authentication_required",
+            message:
+              "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+          }
+        });
+      }
+      if (command === "remote:inspectSshRecovery") {
+        return Promise.resolve({ ok: true, value: null });
+      }
+      return Promise.resolve({ ok: true, value: null });
+    });
+
+    await open(undefined, main);
+    await click(button());
+    await click(button());
+
+    expect(showErrorToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Soft reset complete — push failed",
+        message: expect.stringContaining(
+          "terminal prompts disabled. origin/main is unchanged."
+        )
+      })
+    );
+  });
+
+  it("hands an HTTPS fetch failure inside the reset dialog to SSH recovery and returns afterward", async () => {
+    const recovery = {
+      remote: "origin",
+      httpsUrl: "https://github.com/huntharo/web-frameworks.git",
+      sshUrl: "git@github.com:huntharo/web-frameworks.git",
+      pushUrlWillAlsoChange: true
+    };
+    const onClose = vi.fn();
+    dispatchMock.mockImplementation((command: string) => {
+      if (command === "remote:resetTargets") {
+        return Promise.resolve({
+          ok: true,
+          value: forkTargets({ lastFetchedRemotes: ["upstream"] })
+        });
+      }
+      if (command === "remote:fetch") {
+        return Promise.resolve({
+          ok: false,
+          error: {
+            kind: "remote",
+            code: "authentication_required",
+            message:
+              "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+          }
+        });
+      }
+      if (command === "remote:inspectSshRecovery") {
+        return Promise.resolve({ ok: true, value: recovery });
+      }
+      return Promise.resolve({ ok: true, value: null });
+    });
+
+    await open(undefined, main, onClose);
+    const fetchBtn = container.querySelector<HTMLButtonElement>(
+      ".reset-remote__fetch"
+    );
+    await click(fetchBtn);
+
+    expect(dispatchMock).toHaveBeenCalledWith("remote:inspectSshRecovery", {
+      worktreeId: "worktree-1",
+      operation: "fetch",
+      remotes: ["origin", "upstream"]
+    });
+    expect(text()).toContain("Try this remote with SSH?");
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Closing SSH recovery returns to the reset dialog rather than closing it.
+    const notNow = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "Not now"
+    );
+    await click(notNow);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(text()).toContain("Reset main to a fetched remote branch");
   });
 
   // A soft reset keeps a leaving commit's changes locally, but the forced

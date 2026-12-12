@@ -18,8 +18,10 @@ import type {
   Repo,
   RemoteTagValue,
   RepoRefs,
+  SshRemoteRecovery,
   Worktree
 } from "@pwrgit/shared";
+import { SshRemoteRecoveryDialog } from "../graph/SshRemoteRecoveryDialog";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { samePayload } from "../../lib/samePayload";
 import { RefreshGlyph } from "../../lib/RefreshGlyph";
@@ -239,6 +241,18 @@ export function RepoRefsSections({
     onBrowserRequestHandled?.();
   }, [browserRequest, refs, onBrowserRequestHandled, setBrowser]);
   const [fetching, setFetching] = useState<string | null>(null);
+  const [sshRecovery, setSshRecovery] = useState<{
+    worktreeId: string;
+    recovery: SshRemoteRecovery;
+  } | null>(null);
+  const activeRepoIdRef = useRef<string | null>(repo.id);
+  useEffect(() => {
+    activeRepoIdRef.current = repo.id;
+    setSshRecovery(null);
+    return () => {
+      activeRepoIdRef.current = null;
+    };
+  }, [repo.id]);
   /** The moved tag a Take is writing, so its chip shows busy. */
   const [takingTag, setTakingTag] = useState<string | null>(null);
   const takeMovedTag = async (tag: TagSummary, published: RemoteTagValue): Promise<void> => {
@@ -385,12 +399,37 @@ export function RepoRefsSections({
             }
           })
     };
+    const targetRepoId = repo.id;
     const result = await dispatch("remote:fetchRepo", {
-      repoId: repo.id,
+      repoId: targetRepoId,
       ...(remote === undefined ? {} : { remote })
     });
-    setFetching(null);
+    if (activeRepoIdRef.current === targetRepoId) setFetching(null);
     if (!result.ok) {
+      const recoveryWorktreeId = focusedWorktree?.id ?? repo.worktrees[0]?.id;
+      if (
+        activeRepoIdRef.current === targetRepoId &&
+        recoveryWorktreeId !== undefined &&
+        result.error.kind === "remote" &&
+        result.error.code === "authentication_required"
+      ) {
+        const candidateRemotes =
+          remote !== undefined ? [remote] : (refs?.remotes.map((r) => r.name) ?? []);
+        const inspected = await dispatch("remote:inspectSshRecovery", {
+          worktreeId: recoveryWorktreeId,
+          operation: "fetch",
+          ...(candidateRemotes.length === 1
+            ? { remote: candidateRemotes[0]! }
+            : candidateRemotes.length > 1
+              ? { remotes: candidateRemotes }
+              : {})
+        });
+        if (activeRepoIdRef.current !== targetRepoId) return;
+        if (inspected.ok && inspected.value !== null) {
+          setSshRecovery({ worktreeId: recoveryWorktreeId, recovery: inspected.value });
+          return;
+        }
+      }
       showErrorToast({
         title: "Fetch failed",
         message: result.error.message.split("\n")[0],
@@ -1443,6 +1482,18 @@ export function RepoRefsSections({
           onRevealWorktree={onRevealWorktree}
           onCreateWorktree={onCreateWorktree}
           onClose={() => setBrowserState(null)}
+        />
+      )}
+      {sshRecovery !== null && (
+        <SshRemoteRecoveryDialog
+          worktreeId={sshRecovery.worktreeId}
+          operation="fetch"
+          recovery={sshRecovery.recovery}
+          onClose={() => setSshRecovery(null)}
+          onChanged={() => {
+            setSshRecovery(null);
+            void load();
+          }}
         />
       )}
       {tip.tooltipNode}
