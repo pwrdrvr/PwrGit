@@ -250,6 +250,12 @@ export type RepoRescanOptions = {
   signal?: AbortSignal;
 };
 
+type ProfileScan = {
+  controller: AbortController;
+  result: Promise<Repo[]>;
+  replacement?: Promise<Repo[]>;
+};
+
 const defaultYieldToEventLoop = (): Promise<void> =>
   new Promise((resolve) => setImmediate(resolve));
 
@@ -294,7 +300,7 @@ type ChangeRequestMatch = {
  */
 export class RepoIndexer {
   private readonly repoDeletedListeners = new Set<(repoId: string) => void>();
-  private readonly scans = new Map<ProfileId, AbortController>();
+  private readonly scans = new Map<ProfileId, ProfileScan>();
   private readonly branchIndexTurns = new Map<string, Promise<void>>();
   private readonly branchIndexSequences = new Map<string, number>();
   private branchListingSequence = 0;
@@ -376,21 +382,42 @@ export class RepoIndexer {
     profile: Profile,
     options: RepoRescanOptions = {}
   ): Promise<Repo[]> {
-    // Startup discovery and an explicit change of roots can overlap. Only
-    // the newest walk may reconcile rows, prune, or record scan coverage.
     options.signal?.throwIfAborted();
-    this.scans.get(profile.id)?.abort();
-    const scan = new AbortController();
-    this.scans.set(profile.id, scan);
+    const previous = this.scans.get(profile.id);
+    // Discovery may have spent a whole directory walk holding an old
+    // profile. Check the saved roots before displacing a newer scan.
+    const saved = this.db.prepare("SELECT roots FROM profiles WHERE id = ?")
+      .get(profile.id) as { roots: string } | undefined;
+    if (!saved) return [];
+    const roots = parseJsonStringList(saved.roots);
+    if (!roots || roots.length !== profile.roots.length ||
+        roots.some((root, i) => root !== profile.roots[i])) {
+      return previous?.result ?? this.listRepos(profile.id);
+    }
+
+    const controller = new AbortController();
     const signal = options.signal
-      ? AbortSignal.any([options.signal, scan.signal])
-      : scan.signal;
+      ? AbortSignal.any([options.signal, controller.signal])
+      : controller.signal;
+    const scan: ProfileScan = {
+      controller,
+      result: this.scanProfile(profile, signal).catch((cause: unknown) => {
+        if (!scan.replacement || cause !== controller.signal.reason) throw cause;
+        options.signal?.throwIfAborted();
+        return scan.replacement;
+      })
+    };
+    this.scans.set(profile.id, scan);
+    if (previous) {
+      // Keep the successor's result even if it finishes before the old
+      // probe unwinds. A manual rescan computes additions from this answer.
+      previous.replacement = scan.result;
+      previous.controller.abort();
+    }
     try {
-      return await this.scanProfile(profile, signal);
-    } catch (cause) {
-      if (!scan.signal.aborted || cause !== scan.signal.reason) throw cause;
+      const repos = await scan.result;
       options.signal?.throwIfAborted();
-      return this.listRepos(profile.id);
+      return repos;
     } finally {
       if (this.scans.get(profile.id) === scan) this.scans.delete(profile.id);
     }
