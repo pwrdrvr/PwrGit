@@ -22,7 +22,14 @@ const addAuthHeaderMock = vi.fn();
 
 const packageBackend = vi.hoisted(() => ({ format: undefined as string | undefined }));
 
+const spawn = vi.hoisted(() => vi.fn());
+vi.mock("node:child_process", async importOriginal => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return { ...actual, default: { ...actual, spawn } };
+});
+
 const autoUpdaterMock = {
+  autoRunAppAfterInstall: true,
   allowPrerelease: false,
   autoDownload: false,
   autoInstallOnAppQuit: false,
@@ -52,6 +59,11 @@ vi.mock("electron-updater", () => ({
     RpmUpdater: class { static [Symbol.hasInstance]() { return packageBackend.format === "rpm"; } },
     PacmanUpdater: class { static [Symbol.hasInstance]() { return packageBackend.format === "pacman"; } }
   }
+}));
+
+vi.mock("./linux-updates", async importOriginal => ({
+  ...await importOriginal<typeof import("./linux-updates")>(),
+  createDebUpdater: () => autoUpdaterMock
 }));
 
 vi.mock("./ipc", () => ({
@@ -216,6 +228,8 @@ describe("auto updater", () => {
       value: fetchMock
     });
     logMainMock.mockReset();
+    spawn.mockReset().mockReturnValue({ pid: 123, on: vi.fn(), unref: vi.fn() });
+    autoUpdaterMock.autoRunAppAfterInstall = true;
     autoUpdaterMock.allowPrerelease = false;
     autoUpdaterMock.autoDownload = false;
     autoUpdaterMock.autoInstallOnAppQuit = false;
@@ -633,6 +647,29 @@ describe("auto updater", () => {
         command: expect.stringContaining("sudo apt install")
       } });
     });
+    it.each(["deb", "rpm", "pacman"])("gives only PwrGit ownership of the %s successor across repeated Restart clicks", async format => {
+      configureLinux(format, "arm64");
+      const flush = createDeferred<void>();
+      const updater = await startUpdater(() => flush.promise);
+      await updater.checkForAppUpdatesNow();
+      updateEventHandlers.get("update-downloaded")?.({ version: "1.1.0" });
+      // BaseUpdater passes this flag to the native backend on non-silent installs.
+      const libraryRelaunch = vi.fn();
+      autoUpdaterMock.quitAndInstall.mockImplementation(() => {
+        if (autoUpdaterMock.autoRunAppAfterInstall) libraryRelaunch();
+      });
+      const installing = updater.installDownloadedAppUpdate();
+      expect(await updater.installDownloadedAppUpdate()).toEqual({ status: "restarting" });
+      expect(libraryRelaunch).not.toHaveBeenCalled();
+      expect(autoUpdaterMock.quitAndInstall).toHaveBeenCalledOnce();
+      expect(electronMock.app.quit).not.toHaveBeenCalled();
+      flush.resolve();
+      await installing;
+      expect(spawn).toHaveBeenCalledExactlyOnceWith("/bin/sh",
+        ["-c", expect.any(String), "pwrgit-relaunch", process.argv0 || process.execPath, ...process.argv.slice(1)],
+        { detached: true, stdio: ["pipe", "ignore", "ignore"] });
+      expect(electronMock.app.quit).toHaveBeenCalledOnce();
+    });
     it("keeps services running after authorization failure, then drains and resumes an accepted install", async () => {
       configureLinux("deb");
       const flush = createDeferred<void>();
@@ -648,6 +685,7 @@ describe("auto updater", () => {
         command: expect.stringContaining("download/v1.1.0/PwrGit-1.1.0-linux-amd64.deb")
       } });
       expect(beforeQuit).not.toHaveBeenCalled();
+      expect(spawn).not.toHaveBeenCalled();
       expect(electronMock.app.quit).not.toHaveBeenCalled();
       expect(updater.readAppUpdateStatus().status).toBe("downloaded");
       const installing = updater.installDownloadedAppUpdate();

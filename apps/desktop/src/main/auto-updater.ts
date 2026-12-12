@@ -19,11 +19,13 @@ import type { CommandBus } from "./command-bus";
 import { emitEvent } from "./ipc";
 import { logMain } from "./logs";
 import {
+  createDebUpdater,
   linuxPackageFormat,
   linuxArtifactSuffix,
   linuxChannelFile,
   linuxManualUpdateInstructions
 } from "./linux-updates";
+import { relaunchLinux } from "./linux-relaunch";
 import { delay } from "./util/timing";
 import {
   APP_UPDATE_CHECK_INTERVAL_MS,
@@ -33,7 +35,7 @@ import {
 } from "./update-release-state";
 export { APP_UPDATE_CHECK_INTERVAL_MS } from "./update-release-state";
 
-const { autoUpdater } = electronUpdater;
+let { autoUpdater } = electronUpdater;
 
 /** Electron's own `autoUpdater` — on macOS, the Squirrel.Mac wrapper that
  *  electron-updater's MacUpdater drives. Read defensively: test suites mock
@@ -1446,6 +1448,7 @@ export function initAutoUpdater(options: AutoUpdaterOptions): void {
     return;
   }
 
+  if (linuxPackageFormat() === "deb") autoUpdater = createDebUpdater();
   autoUpdater.logger = {
     info: (...args: unknown[]) => logMain("info", "updater", ...args),
     warn: (...args: unknown[]) => logMain("warn", "updater", ...args),
@@ -1586,9 +1589,9 @@ export async function installDownloadedAppUpdate(): Promise<AppUpdateInstallResu
     if (linuxPackageFormat()) {
       // Native package installation and authorization are synchronous in 6.8.9.
       // Failure emits an error and resets the install latch for retry. Success
-      // arms relaunch, then queues app.quit via setImmediate. Start our drain
-      // before that queued quit, then resume it after the bounded flush: PwrGit's
-      // flushForUpdate takes ownership and prevents the updater's early quit.
+      // queues app.quit via setImmediate. Suppress the library's app.relaunch()
+      // on all three backends and start our drain before that queued quit.
+      autoUpdater.autoRunAppAfterInstall = false;
       let installError: Error | undefined;
       const captureError = (error: Error): void => { installError = error; };
       autoUpdater.once("error", captureError);
@@ -1602,6 +1605,13 @@ export async function installDownloadedAppUpdate(): Promise<AppUpdateInstallResu
         message: `Installation failed or authorization was canceled: ${installError.message}`
       }, `v${version}`);
       nativeLinuxInstallAccepted = true;
+      const warn = (error: unknown): void => logMain("warn", "updater", "Linux restart failed", error);
+      try {
+        relaunchLinux(warn);
+      } catch (error) {
+        // The package is installed and quit is already queued. Still drain.
+        warn(error);
+      }
       await beforeQuitAndInstall?.();
       app.quit();
     } else {

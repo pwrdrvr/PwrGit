@@ -256,6 +256,12 @@ linux:
 deb:
   packageName: pwrgit
   priority: optional
+  # In-app updates need Polkit and APT in addition to the builder defaults.
+  fpm:
+    - "--depends"
+    - "pkexec | policykit-1"
+    - "--depends"
+    - "apt"
 
 rpm:
   packageName: pwrgit
