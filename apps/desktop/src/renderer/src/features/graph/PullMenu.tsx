@@ -185,7 +185,7 @@ export function PullMenu({
         createPortal(
           <div
             ref={menuRef}
-            className="pop-menu pull-menu"
+            className="pop-menu pop-menu--check-column pull-menu"
             role="menu"
             aria-label="Pull"
             // The note is why the reviews lead; a screen reader hears it as

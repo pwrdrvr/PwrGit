@@ -22,9 +22,10 @@ export type MenuItem =
        *  never show, and the reason is what a reader can act on. */
       hint?: string;
       /** Set for a toggle: the entry becomes a `menuitemcheckbox` and leads
-       *  with a check slot, drawn empty when off so labels stay aligned. A
-       *  check typed into the label instead was read aloud as "check mark"
-       *  and announced no state. */
+       *  with PwrAgnt's check box, a muted outline when off. A check typed
+       *  into the label instead was read aloud as "check mark" and announced
+       *  no state. Once any entry has it, every entry takes the check column
+       *  so labels stay aligned. */
       checked?: boolean;
       /** With `checked`: one of a group where exactly one is on, so the
        *  entry is a `menuitemradio` rather than a checkbox. */
@@ -33,8 +34,9 @@ export type MenuItem =
        *  reader can change several and see each take. The menu still closes
        *  on its trigger, an outside click and Escape. */
       keepOpen?: boolean;
-      /** Without `checked`: still lead with an empty check slot, so a command
-       *  under a group of checkable entries lines up with them. */
+      /** Without `checked`: still lead with an empty check slot. Only needed
+       *  in a menu with no checkable entry; one that has any gives every
+       *  entry the slot. */
       inset?: boolean;
       /** The key that does the same thing outside the menu, drawn muted at
        *  the entry's end ("⇧⌘↑") as PwrAgnt's menus do. */
@@ -188,6 +190,8 @@ export function ContextMenu({
   // A heading's hint is read with every entry under it: headings are
   // presentational, and arrow keys only visit the entries.
   const hintId = useId();
+  // PwrAgnt's check column: one checkable entry indents every label to it.
+  const checkColumn = items.some((it) => it.type === "item" && it.checked !== undefined);
   const groupHint: (string | undefined)[] = [];
   let currentHint: string | undefined;
   items.forEach((it, i) => {
@@ -255,7 +259,7 @@ export function ContextMenu({
   return createPortal(
     <div
       ref={ref}
-      className="pop-menu"
+      className={`pop-menu${checkColumn ? " pop-menu--check-column" : ""}`}
       role="menu"
       aria-label={label}
       style={{
@@ -307,9 +311,13 @@ export function ContextMenu({
               if (it.keepOpen !== true) onClose();
             }}
           >
-            {(it.checked !== undefined || it.inset === true) && (
+            {(checkColumn || it.inset === true) && (
               <span className="pop-menu__check" aria-hidden="true">
-                {it.checked === true && <CheckGlyph />}
+                {it.checked !== undefined && it.radio !== true ? (
+                  <CheckGlyph size={10} />
+                ) : (
+                  it.checked === true && <CheckGlyph />
+                )}
               </span>
             )}
             {it.hint === undefined ? (

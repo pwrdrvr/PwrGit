@@ -348,7 +348,7 @@ export function SidebarToolbar({
         toggles.push({
           type: "item",
           label: "Sync forks with upstream",
-          hint: "During Pull, fast-forward clean fork branches from upstream and push to enabled forks.",
+          hint: "Fast-forward clean fork branches during Pull",
           checked: syncForksOnBulkPull,
           keepOpen: true,
           onSelect: () => onToggleSyncForks?.(!syncForksOnBulkPull)
@@ -358,7 +358,7 @@ export function SidebarToolbar({
         toggles.push({
           type: "item",
           label: "Check tags after sync",
-          hint: "Compares with the published remote, at most hourly. Never changes a tag.",
+          hint: "At most hourly. Never changes a tag.",
           checked: tagCheckAfterSync,
           keepOpen: true,
           onSelect: () => onToggleTagCheck?.(!tagCheckAfterSync)

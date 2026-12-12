@@ -119,14 +119,6 @@ const FOCUS_REASON_COPY: Record<
   }
 };
 
-/** The menu's second line for Remove: what the review leads to, counted. */
-export function removeRepoHint(repo: Repo): string {
-  const linked = repo.worktrees.filter((w) => !w.isPrimary).length;
-  const worktrees =
-    linked === 0 ? "" : ` and its ${linked} ${linked === 1 ? "worktree" : "worktrees"}`;
-  return `Review, then move the checkout${worktrees} to the Trash.`;
-}
-
 export function RepoRow({
   repo,
   expanded,
@@ -385,7 +377,6 @@ export function RepoRow({
       platform,
       arrangeable,
       moveRoom,
-      removeHint: removeRepoHint(repo),
       syncPause: syncPause ?? null,
       actions: {
         onTogglePin: keepingFocus(onToggleRepoPin),

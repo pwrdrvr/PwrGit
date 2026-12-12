@@ -777,28 +777,34 @@ textarea,
   overflow-y: auto;
   background: var(--bg-menu);
   border: 1px solid var(--border-default);
-  border-radius: 10px;
+  border-radius: 8px;
   box-shadow: var(--shadow-popover);
-  padding: 6px;
+  padding: 4px;
   animation: pg-fade 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+/* The menus' card and row metrics (.pop-menu), with a 28px row: each one
+   carries a 20px tile. Design: `design/Compact Menus - UX Review.dc.html`, 3c. */
 .profile-menu__label {
-  padding: 6px 8px 4px;
-  font: 600 10px/1 var(--font-sans);
+  padding: 6px 8px 2px;
+  font: 600 10px/14px var(--font-sans);
   color: var(--text-muted);
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 .profile-menu__item {
   width: 100%;
+  min-height: 28px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px;
-  border-radius: 8px;
+  gap: 8px;
+  padding: 3px 8px;
+  border-radius: 4px;
   border: 1px solid transparent;
   background: transparent;
   cursor: pointer;
+}
+.profile-menu__item:hover:not(.is-active) {
+  background: var(--accent-soft);
 }
 .profile-menu__item.is-active {
   border-color: var(--accent-border);
@@ -809,7 +815,7 @@ textarea,
   color: var(--accent-bright);
 }
 .profile-menu__name {
-  font: 600 12.5px/1.1 var(--font-sans);
+  font: 400 13px/16px var(--font-sans);
   color: var(--text-primary);
 }
 .profile-menu__dot {
@@ -822,11 +828,11 @@ textarea,
 .profile-menu__sep {
   height: 1px;
   background: var(--border-subtle);
-  margin: 6px 4px;
+  margin: 4px 8px;
 }
 .profile-menu__hint {
-  padding: 4px 8px 6px;
-  font: 500 10.5px/1.4 var(--font-sans);
+  padding: 4px 8px;
+  font: 400 11px/14px var(--font-sans);
   color: var(--text-subtle);
 }
 
@@ -11282,25 +11288,26 @@ button.commit-byline:focus-visible {
   width: 300px;
   max-height: 340px;
   overflow-y: auto;
-  padding: 6px;
+  padding: 4px;
   background: var(--bg-panel-elevated);
   border: 1px solid var(--border-default);
-  border-radius: 10px;
+  border-radius: 8px;
   box-shadow: 0 14px 36px color-mix(in srgb, var(--shadow-base) 50%, transparent);
 }
 .branch-pop__item {
   width: 100%;
+  min-height: 24px;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 9px;
-  border-radius: 7px;
+  padding: 4px 8px;
+  border-radius: 4px;
   border: none;
   background: transparent;
   cursor: pointer;
 }
 .branch-pop__item:hover:not(:disabled) {
-  background: var(--bg-panel-hover);
+  background: var(--accent-soft);
 }
 .branch-pop__item:disabled {
   opacity: 0.45;
@@ -11316,7 +11323,7 @@ button.commit-byline:focus-visible {
   flex: 1;
   min-width: 0;
   text-align: left;
-  font: 600 11px/1.2 var(--font-mono);
+  font: 500 12px/16px var(--font-mono);
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -13635,92 +13642,145 @@ body.is-col-resizing {
   outline-offset: -2px;
   color: var(--text-primary);
 }
-/* Shared dropdown/context-menu surface (kebab + right-click menus). */
+/* Shared dropdown/context-menu surface (kebab + right-click menus), at
+   PwrAgnt's `.thread-context-menu` metrics: the two apps' menus read as one
+   family. Design: `design/Compact Menus - UX Review.dc.html`. */
 .pop-menu {
   z-index: 120;
-  min-width: 184px;
-  padding: 5px;
+  min-width: 168px;
+  padding: 4px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--bg-menu);
   border: 1px solid var(--border-default);
-  border-radius: 10px;
+  border-radius: 8px;
   box-shadow: var(--shadow-popover);
   animation: pg-fade 120ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+/* Native menu density: a 24px row of regular-weight 13px type, the size of
+   the macOS menus and PwrAgnt's. 24px is also the WCAG 2.2 target-size
+   floor, so a row never goes below it. */
 .pop-menu__item {
   width: 100%;
+  min-height: 24px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 9px;
-  border-radius: 7px;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 4px;
   border: none;
   background: transparent;
-  color: var(--text-secondary);
-  font: 500 12px/1 var(--font-sans);
+  color: var(--text-primary);
+  font: 400 13px/16px var(--font-sans);
   text-align: left;
   cursor: pointer;
 }
-.pop-menu__item:hover:not(:disabled) {
-  background: var(--bg-hover-strong);
-  color: var(--text-primary);
+.pop-menu__item:hover:not(:disabled),
+.pop-menu__item:focus-visible:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-bright);
+}
+/* The hover tint alone is under 3:1. Inset, as menu rows fill the card. */
+.pop-menu__item:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 .pop-menu__item:disabled {
-  color: var(--text-subtle);
+  color: var(--text-muted);
   cursor: default;
 }
-/* A toggle entry's check slot. Drawn empty when off, so a menu that mixes
-   toggles keeps its labels in one column. */
+/* A label with a detail line under it: a disabled entry's reason, or what a
+   choice covers. One short line, so the row is 36px rather than 24px. */
+.pop-menu__item:has(> .pop-menu__stack) {
+  min-height: 36px;
+  padding-block: 3px;
+}
+/* A radio entry's check slot. Drawn empty when off, so a menu that mixes
+   choices keeps its labels in one column. 14px wide: PwrAgnt's check column,
+   and the box below. */
 .pop-menu__check {
-  width: 12px;
+  width: 14px;
   flex: 0 0 auto;
   display: inline-flex;
+  justify-content: center;
   color: var(--accent);
+}
+.pop-menu__item:hover:not(:disabled) .pop-menu__check,
+.pop-menu__item:focus-visible:not(:disabled) .pop-menu__check {
+  color: var(--accent-bright);
+}
+/* A checkbox entry's box (PwrAgnt's .thread-context-menu__check). The label
+   never changes; the box carries the state. On: solid accent with a check.
+   Off: a muted outline with a muted check, so it still reads as a toggle. */
+.pop-menu__item[role="menuitemcheckbox"] .pop-menu__check {
+  height: 14px;
+  align-items: center;
+  border-radius: 4px;
+  /* currentColor, so the outline follows the check into the hover color. */
+  box-shadow: inset 0 0 0 1.25px currentColor;
+  color: var(--text-muted);
+}
+.pop-menu__item[role="menuitemcheckbox"][aria-checked="true"] .pop-menu__check {
+  background: var(--accent);
+  box-shadow: none;
+  color: var(--accent-on);
 }
 .pop-menu__stack {
   display: flex;
   flex-direction: column;
-  gap: 4px;
   min-width: 0;
 }
 .pop-menu__hint {
-  max-width: 220px;
-  color: var(--text-subtle);
-  font: 500 10.5px/1.3 var(--font-sans);
+  max-width: 260px;
+  color: var(--text-muted);
+  font: 400 11px/14px var(--font-sans);
   white-space: normal;
+  text-wrap: pretty;
+}
+.pop-menu__item:hover:not(:disabled) .pop-menu__hint,
+.pop-menu__item:focus-visible:not(:disabled) .pop-menu__hint {
+  color: var(--accent-bright);
 }
 /* A command's own key, at the entry's end (PwrAgnt's
-   .thread-context-menu__shortcut, in PwrGit's muted tone). */
+   .thread-context-menu__shortcut). */
 .pop-menu__shortcut {
   margin-left: auto;
   padding-left: 20px;
-  color: var(--text-subtle);
-  font: 500 11px/1 var(--font-sans);
+  color: var(--text-muted);
+  font: 400 12px/16px var(--font-sans);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
+}
+.pop-menu__item:hover:not(:disabled) .pop-menu__shortcut,
+.pop-menu__item:focus-visible:not(:disabled) .pop-menu__shortcut {
+  color: var(--accent-bright);
 }
 .pop-menu__item--danger {
   color: var(--danger-text);
 }
-.pop-menu__item--danger:hover:not(:disabled) {
+.pop-menu__item--danger:hover:not(:disabled),
+.pop-menu__item--danger:focus-visible:not(:disabled) {
   background: var(--danger-soft);
   color: var(--danger-text);
 }
 .pop-menu__sep {
   height: 1px;
   background: var(--border-subtle);
-  margin: 4px;
+  margin: 4px 8px;
 }
-/* A group label inside a menu, aligned with the labels of a checked group
-   (the 12px check slot plus the item's 8px gap). */
+/* A group label inside a menu, aligned with its entries' labels: at their
+   8px padding, or past the 14px check slot and 6px gap when the menu has a
+   check column (ContextMenu sets the modifier). */
 .pop-menu__heading {
-  padding: 6px 9px 4px 29px;
-  color: var(--text-subtle);
-  font: 650 9.5px/1 var(--font-sans);
-  letter-spacing: 0.08em;
+  padding: 6px 8px 2px;
+  color: var(--text-muted);
+  font: 600 10px/14px var(--font-sans);
+  letter-spacing: 0.06em;
   text-transform: uppercase;
+}
+.pop-menu--check-column .pop-menu__heading {
+  padding-left: 28px;
 }
 /* A sentence that applies to the whole group (Edit history from here's
    "already pushed" warning): sentence case and warning-toned, under the
@@ -13728,9 +13788,9 @@ body.is-col-resizing {
 .pop-menu__heading-hint {
   display: block;
   max-width: 260px;
-  margin-top: 5px;
+  margin-top: 2px;
   color: var(--status-warning);
-  font: 500 10.5px/1.35 var(--font-sans);
+  font: 400 11px/14px var(--font-sans);
   letter-spacing: normal;
   text-transform: none;
   text-wrap: pretty;
@@ -13764,17 +13824,22 @@ body.is-col-resizing {
   min-width: 0;
 }
 .pull-menu__title {
-  font: 600 12px/1.35 var(--font-sans);
-  color: var(--text-primary);
+  font: 400 13px/16px var(--font-sans);
 }
 .pull-menu__route {
   display: flex;
   margin: 3px 0 2px;
 }
 .pull-menu__detail {
-  font: 500 11px/1.45 var(--font-sans);
+  font: 400 11px/14px var(--font-sans);
   color: var(--text-muted);
   text-wrap: pretty;
+}
+.pop-menu__item:hover:not(:disabled) .pull-menu__detail,
+.pop-menu__item:focus-visible:not(:disabled) .pull-menu__detail,
+.pop-menu__item:hover:not(:disabled) .pull-menu__kept,
+.pop-menu__item:focus-visible:not(:disabled) .pull-menu__kept {
+  color: var(--accent-bright);
 }
 /* The kept choice, named in words: the tick marks what Pull will run. */
 .pull-menu__kept {
@@ -13788,8 +13853,8 @@ body.is-col-resizing {
 /* Sentence case, not the menu-label caps: it names branches, and `MAIN` is
    not a branch anyone has. */
 .pull-menu__note {
-  padding: 7px 9px 5px 29px;
-  font: 500 11px/1.4 var(--font-sans);
+  padding: 6px 8px 4px 28px;
+  font: 400 11px/14px var(--font-sans);
   color: var(--text-muted);
 }
 .pull-menu__note code {
@@ -13799,8 +13864,7 @@ body.is-col-resizing {
 }
 .pull-menu .pull-menu__target {
   align-items: center;
-  gap: 8px;
-  padding-block: 5px;
+  gap: 6px;
 }
 .pull-menu__box {
   flex: 0 0 14px;
@@ -13856,25 +13920,26 @@ body.is-col-resizing {
 
 .profile-menu__action {
   width: 100%;
+  min-height: 28px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px;
-  border-radius: 8px;
+  gap: 8px;
+  padding: 3px 8px;
+  border-radius: 4px;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--text-secondary);
-  font: 600 12px/1 var(--font-sans);
+  color: var(--text-primary);
+  font: 400 13px/16px var(--font-sans);
   cursor: pointer;
   text-align: left;
 }
 .profile-menu__action:hover {
-  background: var(--bg-hover-strong);
-  color: var(--text-primary);
+  background: var(--accent-soft);
+  color: var(--accent-bright);
 }
 .profile-menu__action-icon {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
@@ -23105,9 +23170,9 @@ button.agent-auth-node:focus-visible,
   width: 100%;
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 8px;
-  border-radius: 8px;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 4px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
@@ -23115,7 +23180,7 @@ button.agent-auth-node:focus-visible,
   cursor: pointer;
 }
 .profile-menu__git:hover {
-  background: var(--bg-hover-strong);
+  background: var(--accent-soft);
 }
 .profile-menu__git-icon {
   position: relative;
@@ -23147,17 +23212,16 @@ button.agent-auth-node:focus-visible,
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
 }
 .profile-menu__git-label {
-  font: 600 12px/1.15 var(--font-sans);
-  color: var(--text-secondary);
-}
-.profile-menu__git:hover .profile-menu__git-label {
+  font: 400 13px/16px var(--font-sans);
   color: var(--text-primary);
 }
+.profile-menu__git:hover .profile-menu__git-label {
+  color: var(--accent-bright);
+}
 .profile-menu__git-value {
-  font: 500 10.5px/1.35 var(--font-sans);
+  font: 400 11px/14px var(--font-sans);
   color: var(--text-muted);
   overflow-wrap: anywhere;
 }
