@@ -628,3 +628,113 @@ it("fetches pushedAt in CONTRIBUTION_REPOS_QUERY and parses both timestamps and 
   expect(result.nodes[0]?.pushedAt).toBe("2026-10-10T12:00:00Z");
   expect(result.nodes[1]?.pushedAt).toBeNull();
 });
+
+it("leaves a repository GitHub would not read out of a direct-commit scan's replaced set", async () => {
+  const repoNode = (id: string) => ({
+    id,
+    nameWithOwner: `sample-org/${id}`,
+    owner: { id: "O1", login: "sample-org", __typename: "Organization" },
+    isFork: false,
+    isArchived: false,
+    visibility: "PRIVATE",
+    pushedAt: "2026-10-11T15:00:00Z"
+  });
+  const history = (value: unknown) => ({
+    defaultBranchRef: { name: "trunk", target: { history: value } }
+  });
+  const run = vi.fn<typeof runGh>(async (args) => {
+    const query = args.find((arg) => arg.startsWith("query=")) ?? "";
+    if (query.includes("contributionsCollection"))
+      return response({
+        viewer: {
+          id: "U1",
+          login: "sample-user",
+          contributionsCollection: {
+            commitContributionsByRepository: [
+              { repository: repoNode("READ") },
+              { repository: repoNode("BLOCKED") }
+            ]
+          }
+        }
+      });
+    if (query.includes("totalCount") && query.includes("r1:"))
+      // SSO or lost access: the count for BLOCKED resolves to null.
+      return JSON.stringify({
+        data: {
+          viewer: { id: "U1", login: "sample-user" },
+          rateLimit: { remaining: 4000, resetAt: "2026-10-11T15:00:00Z" },
+          r0: history({ totalCount: 1 }),
+          r1: null
+        },
+        errors: [{ type: "NOT_FOUND", path: ["r1"], message: "Could not resolve to a node." }]
+      });
+    if (query.includes("history(first:100"))
+      return response({
+        r: history({
+          nodes: [
+            {
+              oid: "abc",
+              committedDate: "2026-10-10T12:00:00Z",
+              additions: 3,
+              deletions: 1,
+              changedFilesIfAvailable: 1,
+              parents: { totalCount: 1 },
+              associatedPullRequests: { nodes: [] }
+            }
+          ],
+          pageInfo: info
+        })
+      });
+    // Affiliated repositories pushed since: none beyond the summary's.
+    return response({
+      viewer: {
+        id: "U1",
+        login: "sample-user",
+        repositories: { totalCount: 0, nodes: [], pageInfo: info }
+      }
+    });
+  });
+  const provider = new GitHubContributionProvider(identity.host, run);
+  const result = await provider.defaultBranchCommits(
+    identity,
+    "2026-10-01T00:00:00.000Z",
+    "2026-10-11T16:00:00.000Z",
+    signal
+  );
+  expect(result.commits.map((commit) => commit.id)).toEqual(["abc"]);
+  // A promotion of the default branch (trunk → production) subtracts it.
+  expect(result.commits[0]?.baseRef).toBe("trunk");
+  // Reporting BLOCKED as read would delete its saved commits.
+  expect(result.repoIds).toEqual(["READ"]);
+});
+
+it("keeps no branch refs for a pull request opened from a fork", async () => {
+  const run = vi.fn<typeof runGh>(async () =>
+    response({
+      nodes: [
+        {
+          id: "SAME",
+          additions: 10,
+          deletions: 2,
+          changedFiles: 1,
+          baseRefName: "main",
+          headRefName: "develop",
+          isCrossRepository: false
+        },
+        {
+          id: "FORK",
+          additions: 7,
+          deletions: 0,
+          changedFiles: 1,
+          baseRefName: "main",
+          headRefName: "main",
+          isCrossRepository: true
+        }
+      ]
+    })
+  );
+  const provider = new GitHubContributionProvider(identity.host, run);
+  const counts = await provider.lines(identity, ["SAME", "FORK"], signal);
+  expect(counts.get("SAME")).toMatchObject({ baseRef: "main", headRef: "develop" });
+  expect(counts.get("FORK")).toEqual({ additions: 7, deletions: 0, changedFiles: 1 });
+});

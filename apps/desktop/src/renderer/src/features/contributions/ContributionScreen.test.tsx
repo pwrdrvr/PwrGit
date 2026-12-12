@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ContributionCollectionStage,
   ContributionLedger,
+  ContributionProgress,
   ContributionRecord
 } from "@pwrgit/shared";
 import { summarizeCollectionProgress } from "./contribution-view";
@@ -27,6 +28,7 @@ let container: HTMLDivElement;
 let root: Root;
 let fixture: ContributionLedger;
 let syncResult: () => Promise<ContributionLedger | null>;
+let progressResult: ContributionProgress | null;
 let urls: ReturnType<typeof installObjectUrlLedger>;
 const button = (text: string) =>
   [...document.querySelectorAll("button")].find(
@@ -79,6 +81,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date(contributionFixtureNow));
   fixture = contributionLedgerFixture();
   syncResult = async () => fixture;
+  progressResult = null;
   mocks.dispatchOrThrow.mockReset().mockImplementation(async (name) => {
     if (name === "forge:hosts")
       return {
@@ -101,6 +104,7 @@ beforeEach(() => {
     if (name === "contribution:ledger-verify")
       return { identity: fixture.identity, ledger: fixture };
     if (name === "contribution:ledger-sync") return syncResult();
+    if (name === "contribution:ledger-progress") return progressResult;
     throw new Error(`Unexpected command ${name}`);
   });
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
@@ -400,6 +404,130 @@ describe("live Contributions window", () => {
     expect(
       container.querySelector('main[aria-label="Contributions"]')
     ).not.toBeNull();
+  });
+
+  it("shows the line-count pass that follows a quick Refresh, then clears it", async () => {
+    await mount();
+    let resolveSync!: (value: ContributionLedger | null) => void;
+    syncResult = () => new Promise((resolve) => (resolveSync = resolve));
+    const stamp = () => container.querySelector(".activity-stamp small")?.textContent;
+    const banner = () => container.querySelector(".activity-banner--collecting");
+    const bar = () =>
+      container.querySelector<HTMLProgressElement>(".activity-banner--collecting progress");
+    await click("Refresh");
+    progressResult = { stage: "lines", completed: 1_200, total: 6_500 };
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    expect(stamp()).toBe("1,200 of 6,500 line counts");
+    expect(banner()?.textContent).toContain("Adding line counts to saved PRs (1,200 of 6,500)");
+    expect(bar()?.value).toBe(1_200);
+    expect(bar()?.max).toBe(6_500);
+    progressResult = { stage: "commits", completed: 3, total: 9 };
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    expect(stamp()).toBe("Direct commits · 3 of 9 repos");
+    expect(banner()?.textContent).toContain("(3 of 9 repositories)");
+    progressResult = null;
+    await act(async () => resolveSync(fixture));
+    expect(banner()).toBeNull();
+  });
+
+  it("never draws an owner with no line counts as +0 −0 in the Lines unit", async () => {
+    const base = contributionLedgerFixture();
+    const owners = new Map(base.records.map((r) => [r.repo.ownerId, r.repo.owner]));
+    await fc.assert(
+      fc.asyncProperty(fc.subarray([...owners.keys()]), async (countedOwners) => {
+        const counted = new Set(countedOwners);
+        fixture = {
+          ...base,
+          records: base.records.map((record, index) =>
+            counted.has(record.repo.ownerId)
+              ? { ...record, additions: 10 + (index % 7), deletions: index % 3, changedFiles: 1 }
+              : record
+          )
+        };
+        await act(async () => root.unmount());
+        root = createRoot(container);
+        await mount();
+        await click("Lines");
+        const figure = container.querySelector(".usage-overview__figure strong")!.textContent!;
+        const anyShown = [...container.querySelectorAll<HTMLElement>(".usage-overview__org")].length > 0;
+        expect(anyShown).toBe(true);
+        if (!counted.size) {
+          expect(figure).not.toMatch(/\+0/);
+          expect(figure).toContain("—");
+        }
+        for (const row of container.querySelectorAll<HTMLElement>(".usage-overview__org")) {
+          const label = row.getAttribute("aria-label")!;
+          const id = [...owners].find(([, login]) => label.startsWith(`${login},`))?.[0];
+          if (!id) continue;
+          const cell = row.querySelector(".lines-counts")!.textContent!;
+          if (counted.has(id)) expect(cell).toMatch(/^\+\d/);
+          else expect(cell).toBe("—");
+        }
+        // A bar whose landings are all uncounted says so, in its label and
+        // its tooltip, instead of +0 −0.
+        if (!counted.size) {
+          const bars = [
+            ...container.querySelectorAll<HTMLElement>(".usage-overview__bar")
+          ].filter((bar) => /without line counts/.test(bar.getAttribute("aria-label")!));
+          expect(bars.length).toBeGreaterThan(0);
+          for (const bar of bars) {
+            expect(bar.getAttribute("aria-label")).not.toMatch(/\b0 lines added/);
+            await act(async () => {
+              bar.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+            });
+            const heading = document.querySelector(".contributions-chart-tip strong")!;
+            expect(heading.textContent).not.toMatch(/\+0/);
+            for (const row of document.querySelectorAll(".contributions-chart-tip > span"))
+              expect(row.textContent).not.toMatch(/\+0/);
+            await act(async () => {
+              bar.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+            });
+          }
+        }
+        await click("PRs");
+        // The PR unit's readout of the same PRs' lines.
+        const readout = container.querySelector(".lines-readout")?.textContent ?? "";
+        if (!counted.size) expect(readout).not.toMatch(/\+0/);
+        else if (readout) expect(readout).toMatch(/\+\d/);
+      }),
+      { numRuns: 8 }
+    );
+  });
+
+  it("exports a Lines series with activity but no counts as an empty cell, never 0", async () => {
+    const base = contributionLedgerFixture();
+    const owners = [...new Set(base.records.map((r) => r.repo.ownerId))];
+    const counted = owners[0]!;
+    fixture = {
+      ...base,
+      records: base.records.map((record, index) =>
+        record.repo.ownerId === counted
+          ? { ...record, additions: 10 + (index % 7), deletions: index % 3, changedFiles: 1 }
+          : record
+      )
+    };
+    await mount();
+    await click("Lines");
+    await click("Share");
+    await click("Export CSV");
+    await click("Share");
+    const text = await blobText([...urls.minted.values()][0]!);
+    const rows = text
+      .trim()
+      .split("\n")
+      .map((line) => line.slice(1, -1).split('","'));
+    const header = rows[0]!;
+    expect(header.slice(5, 7)).toEqual(["Landed", "Counted"]);
+    const uncountedLogin = base.records.find((r) => r.repo.ownerId !== counted)!.repo.owner;
+    const column = header.findIndex((cell) => cell === `${uncountedLogin} +`);
+    expect(column).toBeGreaterThan(0);
+    const cells = rows.slice(1).map((row) => row[column]);
+    // Nothing of this owner's was counted: a cell is empty where it landed
+    // work, and 0 only where it landed none, even in a period where another
+    // owner's lines were counted.
+    expect(cells.every((cell) => cell === "" || cell === "0")).toBe(true);
+    const mixed = rows.slice(1).filter((row) => Number(row[6]) > 0 && Number(row[6]) < Number(row[5]));
+    expect(mixed.map((row) => row[column])).toContain("");
   });
 
   it("renders live multi-stage progress and a determinate progress bar during initial collection", async () => {

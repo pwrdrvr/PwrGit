@@ -8,6 +8,7 @@ import type {
 import { runGh, GhCliError } from "../../github/gh-cli";
 import { forgeRetryDelayMs } from "../retry";
 import { delay } from "../../util/timing";
+import { logMain } from "../../logs";
 
 type Page<T> = {
   nodes: T[];
@@ -71,10 +72,51 @@ export interface ContributionProvider {
       filteredCount: number;
     }[]
   >;
+  /**
+   * Line counts for up to 100 saved pull requests. An id missing from the
+   * result could not be read (deleted, or access lost) and stays unknown.
+   */
+  lines?(
+    identity: ContributionIdentity,
+    ids: readonly string[],
+    signal: AbortSignal
+  ): Promise<Map<string, ContributionLineCounts>>;
+  /**
+   * The viewer's direct commits since `since`: non-merge commits on each
+   * non-fork repository's default branch that no merged pull request brought
+   * in. `repoIds` lists every repository read in full, including those with
+   * none; one GitHub would not read (SSO, lost access) is left out.
+   */
+  defaultBranchCommits?(
+    identity: ContributionIdentity,
+    since: string,
+    until: string,
+    signal: AbortSignal,
+    /** Repositories finished out of those found to read. */
+    onProgress?: (completed: number, total: number) => void
+  ): Promise<{ commits: ContributionRecord[]; repoIds: string[] }>;
 }
+export type ContributionLineCounts = {
+  additions: number | null;
+  deletions: number | null;
+  changedFiles: number | null;
+  baseRef?: string;
+  headRef?: string;
+};
+/** Which kind of failure, never what it said: the code and an HTTP status. */
+function logFailureClass(cause: unknown) {
+  const code = cause instanceof GhCliError ? cause.code : "unexpected";
+  const status = cause instanceof Error ? /HTTP (\d{3})/i.exec(cause.message)?.[1] : undefined;
+  logMain("warn", "contributions", `GitHub analytics request failed: ${code}${status ? ` (HTTP ${status})` : ""}`);
+}
+
 const VIEWER = "viewer { id login } rateLimit { remaining resetAt }";
 const REPO_FIELDS =
   "id nameWithOwner visibility isArchived isFork owner { id login __typename }";
+const LINE_FIELDS = "additions deletions changedFiles baseRefName headRefName isCrossRepository";
+// Line counts are not read here: GitHub computes them from each diff, and a
+// 100-PR page with them times out on busy repositories. `lines` fills them in
+// afterwards, in node batches.
 const PULL_FIELDS = `id number createdAt closedAt state mergedAt updatedAt
   mergedBy { ... on Node { id } login }
   author { ... on Node { id } login }`;
@@ -198,6 +240,27 @@ function parseTimelineConnection(value: unknown) {
     filteredCount: count(connection.filteredCount)
   };
 }
+const lineCount = (value: unknown) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+/** Lenient: a missing or odd count is unknown, never 0, and never fails a page. */
+function lineCounts(pull: Record<string, unknown>): ContributionLineCounts {
+  const counts: ContributionLineCounts = {
+    additions: lineCount(pull.additions),
+    deletions: lineCount(pull.deletions),
+    changedFiles: lineCount(pull.changedFiles)
+  };
+  // A fork's head branch is not a branch of this repository: a PR from a
+  // fork's `main` is no promotion of `main`, so it keeps no refs.
+  if (
+    pull.isCrossRepository === false &&
+    typeof pull.baseRefName === "string" &&
+    typeof pull.headRefName === "string"
+  ) {
+    counts.baseRef = pull.baseRefName;
+    counts.headRef = pull.headRefName;
+  }
+  return counts;
+}
 function pullRecord(
   value: unknown,
   repo: ContributionRepo,
@@ -225,7 +288,8 @@ function pullRecord(
     number: pull.number,
     mergedAt: pull.mergedAt === null ? null : timestamp(pull.mergedAt),
     mergedBy: actorId(pull.mergedBy),
-    author
+    author,
+    ...("additions" in pull ? lineCounts(pull) : {})
   };
   if (author === identity.id) {
     const lifecycle: NonNullable<ContributionRecord["lifecycle"]> = {
@@ -427,7 +491,9 @@ export class GitHubContributionProvider implements ContributionProvider {
     variables: Record<string, string | null>,
     signal: AbortSignal,
     identity?: ContributionIdentity,
-    recoverConnection?: "pullRequests"
+    recoverConnection?: "pullRequests",
+    /** Return nodes GitHub could resolve; unresolved and SSO-blocked ones come back null. */
+    tolerateMissing = false
   ): Promise<QueryResult> {
     const args = [
       "api",
@@ -471,12 +537,14 @@ export class GitHubContributionProvider implements ContributionProvider {
               raw = cause.stdout;
             } else throw new Error();
           } catch {
+            logFailureClass(cause);
             throw new Error(
               "GitHub analytics read failed. Check CLI sign-in, SSO authorization, repository access and rate limits, then resume."
             );
           }
         } else {
           // Do not log private API payloads or stderr. Auth/SSO/access/rate failure is never zero.
+          logFailureClass(cause);
           throw new Error(
             "GitHub analytics read failed. Check CLI sign-in, SSO authorization, repository access and rate limits, then resume."
           );
@@ -489,7 +557,11 @@ export class GitHubContributionProvider implements ContributionProvider {
         throw new Error("GitHub returned invalid analytics metadata.");
       }
       const failure = graphqlFailure(response);
-      if (failure && !(failure instanceof ContributionSsoError)) throw failure;
+      const tolerated =
+        tolerateMissing &&
+        (failure instanceof ContributionNodeMissingError ||
+          failure instanceof ContributionSsoError);
+      if (failure && !tolerated && !(failure instanceof ContributionSsoError)) throw failure;
       let data: Record<string, unknown>, viewer: Record<string, unknown>;
       let id: string, login: string;
       try {
@@ -516,7 +588,7 @@ export class GitHubContributionProvider implements ContributionProvider {
         throw new ContributionRateLimitError(timestamp(rate.resetAt));
       let skipped: number[] = [];
       let blockedOrganizations: ContributionBlockedOrganization[] = [];
-      if (failure instanceof ContributionSsoError) {
+      if (failure instanceof ContributionSsoError && !tolerated) {
         blockedOrganizations = identity
           ? await this.identifySsoOrganizations(identity, signal)
           : [];
@@ -757,5 +829,221 @@ export class GitHubContributionProvider implements ContributionProvider {
         ...parseTimelineConnection(node.timelineItems)
       };
     });
+  }
+  async lines(
+    identity: ContributionIdentity,
+    ids: readonly string[],
+    signal: AbortSignal
+  ): Promise<Map<string, ContributionLineCounts>> {
+    if (ids.length > 100) throw new Error("Line count request exceeds its 100-PR batch limit.");
+    const { data } = await this.query(
+      `query { ${VIEWER} nodes(ids:${JSON.stringify(ids)}) {
+        ... on PullRequest { id ${LINE_FIELDS} } } }`,
+      {},
+      signal,
+      identity,
+      undefined,
+      true
+    );
+    const nodes = Array.isArray(data.nodes) ? data.nodes : [];
+    const result = new Map<string, ContributionLineCounts>();
+    for (const value of nodes) {
+      if (!value || typeof value !== "object") continue;
+      const pull = value as Record<string, unknown>;
+      if (typeof pull.id === "string" && ids.includes(pull.id))
+        result.set(pull.id, lineCounts(pull));
+    }
+    return result;
+  }
+  async defaultBranchCommits(
+    identity: ContributionIdentity,
+    since: string,
+    until: string,
+    signal: AbortSignal,
+    onProgress?: (completed: number, total: number) => void
+  ): Promise<{ commits: ContributionRecord[]; repoIds: string[] }> {
+    // contributionsCollection names repositories where the viewer has
+    // default-branch commits, including ones they are not affiliated with;
+    // it spans at most a year per request.
+    const repos = new Map<string, ContributionRepo>();
+    for (let to = Date.parse(until); to > Date.parse(since); to -= 364 * 86_400_000) {
+      const from = Math.max(Date.parse(since), to - 364 * 86_400_000);
+      const { data } = await this.query(
+        `query($from:DateTime!,$to:DateTime!) { viewer { id login
+          contributionsCollection(from:$from, to:$to) {
+            commitContributionsByRepository(maxRepositories:100) {
+              repository { ${REPO_FIELDS} } } } }
+          rateLimit { remaining resetAt } }`,
+        { from: new Date(from).toISOString(), to: new Date(to).toISOString() },
+        signal,
+        identity
+      );
+      const entries = object(object(object(data.viewer).contributionsCollection))
+        .commitContributionsByRepository;
+      if (!Array.isArray(entries)) throw new Error("GitHub returned an incomplete commit summary.");
+      for (const entry of entries) {
+        const repo = repository(object(entry).repository);
+        if (!repo.fork) repos.set(repo.id, repo);
+      }
+    }
+    // The summary lags and can miss a new repository entirely, so also read
+    // every affiliated repository pushed since the scan start.
+    for (let cursor: string | null = null, more = true; more; ) {
+      const result = await this.pushedSince(identity, since, cursor, signal);
+      for (const repo of result.nodes) if (!repo.fork) repos.set(repo.id, repo);
+      cursor = result.cursor;
+      more = result.more;
+    }
+    const author = `author:{id:${JSON.stringify(identity.id)}}`;
+    const rangeOf = (from: string, to: string) =>
+      `since:${JSON.stringify(from)}, until:${JSON.stringify(to)}`;
+    const branchHistory = (alias: string, repoId: string, fields: string) =>
+      `${alias}: node(id:${JSON.stringify(repoId)}) { ... on Repository {
+        defaultBranchRef { name target { ... on Commit { ${fields} } } } } }`;
+    // null when GitHub would not read the repository (SSO, lost access: the
+    // node resolves null); an empty repository has no default branch and no
+    // commits.
+    const historyOf = (node: unknown): Record<string, unknown> | null => {
+      if (node === null || node === undefined) return null;
+      const branch = object(node).defaultBranchRef;
+      if (branch === null) return { totalCount: 0 };
+      const history = object(object(branch).target).history;
+      return history && typeof history === "object" ? object(history) : null;
+    };
+    // A cheap count first: most affiliated repositories have no commits by the
+    // viewer in the range, and the detailed page below costs ~1.5s each.
+    const all = [...repos.values()];
+    // Busy repositories split into time slices of about 200 commits, so their
+    // pages run side by side instead of one cursor after another.
+    const slices: { repo: ContributionRepo; since: string; until: string }[] = [];
+    const start = Date.parse(since),
+      end = Date.parse(until);
+    let finished = 0;
+    const pending = new Map<string, number>();
+    const unread = new Set<string>();
+    const report = () => onProgress?.(finished, all.length);
+    report();
+    for (let offset = 0; offset < all.length; offset += 25) {
+      const batch = all.slice(offset, offset + 25);
+      const { data } = await this.query(
+        `query { ${VIEWER} ${batch
+          .map((repo, index) =>
+            branchHistory(
+              `r${index}`,
+              repo.id,
+              `history(${rangeOf(since, until)}, ${author}) { totalCount }`
+            )
+          )
+          .join("\n")} }`,
+        {},
+        signal,
+        identity,
+        undefined,
+        true
+      );
+      batch.forEach((repo, index) => {
+        const total = historyOf(data[`r${index}`])?.totalCount;
+        // A repository GitHub would not read is not one with no commits:
+        // leave it out of `repoIds`, so its saved commits stay.
+        if (typeof total !== "number") {
+          unread.add(repo.id);
+          finished++;
+          return;
+        }
+        if (total <= 0) {
+          finished++;
+          return;
+        }
+        const parts = Math.min(12, Math.ceil(total / 200));
+        pending.set(repo.id, parts);
+        for (let part = 0; part < parts; part++)
+          slices.push({
+            repo,
+            // GitHub's since/until are both inclusive; a commit on a seam is
+            // read twice and kept once below.
+            since: new Date(start + ((end - start) * part) / parts).toISOString(),
+            until: new Date(start + ((end - start) * (part + 1)) / parts).toISOString()
+          });
+      });
+      report();
+    }
+    // Each repository pages on its own so one busy repository does not hold
+    // the rest; a few run at once.
+    const commits = new Map<string, ContributionRecord>();
+    const scan = async ({ repo, since, until }: (typeof slices)[number]) => {
+      for (let cursor: string | null = null, more = true; more; ) {
+        const { data } = await this.query(
+          `query { ${VIEWER} ${branchHistory(
+            "r",
+            repo.id,
+            `history(first:100, after:${JSON.stringify(cursor)}, ${rangeOf(since, until)}, ${author}) {
+              nodes { oid committedDate additions deletions changedFilesIfAvailable
+                parents { totalCount }
+                associatedPullRequests(first:2) { nodes { mergedAt } } }
+              pageInfo { hasNextPage endCursor } }`
+          )} }`,
+          {},
+          signal,
+          identity,
+          undefined,
+          true
+        );
+        const history = historyOf(data.r);
+        if (!history || !Array.isArray(history.nodes)) {
+          unread.add(repo.id);
+          return;
+        }
+        const result = page(history, (value) => object(value));
+        // The branch a promotion of it (main → production) re-lands.
+        const branch = object(object(data.r).defaultBranchRef).name;
+        for (const commit of result.nodes) {
+          // Merge commits and commits a merged PR brought in are already
+          // counted by that PR.
+          if (count(object(commit.parents).totalCount) > 1) continue;
+          const associated = object(commit.associatedPullRequests).nodes;
+          if (
+            Array.isArray(associated) &&
+            associated.some((pull) => typeof object(pull).mergedAt === "string")
+          )
+            continue;
+          const oid = string(commit.oid);
+          commits.set(`${repo.id}\n${oid}`, {
+            id: oid,
+            kind: "commit",
+            repo,
+            number: 0,
+            mergedAt: timestamp(commit.committedDate),
+            mergedBy: identity.id,
+            author: identity.id,
+            ...(typeof branch === "string" && branch ? { baseRef: branch } : {}),
+            additions: lineCount(commit.additions),
+            deletions: lineCount(commit.deletions),
+            changedFiles: lineCount(commit.changedFilesIfAvailable)
+          });
+        }
+        cursor = result.cursor;
+        more = result.more;
+      }
+    };
+    const queue = [...slices];
+    await Promise.all(
+      Array.from({ length: Math.min(4, queue.length) }, async () => {
+        for (let slice = queue.shift(); slice; slice = queue.shift()) {
+          await scan(slice);
+          const left = (pending.get(slice.repo.id) ?? 1) - 1;
+          pending.set(slice.repo.id, left);
+          if (!left) {
+            finished++;
+            report();
+          }
+        }
+      })
+    );
+    // Only repositories read in full replace what was saved for them; the
+    // commits a partly read one did return are still upserted.
+    return {
+      commits: [...commits.values()],
+      repoIds: [...repos.keys()].filter((id) => !unread.has(id))
+    };
   }
 }

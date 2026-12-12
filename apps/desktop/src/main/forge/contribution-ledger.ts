@@ -164,9 +164,37 @@ export function combineContributionRecord(
     mergedAt: next.mergedAt ?? previous.mergedAt,
     mergedBy: next.mergedBy ?? previous.mergedBy,
     author: next.author ?? previous.author,
-    ...(lifecycle ? { lifecycle } : {})
+    ...(lifecycle ? { lifecycle } : {}),
+    ...lineFields(previous, next)
   };
 }
+
+const LINE_FIELDS = [
+  "additions",
+  "deletions",
+  "changedFiles",
+  "baseRef",
+  "headRef"
+] as const;
+/** A page read without line fields never erases counts saved earlier. */
+function lineFields(previous: ContributionRecord, next: ContributionRecord) {
+  const fields: Partial<ContributionRecord> = {};
+  for (const field of LINE_FIELDS) {
+    const value = next[field] !== undefined ? next[field] : previous[field];
+    if (value !== undefined) Object.assign(fields, { [field]: value });
+  }
+  return fields;
+}
+
+export type ContributionLineUpdate = {
+  repoId: string;
+  id: string;
+  additions: number | null;
+  deletions: number | null;
+  changedFiles: number | null;
+  baseRef?: string;
+  headRef?: string;
+};
 
 const REPO_PUSHED_AT_SKEW_MS = 60_000;
 
@@ -437,7 +465,11 @@ export class ContributionLedgerStore {
     const row = this.row(scope);
     if (!row) return null;
     const ledger = this.readSaved(scope, row);
-    if (!row.checkpoint) return ledger;
+    const commits = this.commits(scope);
+    if (!row.checkpoint)
+      return commits.length
+        ? { ...ledger, records: [...ledger.records, ...commits] }
+        : ledger;
     const { snapshot, recentFirst } = decodeCheckpoint(row.checkpoint);
     const records = new Map(
       ledger.records.map((record) => [contributionRecordKey(record), record])
@@ -453,8 +485,116 @@ export class ContributionLedgerStore {
         snapshot.status === "collecting" && !running
           ? "partial"
           : snapshot.status,
-      records: [...records.values()]
+      records: [...records.values(), ...commits]
     };
+  }
+
+  /** Saved pull requests whose line counts were never asked for. */
+  missingLines(scope: ContributionAccountScope): { repoId: string; id: string }[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT repo_id, pr_id FROM contribution_ledger_prs
+           WHERE profile_id=? AND host=? AND viewer_id=?
+             AND json_type(metadata, '$.additions') IS NULL`
+        )
+        .all(...accountArgs(scope)) as { repo_id: string; pr_id: string }[]
+    ).map((row) => ({ repoId: row.repo_id, id: row.pr_id }));
+  }
+
+  /** Line counts for saved pull requests; idempotent, and never touches
+   *  anything else in a record. */
+  updateLines(scope: ContributionAccountScope, updates: readonly ContributionLineUpdate[]) {
+    const counts = `'$.additions', json(?), '$.deletions', json(?), '$.changedFiles', json(?)`;
+    const where = "WHERE profile_id=? AND host=? AND viewer_id=? AND repo_id=? AND pr_id=?";
+    const withRefs = this.db.prepare(
+      `UPDATE contribution_ledger_prs SET metadata=json_set(metadata, ${counts},
+         '$.baseRef', ?, '$.headRef', ?) ${where}`
+    );
+    const countsOnly = this.db.prepare(
+      `UPDATE contribution_ledger_prs SET metadata=json_set(metadata, ${counts}) ${where}`
+    );
+    const args = accountArgs(scope);
+    this.db.transaction(() => {
+      for (const row of updates) {
+        const values = [
+          JSON.stringify(row.additions),
+          JSON.stringify(row.deletions),
+          JSON.stringify(row.changedFiles)
+        ];
+        if (row.baseRef !== undefined && row.headRef !== undefined)
+          withRefs.run(...values, row.baseRef, row.headRef, ...args, row.repoId, row.id);
+        else countsOnly.run(...values, ...args, row.repoId, row.id);
+      }
+    })();
+  }
+
+  commits(scope: ContributionAccountScope): ContributionRecord[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT metadata FROM contribution_ledger_commits WHERE profile_id=? AND host=? AND viewer_id=?"
+        )
+        .all(...accountArgs(scope)) as { metadata: string }[]
+    ).map(({ metadata }) => JSON.parse(metadata) as ContributionRecord);
+  }
+
+  commitScan(scope: ContributionAccountScope): { from: string; through: string } | null {
+    const row = this.db
+      .prepare(
+        "SELECT scanned_from, scanned_through FROM contribution_ledger_commit_scans WHERE profile_id=? AND host=? AND viewer_id=?"
+      )
+      .get(...accountArgs(scope)) as
+      | { scanned_from: string; scanned_through: string }
+      | undefined;
+    return row ? { from: row.scanned_from, through: row.scanned_through } : null;
+  }
+
+  /**
+   * Upsert direct commits read over `[from, through)` and advance the scan.
+   * Keyed by oid, so an overlapping rescan replaces, never duplicates. A
+   * commit inside the scanned range that the rescan no longer returns (now
+   * brought in by a merged pull request, or rewritten away) is dropped.
+   */
+  saveCommits(
+    scope: ContributionAccountScope,
+    scanned: { from: string; through: string; repoIds: readonly string[] },
+    commits: readonly ContributionRecord[]
+  ) {
+    const args = accountArgs(scope);
+    const floor = new Date(Date.now() - CONTRIBUTION_RETENTION_MS).toISOString();
+    this.db.transaction(() => {
+      const previous = this.commitScan(scope);
+      const remove = this.db.prepare(
+        `DELETE FROM contribution_ledger_commits WHERE profile_id=? AND host=? AND viewer_id=?
+           AND repo_id=? AND committed_at>=? AND committed_at<?`
+      );
+      for (const repoId of scanned.repoIds)
+        remove.run(...args, repoId, scanned.from, scanned.through);
+      const upsert = this.db.prepare(
+        `INSERT INTO contribution_ledger_commits VALUES (?,?,?,?,?,?,?)
+         ON CONFLICT(profile_id,host,viewer_id,repo_id,oid) DO UPDATE SET
+           committed_at=excluded.committed_at, metadata=excluded.metadata`
+      );
+      for (const commit of commits)
+        upsert.run(...args, commit.repo.id, commit.id, commit.mergedAt!, JSON.stringify(commit));
+      this.db
+        .prepare(
+          "DELETE FROM contribution_ledger_commits WHERE profile_id=? AND host=? AND viewer_id=? AND committed_at<?"
+        )
+        .run(...args, floor);
+      const from =
+        previous && previous.from < scanned.from && previous.through >= scanned.from
+          ? previous.from
+          : scanned.from;
+      this.db
+        .prepare(
+          `INSERT INTO contribution_ledger_commit_scans VALUES (?,?,?,?,?)
+           ON CONFLICT(profile_id,host,viewer_id) DO UPDATE SET
+             scanned_from=excluded.scanned_from, scanned_through=excluded.scanned_through`
+        )
+        .run(...args, from, scanned.through);
+    })();
   }
 
   checkpoint(scope: ContributionAccountScope): Checkpoint | null {

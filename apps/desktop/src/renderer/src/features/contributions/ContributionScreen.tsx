@@ -16,16 +16,20 @@ import {
   contributionCsv,
   contributionRangeDates,
   contributionRows,
+  contributionScaleCut,
   contributionWindow,
   dayStart,
   defaultContributionDates,
   localContributionDate,
   type ContributionLedger,
   type ContributionOptions,
-  type ContributionRange
+  type ContributionRange,
+  type ContributionUnit,
+  type ContributionVia
 } from "@pwrgit/shared";
 import { ChevronGlyph } from "../../lib/ChevronGlyph";
 import { RefreshGlyph } from "../../lib/RefreshGlyph";
+import { PartialGlyph } from "../../lib/PartialGlyph";
 import { WarningGlyph } from "../../lib/WarningGlyph";
 import { dispatch } from "../../lib/pwrgit";
 import { restoreFocus, useDismissable } from "../../lib/useDismissable";
@@ -42,10 +46,18 @@ import {
   contributionView,
   formatProgressBanner,
   formatProgressStamp,
+  lineCoverage,
   summarizeCollectionProgress,
   type OrgFilter
 } from "./contribution-view";
 import { downloadFile } from "./download";
+import {
+  LINES_PLOT,
+  diffBlocks,
+  formatLines,
+  linesGeometry,
+  type LinesGeometry
+} from "./lines-chart";
 import {
   accountRetryAt,
   useContributionAccounts
@@ -56,6 +68,21 @@ const measures = [
   { value: "merged", label: "Merged by me" },
   { value: "authored", label: "My PRs merged" }
 ] as const;
+const units = [
+  { value: "prs", label: "PRs" },
+  { value: "lines", label: "Lines" }
+] as const;
+const vias = [
+  { value: "all", label: "All" },
+  { value: "pr", label: "PRs" },
+  { value: "commit", label: "Direct" }
+] as const;
+type SortKey = "label" | "total" | "added" | "deleted" | "share";
+type TableSort = { key: SortKey; dir: "ascending" | "descending" };
+const defaultSort = (mode: string): TableSort =>
+  mode === "day"
+    ? { key: "label", dir: "descending" }
+    : { key: "share", dir: "descending" };
 const breakdownModes = [
   { value: "org", label: "Org" },
   { value: "repo", label: "Repository" },
@@ -326,6 +353,344 @@ type ActivityData = ReturnType<typeof aggregateContributions>;
 const laneColor = (index: number) => `var(--lane-${(index % 8) + 1})`;
 const bareOrg = (name: string) => name.replace(/^(Org|Personal): /, "");
 
+type FeedRecord = ReturnType<typeof contributionView>["todayRecords"][number];
+type FeedLines = ReturnType<ReturnType<typeof contributionView>["linesOf"]>;
+/**
+ * Today's feed: one line per PR, and one per repository for commits pushed
+ * straight to its default branch. A group's lines are known only when every
+ * commit's are.
+ */
+function feedItems(
+  records: readonly FeedRecord[],
+  linesOf: (record: FeedRecord) => FeedLines
+) {
+  type Item = {
+    key: string;
+    at: string;
+    repo: FeedRecord["repo"];
+    number: number;
+    author: string | null;
+    commits: number;
+    lines: FeedLines;
+    files: number | null;
+  };
+  const items: Item[] = [];
+  const pushes = new Map<string, Item>();
+  for (const record of records) {
+    const lines = linesOf(record);
+    const files = record.changedFiles ?? null;
+    if (record.kind !== "commit") {
+      items.push({
+        key: `${record.repo.id}/${record.id}`,
+        at: record.mergedAt!,
+        repo: record.repo,
+        number: record.number,
+        author: record.author,
+        commits: 0,
+        lines,
+        files
+      });
+      continue;
+    }
+    const group = pushes.get(record.repo.id);
+    if (!group) {
+      const item: Item = {
+        key: `${record.repo.id}/commits`,
+        at: record.mergedAt!,
+        repo: record.repo,
+        number: 0,
+        author: record.author,
+        commits: 1,
+        lines,
+        files
+      };
+      pushes.set(record.repo.id, item);
+      items.push(item);
+      continue;
+    }
+    group.commits++;
+    if (record.mergedAt! > group.at) group.at = record.mergedAt!;
+    group.lines =
+      group.lines && lines
+        ? {
+            added: group.lines.added + lines.added,
+            deleted: group.lines.deleted + lines.deleted
+          }
+        : undefined;
+    group.files = group.files !== null && files !== null ? group.files + files : null;
+  }
+  return items.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+function DiffStat({ lines, files }: { lines: FeedLines; files: number | null }) {
+  if (!lines)
+    return (
+      <span className="lines-diffstat is-unknown" title="Line counts not read yet">
+        —
+      </span>
+    );
+  const blocks = diffBlocks(lines.added, lines.deleted);
+  return (
+    <span
+      className="lines-diffstat"
+      title={
+        files === null
+          ? undefined
+          : `${files.toLocaleString()} ${files === 1 ? "file" : "files"} changed`
+      }
+    >
+      <LineCounts added={lines.added} deleted={lines.deleted} short />
+      <span className="lines-diffstat__blocks" aria-hidden="true">
+        {Array.from({ length: 5 }, (_, index) => (
+          <i
+            key={index}
+            data-kind={
+              index < blocks.added
+                ? "added"
+                : index < blocks.added + blocks.deleted
+                  ? "deleted"
+                  : "empty"
+            }
+          />
+        ))}
+      </span>
+    </span>
+  );
+}
+
+function LinesRules({ geometry }: { geometry: LinesGeometry }) {
+  return (
+    <>
+      {Array.from({ length: geometry.up + geometry.down + 1 }, (_, index) => {
+        const step = index - geometry.down;
+        return (
+          <span
+            key={step}
+            aria-hidden="true"
+            className={`lines-chart__rule${step === 0 ? " is-zero" : ""}`}
+            style={{ bottom: geometry.zero + step * geometry.px }}
+          />
+        );
+      })}
+      {geometry.upCut && (
+        <span
+          aria-hidden="true"
+          className="lines-chart__gap"
+          style={{
+            bottom: geometry.zero + geometry.up * geometry.px,
+            height: LINES_PLOT.gap
+          }}
+        />
+      )}
+      {geometry.downCut && (
+        <span
+          aria-hidden="true"
+          className="lines-chart__gap"
+          style={{
+            bottom: geometry.zero - geometry.down * geometry.px - LINES_PLOT.gap,
+            height: LINES_PLOT.gap
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** `+a −d`, colored; `—` when the count is unknown. */
+export function LineCounts({
+  added,
+  deleted,
+  short = false,
+  unknown = false
+}: {
+  added: number;
+  deleted: number;
+  short?: boolean;
+  /** Nothing here has a line count yet: show `—`, never `+0 −0`. */
+  unknown?: boolean;
+}) {
+  if (unknown)
+    return (
+      <span className="lines-counts" title="No line counts yet">
+        —
+      </span>
+    );
+  return (
+    <span className="lines-counts">
+      <span className="lines-add">+{formatLines(added, short)}</span>{" "}
+      <span className="lines-del">−{formatLines(deleted, short)}</span>
+    </span>
+  );
+}
+
+const landingText = (prs: number, commits: number) =>
+  [
+    prs ? `${prs} ${prs === 1 ? "pull request" : "pull requests"}` : "",
+    commits ? `${commits} direct ${commits === 1 ? "commit" : "commits"}` : ""
+  ]
+    .filter(Boolean)
+    .join(" and ") || "0 pull requests";
+
+function LinesBar({
+  bucket,
+  data,
+  geometry,
+  colors,
+  tip,
+  heading,
+  label,
+  className,
+  focusable,
+  current,
+  hourly,
+  uncovered,
+  tick
+}: {
+  bucket: ActivityData["buckets"][number];
+  data: ActivityData;
+  geometry: LinesGeometry;
+  colors: ReadonlyMap<string, string>;
+  tip: ReturnType<typeof useViewportTooltip>;
+  heading: string;
+  label: string;
+  className: string;
+  focusable: boolean;
+  current: boolean;
+  hourly: boolean;
+  uncovered: boolean;
+  tick: ReactNode;
+}) {
+  const color = (key: string) => colors.get(key) ?? "var(--text-muted)";
+  const crossesUp =
+    geometry.upCut !== null && bucket.added > geometry.upCut.lowerMax;
+  const crossesDown =
+    geometry.downCut !== null && bucket.deleted > geometry.downCut.lowerMax;
+  // A bar that crosses the cut stacks its biggest series last, so the break
+  // falls inside the series that holds the giant change.
+  const segments = (
+    values: Record<string, number>,
+    crosses: boolean,
+    map: (value: number) => number
+  ) => {
+    let keys = data.series
+      .map((series) => series.key)
+      .filter((key) => (values[key] ?? 0) > 0);
+    if (crosses && keys.length > 1) {
+      const giant = keys.reduce((best, key) =>
+        values[key]! > values[best]! ? key : best
+      );
+      keys = [...keys.filter((key) => key !== giant), giant];
+    }
+    let sum = 0;
+    return keys.map((key) => {
+      const from = map(sum);
+      sum += values[key]!;
+      return { key, from, to: map(sum) };
+    });
+  };
+  const uncounted = bucket.total - bucket.counted;
+  const top = geometry.zero + geometry.add(bucket.added);
+  const landings = landingText(bucket.total - bucket.commits, bucket.commits);
+  const largest = bucket.largest;
+  const detail = (
+    <div className="contributions-chart-tip">
+      <strong>
+        {heading}{" "}
+        <b>
+          <LineCounts
+            added={bucket.added}
+            deleted={bucket.deleted}
+            unknown={bucket.total > 0 && bucket.counted === 0}
+          />
+        </b>
+      </strong>
+      {data.series
+        .filter(
+          (series) =>
+            bucket.values[series.key] ||
+            bucket.addedValues[series.key] ||
+            bucket.deletedValues[series.key]
+        )
+        .map((series) => (
+          <span key={series.key}>
+            <i style={{ background: color(series.key) }} />
+            {bareOrg(series.label)}{" "}
+            <b>
+              <LineCounts
+                added={bucket.addedValues[series.key] ?? 0}
+                deleted={bucket.deletedValues[series.key] ?? 0}
+                unknown={bucket.addedValues[series.key] === undefined}
+              />
+            </b>
+          </span>
+        ))}
+      <small>
+        {landings} ·{" "}
+        {(bucket.added + bucket.deleted).toLocaleString()} lines changed
+      </small>
+      {uncounted > 0 && (
+        <small className="lines-chart__tip-warn">
+          {uncounted} without line counts yet
+        </small>
+      )}
+      {largest && (crossesUp || crossesDown || bucket.counted > 1) && (
+        <small>
+          Largest: {largest.path}
+          {largest.kind === "pr" ? ` #${largest.number}` : " commit"}{" "}
+          <LineCounts added={largest.added} deleted={largest.deleted} />
+        </small>
+      )}
+      {(crossesUp || crossesDown) && <small>Crosses the scale cut</small>}
+      {uncovered && (
+        <small>Part of this period is outside saved coverage</small>
+      )}
+    </div>
+  );
+  return (
+    <div
+      className={className}
+      tabIndex={focusable ? 0 : -1}
+      aria-label={`${label}, ${bucket.total > 0 && bucket.counted === 0 ? "lines not counted yet" : `${bucket.added.toLocaleString()} lines added, ${bucket.deleted.toLocaleString()} deleted`}, ${landings}${current ? " so far" : ""}${uncounted ? `, ${uncounted} without line counts` : ""}${uncovered ? ", partial coverage" : ""}`}
+      {...hoverTooltip(tip, detail)}
+    >
+      {segments(bucket.addedValues, crossesUp, geometry.add).map((seg) => (
+        <span
+          key={`+${seg.key}`}
+          className="lines-chart__seg"
+          style={{
+            bottom: geometry.zero + seg.from,
+            height: seg.to - seg.from,
+            backgroundColor: color(seg.key)
+          }}
+        />
+      ))}
+      {segments(bucket.deletedValues, crossesDown, geometry.del).map((seg) => (
+        <span
+          key={`-${seg.key}`}
+          className="lines-chart__seg is-deleted"
+          style={{
+            bottom: geometry.zero - seg.to,
+            height: seg.to - seg.from,
+            backgroundColor: color(seg.key)
+          }}
+        />
+      ))}
+      {uncounted > 0 && (
+        <span className="lines-chart__cap" style={{ bottom: top }} />
+      )}
+      {current && (
+        <span
+          className="usage-overview__sofar"
+          style={{ bottom: top + (uncounted ? 7 : 3) }}
+        >
+          {hourly ? "now" : "so far"}
+        </span>
+      )}
+      {tick}
+    </div>
+  );
+}
+
 function ContributionChart({
   data,
   options,
@@ -333,7 +698,8 @@ function ContributionChart({
   accounts,
   collect,
   clock,
-  colors
+  colors,
+  lines
 }: {
   data: ActivityData;
   options: ContributionOptions;
@@ -342,8 +708,25 @@ function ContributionChart({
   collect: boolean;
   clock: Intl.DateTimeFormat;
   colors: ReadonlyMap<string, string>;
+  /** The Lines unit: diverging bars, and whether a scale cut is wanted. */
+  lines: { cut: boolean; onCut: (cut: boolean) => void } | null;
 }) {
   const tip = useViewportTooltip();
+  const geometry = lines ? linesGeometry(data.buckets, lines.cut) : null;
+  // Whether a cut would apply with the chip on, so the chip can stay put.
+  const cuttable = lines
+    ? lines.cut
+      ? Boolean(geometry!.upCut || geometry!.downCut)
+      : Boolean(
+          contributionScaleCut(data.buckets.map((bucket) => bucket.added)) ||
+            contributionScaleCut(data.buckets.map((bucket) => bucket.deleted))
+        )
+    : false;
+  const cutText = geometry?.upCut
+    ? `Scale cut between +${formatLines(geometry.upCut.lowerMax, true)} and +${formatLines(geometry.upCut.upperMin, true)} lines added`
+    : geometry?.downCut
+      ? `Scale cut between −${formatLines(geometry.downCut.lowerMax, true)} and −${formatLines(geometry.downCut.upperMin, true)} lines deleted`
+      : "Split the scale so one huge change does not flatten the rest";
   const hourly = options.interval === "hour";
   const weekly = options.interval === "week";
   const max = Math.max(1, ...data.buckets.map((bucket) => bucket.total));
@@ -379,22 +762,108 @@ function ContributionChart({
               ? "Weekly activity"
               : "Daily activity"}
         </h3>
-        <small>
-          {formatDay(window.startDate, acrossYears)}
-          {window.startDate !== window.endDate &&
-            ` – ${formatDay(window.endDate, acrossYears)}`}
-        </small>
+        <span className="usage-overview__chart-meta">
+          {lines && cuttable && (
+            <button
+              type="button"
+              className="activity-control lines-cut-chip"
+              aria-pressed={lines.cut}
+              title={cutText}
+              onClick={() => lines.onCut(!lines.cut)}
+            >
+              ≈ Scale cut
+            </button>
+          )}
+          <small>
+            {formatDay(window.startDate, acrossYears)}
+            {window.startDate !== window.endDate &&
+              ` – ${formatDay(window.endDate, acrossYears)}`}
+          </small>
+        </span>
       </div>
-      <div className="usage-overview__plot">
-        <div className="usage-overview__scale" aria-hidden="true">
-          {[4, 3, 2, 1, 0].map((tick) => (
-            <span key={tick}>{tick * unit}</span>
-          ))}
-        </div>
+      <div className={`usage-overview__plot${geometry ? " lines-chart" : ""}`}>
+        {geometry ? (
+          <div
+            className="usage-overview__scale lines-chart__scale"
+            aria-hidden="true"
+            style={{ height: geometry.height }}
+          >
+            {Array.from({ length: geometry.up + 1 }, (_, step) => (
+              <span
+                key={step}
+                style={{ bottom: geometry.zero + step * geometry.px }}
+              >
+                {step ? `+${formatLines(step * geometry.step, true)}` : "0"}
+              </span>
+            ))}
+            {geometry.down > 0 && (
+              <span
+                style={{
+                  bottom: geometry.zero - geometry.down * geometry.px
+                }}
+              >
+                −{formatLines(geometry.down * geometry.step, true)}
+              </span>
+            )}
+            {geometry.upCut && (
+              <>
+                <span
+                  className="lines-chart__cut-mark"
+                  style={{
+                    bottom:
+                      geometry.zero +
+                      geometry.up * geometry.px +
+                      LINES_PLOT.gap / 2
+                  }}
+                >
+                  ≈
+                </span>
+                <span
+                  style={{
+                    bottom: geometry.zero + geometry.add(geometry.upCut.upperMax)
+                  }}
+                >
+                  +{formatLines(geometry.upCut.upperMax, true)}
+                </span>
+              </>
+            )}
+            {geometry.downCut && (
+              <>
+                <span
+                  className="lines-chart__cut-mark"
+                  style={{
+                    bottom:
+                      geometry.zero -
+                      geometry.down * geometry.px -
+                      LINES_PLOT.gap / 2
+                  }}
+                >
+                  ≈
+                </span>
+                <span
+                  style={{
+                    bottom:
+                      geometry.zero - geometry.del(geometry.downCut.upperMax)
+                  }}
+                >
+                  −{formatLines(geometry.downCut.upperMax, true)}
+                </span>
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="usage-overview__scale" aria-hidden="true">
+            {[4, 3, 2, 1, 0].map((tick) => (
+              <span key={tick}>{tick * unit}</span>
+            ))}
+          </div>
+        )}
         <div
           className="usage-overview__bars"
           role="group"
           aria-label="Contribution chart"
+          aria-description={geometry?.upCut || geometry?.downCut ? cutText : undefined}
+          style={geometry ? { height: geometry.height } : undefined}
           onKeyDown={(event) => {
             const step =
               event.key === "ArrowRight"
@@ -414,7 +883,11 @@ function ContributionChart({
             bars[Math.min(bars.length - 1, Math.max(0, index + step))]?.focus();
           }}
         >
-          <span className="usage-overview__grid" aria-hidden="true" />
+          {geometry ? (
+            <LinesRules geometry={geometry} />
+          ) : (
+            <span className="usage-overview__grid" aria-hidden="true" />
+          )}
           {data.buckets.map((bucket, index) => {
             const current =
               today !== null &&
@@ -450,6 +923,33 @@ function ContributionChart({
               : formatDay(firstDay);
             const future = hourly && bucket.date > window.end;
             const tick = current && !hourly && !weekly ? "Today" : label;
+            if (geometry)
+              return (
+                <LinesBar
+                  key={bucket.date}
+                  bucket={bucket}
+                  data={data}
+                  geometry={geometry}
+                  colors={colors}
+                  tip={tip}
+                  heading={`${weekly ? "Week of " : ""}${label}${current ? " · so far" : ""}`}
+                  label={label}
+                  className={`usage-overview__bar${current ? " is-current" : ""}${future ? " is-future" : ""}${uncovered || collect ? " is-uncovered" : ""}`}
+                  focusable={index === 0 || current}
+                  current={current}
+                  hourly={hourly}
+                  uncovered={uncovered}
+                  tick={
+                    labelIndexes.has(index) && (
+                      <span
+                        className={`usage-overview__tick${index === 0 ? " is-first" : ""}${index === data.buckets.length - 1 ? " is-last" : ""}${tick === "Today" ? " is-today" : ""}`}
+                      >
+                        {tick}
+                      </span>
+                    )
+                  }
+                />
+              );
             const detail = (
               <div className="contributions-chart-tip">
                 <strong>
@@ -545,6 +1045,10 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
   const [showAllOrgs, setShowAllOrgs] = useState(false);
   const [confirm, setConfirm] =
     useState<Parameters<typeof Confirmation>[0]["prompt"]>();
+  const [unit, setUnit] = useState<ContributionUnit>("prs");
+  const [via, setVia] = useState<ContributionVia | undefined>();
+  const [scaleCut, setScaleCut] = useState(true);
+  const [sorts, setSorts] = useState<Partial<Record<string, TableSort>>>({});
   const { accounts, loading, error, toggle, sync, cancel, clear, verify } =
     useContributionAccounts(profileId, timezone);
   useEffect(() => {
@@ -613,9 +1117,17 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
               ).startDate)
         ? "week"
         : "day";
+  const lineUnit = unit === "lines";
   const options = useMemo(
-    () => ({ metric, interval, topN: 8 }) satisfies ContributionOptions,
-    [metric, interval]
+    () =>
+      ({
+        metric,
+        interval,
+        topN: 8,
+        unit,
+        ...(unit === "lines" && via ? { via } : {})
+      }) satisfies ContributionOptions,
+    [metric, interval, unit, via]
   );
   const viewWindow = bounds.window ?? todayWindow;
   const view = useMemo(
@@ -632,10 +1144,42 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
         ? aggregateContributions(view.filtered, view.identity.id, viewWindow, {
             ...options,
             group: "repo"
-          }).totals
+          }, view.lines).totals
         : [],
     [mode, view, viewWindow, options]
   );
+  // The PR unit's readout of the same PRs' lines, and how many direct
+  // commits only the Lines unit would count.
+  const readout = useMemo(
+    () =>
+      lineUnit
+        ? null
+        : {
+            ...view.data,
+            directCommits: contributionRows(
+              view.filtered,
+              view.identity.id,
+              viewWindow,
+              { ...options, unit: "lines", via: "commit" }
+            ).length
+          },
+    [lineUnit, view, viewWindow, options]
+  );
+  const landedRepos = useMemo(
+    () =>
+      lineUnit
+        ? new Set(
+            contributionRows(
+              view.filtered,
+              view.identity.id,
+              viewWindow,
+              options
+            ).map((row) => row.repo.id)
+          ).size
+        : 0,
+    [lineUnit, view, viewWindow, options]
+  );
+  const coverage = useMemo(() => lineCoverage(saved), [saved]);
   const busy = selected.some((account) => account.busy);
   const checking = loading || selected.some((account) => account.checking);
   const connected = selected.some((account) => account.verified);
@@ -764,6 +1308,8 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
       timezone,
       range: dates,
       measure: metric,
+      unit,
+      ...(lineUnit && via ? { via } : {}),
       interval,
       coverage: saved.map((ledger) => ({
         host: ledger.identity.host,
@@ -787,7 +1333,14 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
           {
             ...metadata,
             ...view.data,
-            records,
+            lineCoverage: { counted: view.data.counted, total: view.data.total },
+            // Unknown line counts are null, never 0.
+            records: records.map((record) => ({
+              ...record,
+              additions: record.additions ?? null,
+              deletions: record.deletions ?? null,
+              changedFiles: record.changedFiles ?? null
+            })),
             authoredFlow: view.flowComplete ? view.flow : null
           },
           null,
@@ -822,40 +1375,158 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
         "text/csv"
       );
     } else {
-      const csv = contributionCsv(
-        [
-          "Period",
-          "Timezone",
-          "Measure",
-          "Coverage",
-          "Total",
-          ...view.data.series.map((series) => bareOrg(series.label))
-        ],
-        view.data.buckets.map((bucket) => [
-          bucket.date,
-          timezone,
-          metric,
-          showCoverage ? "partial" : "complete",
-          bucket.total,
-          ...view.data.series.map((series) => bucket.values[series.key] ?? 0)
-        ])
-      );
+      // Sums cover the counted landings ("Counted": PRs and, in Lines, direct
+      // commits); a period or series with activity but nothing counted
+      // leaves the cell empty, never 0.
+      const known = (bucket: (typeof view.data.buckets)[number], value: number) =>
+        bucket.total > 0 && bucket.counted === 0 ? null : value;
+      const knownSeries = (
+        bucket: (typeof view.data.buckets)[number],
+        key: string,
+        values: Record<string, number>
+      ) => (bucket.values[key] && values[key] === undefined ? null : (values[key] ?? 0));
+      const csv = lineUnit
+        ? contributionCsv(
+            [
+              "Period",
+              "Timezone",
+              "Measure",
+              "Unit",
+              "Coverage",
+              "Landed",
+              "Counted",
+              "Additions",
+              "Deletions",
+              ...view.data.series.flatMap((series) => [
+                `${bareOrg(series.label)} +`,
+                `${bareOrg(series.label)} −`
+              ])
+            ],
+            view.data.buckets.map((bucket) => [
+              bucket.date,
+              timezone,
+              metric,
+              "lines",
+              showCoverage ? "partial" : "complete",
+              bucket.total,
+              bucket.counted,
+              known(bucket, bucket.added),
+              known(bucket, bucket.deleted),
+              ...view.data.series.flatMap((series) => [
+                knownSeries(bucket, series.key, bucket.addedValues),
+                knownSeries(bucket, series.key, bucket.deletedValues)
+              ])
+            ])
+          )
+        : contributionCsv(
+            [
+              "Period",
+              "Timezone",
+              "Measure",
+              "Coverage",
+              "Total",
+              "PRs counted",
+              "Additions",
+              "Deletions",
+              ...view.data.series.map((series) => bareOrg(series.label))
+            ],
+            view.data.buckets.map((bucket) => [
+              bucket.date,
+              timezone,
+              metric,
+              showCoverage ? "partial" : "complete",
+              bucket.total,
+              bucket.counted,
+              known(bucket, bucket.added),
+              known(bucket, bucket.deleted),
+              ...view.data.series.map(
+                (series) => bucket.values[series.key] ?? 0
+              )
+            ])
+          );
       downloadFile(`${name}.csv`, csv, "text/csv");
     }
   };
-  const allTableRows =
+  const sort = sorts[mode] ?? defaultSort(mode);
+  const rowSize = (row: { total: number; added: number; deleted: number }) =>
+    lineUnit ? row.added + row.deleted : row.total;
+  const dataSize = lineUnit
+    ? view.data.added + view.data.deleted
+    : view.data.total;
+  const allTableRows = (
     mode === "day"
-      ? [...view.data.days].reverse().map((day) => ({
+      ? view.data.days.map((day) => ({
           key: day.date,
           label: formatDay(day.date, true),
-          total: day.total
+          total: day.total,
+          added: day.added,
+          deleted: day.deleted,
+          counted: day.counted
         }))
       : mode === "repo"
         ? repos
         : view.data.totals.map((org) => ({
             ...org,
             label: bareOrg(org.label)
-          }));
+          }))
+  ).sort((a, b) => {
+    // "Other" stays last whatever the sort.
+    if ((a.key === "__other") !== (b.key === "__other"))
+      return a.key === "__other" ? 1 : -1;
+    const byLabel =
+      mode === "day"
+        ? a.key.localeCompare(b.key)
+        : a.label.localeCompare(b.label);
+    const order =
+      sort.key === "label"
+        ? byLabel
+        : sort.key === "share"
+          ? rowSize(a) - rowSize(b)
+          : a[sort.key] - b[sort.key];
+    return (sort.dir === "ascending" ? order : -order) || byLabel;
+  });
+  const sortBy = (key: SortKey) =>
+    setSorts((previous) => {
+      const current = previous[mode] ?? defaultSort(mode);
+      return {
+        ...previous,
+        [mode]:
+          current.key === key
+            ? {
+                key,
+                dir:
+                  current.dir === "ascending" ? "descending" : "ascending"
+              }
+            : { key, dir: key === "label" && mode !== "day" ? "ascending" : "descending" }
+      };
+    });
+  const sortHeader = (key: SortKey, text: ReactNode, className?: string) => (
+    <th
+      className={className}
+      aria-sort={sort.key === key ? sort.dir : undefined}
+    >
+      <button
+        type="button"
+        className="activity-sort"
+        onClick={() => sortBy(key)}
+      >
+        {text}
+        <span className="activity-sort__mark" aria-hidden="true">
+          {sort.key === key ? (sort.dir === "ascending" ? "▲" : "▼") : ""}
+        </span>
+      </button>
+    </th>
+  );
+  const showVia = lineUnit && mode !== "day" && (view.data.commits > 0 || Boolean(via));
+  const viaText = (key: string) => {
+    const entry = view.via.get(key);
+    if (!entry) return "—";
+    return entry.prs && entry.commits
+      ? "PRs + direct"
+      : entry.commits
+        ? "Direct"
+        : "PRs";
+  };
   const tableRows = showAll ? allTableRows : allTableRows.slice(0, 8);
   // Avg / day uses complete days only, like the stats strip: take today's
   // merges back out of each row before dividing.
@@ -875,7 +1546,10 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
           (row.total - (todayByRow.get(row.key) ?? 0)) /
           view.stats.completeDays
         ).toFixed(2);
-  const orgTotal = view.orgs.reduce((total, row) => total + row.total, 0);
+  // Share is by PRs, or in Lines by lines changed.
+  const orgSize = (row: { total: number; added: number; deleted: number }) =>
+    lineUnit ? row.added + row.deleted : row.total;
+  const orgTotal = view.orgs.reduce((total, row) => total + orgSize(row), 0);
   const orgRows = showAllOrgs ? view.orgs : view.orgs.slice(0, 6);
   const flowValues: [string, number | string][] = [
     ["Created", view.created],
@@ -886,7 +1560,16 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
     ],
     ["Closed unmerged", view.flowComplete ? view.flow.closedUnmerged : "—"]
   ];
-  const activeProgress = busy ? summarizeCollectionProgress(saved) : null;
+  // Unknown is never 0: with nothing counted, the figures say so.
+  const headlineUnknown = view.data.total > 0 && view.data.counted === 0;
+  const rowUnknown = (row: { total: number; counted?: number }) =>
+    lineUnit && row.total > 0 && (row.counted ?? 0) === 0;
+  const activeProgress = busy
+    ? summarizeCollectionProgress(
+        saved,
+        selected.flatMap((account) => (account.progress ? [account.progress] : []))
+      )
+    : null;
   const localThrough = gap
     ? localContributionDate(new Date(Date.parse(gap.end) - 1), timezone)
     : today;
@@ -1131,6 +1814,16 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                       hint: "Re-read the recent days for late activity",
                       onSelect: () => sync("recheck")
                     },
+                    ...(coverage.counted < coverage.total
+                      ? [
+                          {
+                            type: "item" as const,
+                            label: "Fill in line counts",
+                            hint: `${coverage.counted.toLocaleString()} of ${coverage.total.toLocaleString()} saved PRs have line counts`,
+                            onSelect: () => sync("refresh")
+                          }
+                        ]
+                      : []),
                     { type: "sep" },
                     {
                       type: "item",
@@ -1207,6 +1900,30 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
             />
           ) : (
             <progress aria-label="Collecting contributions" />
+          )}
+        </div>
+      )}
+      {!initialCollection &&
+        (activeProgress?.stage === "lines" || activeProgress?.stage === "commits") && (
+        <div
+          className="activity-banner activity-banner--collecting"
+          role="status"
+        >
+          <div>{formatProgressBanner(activeProgress)}</div>
+          {activeProgress.total !== null && activeProgress.total > 0 ? (
+            <progress
+              value={activeProgress.completed}
+              max={activeProgress.total}
+              aria-label={
+                activeProgress.stage === "lines" ? "Adding line counts" : "Reading direct commits"
+              }
+            />
+          ) : (
+            <progress
+              aria-label={
+                activeProgress.stage === "lines" ? "Adding line counts" : "Finding direct commits"
+              }
+            />
           )}
         </div>
       )}
@@ -1299,6 +2016,25 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
               )}
             </div>
             <div className="usage-segmented activity-measures">
+              {lineUnit && (view.data.commits > 0 || via) && (
+                <SettingsSegmented
+                  aria-label="Landed via"
+                  options={[...vias]}
+                  value={via ?? "all"}
+                  onChange={(value) =>
+                    setVia(value === "all" ? undefined : value)
+                  }
+                />
+              )}
+              <SettingsSegmented
+                aria-label="Unit"
+                options={[...units]}
+                value={unit}
+                onChange={(value) => {
+                  setUnit(value);
+                  setShowAll(false);
+                }}
+              />
               <SettingsSegmented
                 aria-label="Measure"
                 options={[...measures]}
@@ -1309,39 +2045,148 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
           </div>
           <div className="usage-overview__body">
             <div className="usage-overview__summary">
-              <div className="usage-overview__figure">
-                <strong>{view.data.total.toLocaleString()}</strong>
-                <span>
-                  {metric === "merged" ? "merged by me" : "my PRs merged"} ·{" "}
-                  {rangeTitle(range)}
-                  {showCoverage && <em> · partial</em>}
-                </span>
-              </div>
+              {lineUnit ? (
+                <div className="usage-overview__figure lines-figure">
+                  <strong>
+                    <span className="lines-figure__long">
+                      <LineCounts
+                        added={view.data.added}
+                        deleted={view.data.deleted}
+                        unknown={headlineUnknown}
+                      />
+                    </span>
+                    <span className="lines-figure__short">
+                      <LineCounts
+                        added={view.data.added}
+                        deleted={view.data.deleted}
+                        short
+                        unknown={headlineUnknown}
+                      />
+                    </span>
+                  </strong>
+                  <span className="lines-figure__net">
+                    {headlineUnknown ? (
+                      "Line counts not read yet"
+                    ) : (
+                      <>
+                        net {view.data.added >= view.data.deleted ? "+" : "−"}
+                        {formatLines(Math.abs(view.data.added - view.data.deleted))}{" "}
+                        ·{" "}
+                        {formatLines(view.data.added + view.data.deleted)} changed
+                      </>
+                    )}
+                  </span>
+                  <span>
+                    {view.data.commits > 0
+                      ? `lines landed · ${rangeTitle(range)} · from ${landingText(view.data.total - view.data.commits, view.data.commits).replace(" pull requests", " PRs").replace(" pull request", " PR")} in ${landedRepos} ${landedRepos === 1 ? "repo" : "repos"}`
+                      : `lines in ${metric === "merged" ? "PRs merged by me" : "my merged PRs"} · ${rangeTitle(range)}`}
+                    {view.data.counted < view.data.total && (
+                      <em>
+                        {" "}
+                        · {view.data.counted.toLocaleString()} of{" "}
+                        {view.data.total.toLocaleString()} counted
+                      </em>
+                    )}
+                    {showCoverage && <em> · partial</em>}
+                  </span>
+                </div>
+              ) : (
+                <div className="usage-overview__figure">
+                  <strong>{view.data.total.toLocaleString()}</strong>
+                  <span>
+                    {metric === "merged" ? "merged by me" : "my PRs merged"} ·{" "}
+                    {rangeTitle(range)}
+                    {showCoverage && <em> · partial</em>}
+                  </span>
+                  {readout && readout.total > 0 && (
+                    <span className="lines-readout">
+                      <button
+                        type="button"
+                        className="activity-link"
+                        title="Show lines added and deleted"
+                        onClick={() => {
+                          setUnit("lines");
+                          setShowAll(false);
+                        }}
+                      >
+                        <LineCounts
+                          added={readout.added}
+                          deleted={readout.deleted}
+                          short
+                          unknown={readout.counted === 0}
+                        />{" "}
+                        lines
+                        {readout.counted < readout.total &&
+                          ` · ${Math.floor((100 * readout.counted) / readout.total)}% counted`}
+                      </button>
+                      {readout.directCommits > 0 && (
+                        <>
+                          {" · "}
+                          <button
+                            type="button"
+                            className="activity-link"
+                            title="Show direct commits in Lines"
+                            onClick={() => {
+                              setUnit("lines");
+                              setVia("commit");
+                              setShowAll(false);
+                            }}
+                          >
+                            {readout.directCommits.toLocaleString()} direct{" "}
+                            {readout.directCommits === 1 ? "commit" : "commits"}
+                          </button>
+                        </>
+                      )}
+                    </span>
+                  )}
+                </div>
+              )}
               {orgRows.map((org) => (
                 <button
                   className="usage-overview__org"
                   type="button"
                   key={org.id}
                   data-filter={filters.get(org.id)}
-                  aria-label={`${org.name}, ${org.total} PRs, ${filters.get(org.id) ?? "unfiltered"}. Click to ${filters.get(org.id) === "include" ? "exclude" : filters.get(org.id) === "exclude" ? "reset" : "include"}.`}
+                  aria-label={`${org.name}, ${lineUnit ? `${org.added} lines added, ${org.deleted} deleted${org.counted < org.total ? `, ${org.counted} of ${org.total} counted` : ""}` : `${org.total} PRs`}, ${filters.get(org.id) ?? "unfiltered"}. Click to ${filters.get(org.id) === "include" ? "exclude" : filters.get(org.id) === "exclude" ? "reset" : "include"}.`}
                   onClick={() => onOrg(org.id)}
                 >
                   <i style={{ background: colors.get(org.id) }} />
                   <span className="usage-overview__org-name" title={org.name}>
                     {org.name} <small>{org.kind}</small>
                   </span>
-                  <b>{org.total.toLocaleString()}</b>
+                  {lineUnit ? (
+                    <b className="lines-org">
+                      {org.counted < org.total && (
+                        <span
+                          className="lines-partial"
+                          title={`${org.counted} of ${org.total} counted`}
+                        >
+                          <PartialGlyph />
+                        </span>
+                      )}
+                      <LineCounts
+                        added={org.added}
+                        deleted={org.deleted}
+                        short
+                        unknown={org.total > 0 && org.counted === 0}
+                      />
+                    </b>
+                  ) : (
+                    <b>{org.total.toLocaleString()}</b>
+                  )}
                   <span className="usage-overview__org-share">
                     <span className="activity-track">
                       <i
                         style={{
-                          width: `${(org.total / Math.max(1, orgTotal)) * 100}%`,
+                          width: `${(orgSize(org) / Math.max(1, orgTotal)) * 100}%`,
                           background: colors.get(org.id)
                         }}
                       />
                     </span>
                     <small>
-                      {Math.round((org.total / Math.max(1, orgTotal)) * 100)}%
+                      {lineUnit && (!orgTotal || (org.total > 0 && org.counted === 0))
+                        ? "—"
+                        : `${Math.round((orgSize(org) / Math.max(1, orgTotal)) * 100)}%`}
                     </small>
                   </span>
                 </button>
@@ -1377,6 +2222,7 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
               collect={initialCollection || checking}
               clock={clock}
               colors={colors}
+              lines={lineUnit ? { cut: scaleCut, onCut: setScaleCut } : null}
             />
           </div>
           <div
@@ -1389,18 +2235,54 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
               onClick={() => pickRange("today")}
             >
               <span>Today so far</span>
-              <strong>{view.todayRecords.length}</strong>
+              <strong>
+                {lineUnit ? (
+                  <LineCounts
+                    added={view.todayLines.added}
+                    deleted={view.todayLines.deleted}
+                    short
+                    unknown={view.todayRecords.length > 0 && view.todayLines.counted === 0}
+                  />
+                ) : (
+                  view.todayRecords.length
+                )}
+              </strong>
               <small>
                 {syncText
                   ? `${unavailable ? "as of" : "by"} ${syncText} · `
                   : ""}
-                Typical by now {view.typical?.toFixed(1) ?? "—"}
+                Typical by now{" "}
+                {lineUnit
+                  ? view.typicalAdded === null
+                    ? "—"
+                    : `+${formatLines(Math.round(view.typicalAdded), true)}`
+                  : (view.typical?.toFixed(1) ?? "—")}
               </small>
             </button>
             <div className="usage-overview__stat">
               <span>Avg / day</span>
-              <strong>{view.stats.average?.toFixed(1) ?? "—"}</strong>
-              <small>{coverageText}</small>
+              <strong>
+                {lineUnit ? (
+                  view.stats.averageAdded === null ||
+                  (view.data.completeTotal > 0 && view.data.completeCounted === 0) ? (
+                    "—"
+                  ) : (
+                    <LineCounts
+                      added={Math.round(view.stats.averageAdded)}
+                      deleted={Math.round(view.stats.averageDeleted ?? 0)}
+                      short
+                    />
+                  )
+                ) : (
+                  (view.stats.average?.toFixed(1) ?? "—")
+                )}
+              </strong>
+              <small>
+                {coverageText}
+                {lineUnit &&
+                  view.data.completeCounted < view.data.completeTotal &&
+                  ` · ${Math.floor((100 * view.data.completeCounted) / Math.max(1, view.data.completeTotal))}% counted`}
+              </small>
             </div>
             <div className="usage-overview__stat">
               <span>Active days</span>
@@ -1408,11 +2290,26 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                 {view.stats.active}
                 <em> / {view.stats.completeDays}</em>
               </strong>
-              <small>{beforeToday}</small>
+              <small>
+                {beforeToday}
+                {lineUnit && " · PRs"}
+              </small>
             </div>
             <div className="usage-overview__stat">
               <span>Busiest day</span>
-              <strong>{view.stats.busiest?.total ?? "—"}</strong>
+              <strong>
+                {!view.stats.busiest ? (
+                  "—"
+                ) : lineUnit ? (
+                  <LineCounts
+                    added={view.stats.busiest.added}
+                    deleted={view.stats.busiest.deleted}
+                    short
+                  />
+                ) : (
+                  view.stats.busiest.total
+                )}
+              </strong>
               <small>
                 {view.stats.busiest
                   ? `${formatDay(view.stats.busiest.date)} · ${beforeToday}`
@@ -1429,6 +2326,7 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                 {view.stats.streakEnd
                   ? `Ended ${formatDay(view.stats.streakEnd)} · ${beforeToday}`
                   : beforeToday}
+                {lineUnit && " · PRs"}
               </small>
             </div>
           </div>
@@ -1492,29 +2390,32 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
           {range === "today" ? (
             view.todayRecords.length ? (
               <ol className="activity-feed">
-                {[...view.todayRecords]
-                  .sort(
-                    (a, b) => Date.parse(b.mergedAt!) - Date.parse(a.mergedAt!)
-                  )
-                  .map((record) => (
-                    <li key={`${record.repo.id}/${record.id}`}>
-                      <time dateTime={record.mergedAt!}>
-                        {clock.format(new Date(record.mergedAt!))}
-                      </time>
-                      <i
-                        style={{ background: colors.get(record.repo.ownerId) }}
-                      />
-                      <span>
-                        <b>{record.repo.path}</b>{" "}
-                        <small>#{record.number}</small>
-                      </span>
+                {feedItems(view.todayRecords, view.linesOf).map((item) => (
+                  <li key={item.key}>
+                    <time dateTime={item.at}>
+                      {clock.format(new Date(item.at))}
+                    </time>
+                    <i
+                      style={{ background: colors.get(item.repo.ownerId) }}
+                    />
+                    <span>
+                      <b>{item.repo.path}</b>{" "}
                       <small>
-                        {record.author === view.identity.id
+                        {item.commits
+                          ? `Pushed to default branch · ${item.commits} ${item.commits === 1 ? "commit" : "commits"}`
+                          : `#${item.number}`}
+                      </small>
+                    </span>
+                    <DiffStat lines={item.lines} files={item.files} />
+                    <small>
+                      {item.commits
+                        ? "Direct"
+                        : item.author === view.identity.id
                           ? "My PR merged"
                           : "Merged by me"}
-                      </small>
-                    </li>
-                  ))}
+                    </small>
+                  </li>
+                ))}
               </ol>
             ) : (
               <p className="activity-empty">No matching merges today.</p>
@@ -1525,16 +2426,30 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                 <thead>
                   <tr>
                     <th>#</th>
-                    <th>
-                      {mode === "org"
+                    {sortHeader(
+                      "label",
+                      mode === "org"
                         ? "Namespace"
                         : mode === "repo"
                           ? "Repository"
-                          : "Day"}
-                    </th>
-                    <th>PRs</th>
-                    {mode !== "day" && <th>Avg / day</th>}
-                    <th>Share</th>
+                          : "Day"
+                    )}
+                    {sortHeader(
+                      "total",
+                      lineUnit && view.data.commits > 0 ? "Landed" : "PRs",
+                      lineUnit ? "is-wide" : undefined
+                    )}
+                    {lineUnit ? (
+                      <>
+                        {sortHeader("added", "+Added", "is-wide")}
+                        {sortHeader("deleted", "−Deleted", "is-wide")}
+                        {sortHeader("share", "Lines", "is-narrow")}
+                        {showVia && <th>Via</th>}
+                      </>
+                    ) : (
+                      mode !== "day" && <th>Avg / day</th>
+                    )}
+                    {sortHeader("share", "Share", lineUnit ? "is-wide" : undefined)}
                   </tr>
                 </thead>
                 <tbody>
@@ -1543,22 +2458,49 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                       <td>{index + 1}</td>
                       <th scope="row">
                         {row.label}
+                        {lineUnit && row.counted < row.total && (
+                          <small className="lines-partial">
+                            <PartialGlyph /> {row.counted} of {row.total}{" "}
+                            counted
+                          </small>
+                        )}
                         <span className="activity-track">
                           <i
                             style={{
-                              width: `${(row.total / Math.max(1, view.data.total)) * 100}%`,
+                              width: `${(rowSize(row) / Math.max(1, dataSize)) * 100}%`,
                               background: colors.get(row.key) ?? "var(--accent)"
                             }}
                           />
                         </span>
                       </th>
-                      <td>{row.total.toLocaleString()}</td>
-                      {mode !== "day" && <td>{rowAverage(row)}</td>}
-                      <td>
-                        {Math.round(
-                          (row.total / Math.max(1, view.data.total)) * 100
-                        )}
-                        %
+                      <td className={lineUnit ? "is-wide" : undefined}>
+                        {row.total.toLocaleString()}
+                      </td>
+                      {lineUnit ? (
+                        <>
+                          <td className="is-wide lines-add">
+                            {rowUnknown(row) ? "—" : `+${row.added.toLocaleString()}`}
+                          </td>
+                          <td className="is-wide lines-del">
+                            {rowUnknown(row) ? "—" : `−${row.deleted.toLocaleString()}`}
+                          </td>
+                          <td className="is-narrow">
+                            <LineCounts
+                              added={row.added}
+                              deleted={row.deleted}
+                              short
+                              unknown={rowUnknown(row)}
+                            />
+                          </td>
+                          {showVia && <td>{viaText(row.key)}</td>}
+                        </>
+                      ) : (
+                        mode !== "day" && <td>{rowAverage(row)}</td>
+                      )}
+                      <td className={lineUnit ? "is-wide" : undefined}>
+                        {lineUnit && (rowUnknown(row) || !dataSize)
+                          ? "—"
+                          : `${Math.round((rowSize(row) / Math.max(1, dataSize)) * 100)}%`}
                       </td>
                     </tr>
                   ))}
@@ -1586,7 +2528,10 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
       <section className="activity-section activity-flow">
         <div className="activity-section__header">
           <h2>Authored flow</h2>
-          <small>Your PRs · {rangeTitle(range)}</small>
+          <small>
+            Your PRs · {rangeTitle(range)}
+            {lineUnit && " · pull requests · ignores the Lines unit"}
+          </small>
         </div>
         <dl>
           {flowValues.map(([name, value]) => (
@@ -1624,15 +2569,30 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
             histories can show observed creations and merges while leaving stock
             totals unavailable.
           </p>
-          {saved.map((ledger) => (
+          {saved.map((ledger) => {
+            const lines = lineCoverage([ledger]);
+            return (
             <p key={ledger.identity.host}>
-              {ledger.identity.host} · {ledger.records.length.toLocaleString()}{" "}
-              saved PRs
+              {ledger.identity.host} · {lines.total.toLocaleString()} saved
+              PRs · Line counts · {lines.counted.toLocaleString()} of{" "}
+              {lines.total.toLocaleString()} saved PRs
+              {lines.commits
+                ? ` · ${lines.commits.toLocaleString()} direct ${lines.commits === 1 ? "commit" : "commits"}`
+                : ""}
               {ledger.coveredFrom
                 ? ` · coverage from ${formatDay(localContributionDate(new Date(ledger.coveredFrom), timezone), true)}`
                 : ""}
             </p>
-          ))}
+            );
+          })}
+          <p>
+            Lines count what each PR added and deleted, as the forge reports
+            it. In Lines, commits pushed straight to a default branch count
+            too; a commit that belongs to a merged PR never counts twice, and a
+            promotion PR counts only the lines its merged branches did not
+            already bring. A PR whose count has not been read is never counted
+            as zero.
+          </p>
           <button
             type="button"
             className="activity-control"
