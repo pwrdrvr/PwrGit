@@ -856,11 +856,9 @@ export function aggregateAuthorFlow(
       }
       states.set(id, "MERGED");
     }
-    if (
-      event.kind === "closed" &&
-      state === "OPEN" &&
-      event.row.mergedAt !== event.at
-    ) {
+    // The merge-close filter already excluded the accompanying event. A
+    // real close followed by a reopen can share the merge's timestamp.
+    if (event.kind === "closed" && state === "OPEN") {
       day.closedUnmerged++;
       open--;
       day.delta--;

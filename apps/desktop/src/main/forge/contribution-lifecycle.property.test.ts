@@ -576,6 +576,28 @@ describe("GitHub PR lifecycle timestamp skew & event-ordering model", () => {
     });
   });
 
+  it("counts a close and reopen in the same second as the merge", async () => {
+    await replayScenario({
+      createdOffsetSec: 86_400 * 5,
+      opsBeforeAuthored: [
+        { kind: "close", deltaSec: 0, eventLagSec: 0, postUpdateLagSec: 0 },
+        { kind: "reopen", deltaSec: 0, eventLagSec: 0, postUpdateLagSec: 0 },
+        {
+          kind: "merge",
+          deltaSec: 0,
+          mergeEventLagSec: 0,
+          mergeCloseLagSec: -1,
+          hasMergeClose: false,
+          postUpdateLagSec: 0,
+          closedAtUsesCloseEvent: false
+        }
+      ],
+      opsAfterAuthored: [],
+      inlineTimelines: false,
+      postMergeTouchSec: 0
+    });
+  });
+
   // Pinned counterexample #5:
   // Post-snapshot ReopenedEvent in the same second as a +1s lagged ClosedEvent must not leak into persisted events.
   it("excludes a post-snapshot ReopenedEvent sharing the same second as a lagged ClosedEvent", async () => {
