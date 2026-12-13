@@ -299,10 +299,10 @@ Retain the printed run URL and SHA alongside the native transport evidence.
 node scripts/release/check-full-ci.mjs <release-branch> <run-id>
 ```
 
-If the parent had scoped CI, wait for the full checkpoint run. If the branch
-has no automatic full run, dispatch `gh workflow run ci.yml --ref <release-branch>`
-and wait for success on the eligible SHA. A missing full-selection marker
-requires fresh full evidence. Run the gate again on the landed checkpoint.
+Main pushes containing only release metadata skip product builds. If the
+eligible parent has only scoped CI or lacks a successful full-selection
+marker, dispatch `gh workflow run ci.yml --ref <release-branch>` and wait for
+full CI on the eligible SHA. Run the gate again on the landed checkpoint.
 
 Create exactly one tag on the verified commit, preferably a signed annotated tag.
 

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, it } from "vitest";
 import { checkoutPlan, fullPlan, isFullProductPlan, planChanges } from "./test-plan.mjs";
 import { laneCommand } from "./run-test-lane.mjs";
@@ -90,10 +90,41 @@ it("uses the actual merge parents, with a move out of product code still schedul
     git("add", "CHANGELOG.md");
     git("commit", "-qm", "release checkpoint");
     expect(checkoutPlan("push", { before: after, after: git("rev-parse", "HEAD"), forced: false }, cwd))
-      .toEqual(fullPlan("Full release checkpoint coverage"));
+      .toMatchObject({ code: false, windowsUnit: [], linuxE2e: [], nativeE2e: [] });
     git("checkout", "-q", merge);
     event.pull_request.head.sha = base;
     expect(checkoutPlan("pull_request", event, cwd)).toMatchObject({ rust: true, nativeE2e: full.nativeE2e });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+it("ignores only the desktop version change when classifying a main push", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "pwrgit-ci-version-"));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
+    "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const manifest = "apps/desktop/package.json";
+  try {
+    git("init", "-q", "-b", "main");
+    mkdirSync(join(cwd, "apps/desktop"), { recursive: true });
+    writeFileSync(join(cwd, manifest), '{"version":"1.0.0","scripts":{"build":"old"}}');
+    git("add", ".");
+    git("commit", "-qm", "base");
+    const classify = (files) => {
+      const before = git("rev-parse", "HEAD");
+      for (const [path, content] of Object.entries(files)) {
+        mkdirSync(dirname(join(cwd, path)), { recursive: true });
+        writeFileSync(join(cwd, path), content);
+      }
+      git("add", ".");
+      git("commit", "-qm", "change");
+      return checkoutPlan("push", { before, after: git("rev-parse", "HEAD"), forced: false }, cwd);
+    };
+    expect(classify({ [manifest]: '{"version":"1.0.1","scripts":{"build":"old"}}' }).code).toBe(false);
+    expect(classify({ [manifest]: '{"version":"1.0.2","scripts":{"build":"old"}}', "CHANGELOG.md": "notes" }).code).toBe(false);
+    expect(classify({ [manifest]: '{"version":"1.0.3","scripts":{"build":"old"}}', [renderer]: "renderer" })).toEqual(plan(renderer));
+    expect(isFullProductPlan(classify({ [manifest]: '{"version":"1.0.4","scripts":{"build":"new"}}' }))).toBe(true);
+    expect(isFullProductPlan(classify({ [manifest]: "invalid JSON" }))).toBe(true);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

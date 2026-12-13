@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { isCliEntrypoint } from "../lib/cli-entrypoint.mjs";
+import { desktopManifest, isDesktopVersionOnlyChange } from "../lib/desktop-version-change.mjs";
 
 export const reporterContract = "scripts/ci/ci-reporters.test.mjs";
 
@@ -22,6 +23,11 @@ const rustInput = /^(?:\.gitattributes$|\.gitmodules$|crates\/|(?:.*\/)?(?:\.car
 export function fullPlan(reason) {
   return { reason, code: true, rust: true, windowsUnit: [1, 2], linuxE2e: [1, 2], nativeE2e: [1, 2, 3, 4],
     unitFiles: [], linuxSpecs: [], nativeSpecs: [] };
+}
+
+function noProductPlan(reason) {
+  return { ...fullPlan(reason), code: false, rust: false,
+    windowsUnit: [], linuxE2e: [], nativeE2e: [] };
 }
 
 export function isFullProductPlan(plan) {
@@ -46,8 +52,7 @@ export function planChanges(records) {
     return fullPlan("Incomplete change records");
   }
   const changes = records.filter(({ path }) => !docs(path));
-  if (!changes.length) return { ...full, reason: "Documentation only", code: false, rust: false,
-    windowsUnit: [], linuxE2e: [], nativeE2e: [] };
+  if (!changes.length) return noProductPlan("Documentation only");
   const paths = changes.map(({ path }) => path);
   full.rust = paths.some((path) => rustInput.test(path));
   // Bound job outputs, command lines and test filters. Unusual paths,
@@ -102,8 +107,10 @@ export function checkoutPlan(eventName, event, cwd) {
     if (fields.pop() !== "" || fields.length % 2) return fullPlan("Incomplete Git diff");
     const records = [];
     for (let i = 0; i < fields.length; i += 2) records.push({ status: fields[i], path: fields[i + 1] });
-    if (eventName === "push" && records.some(({ path }) => path === "CHANGELOG.md" || path === "apps/desktop/package.json")) {
-      return fullPlan("Full release checkpoint coverage");
+    if (eventName === "push" && records.some(({ status, path }) => path === desktopManifest && status === "M") &&
+        isDesktopVersionOnlyChange(git("show", `HEAD^1:${desktopManifest}`), git("show", `HEAD:${desktopManifest}`))) {
+      const remaining = records.filter(({ path }) => path !== desktopManifest);
+      return remaining.length ? planChanges(remaining) : noProductPlan("Desktop version only");
     }
     return planChanges(records);
   } catch {

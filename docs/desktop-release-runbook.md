@@ -101,7 +101,8 @@ This is the maintainer-authorized default: do not create a routine release
 metadata PR and spend another PR CI run before the guarded release workflow.
 A scoped success permits landing the metadata. Tagging requires a completed
 full product run. A version/changelog-only checkpoint may reuse that evidence
-from its direct parent. Otherwise wait for full CI on the landed SHA.
+from its direct parent. On main, these edits do not trigger a product build.
+If the parent has no full CI evidence, dispatch full CI explicitly before tagging.
 
 Fetch immediately before pushing. If the remote advanced beyond the validated
 base, integrate and review the concurrent changes and require successful CI for

@@ -1,9 +1,8 @@
 // Run after fetching the landed release checkpoint, immediately before tagging.
 import { execFileSync } from "node:child_process";
-import { isDeepStrictEqual } from "node:util";
 import { isCliEntrypoint } from "../lib/cli-entrypoint.mjs";
+import { desktopManifest, isDesktopVersionOnlyChange } from "../lib/desktop-version-change.mjs";
 
-const manifest = "apps/desktop/package.json";
 const productChecks = ["Typecheck", "Build", "Test", "Desktop E2E"];
 
 export function requireFullCi(run, branch, allowedShas) {
@@ -29,12 +28,11 @@ export function eligibleShas(branch, cwd) {
   const [parent, ...otherParents] = git("show", "-s", "--format=%P", checkpoint).split(" ");
   if (!parent || otherParents.length) return [checkpoint];
   const files = git("diff", "--name-only", "--no-renames", "-z", parent, checkpoint).split("\0").filter(Boolean);
-  if (!files.includes(manifest) || files.some((file) => file !== manifest && file !== "CHANGELOG.md")) return [checkpoint];
+  if (!files.includes(desktopManifest) || files.some((file) => file !== desktopManifest && file !== "CHANGELOG.md")) return [checkpoint];
   // A dependency or build-script change in the desktop manifest is a product change.
-  const before = JSON.parse(git("show", `${parent}:${manifest}`));
-  const after = JSON.parse(git("show", `${checkpoint}:${manifest}`));
-  if (before.version === after.version) return [checkpoint];
-  return isDeepStrictEqual({ ...before, version: after.version }, after) ? [checkpoint, parent] : [checkpoint];
+  const before = git("show", `${parent}:${desktopManifest}`);
+  const after = git("show", `${checkpoint}:${desktopManifest}`);
+  return isDesktopVersionOnlyChange(before, after) ? [checkpoint, parent] : [checkpoint];
 }
 
 if (isCliEntrypoint(import.meta.url)) {

@@ -74,8 +74,11 @@ lists the selected files and shards.
 
 Every code plan includes Linux build and lint. Windows builds, typechecks and
 checks licenses whenever it has unit or E2E work. Full matrices run on a
-manual CI dispatch, a PR carrying `ci:full`, a main push changing the changelog
-or desktop manifest, and any unverified push or merge diff. The standalone
+manual CI dispatch, a PR carrying `ci:full`, and any unverified push or merge
+diff. On main pushes, changelog edits and desktop manifest changes limited
+to the version do not schedule product builds or tests. Other changed files
+still determine the plan. Tag-triggered release builds run the release
+workflow independently. The standalone
 three-OS Rust transport workflow still runs for every main and release branch
 push as exact-source release evidence. PRs run transport on Rust or selection
 changes and with `ci:full`. Before tagging, verify full product CI on the landed
