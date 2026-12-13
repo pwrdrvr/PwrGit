@@ -1238,14 +1238,26 @@ export function WorktreeHeader({
     kind: Exclude<Busy, null>,
     worktreeId: string,
     error: PwrGitError,
-    current: () => boolean
+    current: () => boolean,
+    target?: string | readonly string[]
   ): Promise<boolean> => {
     if (error.kind !== "remote" || error.code !== "authentication_required") {
       return false;
     }
+    const targetParams =
+      target === undefined
+        ? {}
+        : typeof target === "string"
+          ? { remote: target }
+          : target.length === 1
+            ? { remote: target[0]! }
+            : target.length > 1
+              ? { remotes: [...target] }
+              : {};
     const inspected = await dispatch("remote:inspectSshRecovery", {
       worktreeId,
-      operation: kind
+      operation: kind,
+      ...targetParams
     });
     // Superseded: the reset effect has already cleared `busy` and the card.
     if (!current()) return true;
@@ -1457,12 +1469,52 @@ export function WorktreeHeader({
           }
         }
         if (!current()) return;
-        if (await handOffToSshRecovery("pull", worktreeId, result.error, current)) {
+        const syncRemotes = [
+          ...new Set([fork.tracked.remote, fork.source.remote])
+        ];
+        if (
+          await handOffToSshRecovery(
+            "pull",
+            worktreeId,
+            result.error,
+            current,
+            syncRemotes
+          )
+        ) {
           return;
         }
         setBusy(null);
         flashError("Pull", result.error);
         return;
+      }
+      const authFailedStep = (result.value.pushes ?? [result.value.push]).find(
+        (
+          entry
+        ): entry is Extract<typeof entry, { outcome: "failed" | "fetch_failed" }> =>
+          (entry.outcome === "failed" || entry.outcome === "fetch_failed") &&
+          entry.code === "authentication_required"
+      );
+      if (authFailedStep !== undefined) {
+        const op = authFailedStep.outcome === "fetch_failed" ? "fetch" : "push";
+        const inspected = await dispatch("remote:inspectSshRecovery", {
+          worktreeId,
+          operation: op,
+          remote: authFailedStep.remote
+        });
+        if (!current()) return;
+        if (inspected.ok && inspected.value !== null) {
+          setBusy(null);
+          status.dismiss();
+          showFlash(
+            {
+              text: `${fork.branch} updated · ${op} needs SSH`,
+              tone: "warn"
+            },
+            4000
+          );
+          setSshRecovery({ operation: op, recovery: inspected.value });
+          return;
+        }
       }
       setBusy(null);
       const receipt = forkSyncReceipt(result.value, fork.branch);
@@ -1528,6 +1580,24 @@ export function WorktreeHeader({
     }
     const push = result.value?.push ?? null;
     if (push?.outcome === "failed") {
+      if (push.code === "authentication_required") {
+        const inspected = await dispatch("remote:inspectSshRecovery", {
+          worktreeId,
+          operation: "push",
+          remote: push.remote
+        });
+        if (
+          recoveryOperation.current !== operation ||
+          activeWorktreeId.current !== worktreeId
+        ) {
+          return;
+        }
+        if (inspected.ok && inspected.value !== null) {
+          showFlash({ text: "rebased · push needs SSH", tone: "warn" }, 4000);
+          setSshRecovery({ operation: "push", recovery: inspected.value });
+          return;
+        }
+      }
       // The rebase stands; only the fork's branch was left behind, and it is
       // the user's to push once they know why.
       showFlash({ text: "rebased · push failed", tone: "warn" }, 4000);
@@ -1590,7 +1660,13 @@ export function WorktreeHeader({
       if (!current()) return;
       if (
         !result.ok &&
-        (await handOffToSshRecovery("push", worktreeId, result.error, current))
+        (await handOffToSshRecovery(
+          "push",
+          worktreeId,
+          result.error,
+          current,
+          publish?.remote
+        ))
       ) {
         return;
       }

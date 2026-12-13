@@ -91,6 +91,8 @@ export type View =
   | "failed"
   | "offline"
   | "chosen-by-path"
+  /** Chosen by path with no downloads and nothing newer than bundled. */
+  | "chosen-by-path-current"
   | "needs-app"
   /** Latest track; the newest build is published for testing only. */
   | "unpromoted"
@@ -130,6 +132,12 @@ const VIEWS: Record<Exclude<View, "general">, () => { runtime: GitRuntimeStatus;
       { path: BY_HAND, source: "custom", git: "git version 2.56.0-dev-pwrgit.3", lfs: LFS, problem: null, reflink: { checkout: true, reshare: true } }
     ]),
     managed: { ...base, builds: [build(V5)] }
+  }),
+  "chosen-by-path-current": () => ({
+    runtime: runtimeFor("installed", BY_HAND, [], [
+      { path: BY_HAND, source: "custom", git: "git version 2.56.0-dev-pwrgit.3", lfs: LFS, problem: null, reflink: { checkout: true, reshare: true } }
+    ]),
+    managed: { ...base, tracks: { latest: null, prerelease: null }, latest: null, builds: [] }
   }),
   "needs-app": () => ({
     runtime: runtimeFor("managed", build(V5).path, [build(V5)]),

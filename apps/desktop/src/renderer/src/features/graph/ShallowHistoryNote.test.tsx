@@ -83,6 +83,41 @@ describe("ShallowHistoryNote", () => {
     expect(dispatchMock).not.toHaveBeenCalled();
   });
 
+  it("offers SSH remote recovery when deepening fails for want of HTTPS credentials", async () => {
+    const recovery = {
+      remote: "origin",
+      httpsUrl: "https://github.com/acme/repo.git",
+      sshUrl: "git@github.com:acme/repo.git",
+      pushUrlWillAlsoChange: true
+    };
+    dispatchMock.mockImplementation((channel: string) => {
+      if (channel === "remote:deepenHistory") {
+        return Promise.resolve(
+          err({
+            kind: "remote",
+            code: "authentication_required",
+            message:
+              "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+          })
+        );
+      }
+      if (channel === "remote:inspectSshRecovery") {
+        return Promise.resolve(ok(recovery));
+      }
+      return Promise.resolve(ok(null));
+    });
+    await draw(shallow);
+    await act(async () => button("Fetch 100 older commits").click());
+
+    expect(dispatchMock).toHaveBeenCalledWith("remote:inspectSshRecovery", {
+      worktreeId: "w1",
+      operation: "fetch",
+      remote: "origin"
+    });
+    expect(container.textContent).toContain("Try this remote with SSH?");
+    expect(toasts.error).not.toHaveBeenCalled();
+  });
+
   it("says when only some branches are fetched, instead of implying the rest exist", () => {
     expect(shallowHistorySentence({ ...shallow, fetchesOnly: ["main"] })).toContain(
       "fetches only main from origin, so other branches aren’t in PwrGit"

@@ -159,9 +159,9 @@ export function SshRemoteRecoveryDialog({
           Try this remote with SSH?
         </div>
         <p className="ssh-recovery__intro">
-          {copy.refused} The tracked remote <code>{recovery.remote}</code>{" "}
-          points to GitHub over HTTPS. PwrGit can test the equivalent SSH
-          address without fetching or changing this repository.
+          {copy.refused} Remote <code>{recovery.remote}</code> points to GitHub
+          over HTTPS. PwrGit can test the equivalent SSH address without
+          fetching or changing this repository.
         </p>
         <dl className="ssh-recovery__urls">
           <div>

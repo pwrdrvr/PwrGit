@@ -132,26 +132,62 @@ describe("PwrGit’s Git: card chip and nav child", () => {
     );
   });
 
+  test("never “Up to date” or green nav dot while an installed/custom Git overrides PwrGit’s Git", () => {
+    fc.assert(
+      fc.property(status, (managed) => {
+        const installedManaged: ManagedGitStatus = { ...managed, inUse: false };
+        const runtime: GitRuntimeStatus = {
+          active: "installed",
+          path: "/custom/bin/git",
+          keychainHelper: null,
+          candidates: []
+        };
+        const state = managedCardState(installedManaged, true);
+        expect(state.chip?.label).not.toBe("Up to date");
+        expect(state.dot).not.toBe("ok");
+
+        const children = gitNavChildren(runtime, false, installedManaged);
+        const own = children[1]!;
+        expect(own.dot).toBe(state.dot);
+        expect(own.dot).not.toBe("ok");
+      }),
+      { numRuns: 500 }
+    );
+  });
+
   test("every dot that isn’t green has a word and a sentence, and matches the card", () => {
     fc.assert(
-      fc.property(status, fc.boolean(), (managed, runtimeFailed) => {
-        const runtime: GitRuntimeStatus | null = runtimeFailed
-          ? null
-          : { active: "bundled", path: "/b/git", keychainHelper: null, candidates: [] };
-        const children = gitNavChildren(runtime, runtimeFailed, managed);
-        expect(children.map((child) => child.sectionId)).toEqual(["runtime", "managed", "installs"]);
-        for (const child of children) {
-          if (child.dot !== undefined && child.dot !== "ok") {
-            expect(child.chip ?? "").not.toBe("");
-            expect(child.stateLabel ?? "").toMatch(new RegExp(`^${child.label}: `));
+      fc.property(
+        status,
+        fc.boolean(),
+        fc.constantFrom<"bundled" | "managed" | "installed">("bundled", "managed", "installed"),
+        (managed, runtimeFailed, active) => {
+          const adjusted: ManagedGitStatus =
+            active === "installed" ? { ...managed, inUse: false } : managed;
+          const runtime: GitRuntimeStatus | null = runtimeFailed
+            ? null
+            : { active, path: "/b/git", keychainHelper: null, candidates: [] };
+          const children = gitNavChildren(runtime, runtimeFailed, adjusted);
+          expect(children.map((child) => child.sectionId)).toEqual(["runtime", "managed", "installs"]);
+          for (const child of children) {
+            if (child.dot !== undefined && child.dot !== "ok") {
+              expect(child.chip ?? "").not.toBe("");
+              expect(child.stateLabel ?? "").toMatch(new RegExp(`^${child.label}: `));
+            }
+          }
+          const own = children[1]!;
+          const state = managedCardState(adjusted, !runtimeFailed && active === "installed");
+          expect(own.dot).toBe(state.dot);
+          // No dot, no card chip that claims to know something active.
+          if (own.dot === undefined) {
+            expect(
+              state.chip === undefined ||
+                state.kind === "unsupported" ||
+                state.kind === "inactive"
+            ).toBe(true);
           }
         }
-        const own = children[1]!;
-        const state = managedCardState(managed);
-        expect(own.dot).toBe(state.dot);
-        // No dot, no card chip that claims to know something.
-        if (own.dot === undefined) expect(state.chip === undefined || state.kind === "unsupported").toBe(true);
-      }),
+      ),
       { numRuns: 500 }
     );
   });

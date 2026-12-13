@@ -184,7 +184,8 @@ function BuildRows(props: {
 export function ManagedGitSection(props: { git: GitSettingsState; onOpenUpdates?: (() => void) | undefined }) {
   const { git } = props;
   const managed = git.managed;
-  const state = managed === null ? null : managedCardState(managed);
+  const state =
+    managed === null ? null : managedCardState(managed, git.runtime?.active === "installed");
   const now = useRelativeClock();
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -344,7 +345,21 @@ function ManagedFields(props: {
         control={
           <span className="settings-git-version">
             <span className="settings-field__value">{managed.bundledVersion}</span>
-            {runtime?.active === "bundled" ? <span className={settingsChipClass("ok")}>In use</span> : null}
+            {runtime?.active === "bundled" ? (
+              <span className={settingsChipClass("ok")}>In use</span>
+            ) : installedChosen !== undefined ? (
+              <button
+                aria-disabled={busy}
+                aria-label={`Use bundled ${managed.bundledVersion}`}
+                className="settings-inline-button"
+                type="button"
+                onClick={() => {
+                  if (!busy) props.onUse(null);
+                }}
+              >
+                Use
+              </button>
+            ) : null}
           </span>
         }
       />

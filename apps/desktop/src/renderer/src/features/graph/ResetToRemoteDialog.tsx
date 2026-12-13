@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   ForkPushBack,
+  RemoteActivityKind,
   RemoteResetMode,
   RemoteResetPreview,
   RemoteResetSnapshot,
   ResetTargets,
   ResetTargetSuggestion,
+  SshRemoteRecovery,
   Worktree
 } from "@pwrgit/shared";
 import { dispatch } from "../../lib/pwrgit";
@@ -17,6 +19,7 @@ import {
 } from "../shell/BranchRefPicker";
 import { CommitAlignment, commitCountLabel } from "./CommitAlignment";
 import { useModal } from "../../lib/useModal";
+import { SshRemoteRecoveryDialog } from "./SshRemoteRecoveryDialog";
 import {
   fetchCoverage,
   forkPushPlan,
@@ -54,6 +57,12 @@ type ResetChoice = {
 
 function firstLine(message: string): string {
   return message.split("\n")[0] ?? message;
+}
+
+function asSentence(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed === "") return "";
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
 function shortHead(head: string): string {
@@ -244,6 +253,11 @@ export function ResetToRemoteDialog({
   const [acknowledged, setAcknowledged] = useState(false);
   const [busy, setBusy] = useState<Busy>("targets");
   const [error, setError] = useState<string | null>(null);
+  const [sshRecovery, setSshRecovery] = useState<{
+    operation: RemoteActivityKind;
+    recovery: SshRemoteRecovery;
+    closeAfter: boolean;
+  } | null>(null);
   const activeRef = useRef(true);
 
   useEffect(() => {
@@ -316,6 +330,24 @@ export function ResetToRemoteDialog({
 
   const coverage = fetchCoverage(targets);
 
+  const inspectSshForRemotes = async (
+    operation: RemoteActivityKind,
+    remotes: readonly (string | undefined)[]
+  ): Promise<SshRemoteRecovery | null> => {
+    const named = remotes.filter((r): r is string => r !== undefined);
+    const inspected = await dispatch("remote:inspectSshRecovery", {
+      worktreeId: worktree.id,
+      operation,
+      ...(named.length === 1
+        ? { remote: named[0]! }
+        : named.length > 1
+          ? { remotes: named }
+          : {})
+    });
+    if (!activeRef.current) return null;
+    return inspected.ok ? inspected.value : null;
+  };
+
   const fetchNow = async (): Promise<void> => {
     setBusy("fetch");
     setError(null);
@@ -325,6 +357,21 @@ export function ResetToRemoteDialog({
     });
     if (!activeRef.current) return;
     if (!result.ok) {
+      if (
+        result.error.kind === "remote" &&
+        result.error.code === "authentication_required"
+      ) {
+        const recovery = await inspectSshForRemotes(
+          "fetch",
+          coverage.remotes === undefined ? [undefined] : coverage.remotes
+        );
+        if (!activeRef.current) return;
+        if (recovery !== null) {
+          setBusy(null);
+          setSshRecovery({ operation: "fetch", recovery, closeAfter: false });
+          return;
+        }
+      }
       setBusy(null);
       const message = firstLine(result.error.message);
       setError(message);
@@ -421,11 +468,31 @@ export function ResetToRemoteDialog({
           subject
         });
       } else {
+        if (
+          activeRef.current &&
+          pushed.error.kind === "remote" &&
+          pushed.error.code === "authentication_required"
+        ) {
+          const recovery = await inspectSshForRemotes("push", [push.remote]);
+          if (!activeRef.current) return;
+          if (recovery !== null) {
+            showInfoToast({
+              title: `${done} — push needs SSH`,
+              message: `${moved}. ${tracked} was not pushed yet.`,
+              subject
+            });
+            setBusy(null);
+            onComplete(mode, selected.label);
+            setSshRecovery({ operation: "push", recovery, closeAfter: true });
+            return;
+          }
+        }
+        const reason = asSentence(firstLine(pushed.error.message));
         showErrorToast({
           title: `${done} — push ${
             pushed.error.code === "push_lease_stale" ? "refused" : "failed"
           }`,
-          message: `${moved}. ${firstLine(pushed.error.message)} ${tracked} is unchanged.`,
+          message: `${moved}.${reason === "" ? "" : ` ${reason}`} ${tracked} is unchanged.`,
           detail: pushed.error.detail ?? pushed.error.message,
           subject
         });
@@ -437,7 +504,7 @@ export function ResetToRemoteDialog({
     onClose();
   };
 
-  const canClose = busy === null;
+  const canClose = busy === null && sshRecovery === null;
   const targetLabel = selected?.label ?? "remote branch";
   const impact = preview === null ? null : resetImpact(preview, mode);
   const upstreamRef = targets?.upstream?.ref;
@@ -470,11 +537,28 @@ export function ResetToRemoteDialog({
   // is running. Preserved from the hand-rolled handler this replaced.
   const modalRef = useModal<HTMLDivElement>({
     onClose: () => {
-      if (busy !== null) return;
+      if (busy !== null || sshRecovery !== null) return;
       if (preview !== null) setPreview(null);
       else onClose();
     }
   });
+
+  if (sshRecovery !== null) {
+    const finish = (): void => {
+      const shouldClose = sshRecovery.closeAfter;
+      setSshRecovery(null);
+      if (shouldClose) onClose();
+    };
+    return (
+      <SshRemoteRecoveryDialog
+        worktreeId={worktree.id}
+        operation={sshRecovery.operation}
+        recovery={sshRecovery.recovery}
+        onClose={finish}
+        onChanged={finish}
+      />
+    );
+  }
 
   return (
     <div

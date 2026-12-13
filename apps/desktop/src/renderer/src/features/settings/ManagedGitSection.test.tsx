@@ -324,6 +324,27 @@ describe("PwrGit’s Git", () => {
     expect(calls("git:selectRuntime")).toEqual([]);
   });
 
+  it("shows Not in use and offers Use beside Bundled when an installed Git overrides PwrGit’s Git with no downloads", async () => {
+    runtime = { ...RUNTIME, active: "installed", path: "/fixture/homebrew/bin/git" };
+    managed = {
+      ...UPDATE,
+      latest: null,
+      tracks: { latest: null, prerelease: null },
+      builds: [],
+      inUse: false
+    };
+    await render();
+
+    expect(chip()).toBe("Not in use");
+    expect(card().textContent).toContain("In use instead");
+    const useBundled = card().querySelector<HTMLButtonElement>(
+      `button[aria-label="Use bundled ${managed.bundledVersion}"]`
+    );
+    expect(useBundled?.textContent).toBe("Use");
+    await act(async () => useBundled?.click());
+    expect(calls("git:selectRuntime")).toEqual([["git:selectRuntime", { path: null }]]);
+  });
+
   it("works from what it knew when GitHub can’t be reached", async () => {
     managed = { ...UPDATE, latest: null, checkError: "getaddrinfo ENOTFOUND api.github.com", builds: [build(V5)] };
     await render();

@@ -463,11 +463,11 @@ export type ForkSyncPush =
    *  The sync never forces; the reset dialog's leased push is the way. */
   | { outcome: "diverged"; remote: string; branch: string; overwrites: number }
   /** The sibling could not be fetched and its tracking refs were not used. */
-  | { outcome: "fetch_failed"; remote: string; branch: string; message: string }
+  | { outcome: "fetch_failed"; remote: string; branch: string; message: string; code?: string }
   /** The user stopped this step. Completed work stands. */
   | { outcome: "stopped"; remote: string; branch: string }
   /** The push itself failed; the local fast-forward stands. */
-  | { outcome: "failed"; remote: string; branch: string; message: string }
+  | { outcome: "failed"; remote: string; branch: string; message: string; code?: string }
   /** Pull's "only" choice: the tracked branch was left where it is. */
   | { outcome: "skipped"; remote: string; branch: string }
   /** The branch tracks nothing to push to. */

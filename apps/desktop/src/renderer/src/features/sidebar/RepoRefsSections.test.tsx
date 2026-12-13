@@ -170,6 +170,46 @@ describe("RepoRefsSections fetch toasts", () => {
       })
     );
   });
+
+  it("offers SSH remote recovery when sidebar remote fetch fails HTTPS auth", async () => {
+    const recovery = {
+      remote: "upstream",
+      httpsUrl: "https://github.com/acme/diskhound.git",
+      sshUrl: "git@github.com:acme/diskhound.git",
+      pushUrlWillAlsoChange: true
+    };
+    dispatchMock.mockImplementation((channel: string) => {
+      if (channel === "repo:refs") return Promise.resolve(ok(refs));
+      if (channel === "forge:hosts") {
+        return Promise.resolve(ok({ hosts: [], overrides: {} }));
+      }
+      if (channel === "remote:fetchRepo") {
+        return Promise.resolve(
+          err({
+            kind: "remote",
+            code: "authentication_required",
+            message:
+              "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+          })
+        );
+      }
+      if (channel === "remote:inspectSshRecovery") {
+        return Promise.resolve(ok(recovery));
+      }
+      return Promise.resolve(ok(undefined));
+    });
+    await render(primary);
+    await act(async () => remotesHead()?.click());
+    await act(async () => button("Fetch upstream")?.click());
+
+    expect(dispatchMock).toHaveBeenCalledWith("remote:inspectSshRecovery", {
+      worktreeId: primary.id,
+      operation: "fetch",
+      remote: "upstream"
+    });
+    expect(container.textContent).toContain("Try this remote with SSH?");
+    expect(toastMocks.showErrorToast).not.toHaveBeenCalled();
+  });
 });
 
 describe("RepoRefsSections remote reveal", () => {

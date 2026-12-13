@@ -53,6 +53,9 @@ function configuredGit(
       return configValue(options.pushDefault);
     }
     if (command === "remote get-url origin") return output(`${recovery.httpsUrl}\n`);
+    if (args[0] === "remote" && args[1] === "get-url") {
+      return output("", 2, `error: No such remote '${args[2]}'\n`);
+    }
     if (command === "config --get-all remote.origin.pushurl") {
       return options.explicitPushUrl === undefined
         ? output("", 1)
@@ -124,6 +127,19 @@ describe("GitHub SSH remote recovery", () => {
         "/repo"
       )
     ).resolves.toEqual(ok(recovery));
+  });
+
+  it("recovers the pushRemote in a triangular fork workflow where branch.remote is SSH", async () => {
+    const git: GitExec = vi.fn((args) => {
+      const command = args.join(" ");
+      if (command === "branch --show-current") return output("master\n");
+      if (command === "config --get branch.master.pushRemote") return output("origin\n");
+      if (command === "remote get-url origin") return output(`${recovery.httpsUrl}\n`);
+      if (command === "config --get-all remote.origin.pushurl") return output("", 1);
+      throw new Error(`unexpected git command: ${command}`);
+    });
+
+    await expect(inspectSshPushRecovery(git, "/repo")).resolves.toEqual(ok(recovery));
   });
 
   it("tests SSH with ignored prompts without fetching or changing refs", async () => {

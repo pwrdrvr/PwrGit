@@ -147,6 +147,8 @@ export type ManagedCardKind =
   | "update"
   /** The newest build is downloaded and verified, and not in use. */
   | "ready"
+  /** Another Git chosen by path runs instead of PwrGit’s Git. */
+  | "inactive"
   | "current"
   /** The last check failed and there is nothing newer to offer. */
   | "offline";
@@ -190,7 +192,10 @@ export function installPercent(managed: ManagedGitStatus): number | undefined {
  * outranks what the last check said, and a build that failed at launch
  * outranks "up to date", because it is why nothing runs.
  */
-export function managedCardState(managed: ManagedGitStatus): ManagedCardState {
+export function managedCardState(
+  managed: ManagedGitStatus,
+  installedOverride = false
+): ManagedCardState {
   if (!managed.supported) return { kind: "unsupported", chip: { label: "Not offered", tone: "default" } };
   const progress = managed.progress;
   if (progress !== null && (isInstallPhase(progress.phase) || progress.phase === "checking")) {
@@ -232,6 +237,9 @@ export function managedCardState(managed: ManagedGitStatus): ManagedCardState {
     return { kind: "offline", chip: { label: "Couldn’t check", tone: "warn" }, dot: "warn", word: "retry" };
   }
   if (managed.checkedAt === null && managed.latest === null) return { kind: "unchecked" };
+  if (installedOverride) {
+    return { kind: "inactive", chip: { label: "Not in use", tone: "default" } };
+  }
   return { kind: "current", chip: { label: "Up to date", tone: "ok" }, dot: "ok" };
 }
 
@@ -304,7 +312,8 @@ export function gitNavChildren(
     inUse.dot = "ok";
   }
   const own: SettingsNavChild = { label: "PwrGit’s Git", sectionId: "managed" };
-  const state = managed === null ? null : managedCardState(managed);
+  const state =
+    managed === null ? null : managedCardState(managed, !runtimeFailed && runtime?.active === "installed");
   if (state?.dot !== undefined) {
     own.dot = state.dot;
     if (state.word !== undefined) {

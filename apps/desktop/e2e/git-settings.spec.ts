@@ -6,7 +6,7 @@ import { _electron as electron, expect, test, type ElectronApplication, type Pag
 import { cleanEnv } from "./fixtures/electron-app";
 import { buildHarness } from "./harness/build";
 
-const VIEWS = ["update", "downloading", "ready", "rollback", "failed", "offline", "chosen-by-path", "needs-app", "unpromoted", "prerelease"] as const;
+const VIEWS = ["update", "downloading", "ready", "rollback", "failed", "offline", "chosen-by-path", "chosen-by-path-current", "needs-app", "unpromoted", "prerelease"] as const;
 type View = "general" | (typeof VIEWS)[number];
 
 const mount = (page: Page, view: View): Promise<void> =>
@@ -92,6 +92,7 @@ test("Settings › Git lays out every PwrGit’s Git state, down to the 760px wi
       failed: "Failed",
       offline: "Couldn’t check",
       "chosen-by-path": "Ready to use",
+      "chosen-by-path-current": "Not in use",
       "needs-app": "Up to date",
       unpromoted: "Up to date",
       prerelease: "Update available"
