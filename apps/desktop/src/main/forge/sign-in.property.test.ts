@@ -75,8 +75,14 @@ const settle = async (): Promise<void> => {
   for (let i = 0; i < 6; i += 1) await new Promise<void>((resolve) => setImmediate(resolve));
 };
 
-async function replay(ops: Op[]): Promise<void> {
+/** Self-hosted hosts are unknown to the directory until their CLI holds them. */
+const SELF_HOSTED = new Set(["ghe.acme.test", "gitlab.acme.test"]);
+
+async function replay(ops: Op[], off: readonly string[] = []): Promise<void> {
   const signedIn = new Set<string>();
+  /** Browser processes whose CLI exited successfully. */
+  const succeeded = new Set<Proc>();
+  const browserProcOf = new Map<string, Proc>();
   const procs: Proc[] = [];
   const events: ForgeSignInEvent[] = [];
   const attempts: string[] = [];
@@ -157,7 +163,8 @@ async function replay(ops: Op[]): Promise<void> {
         };
       }),
     accountFor: (host) => (signedIn.has(host) ? "o.dev" : undefined),
-    isEnabled: () => true,
+    hostSwitch: (host) =>
+      SELF_HOSTED.has(host) && !signedIn.has(host) ? "unknown" : off.includes(host) ? "off" : "on",
     emit: (event) => events.push(event)
   });
 
@@ -167,7 +174,10 @@ async function replay(ops: Op[]): Promise<void> {
     if (op.op === "start") {
       const { kind, host } = HOSTS[op.target]!;
       try {
-        attempts.push(service.startBrowser(kind, host).attemptId);
+        const { attemptId } = service.startBrowser(kind, host);
+        attempts.push(attemptId);
+        const spawned = procs[procs.length - 1];
+        if (spawned !== undefined && spawned.host === host && spawned.mode === "browser") browserProcOf.set(attemptId, spawned);
         // Promise 6.
         expect(kind === "gitlab" && host !== "gitlab.com").toBe(false);
       } catch (cause) {
@@ -183,6 +193,7 @@ async function replay(ops: Op[]): Promise<void> {
       if (proc !== undefined) {
         if (proc.mode === "browser") {
           if (op.approved) signedIn.add(proc.host);
+          if (op.approved) succeeded.add(proc);
           if (op.approved) proc.resolve("");
           else proc.reject(new Error("timed out"));
         } else if (proc.mode === "validate") {
@@ -252,15 +263,27 @@ async function replay(ops: Op[]): Promise<void> {
       }
     }
     const terminal = terminals[0]!;
-    if (terminal.phase === "done") expect(signedIn.has(terminal.host)).toBe(true);
-    if (terminal.phase === "failed") expect(signedIn.has(terminal.host)).toBe(false);
+    const proc = browserProcOf.get(attemptId);
+    if (off.includes(terminal.host) && signedIn.has(terminal.host)) {
+      // Switched off: the probe cannot answer, so only this attempt's own
+      // CLI success may make it `done`.
+      if (terminal.phase === "done") expect(proc !== undefined && succeeded.has(proc)).toBe(true);
+      if (terminal.phase === "failed") expect(proc !== undefined && succeeded.has(proc)).toBe(false);
+    } else {
+      if (terminal.phase === "done") expect(signedIn.has(terminal.host)).toBe(true);
+      if (terminal.phase === "failed") expect(signedIn.has(terminal.host)).toBe(false);
+    }
   }
 }
 
 describe("ForgeSignInService model", () => {
   it("keeps one CLI per host, ends every attempt once, and trusts only the probe", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.array(opArb, { minLength: 1, maxLength: 24 }), (ops) => replay(ops)),
+      fc.asyncProperty(
+        fc.array(opArb, { minLength: 1, maxLength: 24 }),
+        fc.subarray(HOSTS.map((entry) => entry.host)),
+        (ops, off) => replay(ops, off)
+      ),
       { numRuns: 120 }
     );
   });
@@ -300,6 +323,26 @@ describe("ForgeSignInService model", () => {
       { op: "start", target: 2 },
       { op: "cancel", attempt: 0 }
     ]);
+  });
+
+  // Review finding: an unknown host read as "switched off", and a switched-off
+  // host read as signed in whatever the CLI said, so an expired code on a new
+  // Enterprise host reported `done`.
+  it("an expired code on a host nothing lists yet fails, not done", async () => {
+    await replay([
+      { op: "start", target: 1 },
+      { op: "exit", proc: 0, approved: false }
+    ]);
+  });
+
+  it("a switched-off host is done only when its own CLI succeeded", async () => {
+    await replay(
+      [
+        { op: "start", target: 0 },
+        { op: "exit", proc: 0, approved: false }
+      ],
+      ["github.com"]
+    );
   });
 
   it("a token sign-in replaces a waiting browser one on the same host", async () => {

@@ -112,11 +112,14 @@ function useForgeSignIn(kind: ForgeKind, host: string) {
           setView({ step: "failed", via: "browser", message: result.error.message });
           return;
         }
-        setView((current) =>
-          current.step === "browser" && current.attemptId === undefined
-            ? { ...current, attemptId: result.value.attemptId }
-            : current
-        );
+        const attemptId = result.value.attemptId;
+        setView((current) => {
+          if (current.step !== "browser" || current.attemptId === attemptId) return current;
+          // Adopted another window's attempt on this host before the reply
+          // arrived: the reply is authoritative, so follow our own.
+          if (current.attemptId !== undefined) return { step: "browser", phase: "starting", attemptId };
+          return { ...current, attemptId };
+        });
       })
       .catch((cause: unknown) => {
         if (!mounted.current) return;
@@ -174,6 +177,13 @@ export function ForgeSignInDoor(props: {
   onBack?: () => void;
   /** Starts on the token form (a self-managed GitLab has no other way in). */
   startWithToken?: boolean;
+  /**
+   * Called once when the host reads as signed in, so the pane can re-read its
+   * host list — a token sign-in never leaves the window, so no focus re-check
+   * would bring the new row in. A door given this hands its success line to
+   * the caller, because the re-read usually unmounts the door with it.
+   */
+  onDone?: (host: string, account: string | undefined) => void;
 }) {
   const { kind, host } = props;
   const { cli } = forgeProduct(kind);
@@ -196,6 +206,15 @@ export function ForgeSignInDoor(props: {
       door.openToken();
     }
   }, [props.startWithToken, methods.token, door]);
+
+  // Keyed on `view.step` alone: a parent re-rendering with a new callback
+  // must not re-announce the same success.
+  const onDone = useRef(props.onDone);
+  onDone.current = props.onDone;
+  useEffect(() => {
+    if (view.step === "done") onDone.current?.(host, view.account);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view.step]);
 
   const code = view.step === "browser" ? view.code : undefined;
   useEffect(() => {
@@ -222,14 +241,8 @@ export function ForgeSignInDoor(props: {
   };
 
   if (view.step === "done") {
-    return (
-      <p className="forge-door__done" role="status">
-        <svg viewBox="0 0 12 12" aria-hidden="true">
-          <path d="M2.5 6.5l2.2 2.2 4.8-5" />
-        </svg>
-        {view.account === undefined ? `Signed in to ${host}.` : `Signed in to ${host} as ${view.account}.`}
-      </p>
-    );
+    if (props.onDone !== undefined) return null;
+    return <ForgeSignedInLine host={host} account={view.account} />;
   }
 
   if (view.step === "browser") {
@@ -439,6 +452,7 @@ export function ForgeSelfHostedDoor(props: {
   /** Hosts that already read as signed in, for an honest refusal. */
   signedIn: readonly string[];
   onAdd: (host: string) => Promise<string | null>;
+  onSignedIn?: (host: string, account: string | undefined) => void;
 }) {
   const { kind } = props;
   const product = forgeProduct(kind);
@@ -477,6 +491,9 @@ export function ForgeSelfHostedDoor(props: {
 
   if (chosen !== null) {
     const methods = forgeSignInMethods(kind, chosen);
+    // Listed since it was chosen — signed in just now, or added in another
+    // window. The add would then rewrite a host that already has a row.
+    const listedNow = props.listed.includes(chosen);
     return (
       <div className="forge-door__self">
         <span className="forge-door__chosen">
@@ -487,41 +504,44 @@ export function ForgeSelfHostedDoor(props: {
           kind={kind}
           host={chosen}
           startWithToken={!methods.browser}
+          {...(props.onSignedIn === undefined ? {} : { onDone: props.onSignedIn })}
           onBack={() => {
             setChosen(null);
             requestAnimationFrame(() => field.current?.focus());
           }}
         />
-        <span className="forge-door__help">
-          <button
-            aria-disabled={adding}
-            className="settings-inline-button"
-            type="button"
-            onClick={() => {
-              if (addingNow.current) return;
-              addingNow.current = true;
-              setAdding(true);
-              void props
-                .onAdd(chosen)
-                .then((message) => {
-                  if (message === null) {
-                    setChosen(null);
-                    setValue("");
-                  } else {
-                    setChosen(null);
-                    reject(message);
-                  }
-                })
-                .finally(() => {
-                  addingNow.current = false;
-                  setAdding(false);
-                });
-            }}
-          >
-            {adding ? "Adding…" : "Add without signing in"}
-          </button>{" "}
-          lists the host now; a terminal sign-in with <code>{product.cli}</code> lights it up later.
-        </span>
+        {listedNow ? null : (
+          <span className="forge-door__help">
+            <button
+              aria-disabled={adding}
+              className="settings-inline-button"
+              type="button"
+              onClick={() => {
+                if (addingNow.current || props.listed.includes(chosen)) return;
+                addingNow.current = true;
+                setAdding(true);
+                void props
+                  .onAdd(chosen)
+                  .then((message) => {
+                    if (message === null) {
+                      setChosen(null);
+                      setValue("");
+                    } else {
+                      setChosen(null);
+                      reject(message);
+                    }
+                  })
+                  .finally(() => {
+                    addingNow.current = false;
+                    setAdding(false);
+                  });
+              }}
+            >
+              {adding ? "Adding…" : "Add without signing in"}
+            </button>{" "}
+            lists the host now; a terminal sign-in with <code>{product.cli}</code> lights it up later.
+          </span>
+        )}
       </div>
     );
   }
@@ -570,6 +590,21 @@ export function ForgeSelfHostedDoor(props: {
         </span>
       )}
     </div>
+  );
+}
+
+/** "Signed in to … as …" — the outcome line, owned by whoever outlives the
+ *  door that produced it. */
+export function ForgeSignedInLine(props: { host: string; account: string | undefined; card?: boolean }) {
+  return (
+    <p className={`forge-door__done${props.card === true ? " forge-door__done--card" : ""}`} role="status">
+      <svg viewBox="0 0 12 12" aria-hidden="true">
+        <path d="M2.5 6.5l2.2 2.2 4.8-5" />
+      </svg>
+      {props.account === undefined
+        ? `Signed in to ${props.host}.`
+        : `Signed in to ${props.host} as ${props.account}.`}
+    </p>
   );
 }
 

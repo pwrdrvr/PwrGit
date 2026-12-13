@@ -393,6 +393,10 @@ export function ForgesSettings(props: {
           // stored entry, so a stale `enabled:false` left behind by a CLI
           // sign-out would survive and the host would arrive switched off.
           onAdd={(host) => writeHost(host, { kind, enabled: true })}
+          // Main refreshed its directory before saying "signed in"; a plain
+          // read brings the new row (account, switch) in. A token sign-in never
+          // leaves the window, so the focus re-check would not.
+          onSignedIn={() => void readHosts(false, true)}
         />
       ))}
     </SettingsSectionStack>

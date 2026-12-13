@@ -1597,7 +1597,12 @@ if (!gotSingleInstanceLock) {
       refresh: () => forgeHostsView.refresh(),
       readStatus: () => forgeStatus.list(),
       accountFor: (host) => forgeHostsView.rows().find((row) => row.host === host)?.account,
-      isEnabled: (host) => forgeHosts.isEnabled(host).enabled,
+      hostSwitch: (host) =>
+        forgeHosts.kindFor(host).kind === null
+          ? "unknown"
+          : forgeHosts.isEnabled(host).enabled
+            ? "on"
+            : "off",
       emit: (event) => emitEvent("forge:signInChanged", event),
       enabled: fixtureServices === null
     });

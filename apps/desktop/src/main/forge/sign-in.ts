@@ -132,9 +132,13 @@ export type ForgeSignInDeps = {
   readStatus: () => Promise<ForgeStatus[]>;
   /** The account a host's row reads as, if any. */
   accountFor: (host: string) => string | undefined;
-  /** Whether the host's switch is on. A switched-off host never reads as
-   *  signed in, so verification cannot ask the probe about it. */
-  isEnabled: (host: string) => boolean;
+  /**
+   * The host's switch. `off` is a known host the user (or an env allowlist)
+   * switched off: it is never probed, so verification cannot ask about it.
+   * `unknown` is a host the directory has not enumerated — NOT off, and never
+   * signed in, or a sign-in that failed on a new host would read as done.
+   */
+  hostSwitch: (host: string) => "on" | "off" | "unknown";
   emit: (event: ForgeSignInEvent) => void;
   /** Off under the E2E forge fixture: a real sign-in would reach the
    *  developer's own accounts. */
@@ -221,7 +225,7 @@ export class ForgeSignInService {
         if (attempt.cancelled) throw new ForgeSignInError("Sign-in was cancelled.");
         throw new ForgeSignInError(tokenRejection(host, cause, token));
       }
-      const verified = await this.verify(product, host);
+      const verified = await this.verify(product, host, true);
       if (!verified.signedIn) {
         throw new ForgeSignInError(
           `${cli} stored the token, but ${host} still reads as signed out. Check the token's scopes and try again.`
@@ -316,7 +320,7 @@ export class ForgeSignInService {
         return;
       }
       emit({ phase: "verifying" });
-      const verified = await this.verify(kind, host);
+      const verified = await this.verify(kind, host, failure === undefined);
       if (verified.signedIn) {
         emit({ phase: "done", ...(verified.account === undefined ? {} : { account: verified.account }) });
         return;
@@ -335,16 +339,26 @@ export class ForgeSignInService {
     }
   }
 
-  /** Re-read the hosts and ask whether this one now reads as signed in. */
+  /**
+   * Re-read the hosts and ask whether this one now reads as signed in.
+   * `cliSucceeded` is consulted only for a switched-off host, the one case the
+   * probe cannot answer.
+   */
   private async verify(
     kind: ForgeKind,
-    host: string
+    host: string,
+    cliSucceeded: boolean
   ): Promise<{ signedIn: boolean; account?: string }> {
     await this.deps.refresh();
     const account = this.deps.accountFor(host);
-    // A switched-off host is never probed, so it can never read as signed in;
-    // the CLI's sign-in is still real, and the row's switch says the rest.
-    if (!this.deps.isEnabled(host)) {
+    const toggle = this.deps.hostSwitch(host);
+    // Not enumerated even after the refresh: the CLI does not hold it.
+    if (toggle === "unknown") return { signedIn: false };
+    // A switched-off host is never probed, so it can never read as signed in.
+    // The CLI's own success is the only evidence, and the row's switch says
+    // the rest.
+    if (toggle === "off") {
+      if (!cliSucceeded) return { signedIn: false };
       return account === undefined ? { signedIn: true } : { signedIn: true, account };
     }
     const status = (await this.deps.readStatus()).find((entry) => entry.kind === kind);

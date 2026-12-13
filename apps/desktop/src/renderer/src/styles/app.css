@@ -18283,6 +18283,10 @@ body.is-col-resizing {
   color: var(--success-text);
   font: 550 12px/1.4 var(--font-sans);
 }
+/* The card's own copy, above its rows: clear of the header rule. */
+.forge-door__done--card {
+  margin-top: 10px;
+}
 .forge-door__done svg {
   flex: 0 0 auto;
   width: 12px;
@@ -18296,7 +18300,11 @@ body.is-col-resizing {
 .forge-door__token-row,
 .forge-door__host-row {
   width: 100%;
-  flex-wrap: nowrap;
+}
+/* Wraps under its buttons in a narrow pane rather than shrinking to nothing. */
+.forge-door__token-row > .settings-input--token,
+.forge-door__host-row > .settings-hostbox {
+  min-width: min(180px, 100%);
 }
 /* A token is pasted, never read back, so the box only has to be wide enough
    to see that something landed in it. */

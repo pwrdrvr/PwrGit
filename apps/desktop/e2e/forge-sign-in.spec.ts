@@ -114,6 +114,10 @@ for (const theme of ["light", "dark"] as const) {
     await approve("o.dev");
     await expect(gitlab()).toContainText("Signed in to gitlab.com as o.dev.");
     await expect(gitlab().locator(".settings-panel__header .settings-card__chip")).toHaveText("Connected");
+    // The new host's row arrives without a re-check or a focus change (a
+    // token sign-in never leaves the window), and the door it replaces goes.
+    await expect(gitlab().locator(".settings-field", { hasText: "signed in as o.dev" })).toBeVisible();
+    await expect(gitlab().getByRole("button", { name: "Sign in with browser" })).toHaveCount(0);
     await shoot(`settings-signed-in-${theme}`, "section[aria-label='GitLab']");
   });
 }

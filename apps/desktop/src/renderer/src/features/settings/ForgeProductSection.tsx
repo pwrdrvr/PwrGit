@@ -19,7 +19,7 @@ import {
   type SettingsChipTone
 } from "./SettingsLayout";
 import { SettingsSwitch } from "./SettingsSwitch";
-import { ForgeSelfHostedDoor, ForgeSignInDoor, ForgeTerminalLine } from "./ForgeSignIn";
+import { ForgeSelfHostedDoor, ForgeSignedInLine, ForgeSignInDoor, ForgeTerminalLine } from "./ForgeSignIn";
 import { copyText } from "../../lib/copyText";
 import { currentPlatform } from "../../lib/platform";
 import { dispatch } from "../../lib/pwrgit";
@@ -194,6 +194,8 @@ export function ForgeProductSection(props: {
   listed: readonly string[];
   /** Adds a host of this product; resolves to an error message, or null. */
   onAdd: (host: string) => Promise<string | null>;
+  /** A sign-in from one of this card's doors finished: re-read the hosts. */
+  onSignedIn: () => void;
 }) {
   const { kind, hosts, status } = props;
   const state = forgeProductState(status);
@@ -206,11 +208,14 @@ export function ForgeProductSection(props: {
     // Enumeration can omit a host that the CLI can authenticate to.
     const needsSignIn = row.origin === "config" && row.enabled &&
       state !== "missing" && !connected;
-    // A door wherever the probe has answered "not signed in" for a host that
-    // is on — a CLI-reported host whose token expired needs one as much as a
-    // hand-added host does. Never before the probe answers: every row would
-    // flash a sign-in button and then lose it.
-    const offersSignIn = probed && row.enabled && !connected;
+    // A door wherever the probe has answered "not signed in" FOR THIS HOST —
+    // a CLI-reported host whose token expired needs one as much as a
+    // hand-added host does. Never on the product's answer alone: rows and
+    // status are separate reads, and a row that landed first would show a
+    // sign-in button under "signed in as …".
+    const answered = status?.hosts.find((entry) => entry.host === row.host);
+    const offersSignIn =
+      probed && row.enabled && answered !== undefined && answered.enabled && !answered.loggedIn;
     return { row, connected, needsSignIn, offersSignIn };
   });
   /**
@@ -227,8 +232,22 @@ export function ForgeProductSection(props: {
     probed &&
     state !== "off" &&
     !rows.some((row) => row.host === saasHost) &&
-    !(status?.assumedHost?.host === saasHost && status.assumedHost.loggedIn);
+    // Signed in through the CLI's default host, or switched off by an env
+    // allowlist: either way there is nothing to sign in to here.
+    !(status?.assumedHost?.host === saasHost && (status.assumedHost.loggedIn || !status.assumedHost.enabled));
   const [terminalCopied, setTerminalCopied] = useState(false);
+  /** The last sign-in a door here finished. Held by the card, not the door:
+   *  the host re-read that follows usually replaces the door with a row. */
+  const [justSignedIn, setJustSignedIn] = useState<{ host: string; account: string | undefined } | null>(null);
+  useEffect(() => {
+    if (justSignedIn === null) return;
+    const timer = window.setTimeout(() => setJustSignedIn(null), 8000);
+    return () => window.clearTimeout(timer);
+  }, [justSignedIn]);
+  const signedInHere = (host: string, account: string | undefined): void => {
+    setJustSignedIn({ host, account });
+    props.onSignedIn();
+  };
   useEffect(() => {
     if (!terminalCopied) return;
     const timer = window.setTimeout(() => setTerminalCopied(false), 2000);
@@ -266,6 +285,9 @@ export function ForgeProductSection(props: {
             chipKind: STATE_TONES[state]
           })}
     >
+      {justSignedIn === null ? null : (
+        <ForgeSignedInLine host={justSignedIn.host} account={justSignedIn.account} card />
+      )}
       {saasDoor ? (
         <SettingsField
           label={saasHost}
@@ -274,6 +296,7 @@ export function ForgeProductSection(props: {
             <ForgeSignInDoor
               kind={kind}
               host={saasHost}
+              onDone={signedInHere}
               idleHelp={
                 <>
                   <code>{cli}</code> keeps the credential in your keychain.
@@ -346,7 +369,7 @@ export function ForgeProductSection(props: {
             help={
               <>
                 {offersSignIn ? (
-                  <ForgeSignInDoor kind={row.kind} host={row.host} />
+                  <ForgeSignInDoor kind={row.kind} host={row.host} onDone={signedInHere} />
                 ) : null}
                 {needsSignIn ? (
                   <span>
@@ -437,6 +460,7 @@ export function ForgeProductSection(props: {
               unavailable={props.loading}
               signedIn={[...signedIn]}
               onAdd={props.onAdd}
+              onSignedIn={signedInHere}
             />
           }
         />
