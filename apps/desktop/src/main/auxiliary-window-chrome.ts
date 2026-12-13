@@ -14,6 +14,7 @@ type AuxiliaryChromeOptions = Pick<
   | "autoHideMenuBar"
   | "fullscreenable"
   | "maximizable"
+  | "roundedCorners"
   | "titleBarOverlay"
   | "titleBarStyle"
   | "trafficLightPosition"
@@ -41,7 +42,14 @@ export function auxiliaryWindowChromeOptions(
     };
   }
 
-  return { autoHideMenuBar: true };
+  // Linux: match the main window's frameless custom strip so the OS never
+  // wraps a native title bar around AuxiliaryTitleBar. `roundedCorners: false`
+  // keeps Electron 43+ from clipping the square 1px `#root::after` hairline.
+  return {
+    titleBarStyle: "hidden",
+    roundedCorners: false,
+    autoHideMenuBar: true
+  };
 }
 
 /** Auxiliary windows do not duplicate the main window's application menu. */

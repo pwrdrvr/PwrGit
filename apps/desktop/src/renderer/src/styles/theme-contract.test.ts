@@ -203,9 +203,9 @@ describe("platform window chrome", () => {
     expect(appCss).not.toMatch(/\n\.titlebar__gutter\s*\{[^}]*width:/);
   });
 
-  it("paints the Linux caption buttons out of the drag region", () => {
+  it("paints the Linux caption buttons out of the drag region and prevents flex shrinking", () => {
     expect(appCss).toMatch(
-      /\.titlebar__controls\s*\{[\s\S]*?-webkit-app-region:\s*no-drag;/
+      /\.titlebar__controls\s*\{[\s\S]*?flex:\s*0 0 auto;[\s\S]*?-webkit-app-region:\s*no-drag;/
     );
     expect(appCss).toMatch(
       /\.titlebar__control--close:hover\s*\{[\s\S]*?background:\s*var\(--danger-soft\);/

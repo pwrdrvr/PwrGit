@@ -32,7 +32,7 @@ import { readAppIdentity, registerAppIdentityHandlers } from "./app-identity";
 import { registerAppDocumentHandlers } from "./app-document-handlers";
 import { wireAppMenuBridge } from "./app-menu-bridge";
 import {
-  trackWindowFrameState,
+  installWindowFrameSync,
   wireWindowControlsBridge
 } from "./window-controls-bridge";
 import { linuxWindowIconPath } from "./window-icon";
@@ -429,7 +429,6 @@ function installWindowDefaults(): void {
 
   app.on("browser-window-created", (_event, window) => {
     if (icon !== null && !icon.isEmpty()) window.setIcon(icon);
-    trackWindowFrameState(window);
   });
 }
 
@@ -470,6 +469,7 @@ if (!gotSingleInstanceLock) {
     const systemShutdown = watchSystemShutdown();
     wireAppMenuBridge();
     wireWindowControlsBridge();
+    installWindowFrameSync(app);
     // App log: ring buffer + file, streamed to the Logs window (Help › Logs).
     // The file sits in the OS log directory (~/Library/Logs/PwrGit on macOS,
     // <userData>/logs elsewhere) beside the other Pwr apps, rather than in

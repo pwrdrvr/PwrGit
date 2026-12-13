@@ -1,4 +1,6 @@
+import { currentPlatform } from "../../lib/platform";
 import { TitleBarBrand } from "./Brand";
+import { WindowControls } from "./WindowControls";
 import {
   hoverTooltip,
   useViewportTooltip
@@ -8,8 +10,12 @@ export function AuxiliaryTitleBar(props: {
   section: string;
   title: string;
   detail?: string | undefined;
+  maximizable?: boolean | undefined;
+  /** Explicit only in deterministic platform component tests. */
+  platform?: string | undefined;
 }) {
   const tip = useViewportTooltip();
+  const platform = props.platform ?? currentPlatform();
   return (
     <header className="titlebar auxiliary-titlebar">
       <div className="titlebar__gutter" />
@@ -27,7 +33,18 @@ export function AuxiliaryTitleBar(props: {
         </span>
       </div>
       <div className="titlebar__spacer" />
-      {props.detail && <span className="auxiliary-titlebar__detail">Profile <b>{props.detail}</b></span>}
+      {props.detail && (
+        <span className="auxiliary-titlebar__detail">
+          Profile <b>{props.detail}</b>
+        </span>
+      )}
+      {platform === "linux" && (
+        <WindowControls
+          {...(props.maximizable === undefined
+            ? {}
+            : { maximizable: props.maximizable })}
+        />
+      )}
       {tip.tooltipNode}
     </header>
   );

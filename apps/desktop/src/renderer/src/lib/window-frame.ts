@@ -21,6 +21,7 @@ import { currentPlatform } from "./platform";
  */
 let maximized = false;
 let started = false;
+let receivedPush = false;
 const listeners = new Set<() => void>();
 
 function apply(next: boolean): void {
@@ -38,11 +39,21 @@ export function startWindowFrameSync(
 ): void {
   if (started || platform !== "linux") return;
   started = true;
+  receivedPush = false;
   apply(false);
-  void window.pwrgit.readWindowFrameState().then((state) => {
-    if (state !== null) apply(state.maximized);
+  // Subscribe before querying the initial state so a push emitted while the
+  // initial IPC read is in flight is never missed, and ignore the initial read
+  // if a newer push already landed first.
+  window.pwrgit.onWindowFrameState((state) => {
+    receivedPush = true;
+    apply(state.maximized);
   });
-  window.pwrgit.onWindowFrameState((state) => apply(state.maximized));
+  void window.pwrgit
+    .readWindowFrameState()
+    .then((state) => {
+      if (!receivedPush && state !== null) apply(state.maximized);
+    })
+    .catch(() => undefined);
 }
 
 export function subscribeWindowFrame(onChange: () => void): () => void {
@@ -59,6 +70,7 @@ export function isWindowMaximized(): boolean {
 /** One module instance serves a whole test file; start each test from zero. */
 export function __resetWindowFrameForTests(): void {
   started = false;
+  receivedPush = false;
   maximized = false;
   listeners.clear();
   delete document.documentElement.dataset["windowFrame"];

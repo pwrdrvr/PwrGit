@@ -103,4 +103,15 @@ describe("Linux caption buttons", () => {
     await act(async () => pushFrameState?.({ maximized: true }));
     expect(button("Restore")).not.toBeNull();
   });
+
+  it("omits the Maximize/Restore button when maximizable is false", async () => {
+    await act(async () => startWindowFrameSync("linux"));
+    await act(async () => {
+      root.render(<WindowControls maximizable={false} />);
+    });
+    expect(button("Minimize")).not.toBeNull();
+    expect(button("Maximize")).toBeNull();
+    expect(button("Restore")).toBeNull();
+    expect(button("Close")).not.toBeNull();
+  });
 });

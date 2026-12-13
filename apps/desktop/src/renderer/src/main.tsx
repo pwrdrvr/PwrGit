@@ -3,6 +3,7 @@ import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { AppDocumentWindow } from "./features/documents/AppDocumentWindow";
+import { AuxiliaryTitleBar } from "./features/chrome/AuxiliaryTitleBar";
 import { RootErrorFallback } from "./features/shell/ErrorFallbacks";
 import { LogsWindow } from "./features/logs/LogsWindow";
 import { SettingsWindow } from "./features/settings/SettingsWindow";
@@ -73,7 +74,13 @@ createRoot(container, rendererRootErrorOptions).render(
       ) : isSettingsHash(hash) ? (
         <SettingsWindow />
       ) : contributionProfile ? (
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={
+            <div className="app">
+              <AuxiliaryTitleBar section="Activity" title="Contributions" />
+            </div>
+          }
+        >
           <ContributionsWindow profileId={contributionProfile} />
         </Suspense>
       ) : hash === "#logs" ? (
