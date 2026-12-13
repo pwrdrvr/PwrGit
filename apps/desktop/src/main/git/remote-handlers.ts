@@ -24,7 +24,13 @@ import type { CommandBus } from "../command-bus";
 import { emitEvent } from "../ipc";
 import { logMain } from "../logs";
 import type { DB } from "../persistence/db";
-import { execGit, requireExit0, sanitizeGitLogDetail, type GitExec } from "./dugite";
+import {
+  execGit,
+  requireExit0,
+  sanitizeGitLogDetail,
+  sanitizeGitOutput,
+  type GitExec
+} from "./dugite";
 import { addForkParentRemote } from "./fork-remotes";
 import { deepenHistory, readShallowBoundaries } from "./shallow-history";
 import { checkRemoteTips, ensureForkParentRemote } from "./auto-remote-check";
@@ -116,13 +122,47 @@ const seconds = (startedAt: number): string =>
 
 export const PULL_REFRESH_WAIT_LIMIT_MS = 2 * 60_000;
 
+const APP_AUTHORED_PULL_CODES = new Set([
+  "fork_sync_stale",
+  "fork_source_missing",
+  "detached_head",
+  "remote_missing"
+]);
+
+function sanitizeRemoteError(error: PwrGitError): PwrGitError {
+  if (
+    error.code === "canceled" ||
+    error.code === "not_fast_forward" ||
+    error.code === "push_denied"
+  ) {
+    return error.detail === undefined
+      ? error
+      : { ...error, detail: sanitizeGitOutput(error.detail) };
+  }
+  const message = sanitizeGitOutput(error.message) || error.message;
+  return {
+    ...error,
+    message,
+    ...(error.detail === undefined
+      ? {}
+      : { detail: sanitizeGitOutput(error.detail) })
+  };
+}
+
 function safePullError(
   error: PwrGitError,
   phase: PullWatchdogPhase,
-  elapsedMs: number
+  elapsedMs: number,
+  activityOutput = ""
 ): PwrGitError {
   if (error.code === "pull_stalled" || error.code === "pull_timed_out") {
-    return error;
+    return {
+      ...error,
+      detail:
+        error.detail !== undefined
+          ? sanitizeGitOutput(error.detail)
+          : activityOutput
+    };
   }
   // A cancel is an outcome the user chose, not a failure to explain to them.
   if (error.code === "canceled") {
@@ -138,32 +178,56 @@ function safePullError(
   if (error.code === "pull_stash_ownership") return error;
   const base = { kind: error.kind, code: error.code };
   const elapsed = formatPullDuration(elapsedMs);
+  if (error.code === "no_upstream") {
+    return {
+      ...base,
+      message:
+        "The current branch has no usable upstream. Configure an upstream branch, then retry Pull.",
+      detail:
+        error.detail !== undefined
+          ? sanitizeGitOutput(error.detail)
+          : activityOutput
+    };
+  }
+  if (APP_AUTHORED_PULL_CODES.has(error.code)) {
+    return {
+      ...base,
+      message: error.message,
+      detail:
+        error.detail !== undefined
+          ? sanitizeGitOutput(error.detail)
+          : activityOutput
+    };
+  }
+  // Preserve sanitized Git output in `detail` so the status card's Git-output
+  // block and Copy quote what Git actually wrote instead of echoing PwrGit's
+  // own summary sentence when a fast failure finishes before the live tail emits.
+  const detail =
+    sanitizeGitOutput(error.detail ?? error.message) || activityOutput;
   switch (error.code) {
-    case "no_upstream":
-      return {
-        ...base,
-        message:
-          "The current branch has no usable upstream. Configure an upstream branch, then retry Pull."
-      };
     case "authentication_required":
       return {
         ...base,
-        message: `Pull needs authentication during ${pullPhaseDescription(phase)} after ${elapsed}. Configure a credential manager, authenticated remote, or SSH key, then retry. PwrGit does not open terminal credential prompts. See Logs for details.`
+        message: `Pull needs authentication during ${pullPhaseDescription(phase)} after ${elapsed}. Configure a credential manager, authenticated remote, or SSH key, then retry. PwrGit does not open terminal credential prompts. See Logs for details.`,
+        detail
       };
     case "stash_reapply_failed":
       return {
         ...base,
-        message: `Pull stopped during ${pullPhaseDescription(phase)} after ${elapsed}. PwrGit could not reapply the saved local changes; the stash was kept. See Logs for details.`
+        message: `Pull stopped during ${pullPhaseDescription(phase)} after ${elapsed}. PwrGit could not reapply the saved local changes; the stash was kept. See Logs for details.`,
+        detail
       };
     case "pull_rollback_failed":
       return {
         ...base,
-        message: `Pull stopped during ${pullPhaseDescription(phase)} after ${elapsed}, and PwrGit could not fully restore the original checkout. Inspect the worktree and stash before retrying. See Logs for details.`
+        message: `Pull stopped during ${pullPhaseDescription(phase)} after ${elapsed}, and PwrGit could not fully restore the original checkout. Inspect the worktree and stash before retrying. See Logs for details.`,
+        detail
       };
     default:
       return {
         ...base,
-        message: `Pull failed during ${pullPhaseDescription(phase)} after ${elapsed}. See Logs for Git details, then retry.`
+        message: `Pull failed during ${pullPhaseDescription(phase)} after ${elapsed}. See Logs for Git details, then retry.`,
+        detail
       };
   }
 }
@@ -405,10 +469,17 @@ export function registerRemoteHandlers(
     });
     return async (args, cwd, options) => {
       activity.setCommand(args);
+      let clear = true;
       try {
-        return await controlled(args, cwd, options);
+        const result = await controlled(args, cwd, options);
+        // Keep the failing Git command visible on the settled card and Copy report.
+        clear = result.ok && result.value.exitCode === 0;
+        return result;
+      } catch (cause) {
+        clear = false;
+        throw cause;
       } finally {
-        activity.setCommand(null);
+        if (clear) activity.setCommand(null);
       }
     };
   };
@@ -783,7 +854,7 @@ export function registerRemoteHandlers(
         return fetched;
       }
     );
-    if (!result.ok) return err(classifyAuthFailure(result.error));
+    if (!result.ok) return err(sanitizeRemoteError(classifyAuthFailure(result.error)));
     logMain(
       "info",
       "remote",
@@ -821,7 +892,7 @@ export function registerRemoteHandlers(
         return fetched;
       }
     );
-    if (!result.ok) return err(classifyAuthFailure(result.error));
+    if (!result.ok) return err(sanitizeRemoteError(classifyAuthFailure(result.error)));
     logMain(
       "info",
       "remote",
@@ -1422,19 +1493,27 @@ export function registerRemoteHandlers(
         return err({
           kind: "remote",
           code: "pull_failed",
-          message: `Pull failed during ${pullPhaseDescription(currentPhase)} after ${formatPullDuration(Date.now() - startedAt)}. See Logs for details, then retry.`
+          message: `Pull failed during ${pullPhaseDescription(currentPhase)} after ${formatPullDuration(Date.now() - startedAt)}. See Logs for details, then retry.`,
+          detail: activity.recentOutput()
         });
       }
       if (!result.ok) {
         const classified = classifyAuthFailure(result.error);
-        const detail = sanitizeGitLogDetail(result.error.message);
+        const detail = sanitizeGitLogDetail(
+          result.error.detail || result.error.message
+        );
         logMain(
           classified.code === "canceled" ? "info" : "error",
           "remote",
           `pull ${classified.code === "canceled" ? "canceled" : "failed"} ${path} during ${pullPhaseDescription(currentPhase)} after ${seconds(startedAt)}: ${classified.kind}/${classified.code}${detail === "" ? "" : `: ${detail}`}`
         );
         return err(
-          safePullError(classified, currentPhase, Date.now() - startedAt)
+          safePullError(
+            classified,
+            currentPhase,
+            Date.now() - startedAt,
+            activity.recentOutput()
+          )
         );
       }
 
@@ -1514,7 +1593,7 @@ export function registerRemoteHandlers(
         return pushed;
       }
     );
-    if (!result.ok) return err(classifyAuthFailure(result.error));
+    if (!result.ok) return err(sanitizeRemoteError(classifyAuthFailure(result.error)));
     logMain("info", "remote", `pushed ${worktree.path} (${seconds(startedAt)})`);
     refresher.refreshWorktree(req.worktreeId);
     return ok(null);

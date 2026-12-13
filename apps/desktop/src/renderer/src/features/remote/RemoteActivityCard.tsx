@@ -104,10 +104,12 @@ export function RemoteActivityCard({
 
   const copyReport = async (): Promise<void> => {
     // A finished operation has no log left to ask for — the registry drops it
-    // in `finish()` — so the tail the view snapshotted IS the record, and the
-    // fetch below is skipped rather than asked and answered `null`.
+    // in `finish()` — so the tail the view snapshotted IS the record. Fall back
+    // to `view.output` if `finish()` raced between the click and `activityLog`.
     const lines =
-      operationId === null ? view.output : await fullLog(operationId);
+      operationId === null
+        ? view.output
+        : ((await fullLog(operationId)) ?? view.output);
     await navigator.clipboard.writeText(remoteActivityReport(view, lines));
     setCopied(true);
     copiedTimer.current = window.setTimeout(() => setCopied(false), 1600);
@@ -417,8 +419,8 @@ function Track({
   );
 }
 
-/** Everything Git wrote, or the empty log of an operation already gone. */
-async function fullLog(operationId: string): Promise<string[]> {
+/** Everything Git wrote, or null when the operation is already gone. */
+async function fullLog(operationId: string): Promise<string[] | null> {
   const result = await dispatch("remote:activityLog", { operationId });
-  return result.ok && result.value !== null ? result.value.lines : [];
+  return result.ok && result.value !== null ? result.value.lines : null;
 }

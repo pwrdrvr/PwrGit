@@ -1667,6 +1667,94 @@ describe("WorktreeHeader settled status card", () => {
     expect(output?.textContent).not.toContain("Pull, then push again");
   });
 
+  it("shows Git's SSH error under Pull's auth guidance and never echoes PwrGit prose when Git wrote nothing", async () => {
+    freezeClock();
+    // Already-SSH remote: inspectSshRecovery returns null, so Pull settles on
+    // the card rather than handing off to the HTTPS->SSH recovery dialog.
+    bridge.dispatch
+      .mockReturnValueOnce(
+        Promise.resolve(
+          err({
+            kind: "remote",
+            code: "authentication_required",
+            message:
+              "Pull needs authentication during fetching after 0s. Configure a credential manager, authenticated remote, or SSH key, then retry. PwrGit does not open terminal credential prompts. See Logs for details.",
+            detail: [
+              "no such identity: /Users/example/.ssh/id_ed25519: No such file or directory",
+              "git@github.com: Permission denied (publickey)."
+            ].join("\n")
+          })
+        )
+      )
+      .mockReturnValueOnce(Promise.resolve(ok(null)));
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label="Pull"]')
+        ?.click();
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    expect(card()?.textContent).toContain(
+      "Pull failed — Pull needs authentication during fetching after 0s."
+    );
+    const sshOutput = card()?.querySelector(".remote-activity__output");
+    expect(sshOutput?.textContent).toContain("no such identity:");
+    expect(sshOutput?.textContent).toContain("Permission denied (publickey).");
+    expect(sshOutput?.textContent).not.toContain(
+      "PwrGit does not open terminal credential prompts."
+    );
+
+    await press(
+      "Pull",
+      err({
+        kind: "remote",
+        code: "pull_stalled",
+        message:
+          "Pull stalled during fetching after 15m 0s without Git output.",
+        detail: ""
+      })
+    );
+    const emptyOutput = card()?.querySelector(".remote-activity__output");
+    expect(emptyOutput?.textContent).toBe("Git produced no output.");
+  });
+
+  it("prefers authoritative error.detail over stale live progress tail on Pull failure", async () => {
+    freezeClock();
+    const finish = await inFlight("Pull");
+    await emitActivities([
+      {
+        kind: "pull",
+        phase: "fetch",
+        tail: ["Receiving objects: 40% (4/10)"],
+        command: "git fetch --prune --progress"
+      }
+    ]);
+    bridge.dispatch.mockReturnValueOnce(Promise.resolve(ok(null)));
+    await act(async () => {
+      finish(
+        err({
+          kind: "remote",
+          code: "authentication_required",
+          message:
+            "Pull needs authentication during fetching after 0s. See Logs for details.",
+          detail: [
+            "no such identity: /Users/example/.ssh/id_ed25519: No such file or directory",
+            "git@github.com: Permission denied (publickey)."
+          ].join("\n")
+        })
+      );
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    await emitActivities([]);
+
+    const output = card()?.querySelector(".remote-activity__output");
+    expect(output?.textContent).toContain("no such identity:");
+    expect(output?.textContent).toContain("Permission denied (publickey).");
+    expect(output?.textContent).not.toContain("Receiving objects: 40%");
+    expect(card()?.querySelector(".remote-activity__command")?.textContent).toBe(
+      "git fetch --prune --progress"
+    );
+  });
+
   it("keeps the card as the receipt, and counts it down", async () => {
     freezeClock();
     await press("Fetch", ok({ remotes: [] }));

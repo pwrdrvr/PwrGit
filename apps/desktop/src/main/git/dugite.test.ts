@@ -13,6 +13,7 @@ import {
   gitProcessInvocation,
   noteGitReflinkSupport,
   sanitizeGitLogDetail,
+  sanitizeGitOutput,
   useInstalledGit,
   useReflinkCheckout
 } from "./dugite";
@@ -173,5 +174,26 @@ describe("sanitizeGitLogDetail", () => {
     expect(detail).toContain("[redacted credential]");
     expect(detail).not.toContain("secret");
     expect(detail).not.toContain("1234567890abcdef");
+  });
+
+  it("preserves line breaks and strips ANSI/CR progress in sanitizeGitOutput while redacting credentials", () => {
+    const output = sanitizeGitOutput(
+      "Receiving objects: 50%\r\u001b[31mfatal: Authentication failed for 'https://harold@corp.com:p@ss@example.com/repo?token=abc123'\u001b[K\u001b[0m\n" +
+        "remote: glpat-1234567890abcdef\n" +
+        "Authorization: Bearer topsecretvalue\n" +
+        "no such identity: /Users/example/.ssh/id_ed25519: No such file or directory\n" +
+        "git@github.com: Permission denied (publickey).\n"
+    );
+
+    expect(output).toBe(
+      [
+        "fatal: Authentication failed for 'https://[redacted]@example.com/repo?token=[redacted]'",
+        "remote: [redacted credential]",
+        "Authorization: [redacted]",
+        "no such identity: /Users/example/.ssh/id_ed25519: No such file or directory",
+        "git@github.com: Permission denied (publickey)."
+      ].join("\n")
+    );
+    expect(sanitizeGitOutput("\r\n\u001b[K   \r\n")).toBe("");
   });
 });

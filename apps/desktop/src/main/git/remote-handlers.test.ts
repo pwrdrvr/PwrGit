@@ -1197,7 +1197,9 @@ describe("remote handlers", () => {
         kind: "remote",
         code: "authentication_required",
         message:
-          "Pull needs authentication during fetching after 0s. Configure a credential manager, authenticated remote, or SSH key, then retry. PwrGit does not open terminal credential prompts. See Logs for details."
+          "Pull needs authentication during fetching after 0s. Configure a credential manager, authenticated remote, or SSH key, then retry. PwrGit does not open terminal credential prompts. See Logs for details.",
+        detail:
+          "fatal: Authentication failed for 'https://[redacted]@example.com/repo?token=[redacted]'\nterminal prompts disabled"
       })
     );
     const failureLog = vi
@@ -1246,7 +1248,13 @@ describe("remote handlers", () => {
         kind: "remote",
         code: "authentication_required",
         message:
-          "Pull needs authentication during fast-forward/checkout after 0s. Configure a credential manager, authenticated remote, or SSH key, then retry. PwrGit does not open terminal credential prompts. See Logs for details."
+          "Pull needs authentication during fast-forward/checkout after 0s. Configure a credential manager, authenticated remote, or SSH key, then retry. PwrGit does not open terminal credential prompts. See Logs for details.",
+        detail: [
+          "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+          "Error downloading object: screenshot.png: Smudge error: batch response: Git credentials for https://github.com/pwrdrvr/PwrAgent.git not found.",
+          "error: external filter 'git-lfs filter-process' failed",
+          "fatal: screenshot.png: smudge filter lfs failed"
+        ].join("\n")
       })
     );
   });

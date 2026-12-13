@@ -320,9 +320,11 @@ function ToastCard({
           <SubjectChips subject={subject} tip={tip} onReveal={onReveal} />
         )}
         <p className="app-toast__message">{toast.message}</p>
-        {toast.detail !== undefined && toast.detail !== toast.message && (
-          <p className="app-toast__detail">{toast.detail}</p>
-        )}
+        {toast.detail !== undefined &&
+          toast.detail.trim() !== "" &&
+          toast.detail !== toast.message && (
+            <p className="app-toast__detail">{toast.detail}</p>
+          )}
       </div>
       {(!stacked || hasFooterActions) && (
         <div className="app-toast__actions">
@@ -370,7 +372,11 @@ function ToastCard({
                       toast.title,
                       subject && subjectLine(subject),
                       toast.message,
-                      toast.detail
+                      toast.detail !== undefined &&
+                      toast.detail.trim() !== "" &&
+                      toast.detail !== toast.message
+                        ? toast.detail
+                        : undefined
                     ]
                       .filter(Boolean)
                       .join("\n")

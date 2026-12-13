@@ -119,6 +119,14 @@ export type RemoteActivitySettlement = {
   summary: string;
   /** Shown only when the live record left no Git output — an error body. */
   detail?: string;
+  /**
+   * Authoritative Git output returned directly on `PwrGitError.detail`.
+   * Non-empty lines outrank the live activity's 8-line stderr tail (which can
+   * miss stdout, truncate >8 lines, or lag behind an IPC/React batch); an
+   * explicit empty string means Git produced no output and prevents falling
+   * back to echoing PwrGit's own summary sentence as Git output.
+   */
+  gitOutput?: string;
   /** A question for the receipt to ask, under its steps. Its answer should
    *  `dismiss` the card; until then the card has no rail. */
   prompt?: ReactNode;
@@ -407,9 +415,21 @@ export function useRemoteActivityPopover(
       const open = pinRef.current;
       if (open === null) return false;
       const record = lastSeen.current;
-      const detail = (settlement.detail ?? "")
-        .split("\n")
-        .filter((line) => line.trim() !== "");
+      const splitLines = (value: string | undefined): string[] =>
+        (value ?? "").split("\n").filter((line) => line.trim() !== "");
+      const detail = splitLines(settlement.detail);
+      const output =
+        settlement.gitOutput !== undefined
+          ? (() => {
+              const explicit = splitLines(settlement.gitOutput);
+              if (explicit.length > 0) return explicit;
+              return record !== null && record.tail.length > 0
+                ? [...record.tail]
+                : [];
+            })()
+          : record !== null && record.tail.length > 0
+            ? [...record.tail]
+            : detail;
       setPin({
         ...open,
         ...(settlement.prompt === undefined ? {} : { prompt: settlement.prompt }),
@@ -430,12 +450,7 @@ export function useRemoteActivityPopover(
           // otherwise. Marking every step done unconditionally made a failed
           // fetch report "✓ Fetched", which is the opposite of the truth.
           steps: activitySteps(seenRef.current, record?.phase ?? null),
-          // Git's own words first; the error body only when Git wrote nothing
-          // at all, which is exactly the wedged case the card exists for.
-          output:
-            record !== null && record.tail.length > 0
-              ? [...record.tail]
-              : detail
+          output
         }
       });
       // One utterance, not a counter — which is why the settled card may be

@@ -481,6 +481,28 @@ export const NO_OPTIONAL_LOCKS = {
   env: { GIT_OPTIONAL_LOCKS: "0" }
 } satisfies GitExecOptions;
 
+/** Strips ANSI CSI sequences (colors, erase-to-EOL `\x1b[K`, cursor control). */
+export const ANSI_ESCAPE = /\u001b\[[0-9;?]*[A-Za-z]/g;
+export const MAX_GIT_OUTPUT_DETAIL_LINES = 40;
+export const MAX_GIT_OUTPUT_DETAIL_CHARS = 4_000;
+
+function redactGitCredentials(raw: string): string {
+  return raw
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/'"()<>]+@/gi, "$1[redacted]@")
+    .replace(
+      /\b(?:gh[pousr]_[a-z0-9_]{8,}|github_pat_[a-z0-9_]{8,}|gl(?:pat|rt|oas|cbt|dt)-[a-z0-9_-]{8,})\b/gi,
+      "[redacted credential]"
+    )
+    .replace(
+      /([?&](?:access_token|auth|password|token|private_token|api_key|client_secret)=)[^&\s'"()<>]+/gi,
+      "$1[redacted]"
+    )
+    .replace(
+      /(?:authorization|proxy-authorization):[^\r\n]*/gi,
+      (match) => `${match.slice(0, match.indexOf(":"))}: [redacted]`
+    );
+}
+
 /** Keep Git diagnostics useful in Logs without retaining common credentials. */
 export function sanitizeGitLogDetail(detail: unknown): string {
   const raw =
@@ -495,26 +517,76 @@ export function sanitizeGitLogDetail(detail: unknown): string {
               return String(detail);
             }
           })();
-  const sanitized = raw
-    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1[redacted]@")
-    .replace(
-      /\b(?:gh[pousr]_[a-z0-9_]{8,}|github_pat_[a-z0-9_]{8,})\b/gi,
-      "[redacted credential]"
-    )
-    .replace(
-      /([?&](?:access_token|auth|password|token)=)[^&\s]+/gi,
-      "$1[redacted]"
-    )
-    .replace(
-      /(?:authorization|proxy-authorization):[^\r\n]*/gi,
-      (match) => `${match.slice(0, match.indexOf(":"))}: [redacted]`
-    )
+  const sanitized = redactGitCredentials(raw)
     .replace(/[\r\n]+/g, " | ")
     .replace(/\s+/g, " ")
     .trim();
   return sanitized.length <= MAX_LOG_DETAIL_CHARS
     ? sanitized
     : `…${sanitized.slice(-MAX_LOG_DETAIL_CHARS)}`;
+}
+
+/** Last non-whitespace CR-delimited segment within `text.slice(start, end)`. */
+function lastCrSegment(text: string, start: number, end: number): string {
+  let segEnd = end;
+  while (segEnd > start) {
+    const cr = text.lastIndexOf("\r", segEnd - 1);
+    const segStart = cr < start ? start : cr + 1;
+    const raw = text.slice(segStart, segEnd);
+    if (raw.trim() !== "") return raw;
+    if (cr < start) break;
+    segEnd = cr;
+  }
+  return "";
+}
+
+/**
+ * Keep multi-line Git stderr readable in status cards and error details while
+ * stripping ANSI escapes, CR-rewritten progress frames, and credentials.
+ *
+ * Scans backwards from the end so multi-megabyte `--progress` stderr does
+ * O(retained tail) work instead of splitting and regex-scanning discarded lines.
+ */
+export function sanitizeGitOutput(detail: string): string {
+  const kept: string[] = [];
+  let totalChars = 0;
+  let lineEnd = detail.length;
+
+  while (lineEnd > 0 && kept.length < MAX_GIT_OUTPUT_DETAIL_LINES) {
+    const nl = detail.lastIndexOf("\n", lineEnd - 1);
+    const lineStart = nl + 1;
+    const segment = lastCrSegment(detail, lineStart, lineEnd);
+    lineEnd = nl;
+    if (segment === "") continue;
+
+    // Bound a single pathologically long line before regex scanning while
+    // keeping enough tail context for credential redaction.
+    const truncatedLine = segment.length > MAX_GIT_OUTPUT_DETAIL_CHARS * 2;
+    const slice = truncatedLine
+      ? segment.slice(-(MAX_GIT_OUTPUT_DETAIL_CHARS * 2))
+      : segment;
+    const cleaned = redactGitCredentials(slice.replace(ANSI_ESCAPE, "")).trim();
+    if (cleaned === "") continue;
+
+    const line =
+      cleaned.length > MAX_GIT_OUTPUT_DETAIL_CHARS
+        ? `…${cleaned.slice(-(MAX_GIT_OUTPUT_DETAIL_CHARS - 1))}`
+        : truncatedLine
+          ? `…${cleaned}`
+          : cleaned;
+
+    const separator = kept.length === 0 ? 0 : 1;
+    if (totalChars + separator + line.length > MAX_GIT_OUTPUT_DETAIL_CHARS) {
+      if (kept.length === 0) {
+        kept.push(`…${line.slice(-(MAX_GIT_OUTPUT_DETAIL_CHARS - 1))}`);
+      }
+      break;
+    }
+    kept.push(line);
+    totalChars += separator + line.length;
+  }
+
+  return kept.reverse().join("\n");
 }
 
 function gitCommandLogLabel(args: string[], cwd: string): string {

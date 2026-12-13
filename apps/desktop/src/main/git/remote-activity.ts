@@ -6,7 +6,15 @@ import type {
   RemoteActivityKind,
   RemoteActivityPhase
 } from "@pwrgit/shared";
-import { sanitizeGitLogDetail } from "./dugite";
+import {
+  ANSI_ESCAPE,
+  MAX_GIT_OUTPUT_DETAIL_CHARS,
+  MAX_GIT_OUTPUT_DETAIL_LINES,
+  sanitizeGitLogDetail
+} from "./dugite";
+
+/** Cap a single unterminated stderr line so giant chunks stay O(1) in memory. */
+const MAX_PENDING_LINE_CHARS = 16_384;
 
 /** Lines carried on every live event. Enough to read the last few steps. */
 export const REMOTE_ACTIVITY_TAIL_LINES = 8;
@@ -50,10 +58,8 @@ export function gitCommandLabel(args: string[]): string {
 const TRANSFER_METER =
   /^(?:remote:\s*)?([A-Za-z][A-Za-z0-9 _-]*?):\s+(\d{1,3})%\s+\((\d+)\/(\d+)\)(.*)$/;
 
-const ANSI = /\u001b\[[0-9;]*m/g;
-
 export function parseTransferProgress(line: string): GitTransferProgress | null {
-  const match = TRANSFER_METER.exec(line.replace(ANSI, "").trim());
+  const match = TRANSFER_METER.exec(line.replace(ANSI_ESCAPE, "").trim());
   if (match === null) return null;
   const progress: GitTransferProgress = {
     label: match[1]!,
@@ -98,6 +104,8 @@ export type RemoteActivityHandle = {
   setCommand: (args: string[] | null) => void;
   /** The most recent Git line, so a stall warning can name what it last saw. */
   lastLine: () => string | null;
+  /** Sanitized recent Git output lines (including any pending partial line). */
+  recentOutput: () => string;
   /** The Git command line now running, for the same warnings. */
   command: () => string | null;
   finish: () => void;
@@ -112,6 +120,8 @@ type LiveActivity = {
   /** Meter label whose line currently sits at the end of the buffers. */
   meterLabel: string | null;
   lastMeterLogAt: number;
+  /** True when `tail` changed since the last broadcast, so a fast finish flushes it. */
+  outputDirty: boolean;
   /** Retired. A killed Git child can still flush after the handler returns. */
   done: boolean;
 };
@@ -182,6 +192,7 @@ export class RemoteActivityRegistry {
       log: [],
       pending: "",
       meterLabel: null,
+      outputDirty: false,
       done: false,
       // Never logged, rather than "logged at epoch zero" — a fake or freshly
       // set clock at 0 would otherwise swallow the first sample.
@@ -224,6 +235,42 @@ export class RemoteActivityRegistry {
         this.publish(false);
       },
       lastLine: () => entry.log.at(-1) ?? null,
+      recentOutput: () => {
+        const pending = sanitizeGitLogDetail(
+          entry.pending.replace(ANSI_ESCAPE, "")
+        );
+        const combined = entry.log.slice(-MAX_GIT_OUTPUT_DETAIL_LINES);
+        if (pending !== "") {
+          const pendingMeter = parseTransferProgress(pending);
+          if (
+            pendingMeter !== null &&
+            entry.meterLabel === pendingMeter.label &&
+            combined.length > 0
+          ) {
+            combined[combined.length - 1] = pending;
+          } else {
+            combined.push(pending);
+            if (combined.length > MAX_GIT_OUTPUT_DETAIL_LINES) {
+              combined.shift();
+            }
+          }
+        }
+        const bounded: string[] = [];
+        let totalChars = 0;
+        for (let i = combined.length - 1; i >= 0; i -= 1) {
+          const line = combined[i]!;
+          const separator = bounded.length === 0 ? 0 : 1;
+          if (totalChars + separator + line.length > MAX_GIT_OUTPUT_DETAIL_CHARS) {
+            if (bounded.length === 0) {
+              bounded.push(`…${line.slice(-(MAX_GIT_OUTPUT_DETAIL_CHARS - 1))}`);
+            }
+            break;
+          }
+          bounded.push(line);
+          totalChars += separator + line.length;
+        }
+        return bounded.reverse().join("\n");
+      },
       command: () => entry.record.command,
       finish: () => {
         if (entry.done) return;
@@ -232,6 +279,12 @@ export class RemoteActivityRegistry {
         // diagnostic line of the whole operation is the one line that never
         // reaches the Logs window.
         this.flush(entry);
+        // Fast operations (<400ms) often finish before the coalesced output
+        // timer fires. Emit the final tail before removing the live record so
+        // listeners see what Git printed instead of an empty tail.
+        if (entry.outputDirty) {
+          this.publish(true);
+        }
         entry.done = true;
         this.live.delete(id);
         this.publish(true);
@@ -274,7 +327,7 @@ export class RemoteActivityRegistry {
   }
 
   private flush(entry: LiveActivity): void {
-    const line = sanitizeGitLogDetail(entry.pending.replace(ANSI, ""));
+    const line = sanitizeGitLogDetail(entry.pending.replace(ANSI_ESCAPE, ""));
     entry.pending = "";
     if (line !== "") this.append(entry, line);
   }
@@ -291,9 +344,13 @@ export class RemoteActivityRegistry {
     // Git separates meter repaints with CR and messages with LF; both are line
     // boundaries here, and whatever trails the last one is an unfinished line.
     const parts = `${entry.pending}${chunk}`.split(/[\r\n]/);
-    entry.pending = parts.pop() ?? "";
+    const tailPending = parts.pop() ?? "";
+    entry.pending =
+      tailPending.length > MAX_PENDING_LINE_CHARS
+        ? tailPending.slice(-MAX_PENDING_LINE_CHARS)
+        : tailPending;
     for (const part of parts) {
-      const line = sanitizeGitLogDetail(part.replace(ANSI, ""));
+      const line = sanitizeGitLogDetail(part.replace(ANSI_ESCAPE, ""));
       if (line === "") continue;
       this.append(entry, line);
     }
@@ -308,6 +365,7 @@ export class RemoteActivityRegistry {
       if (entry.meterLabel === progress.label) {
         entry.record.tail[entry.record.tail.length - 1] = line;
         entry.log[entry.log.length - 1] = line;
+        entry.outputDirty = true;
         this.logMeter(entry, line);
         this.publish(false);
         return;
@@ -323,6 +381,7 @@ export class RemoteActivityRegistry {
     }
     entry.log.push(line);
     if (entry.log.length > REMOTE_ACTIVITY_LOG_LINES) entry.log.shift();
+    entry.outputDirty = true;
     if (progress !== null) this.logMeter(entry, line);
     this.publish(false);
   }
@@ -336,6 +395,13 @@ export class RemoteActivityRegistry {
     this.log("debug", `${entry.record.repoName}: ${line}`);
   }
 
+  private emitNow(): void {
+    for (const entry of this.live.values()) {
+      entry.outputDirty = false;
+    }
+    this.emit(this.list());
+  }
+
   /**
    * Lifecycle moves go out at once; output updates are coalesced on a trailing
    * timer. A meter repaints faster than any window can paint, and each emit is
@@ -345,13 +411,13 @@ export class RemoteActivityRegistry {
     if (immediate) {
       if (this.emitTimer !== undefined) clearTimeout(this.emitTimer);
       this.emitTimer = undefined;
-      this.emit(this.list());
+      this.emitNow();
       return;
     }
     if (this.emitTimer !== undefined) return;
     this.emitTimer = setTimeout(() => {
       this.emitTimer = undefined;
-      this.emit(this.list());
+      this.emitNow();
     }, this.emitIntervalMs);
     this.emitTimer.unref?.();
   }
