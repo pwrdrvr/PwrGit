@@ -19,10 +19,14 @@ async function fixture() {
   const driver = path.join(directory, "driver.mjs");
   await writeFile(driver, `
     import { runResourceCommand } from ${JSON.stringify(runner)};
+    import { getToolResourcePolicy } from ${JSON.stringify(new URL("./tool-resource-policy.mjs", import.meta.url).href)};
     const spec = JSON.parse(Buffer.from(process.argv[2], 'base64').toString());
     try {
+      const policy = spec.auto
+        ? (spec.hostMemory ? getToolResourcePolicy({ env: process.env, cwd: spec.cwd, hostMemory: spec.hostMemory, constrainedMemory: 0, cgroupLimits: [] }) : undefined)
+        : { constrained: spec.high !== true, effectiveMemory: 12 * 1024 ** 3 };
       const result = await runResourceCommand(spec.command ?? process.execPath, spec.args, {
-        policy: spec.auto ? undefined : { constrained: spec.high !== true, effectiveMemory: 12 * 1024 ** 3 },
+        policy,
         lockPath: spec.lockPath, cwd: spec.cwd, env: process.env,
       });
       if (result.signal) { setTimeout(()=>process.exit(1),1000); process.kill(process.pid, result.signal); }
@@ -96,6 +100,64 @@ describe("shared resource lease", () => {
     expect(result.code).toBe(7);
     expect(JSON.parse(result.stdout)).toEqual({ env: "--max-old-space-size=6144 --trace-warnings", argv: ["x y"] });
     expect(result.stderr).toBe("");
+    await expect(stat(`${f.lockPath}.lock`)).rejects.toThrow();
+    await expect(stat(`${f.lockPath}.owner.json`)).rejects.toThrow();
+  });
+
+  it("applies the active local CPU budget on high-RAM machines without acquiring the low-memory lock", async () => {
+    const f = await fixture();
+    const pwragentHome = path.join(f.directory, "pwragent-home");
+    const budgetDir = path.join(pwragentHome, "runtime", "machine-cpu-budgets");
+    await mkdir(budgetDir, { recursive: true });
+    await writeFile(path.join(budgetDir, "default.json"), JSON.stringify({
+      version: 1,
+      instanceId: "inst-test",
+      profile: "default",
+      capacity: 18,
+      updatedAt: Date.now(),
+      grants: [{
+        allocationId: "alloc-high-ram",
+        units: 6,
+        deadlineAt: Date.now() + 300_000,
+        backend: "claude",
+        threadId: "thread-high-ram",
+        directories: [f.directory],
+      }],
+    }));
+    const env = {
+      PWRAGENT_HOME: pwragentHome,
+      NODE_OPTIONS: "--max-old-space-size=6144",
+      CI: "",
+      GITHUB_ACTIONS: "",
+      PWRAGENT_CPU_BUDGET: "",
+      PWRAGENT_THREAD_ID: "",
+      PWRAGENT_BACKEND: "",
+      CARGO_BUILD_JOBS: "",
+      RUST_TEST_THREADS: "",
+      RAYON_NUM_THREADS: "",
+      TOKIO_WORKER_THREADS: "",
+      ROLLDOWN_WORKER_THREADS: "",
+      GOMAXPROCS: "",
+      OXLINT_THREADS: "",
+      UV_THREADPOOL_SIZE: "",
+    };
+    const result = await launch(f, {
+      auto: true,
+      hostMemory: 64 * 1024 ** 3,
+      args: evalArgs("console.log(JSON.stringify({nodeOptions:process.env.NODE_OPTIONS,cargo:process.env.CARGO_BUILD_JOBS,rustTest:process.env.RUST_TEST_THREADS,rayon:process.env.RAYON_NUM_THREADS,tokio:process.env.TOKIO_WORKER_THREADS,rolldown:process.env.ROLLDOWN_WORKER_THREADS,go:process.env.GOMAXPROCS,oxlint:process.env.OXLINT_THREADS,uv:process.env.UV_THREADPOOL_SIZE}))"),
+    }, env).completed;
+    expect(result.code, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      nodeOptions: "--max-old-space-size=6144",
+      cargo: "6",
+      rustTest: "6",
+      rayon: "6",
+      tokio: "6",
+      rolldown: "6",
+      go: "6",
+      oxlint: "6",
+      uv: "4",
+    });
     await expect(stat(`${f.lockPath}.lock`)).rejects.toThrow();
     await expect(stat(`${f.lockPath}.owner.json`)).rejects.toThrow();
   });

@@ -1,6 +1,14 @@
 import { readFileSync } from "node:fs";
 import { totalmem } from "node:os";
 import path from "node:path";
+import {
+  buildBudgetThreadEnv,
+  DEFAULT_LOCAL_CPU_BUDGET,
+  hasCliFlag,
+  isCiEnvironment,
+  parsePositiveInt,
+  resolveLocalCpuBudget,
+} from "./local-cpu-budget.mjs";
 
 export const GIB = 1024 ** 3;
 export const LOW_MEMORY_THRESHOLD = 16 * GIB;
@@ -62,6 +70,12 @@ export function getToolResourcePolicy({
   constrainedMemory = process.constrainedMemory?.() ?? 0,
   cgroupLimits = readCgroupMemoryLimits(),
   env = process.env,
+  cwd = process.cwd(),
+  now = Date.now(),
+  budgetDir,
+  platform = process.platform,
+  fallbackCpuBudget = DEFAULT_LOCAL_CPU_BUDGET,
+  hostCpus,
 } = {}) {
   // Node's OS API uses zero for "unknown/unconstrained". An explicitly read
   // zero cgroup hard limit is a real limit, distinct from an unreadable file.
@@ -70,9 +84,16 @@ export function getToolResourcePolicy({
   const effectiveMemory = Math.min(...capacities);
   // CI owns its scheduling and worker budget. This policy protects developer
   // machines sharing several builds/worktrees, rather than isolated CI jobs.
-  const ciValue = (env.CI ?? "").trim();
-  const ci = (ciValue !== "" && !/^(false|0)$/i.test(ciValue)) || env.GITHUB_ACTIONS === "true";
-  return { hostMemory, effectiveMemory, constrained: !ci && effectiveMemory < LOW_MEMORY_THRESHOLD };
+  const ci = isCiEnvironment(env);
+  const cpuBudget = ci
+    ? undefined
+    : resolveLocalCpuBudget({ cwd, env, now, budgetDir, platform, fallback: fallbackCpuBudget, hostCpus });
+  return {
+    hostMemory,
+    effectiveMemory,
+    constrained: !ci && effectiveMemory < LOW_MEMORY_THRESHOLD,
+    ...(cpuBudget ? { cpuBudget } : {}),
+  };
 }
 
 const HEAP_FLAG = /^--max[-_]old[-_]space[-_]size(?:[-_]percentage)?(?:=|$)/;
@@ -149,8 +170,33 @@ function withoutOptions(args, names, booleans = []) {
   return retained;
 }
 
+function insertBeforeDoubleDash(args, extra) {
+  const separatorIndex = args.indexOf("--");
+  if (separatorIndex === -1) return [...args, ...extra];
+  return [...args.slice(0, separatorIndex), ...extra, ...args.slice(separatorIndex)];
+}
+
+function hasDisabledFileParallelism(args) {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--") break;
+    const lower = String(args[i]).toLowerCase();
+    if (lower === "--no-file-parallelism" || lower === "--fileparallelism=false" || lower === "--file-parallelism=false") {
+      return true;
+    }
+    if ((lower === "--fileparallelism" || lower === "--file-parallelism") && String(args[i + 1] ?? "").toLowerCase() === "false") {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function resourceEnvironment(command, args, env, policy, heapMiB = 2048) {
-  if (!policy.constrained) return env;
+  const budgetUnits = parsePositiveInt(policy?.cpuBudget?.units);
+  const threadOverrides = budgetUnits !== undefined ? buildBudgetThreadEnv(budgetUnits, env) : {};
+  const hasThreadOverrides = Object.keys(threadOverrides).length > 0;
+  if (!policy?.constrained) {
+    return hasThreadOverrides ? { ...env, ...threadOverrides } : env;
+  }
   let options = env.NODE_OPTIONS ?? "";
   if (path.basename(command).replace(/\.(cmd|exe)$/i, "").toLowerCase() === "pnpm") {
     // pnpm 12's native CLI no longer accepts --node-options. Consume the
@@ -163,32 +209,56 @@ export function resourceEnvironment(command, args, env, policy, heapMiB = 2048) 
     }
     if (override !== undefined) options = `${options} ${override}`;
   }
-  return { ...env, NODE_OPTIONS: cappedNodeOptions(options, heapMiB) };
+  return { ...env, ...threadOverrides, NODE_OPTIONS: cappedNodeOptions(options, heapMiB) };
 }
 
-export function resourceCommand(command, args, policy, heapMiB = 2048) {
-  if (!policy.constrained) return args;
+export function resourceCommand(command, args, policy, heapMiB = 2048, env = {}) {
   const name = path.basename(command).replace(/\.(cmd|exe)$/i, "").toLowerCase();
-  if (name === "node") {
-    // Eval/print consumes an expression but Node continues parsing startup
-    // options afterwards. A script/positional argument or -- ends that scan.
-    let end = args.length;
-    for (let i = 0; i < args.length; i++) {
-      if (args[i] === "--" || args[i] === "-" || !args[i].startsWith("-")) { end = i; break; }
-      if (NODE_VALUE_OPTIONS.has(args[i]) || (HEAP_FLAG.test(args[i]) && !args[i].includes("="))) i++;
+  const budgetUnits = parsePositiveInt(policy?.cpuBudget?.units);
+
+  if (policy?.constrained) {
+    if (name === "node") {
+      // Eval/print consumes an expression but Node continues parsing startup
+      // options afterwards. A script/positional argument or -- ends that scan.
+      let end = args.length;
+      for (let i = 0; i < args.length; i++) {
+        if (args[i] === "--" || args[i] === "-" || !args[i].startsWith("-")) { end = i; break; }
+        if (NODE_VALUE_OPTIONS.has(args[i]) || (HEAP_FLAG.test(args[i]) && !args[i].includes("="))) i++;
+      }
+      return [`--max-old-space-size=${heapMiB}`, ...removeHeapOptions(args.slice(0, end)), ...args.slice(end)];
     }
-    return [`--max-old-space-size=${heapMiB}`, ...removeHeapOptions(args.slice(0, end)), ...args.slice(end)];
+    if (name === "pnpm") {
+      const capped = withoutOptions(args, ["--node-options"]);
+      return args.some((arg) => ["-r", "--recursive"].includes(arg))
+        ? ["--workspace-concurrency=1", ...withoutOptions(capped, ["--workspace-concurrency"], ["--parallel"])] : capped;
+    }
+    if (name === "vitest") {
+      return [...withoutOptions(args, ["--maxWorkers", "--max-workers", "--minWorkers", "--min-workers", "--maxConcurrency", "--max-concurrency"], ["--fileParallelism", "--file-parallelism", "--no-file-parallelism"]), "--maxWorkers=1", "--no-file-parallelism", "--maxConcurrency=1"];
+    }
+    if (name === "playwright" && args[0] === "test") {
+      return [...withoutOptions(args, ["--workers", "-j"]), "--workers=1"];
+    }
+    if (name === "oxlint" && budgetUnits !== undefined) {
+      if (hasCliFlag(args, ["--threads"])) return args;
+      const threads = parsePositiveInt(env?.OXLINT_THREADS) ?? budgetUnits;
+      return insertBeforeDoubleDash(args, [`--threads=${threads}`]);
+    }
+    return args;
   }
-  if (name === "pnpm") {
-    const capped = withoutOptions(args, ["--node-options"]);
-    return args.some((arg) => ["-r", "--recursive"].includes(arg))
-      ? ["--workspace-concurrency=1", ...withoutOptions(capped, ["--workspace-concurrency"], ["--parallel"])] : capped;
-  }
+
+  if (budgetUnits === undefined) return args;
+
   if (name === "vitest") {
-    return [...withoutOptions(args, ["--maxWorkers", "--max-workers", "--minWorkers", "--min-workers", "--maxConcurrency", "--max-concurrency"], ["--fileParallelism", "--file-parallelism", "--no-file-parallelism"]), "--maxWorkers=1", "--no-file-parallelism", "--maxConcurrency=1"];
+    if (hasCliFlag(args, ["--maxWorkers", "--max-workers", "--minWorkers", "--min-workers"]) || hasDisabledFileParallelism(args)) {
+      return args;
+    }
+    const workers = parsePositiveInt(env?.VITEST_MAX_WORKERS) ?? budgetUnits;
+    return insertBeforeDoubleDash(args, [`--maxWorkers=${workers}`]);
   }
-  if (name === "playwright" && args[0] === "test") {
-    return [...withoutOptions(args, ["--workers", "-j"]), "--workers=1"];
+  if (name === "oxlint") {
+    if (hasCliFlag(args, ["--threads"])) return args;
+    const threads = parsePositiveInt(env?.OXLINT_THREADS) ?? budgetUnits;
+    return insertBeforeDoubleDash(args, [`--threads=${threads}`]);
   }
   return args;
 }

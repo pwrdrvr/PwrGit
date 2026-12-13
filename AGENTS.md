@@ -47,18 +47,28 @@ change.
    access, capacity or ownership; never silently fall back to the physical
    desktop. Existing GitHub Actions jobs and genuinely hidden harnesses keep
    their own execution paths.
-9. **Use PwrAgent CPU Reservations for substantial local workloads when
-   available.** Reserve before running a full test suite, heavy build, or other
-   CPU-intensive job, and whenever the operator asks. Use
-   `resource_checkout_discover` to find the machine's CPU capacity. Cap the
-   job's parallelism to fit and request that worker count as explicit `units`.
-   Estimate the job's duration and wait for the grant before starting.
-   Release it when the job exits, including on failure. In Code Mode, prefer
-   `resource_checkout_acquire` and pass its `releaseAction` to
-   `resource_checkout_action` in `finally`. For a queued request outside Code
-   Mode, use `resource_checkout_wait` with a continuation. Routine Dev
-   launches and lightweight checks can proceed directly. When CPU checkout
-   is unavailable, use conservative worker limits.
+9. **Use PwrAgent CPU Reservations and parallelism caps for substantial local
+   workloads.** Read [docs/local-cpu-checkout.md](docs/local-cpu-checkout.md)
+   for full rules and flags:
+   - **4 CPUs** (`min(4, capacity)`) for focused work (single-file/package
+     tests, focused `lint:syntax`/`typecheck`, single-crate Rust checks/tests);
+     **`min(8, max(1, capacity - 2))` CPUs** (8 on an 18-core host) for heavy
+     workspace runs (`pnpm build`, `pnpm build:native`, full `pnpm test`, full
+     `pnpm lint`, cold Rust builds); full `sharing.capacity` only for exclusive
+     benchmarks; **4-CPU fallback** when checkout is unavailable.
+   - Outside CI, `scripts/resource-run.mjs` auto-caps unset thread-pool vars
+     (`CARGO_BUILD_JOBS`, `RUST_TEST_THREADS`, `RAYON_NUM_THREADS`,
+     `TOKIO_WORKER_THREADS`, `ROLLDOWN_WORKER_THREADS`, `GOMAXPROCS`,
+     `OXLINT_THREADS`, `UV_THREADPOOL_SIZE`), Vitest (`--maxWorkers`), and
+     Oxlint (`--threads`) from `PWRAGENT_CPU_BUDGET` or active grants in
+     `~/.pwragent/runtime/machine-cpu-budgets/*.json` (defaulting to 4 CPUs).
+     For direct `cargo`/tool runs outside `resource-run.mjs`, pass `--maxWorkers`,
+     `OXLINT_THREADS`, `GOMAXPROCS`, Rust thread vars, and
+     `RUSTC_WRAPPER=$(command -v sccache || true)` explicitly.
+   - Discover capacity with `resource_checkout_discover`, wait via
+     `resource_checkout_wait` if queued (never poll; in Code Mode use
+     `resource_checkout_acquire` + `finally`), and always release on exit,
+     including on failure. Run routine Dev launches and lightweight checks directly.
 
 ## Set up a checkout or worktree
 

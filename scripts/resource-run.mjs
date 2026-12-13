@@ -102,9 +102,9 @@ async function finishGroup(pid, expectedStartedAt) {
 // group and verified token; separate commands queue even across repositories.
 export async function runResourceCommand(command, args, {
   env = process.env,
-  policy = getToolResourcePolicy({ env }),
-  lockPath = MACHINE_TOOL_LOCK,
   cwd = process.cwd(),
+  policy = getToolResourcePolicy({ env, cwd }),
+  lockPath = MACHINE_TOOL_LOCK,
   stdio = "inherit",
   log = (message) => process.stderr.write(`${message}\n`),
 } = {}) {
@@ -186,7 +186,7 @@ export async function runResourceCommand(command, args, {
       }
     }
     if (abort.signal.aborted) return { code: null, signal: stoppedBy };
-    const childArgs = resourceCommand(command, args, policy);
+    const childArgs = resourceCommand(command, args, policy, heapMiB, env);
     if (policy.constrained) log(`[resources] ${(policy.effectiveMemory / 1024 ** 3).toFixed(1)} GiB total machine/container capacity; ${heapMiB} MiB Node old space, serial tools.`);
     ownsGroup = !!release && process.platform !== "win32";
     if (policy.constrained && process.platform === "win32") {

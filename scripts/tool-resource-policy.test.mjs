@@ -1,9 +1,14 @@
 import { readFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { GIB, cappedNodeOptions, getToolResourcePolicy, nodeHeapArguments, readCgroupMemoryLimits, resourceCommand, resourceEnvironment } from "./tool-resource-policy.mjs";
 
 const low = { constrained: true };
 const high = { constrained: false };
+const highBudget4 = { constrained: false, cpuBudget: { units: 4, source: "default" } };
+const lowBudget4 = { constrained: true, cpuBudget: { units: 4, source: "default" } };
+const missingBudgetDir = path.join(os.tmpdir(), "pwrgit-policy-test-no-grants");
 
 describe("heap arguments for isolated compiler processes", () => {
   it.each([
@@ -26,7 +31,19 @@ describe("machine capacity", () => {
     [16 * GIB - 1, true], [16 * GIB, false], [16 * GIB + 1, false],
     [8 * GIB, true], [32 * GIB, false],
   ])("uses the strict threshold at %d bytes", (hostMemory, constrained) => {
-    expect(getToolResourcePolicy({ env: {}, hostMemory, constrainedMemory: 0, cgroupLimits: [] })).toEqual({ hostMemory, effectiveMemory: hostMemory, constrained });
+    expect(getToolResourcePolicy({
+      env: {},
+      hostMemory,
+      constrainedMemory: 0,
+      cgroupLimits: [],
+      budgetDir: missingBudgetDir,
+      hostCpus: 18,
+    })).toEqual({
+      hostMemory,
+      effectiveMemory: hostMemory,
+      constrained,
+      cpuBudget: { units: 4, source: "default" },
+    });
   });
 
   it("uses total host capacity and the smallest finite OS/ancestor limit", () => {
@@ -144,8 +161,41 @@ describe("constrained command policy", () => {
     expect(resourceCommand("playwright", ["test", "--workers", "4"], low)).toEqual(["test", "--workers=1"]);
   });
 
-  it.each(["pnpm", "node", "vitest", "playwright"])("keeps every argv unchanged on larger machines (%s)", (command) => {
+  it.each(["pnpm", "node", "vitest", "playwright"])("keeps every argv unchanged when neither memory-constrained nor CPU-budgeted (%s)", (command) => {
     const args = ["-r", "--workspace-concurrency", "8", "--max-old-space-size=6144", "--maxWorkers=8"];
     expect(resourceCommand(command, args, high)).toBe(args);
+  });
+
+  it("caps Vitest, Oxlint, and unset thread-pool env vars on high-RAM machines with a local CPU budget", () => {
+    const env = { NODE_OPTIONS: "--max-old-space-size=6144", CARGO_BUILD_JOBS: "2" };
+    expect(resourceEnvironment("pnpm", ["build"], env, highBudget4)).toEqual({
+      NODE_OPTIONS: "--max-old-space-size=6144",
+      CARGO_BUILD_JOBS: "2",
+      RUST_TEST_THREADS: "4",
+      RAYON_NUM_THREADS: "4",
+      TOKIO_WORKER_THREADS: "4",
+      ROLLDOWN_WORKER_THREADS: "4",
+      GOMAXPROCS: "4",
+      OXLINT_THREADS: "4",
+      UV_THREADPOOL_SIZE: "4",
+    });
+    expect(resourceCommand("vitest", ["run"], highBudget4)).toEqual(["run", "--maxWorkers=4"]);
+    expect(resourceCommand("vitest", ["run", "--maxWorkers=8"], highBudget4)).toEqual(["run", "--maxWorkers=8"]);
+    expect(resourceCommand("vitest", ["run", "--fileParallelism=false"], highBudget4)).toEqual(["run", "--fileParallelism=false"]);
+    expect(resourceCommand("oxlint", [], highBudget4)).toEqual(["--threads=4"]);
+    expect(resourceCommand("oxlint", [], highBudget4, 2048, { OXLINT_THREADS: "2" })).toEqual(["--threads=2"]);
+    expect(resourceCommand("oxlint", ["--threads=2"], highBudget4)).toEqual(["--threads=2"]);
+    expect(resourceCommand("node", ["--max-old-space-size=6144", "-e", "1"], highBudget4)).toEqual(["--max-old-space-size=6144", "-e", "1"]);
+  });
+
+  it("preserves low-memory single-worker Vitest cap even when a larger CPU budget is active", () => {
+    expect(resourceCommand("vitest", ["run"], lowBudget4)).toEqual(["run", "--maxWorkers=1", "--no-file-parallelism", "--maxConcurrency=1"]);
+    expect(resourceCommand("oxlint", [], lowBudget4)).toEqual(["--threads=4"]);
+    const env = { NODE_OPTIONS: "--max-old-space-size=6144" };
+    expect(resourceEnvironment("node", ["-e", "1"], env, lowBudget4)).toMatchObject({
+      NODE_OPTIONS: "--max-old-space-size=2048",
+      CARGO_BUILD_JOBS: "4",
+      GOMAXPROCS: "4",
+    });
   });
 });

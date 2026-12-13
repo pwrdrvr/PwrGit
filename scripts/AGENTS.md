@@ -24,11 +24,20 @@ at once.
 
 - Capacity is the lowest of host total, OS limit and every visible cgroup
   ancestor.
-- Below 16 GiB: 2048 MiB Node old space and one workspace or test worker.
-- At 16 GiB or above: argv and environment pass through unchanged.
+- Below 16 GiB: 2048 MiB Node old space, single-worker Vitest/Playwright/pnpm,
+  and the shared serial lock.
+- Outside CI (at any RAM size): `local-cpu-budget.mjs` resolves
+  `PWRAGENT_CPU_BUDGET` → active grant in
+  `<pwragentRoot>/runtime/machine-cpu-budgets/*.json` → 4-CPU fallback (clamped
+  to host CPUs), populates unset thread-pool env vars (`CARGO_BUILD_JOBS`,
+  `RUST_TEST_THREADS`, `RAYON_NUM_THREADS`, `TOKIO_WORKER_THREADS`,
+  `ROLLDOWN_WORKER_THREADS`, `GOMAXPROCS`, `OXLINT_THREADS`,
+  `UV_THREADPOOL_SIZE`), and caps `vitest` (`--maxWorkers`, when not low-memory
+  constrained to 1) and `oxlint` (`--threads`) unless explicitly overridden.
+- At 16 GiB or above: Node heap and serial lock are not applied.
 - CI (nonempty `CI` except `false`/`0`, or `GITHUB_ACTIONS=true`) bypasses the
-  cap, shared lane and worker limits. It keeps the job's environment, argv and
-  parallelism.
+  heap cap, CPU budget, shared lane and worker limits. It keeps the job's
+  environment, argv and parallelism.
 - Keep Vitest's default process isolation. SQLite staging supports native
   test workers separately from Electron.
 

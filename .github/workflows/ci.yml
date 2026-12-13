@@ -95,6 +95,7 @@ jobs:
             scripts/lib/cli-entrypoint.mjs
             scripts/resource-run.mjs
             scripts/lib/tool-processes.mjs
+            scripts/local-cpu-budget.mjs
             scripts/tool-resource-policy.mjs
             scripts/windows-tool-job.mjs
             scripts/windows-tool-job.ps1
@@ -124,6 +125,7 @@ jobs:
             scripts/lib/cli-entrypoint.mjs
             scripts/resource-run.mjs
             scripts/lib/tool-processes.mjs
+            scripts/local-cpu-budget.mjs
             scripts/tool-resource-policy.mjs
             scripts/windows-tool-job.mjs
             scripts/windows-tool-job.ps1
