@@ -87,13 +87,15 @@ describe("BrowserWindow factory chrome contract", () => {
 });
 
 describe("main startup window-control wiring order", () => {
-  it("wires window controls IPC and browser-window-created defaults before any await or window creation", () => {
+  it("wires window controls IPC and frame-state sync before any await or window creation, while keeping icon logging after initLogFile", () => {
     const indexSource = readFileSync(resolve(MAIN, "index.ts"), "utf8");
     const readyStart = indexSource.indexOf("app.whenReady().then(");
     expect(readyStart).toBeGreaterThan(-1);
     const body = indexSource.slice(readyStart);
 
     const wireControls = body.indexOf("wireWindowControlsBridge(");
+    const installFrameSync = body.indexOf("installWindowFrameSync(");
+    const initLog = body.indexOf("await initLogFile(");
     const installDefaults = body.indexOf("installWindowDefaults(");
     const firstAwait = body.indexOf("await ");
     const firstWindowOpen = Math.min(
@@ -110,12 +112,16 @@ describe("main startup window-control wiring order", () => {
     );
 
     expect(wireControls).toBeGreaterThan(-1);
+    expect(installFrameSync).toBeGreaterThan(-1);
+    expect(initLog).toBeGreaterThan(-1);
     expect(installDefaults).toBeGreaterThan(-1);
     expect(firstAwait).toBeGreaterThan(-1);
     expect(firstWindowOpen).toBeGreaterThan(-1);
     expect(wireControls).toBeLessThan(firstAwait);
-    expect(installDefaults).toBeLessThan(firstAwait);
+    expect(installFrameSync).toBeLessThan(firstAwait);
     expect(wireControls).toBeLessThan(firstWindowOpen);
+    expect(installFrameSync).toBeLessThan(firstWindowOpen);
+    expect(installDefaults).toBeGreaterThan(initLog);
     expect(installDefaults).toBeLessThan(firstWindowOpen);
   });
 });
