@@ -68,7 +68,7 @@ describe("window chrome platform parity", () => {
 describe("BrowserWindow factory chrome contract", () => {
   const factories = mainSourceFiles(MAIN)
     .filter((path) => readFileSync(path, "utf8").includes("new BrowserWindow("))
-    .map((path) => relative(REPO_ROOT, path));
+    .map((path) => relative(REPO_ROOT, path).replaceAll("\\", "/"));
 
   it("discovers all known BrowserWindow factories", () => {
     expect(factories.length).toBeGreaterThanOrEqual(6);
