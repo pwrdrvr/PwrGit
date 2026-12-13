@@ -203,6 +203,9 @@ export function ForgeProductSection(props: {
   const rows = hosts ?? [];
   const signedIn = new Set(readableHosts(status));
   const probed = state !== "unknown" && state !== "missing";
+  // Indexed once, not searched per row: a `gh` signed in to dozens of
+  // Enterprise hosts would otherwise scan the list once per row per render.
+  const answeredByHost = new Map((status?.hosts ?? []).map((entry) => [entry.host, entry]));
   const rowsWithStatus = rows.map((row) => {
     const connected = signedIn.has(row.host);
     // Enumeration can omit a host that the CLI can authenticate to.
@@ -213,7 +216,7 @@ export function ForgeProductSection(props: {
     // hand-added host does. Never on the product's answer alone: rows and
     // status are separate reads, and a row that landed first would show a
     // sign-in button under "signed in as …".
-    const answered = status?.hosts.find((entry) => entry.host === row.host);
+    const answered = answeredByHost.get(row.host);
     const offersSignIn =
       probed && row.enabled && answered !== undefined && answered.enabled && !answered.loggedIn;
     return { row, connected, needsSignIn, offersSignIn };
