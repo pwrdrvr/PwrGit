@@ -18,16 +18,26 @@ vi.mock("electron", () => ({
 
 const {
   applyWindowControl,
+  installWindowFrameSync,
   trackWindowFrameState,
   wireWindowControlsBridge
 } = await import("./window-controls-bridge");
 wireWindowControlsBridge();
 
-function fakeWindow(overrides: { maximized?: boolean; destroyed?: boolean } = {}) {
+function fakeWindow(
+  overrides: {
+    maximized?: boolean;
+    destroyed?: boolean;
+    minimizable?: boolean;
+    maximizable?: boolean;
+  } = {}
+) {
   let maximized = overrides.maximized ?? false;
   return {
     isDestroyed: vi.fn(() => overrides.destroyed ?? false),
     isMaximized: vi.fn(() => maximized),
+    isMinimizable: vi.fn(() => overrides.minimizable ?? true),
+    isMaximizable: vi.fn(() => overrides.maximizable ?? true),
     minimize: vi.fn(),
     maximize: vi.fn(() => {
       maximized = true;
@@ -120,5 +130,14 @@ describe("window frame state", () => {
     expect(control?.({ sender: {} }, "close")).toBeUndefined();
     const read = electronMock.handlers.get("pwrgit:window-control:state");
     expect(read?.({ sender: {} })).toBeNull();
+  });
+
+  it("installs browser-window-created frame sync at most once per app source", () => {
+    const on = vi.fn();
+    const source = { on };
+    installWindowFrameSync(source);
+    installWindowFrameSync(source);
+    expect(on).toHaveBeenCalledOnce();
+    expect(on).toHaveBeenCalledWith("browser-window-created", expect.any(Function));
   });
 });

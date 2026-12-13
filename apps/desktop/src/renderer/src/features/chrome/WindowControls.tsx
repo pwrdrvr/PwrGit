@@ -38,7 +38,12 @@ const glyph = {
  * double-click on the drag region, Super+Up or a tiling keybind all maximize
  * behind our back, and main pushes those through `onWindowFrameState`.
  */
-export function WindowControls(): ReactElement {
+export function WindowControls({
+  maximizable = true
+}: {
+  /** Omit Maximize/Restore on fixed-size windows that cannot maximize. */
+  maximizable?: boolean;
+} = {}): ReactElement {
   // The window's own maximize events are the truth, not this button's last
   // click: `maximize()` that the WM refuses fires nothing, and a maximize from
   // anywhere else fires all the same.
@@ -50,7 +55,7 @@ export function WindowControls(): ReactElement {
 
   const tip = useViewportTooltip();
   const run = useCallback((action: WindowControlAction): void => {
-    void window.pwrgit.runWindowControl(action);
+    void window.pwrgit?.runWindowControl(action);
   }, []);
 
   return (
@@ -66,24 +71,26 @@ export function WindowControls(): ReactElement {
           <path d="M4 8h8" />
         </svg>
       </button>
-      <button
-        type="button"
-        className="titlebar__control"
-        aria-label={maximized ? "Restore" : "Maximize"}
-        {...hoverTooltip(tip, maximized ? "Restore" : "Maximize")}
-        onClick={() => run("toggle-maximize")}
-      >
-        <svg {...glyph}>
-          {maximized ? (
-            <>
-              <rect x="3.5" y="6" width="6.5" height="6.5" rx="1.2" />
-              <path d="M6 3.5h4.5A2 2 0 0 1 12.5 6v4.5" />
-            </>
-          ) : (
-            <rect x="4" y="4" width="8" height="8" rx="1.4" />
-          )}
-        </svg>
-      </button>
+      {maximizable && (
+        <button
+          type="button"
+          className="titlebar__control"
+          aria-label={maximized ? "Restore" : "Maximize"}
+          {...hoverTooltip(tip, maximized ? "Restore" : "Maximize")}
+          onClick={() => run("toggle-maximize")}
+        >
+          <svg {...glyph}>
+            {maximized ? (
+              <>
+                <rect x="3.5" y="6" width="6.5" height="6.5" rx="1.2" />
+                <path d="M6 3.5h4.5A2 2 0 0 1 12.5 6v4.5" />
+              </>
+            ) : (
+              <rect x="4" y="4" width="8" height="8" rx="1.4" />
+            )}
+          </svg>
+        </button>
+      )}
       <button
         type="button"
         className="titlebar__control titlebar__control--close"

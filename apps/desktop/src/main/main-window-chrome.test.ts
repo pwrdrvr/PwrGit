@@ -20,11 +20,13 @@ describe("main window chrome", () => {
     }
   );
 
-  it("goes frameless on Linux, where nothing else is on offer", () => {
+  it("goes frameless with square corners on Linux, where nothing else is on offer", () => {
     // No overlay to reserve and no menu bar to suppress — Electron builds none
-    // for a frameless window, which is what `hidden` makes this.
+    // for a frameless window, which is what `hidden` makes this. `roundedCorners`
+    // stays false so Electron 43+ does not clip the square 1px `#root::after` edge.
     expect(mainWindowChromeOptions("dark", "linux")).toEqual({
-      titleBarStyle: "hidden"
+      titleBarStyle: "hidden",
+      roundedCorners: false
     });
   });
 

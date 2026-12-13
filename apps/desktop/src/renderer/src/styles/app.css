@@ -481,6 +481,7 @@ textarea,
    stay legible in both themes, and `--danger-base` is a mid red in one and a
    near-black red in the other. */
 .titlebar__controls {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -489,6 +490,7 @@ textarea,
 }
 
 .titlebar__control {
+  flex: 0 0 auto;
   appearance: none;
   border: 0;
   display: flex;
@@ -519,20 +521,14 @@ textarea,
 }
 
 /* Every window's own edge, on the one platform that draws us none.
-   Electron gives a frameless Linux window an `OpaqueFrameView`: no border, no
-   GTK shadow on X11, and no rounded corners — `roundedCorners` is a Windows
-   option, and the only way to round a frameless window's corners is to make it
-   transparent, which Electron documents as giving up resizing. So the edge is
-   a hairline we paint, and the corners stay square.
+   All PwrGit windows — main and auxiliary alike — run frameless on Linux with
+   `roundedCorners: false` so Electron 43+ keeps the corners square instead of
+   clipping this 1px hairline.
    Fixed and `pointer-events: none`, above every pane and modal (the ceiling
    elsewhere in this file is 140): it costs no layout and swallows no clicks.
    It goes away when the frame is flush with the screen — a maximized window
-   has no edge to show. `#root`, not the app shell: Settings, Logs and the
-   document windows keep the native Linux frame, whose border and shadow
-   vanish against our own dark surfaces, and they need the edge just as much.
-   On Wayland Electron does give frameless windows a GTK
-   drop shadow, which is what really separates a GNOME window from the one
-   behind it; on X11 this hairline is all there is. */
+   has no edge to show. On Wayland Electron also adds a GTK drop shadow; on
+   X11 this hairline is all there is. */
 :root[data-platform="linux"]:not([data-window-frame="maximized"]) #root::after {
   content: "";
   position: fixed;
@@ -550,6 +546,16 @@ textarea,
   margin-left: 16px;
   color: var(--text-muted);
   font: 500 11px/1 var(--font-sans);
+}
+
+@media (max-width: 460px) {
+  .auxiliary-titlebar .titlebar__wordmark {
+    display: none;
+  }
+
+  .auxiliary-titlebar__breadcrumb {
+    margin-left: 10px;
+  }
 }
 
 .auxiliary-titlebar__section {
@@ -21650,9 +21656,21 @@ button.agent-auth-node:focus-visible,
   color: var(--accent-on);
 }
 
-.agent-consent-window { padding: 28px; overflow: auto; height: 100vh; box-sizing: border-box; }
-
-.agent-consent-window { font: 14px/1.5 var(--font-sans); }
+.agent-consent-window {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font: 14px/1.5 var(--font-sans);
+}
+.agent-consent-window__content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 28px;
+  box-sizing: border-box;
+}
 .agent-consent-window h1 { font-size: 24px; margin-top: 0; }
 .agent-consent-window .settings-field { display: grid; gap: 6px; margin-bottom: 12px; }
 .agent-consent-window input, .agent-consent-window select {

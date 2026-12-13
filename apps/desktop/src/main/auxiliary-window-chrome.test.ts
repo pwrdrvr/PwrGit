@@ -42,8 +42,10 @@ describe("auxiliary window chrome", () => {
     expect(window.setMenuBarVisibility).not.toHaveBeenCalled();
   });
 
-  it("keeps the native Linux frame but hides its per-window menu", () => {
+  it("uses frameless custom chrome with square corners on Linux and hides its per-window menu", () => {
     expect(auxiliaryWindowChromeOptions("dark", "linux")).toEqual({
+      titleBarStyle: "hidden",
+      roundedCorners: false,
       autoHideMenuBar: true
     });
   });

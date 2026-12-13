@@ -750,6 +750,8 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
 }
 
 .auxiliary-titlebar__detail {
+  flex: 0 1 auto;
+  min-width: 0;
   color: var(--text-secondary);
   font: 11px var(--font-mono);
   white-space: nowrap;

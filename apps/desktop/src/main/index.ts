@@ -32,7 +32,7 @@ import { readAppIdentity, registerAppIdentityHandlers } from "./app-identity";
 import { registerAppDocumentHandlers } from "./app-document-handlers";
 import { wireAppMenuBridge } from "./app-menu-bridge";
 import {
-  trackWindowFrameState,
+  installWindowFrameSync,
   wireWindowControlsBridge
 } from "./window-controls-bridge";
 import { linuxWindowIconPath } from "./window-icon";
@@ -427,9 +427,9 @@ function installWindowDefaults(): void {
     logMain("warn", "app", "failed to load the window icon", { iconPath });
   }
 
+  installWindowFrameSync(app);
   app.on("browser-window-created", (_event, window) => {
     if (icon !== null && !icon.isEmpty()) window.setIcon(icon);
-    trackWindowFrameState(window);
   });
 }
 
@@ -470,6 +470,7 @@ if (!gotSingleInstanceLock) {
     const systemShutdown = watchSystemShutdown();
     wireAppMenuBridge();
     wireWindowControlsBridge();
+    installWindowDefaults();
     // App log: ring buffer + file, streamed to the Logs window (Help › Logs).
     // The file sits in the OS log directory (~/Library/Logs/PwrGit on macOS,
     // <userData>/logs elsewhere) beside the other Pwr apps, rather than in
@@ -499,7 +500,6 @@ if (!gotSingleInstanceLock) {
       checkPullWatchdogDeadlines();
     });
     installDevelopmentDockIcon();
-    installWindowDefaults();
     bus.register("logs:read", () => ok(readLogSnapshot()));
     // Render errors never kill the renderer process, so neither
     // render-process-gone nor anything else in main would see them otherwise.

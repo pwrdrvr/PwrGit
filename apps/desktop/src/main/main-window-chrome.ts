@@ -8,7 +8,7 @@ import {
 
 type MainChromeOptions = Pick<
   BrowserWindowConstructorOptions,
-  "titleBarOverlay" | "titleBarStyle" | "trafficLightPosition"
+  "roundedCorners" | "titleBarOverlay" | "titleBarStyle" | "trafficLightPosition"
 >;
 
 /**
@@ -49,6 +49,6 @@ export function mainWindowChromeOptions(
     };
   }
 
-  return { titleBarStyle: "hidden" };
+  return { titleBarStyle: "hidden", roundedCorners: false };
 }
 
