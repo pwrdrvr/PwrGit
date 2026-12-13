@@ -3552,10 +3552,12 @@ async function applyPullStash(
     if (!conflicts.ok) return conflicts;
     if (conflicts.value.stdout !== "") return ok({ conflicts: true });
   }
+  const gitOutput = `${applied.value.stderr}\n${applied.value.stdout}`.trim();
   return err({
     kind: "remote",
     code: "stash_reapply_failed",
-    message: `${applied.value.stderr}\n${applied.value.stdout}`.trim() || "Git could not restore the saved changes.",
+    message: gitOutput || "Git could not restore the saved changes.",
+    detail: gitOutput,
     cause: applied.value
   });
 }
@@ -3696,13 +3698,14 @@ export async function pullFastForward(
       if (!raw.ok && isPullTimeout(raw.error)) return raw;
       const detail = raw.ok
         ? `${raw.value.stderr}\n${raw.value.stdout}`.trim()
-        : raw.error.message;
+        : (raw.error.detail ?? raw.error.message);
       return err({
         kind: "remote",
         code: "pull_rollback_failed",
         message: `Pull failed, and PwrGit could not restore the original checkout.${
           stashed ? ` Your local changes remain in the stash. ${recoveryNote()}` : ""
         }${detail !== "" ? ` ${detail}` : ` git ${args.join(" ")} failed.`}`,
+        detail,
         cause: raw.ok ? raw.value : raw.error
       });
     };
@@ -3771,6 +3774,7 @@ export async function pullFastForward(
           kind: "remote",
           code: "stash_reapply_failed",
           message: `Pull failed and PwrGit restored the original commit, but your saved changes could not be reapplied. ${recoveryNote()} ${restored.error.message}`,
+          detail: restored.error.detail ?? restored.error.message,
           cause: restored.error
         });
       }
@@ -3830,7 +3834,8 @@ export async function pullFastForward(
     return err({
       kind: "remote",
       code,
-      message: stashed ? `${reason} Local changes restored. ${recoveryNote()}` : reason
+      message: stashed ? `${reason} Local changes restored. ${recoveryNote()}` : reason,
+      ...(code === "not_fast_forward" ? {} : { detail: message })
     });
   }
 
@@ -3849,7 +3854,8 @@ export async function pullFastForward(
     if (!restored.ok) return err({
       ...restored.error,
       code: isPullTimeout(restored.error) ? restored.error.code : "stash_reapply_failed",
-      message: `Pull fast-forwarded, but your saved changes could not be fully restored. ${recoveryNote()} ${restored.error.message}`
+      message: `Pull fast-forwarded, but your saved changes could not be fully restored. ${recoveryNote()} ${restored.error.message}`,
+      detail: restored.error.detail ?? restored.error.message
     });
     succeeded = true;
     return ok({

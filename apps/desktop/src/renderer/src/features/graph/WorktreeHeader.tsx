@@ -1195,13 +1195,14 @@ export function WorktreeHeader({
       status.settle({
         status: "error",
         summary: `${kind} failed — ${firstLine}`,
-        detail
+        detail,
+        ...(error.detail === undefined ? {} : { gitOutput: error.detail })
       });
     if (carried) return;
     showErrorToast({
       title: `${kind} failed`,
       message: firstLine,
-      detail,
+      ...(detail.trim() === "" ? {} : { detail }),
       subject: { repoId: repo.id }
     });
   };

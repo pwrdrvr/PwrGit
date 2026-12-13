@@ -416,4 +416,37 @@ describe("ToastHost", () => {
       }
     }
   });
+
+  it("omits empty or whitespace detail paragraphs and avoids duplicating identical detail on Copy", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true
+    });
+
+    await act(async () => {
+      showErrorToast({
+        key: "detail-hygiene",
+        title: "Pull failed",
+        message: "Pull stalled during fetching after 15m 0s.",
+        detail: "   "
+      });
+    });
+    expect(container.querySelector(".app-toast__detail")).toBeNull();
+
+    await act(async () => {
+      showErrorToast({
+        key: "detail-hygiene",
+        title: "Fetch failed",
+        message: "fatal: unreachable",
+        detail: "fatal: unreachable"
+      });
+    });
+    expect(container.querySelector(".app-toast__detail")).toBeNull();
+    const copy = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Copy error"]'
+    );
+    await act(async () => copy?.click());
+    expect(writeText).toHaveBeenCalledWith("Fetch failed\nfatal: unreachable");
+  });
 });
