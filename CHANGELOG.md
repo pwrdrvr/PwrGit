@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.76.1 - 2026-12-12
+
+- Linux updates - Keep administrator authorization working after an in-app restart and report canceled or failed DEB installs accurately.
+- Git remotes - Offer to test an SSH URL when GitHub HTTPS authentication fails in more remote operations.
+- Git settings - Show which Git version is in use and let you switch back to the bundled version.
+- Contributions - Keep chart labels from intercepting hover over nearby bars and make the view more responsive as activity grows.
+
 ## v0.76.0 - 2026-12-12
 
 - Menus - Use more compact menus and copy a repository’s forge URL or its fork parent URL from the repository menu.
