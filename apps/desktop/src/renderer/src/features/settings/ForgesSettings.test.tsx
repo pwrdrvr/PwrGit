@@ -75,8 +75,10 @@ beforeEach(() => {
   (window as unknown as { pwrgit: { platform: string } }).pwrgit = { platform: "darwin" };
   listener = undefined;
   rows = [];
-  mocks.subscribe.mockImplementation((_channel: string, cb: typeof listener) => {
-    listener = cb;
+  mocks.subscribe.mockImplementation((channel: string, cb: typeof listener) => {
+    // Keyed by channel: each sign-in door subscribes to its own events too,
+    // and the last subscription must not stand in for the status push.
+    if (channel === "forge:statusChanged") listener = cb;
     return unsubscribe;
   });
   container = document.createElement("div");

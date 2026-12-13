@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   changeRequestNoun,
   FORGE_HOST_LABEL_MAX,
@@ -19,7 +19,8 @@ import {
   type SettingsChipTone
 } from "./SettingsLayout";
 import { SettingsSwitch } from "./SettingsSwitch";
-import { AddForgeHostField } from "./AddForgeHostField";
+import { ForgeSelfHostedDoor, ForgeSignInDoor, ForgeTerminalLine } from "./ForgeSignIn";
+import { copyText } from "../../lib/copyText";
 import { currentPlatform } from "../../lib/platform";
 import { dispatch } from "../../lib/pwrgit";
 
@@ -196,16 +197,43 @@ export function ForgeProductSection(props: {
 }) {
   const { kind, hosts, status } = props;
   const state = forgeProductState(status);
-  const { label, addHost } = forgeProduct(kind);
+  const { label, cli, saasHost, signIn } = forgeProduct(kind);
   const rows = hosts ?? [];
   const signedIn = new Set(readableHosts(status));
+  const probed = state !== "unknown" && state !== "missing";
   const rowsWithStatus = rows.map((row) => {
     const connected = signedIn.has(row.host);
     // Enumeration can omit a host that the CLI can authenticate to.
     const needsSignIn = row.origin === "config" && row.enabled &&
       state !== "missing" && !connected;
-    return { row, connected, needsSignIn };
+    // A door wherever the probe has answered "not signed in" for a host that
+    // is on — a CLI-reported host whose token expired needs one as much as a
+    // hand-added host does. Never before the probe answers: every row would
+    // flash a sign-in button and then lose it.
+    const offersSignIn = probed && row.enabled && !connected;
+    return { row, connected, needsSignIn, offersSignIn };
   });
+  /**
+   * The hosted service's own row, when nothing else gives it one.
+   *
+   * The one thing nearly everyone opening a signed-out card came to do, and it
+   * used to have no control at all (Forge Sign-In - UX Review, 1a). Shown
+   * whenever the hosted service is not readable and has no row of its own —
+   * also beside a connected Enterprise host, since signing in there says
+   * nothing about github.com.
+   */
+  const saasDoor =
+    props.hosts !== undefined &&
+    probed &&
+    state !== "off" &&
+    !rows.some((row) => row.host === saasHost) &&
+    !(status?.assumedHost?.host === saasHost && status.assumedHost.loggedIn);
+  const [terminalCopied, setTerminalCopied] = useState(false);
+  useEffect(() => {
+    if (!terminalCopied) return;
+    const timer = window.setTimeout(() => setTerminalCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [terminalCopied]);
   // The account select per host, so "Use active account" can hand focus to
   // the control that now shows the choice it just made.
   const [accountSelects] = useState(() => ({
@@ -238,15 +266,33 @@ export function ForgeProductSection(props: {
             chipKind: STATE_TONES[state]
           })}
     >
+      {saasDoor ? (
+        <SettingsField
+          label={saasHost}
+          sub={signIn.saasSub}
+          control={
+            <ForgeSignInDoor
+              kind={kind}
+              host={saasHost}
+              idleHelp={
+                <>
+                  <code>{cli}</code> keeps the credential in your keychain.
+                  PwrGit never sees a password and stores no token.
+                </>
+              }
+            />
+          }
+        />
+      ) : null}
       {props.hosts === undefined ? (
         <SettingsField
           label="Checking…"
           control={<span className={settingsChipClass()}>Reading</span>}
         />
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && !saasDoor ? (
         <p className="settings-empty">{emptyNote(kind, state)}</p>
       ) : (
-        rowsWithStatus.map(({ row, connected, needsSignIn }) => (
+        rowsWithStatus.map(({ row, connected, needsSignIn, offersSignIn }) => (
           <SettingsField
             key={row.host}
             label={row.host}
@@ -299,9 +345,12 @@ export function ForgeProductSection(props: {
             }
             help={
               <>
+                {offersSignIn ? (
+                  <ForgeSignInDoor kind={row.kind} host={row.host} />
+                ) : null}
                 {needsSignIn ? (
                   <span>
-                    Not signed in. Run <code>{signInCommand(row)}</code>
+                    Or run <code>{signInCommand(row)}</code> in a terminal.
                   </span>
                 ) : null}
                 {/* An env-pinned or switched-off row still needs its
@@ -375,10 +424,10 @@ export function ForgeProductSection(props: {
           there is no binary to sign in with, and the remedy below says so. */}
       {state === "missing" ? null : (
         <SettingsField
-          label="Add a host"
-          sub={addHost.sub}
+          label={signIn.selfHostedLabel}
+          sub={signIn.selfHostedSub}
           control={
-            <AddForgeHostField
+            <ForgeSelfHostedDoor
               kind={kind}
               listed={props.listed}
               // Genuinely unavailable, not in-flight: until the list has loaded
@@ -386,12 +435,27 @@ export function ForgeProductSection(props: {
               // an add that lands on an existing host rewrites its product —
               // routing that instance at the wrong CLI.
               unavailable={props.loading}
+              signedIn={[...signedIn]}
               onAdd={props.onAdd}
             />
           }
         />
       )}
-      {state === "unknown" || status === undefined ? null : (
+      {/* Signed out: the doors above are the remedy, and the terminal is
+          the quiet last line rather than a "What to do" row that sent every
+          reader there first. */}
+      {state === "signedOut" && status !== undefined ? (
+        <ForgeTerminalLine
+          command={signInCommandFor(status)}
+          copied={terminalCopied}
+          onCopy={() => {
+            void copyText(signInCommandFor(status))
+              .then(() => setTerminalCopied(true))
+              .catch(() => {});
+          }}
+        />
+      ) : null}
+      {state === "unknown" || state === "signedOut" || status === undefined ? null : (
         <SettingsField
           label={blocks(state) ? "What to do" : "Available in PwrGit"}
           control={
@@ -764,7 +828,7 @@ function describeProduct(
       </>
     );
   }
-  return `No host is signed in to read ${noun} from.${tally}`;
+  return `Sign in to read ${noun}.${tally}`;
 }
 
 /** Only said when it is not already obvious from the rows — with every host on,
@@ -819,8 +883,7 @@ function emptyNote(kind: ForgeKind, state: ForgeProductState): ReactNode {
   }
   return (
     <>
-      <code>{cli}</code> is not signed in to a {label} host. Sign in from a
-      terminal, then re-check — or add the instance below.
+      <code>{cli}</code> is not signed in to a {label} host yet.
     </>
   );
 }
@@ -950,9 +1013,20 @@ function capabilities(status: ForgeStatus): ReactNode {
  * any of them moves the state, and the rows above own the full per-host list.
  */
 export function signInCommandFor(status: ForgeStatus): string {
+  const host = signInHostFor(status);
+  return host === forgeProduct(status.kind).saasHost
+    ? forgeSignInCommand(status.kind)
+    : forgeSignInCommand(status.kind, host);
+}
+
+/**
+ * The host a signed-out product's one door signs in to — the same host
+ * `signInCommandFor` names, so the button and the command beside it can never
+ * point at two different instances.
+ */
+export function signInHostFor(status: ForgeStatus): string {
+  const saas = forgeProduct(status.kind).saasHost;
   const waiting = awaitingSignIn(status);
-  if (waiting.length === 0 || waiting.includes(forgeProduct(status.kind).saasHost)) {
-    return forgeSignInCommand(status.kind);
-  }
-  return forgeSignInCommand(status.kind, waiting[0]);
+  if (waiting.length === 0 || waiting.includes(saas)) return saas;
+  return waiting[0] ?? saas;
 }

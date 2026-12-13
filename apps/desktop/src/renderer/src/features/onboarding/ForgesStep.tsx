@@ -18,10 +18,12 @@ import {
   forgeProductState,
   forgeStateSentence,
   signInCommandFor,
+  signInHostFor,
   STATE_LABELS,
   type ForgeProductState
 } from "../settings/ForgeProductSection";
 import { FORGE_FOCUS_RECHECK_MIN_MS, FORGE_RECHECK_MS } from "../settings/useForgeStatuses";
+import { ForgeSignInDoor } from "../settings/ForgeSignIn";
 
 /** "Copied" is feedback, not a state, and reverts like Settings' does. */
 const COPIED_MS = 2_000;
@@ -222,8 +224,8 @@ export function ForgesStep(props: { forges: ForgeStatus[] | undefined }) {
           {/* Two lines at most: a third pushes the 600px window's dialog
               past its 552px cap. */}
           Optional — PwrGit works without one, minus change-request state. It
-          reads each forge through its own CLI and never asks for a token; all
-          of this stays in Settings › Forges.
+          reads each forge through its own CLI and keeps no token of its own;
+          all of this stays in Settings › Forges.
         </p>
       </div>
       {/* One live region for the step, as Settings → Forges has: a sentence
@@ -330,21 +332,36 @@ function ForgePanel(props: {
     );
   }
   if (state === "signedOut" && status !== undefined) {
+    const host = signInHostFor(status);
+    const command = signInCommandFor(status);
     return (
       <>
         <p className="onboarding-wizard__forge-sentence">
-          <code>{product.cli}</code> is installed. Sign in with it — it opens a
-          browser or asks for a token, and keeps the credential itself.
+          <code>{product.cli}</code> is installed. Sign in and it keeps the
+          credential — PwrGit never sees a password.
         </p>
-        <div className="onboarding-wizard__forge-steps">
-          <CommandWell
-            command={signInCommandFor(status)}
-            copied={props.copied}
-            onCopy={props.onCopy}
-          />
-        </div>
+        {/* The same door Settings › Forges has (Forge Sign-In - UX Review,
+            4e), keyed by host so a re-probe that names another one starts
+            it fresh. The command well it replaces is now the one-line "or
+            run" beneath it: a 552px dialog has no room for both. */}
+        <ForgeSignInDoor
+          key={host}
+          kind={kind}
+          host={host}
+          browserLabel={`Sign in to ${host}`}
+        />
         <div className="onboarding-wizard__forge-foot">
-          <TerminalHint commands={1} />
+          <span>
+            or run <code>{command}</code>
+          </span>
+          <button
+            type="button"
+            className="onboarding-wizard__forge-link"
+            aria-label={`Copy ${command}`}
+            onClick={() => props.onCopy(command)}
+          >
+            {props.copied === command ? "Copied" : "Copy"}
+          </button>
         </div>
       </>
     );

@@ -5,6 +5,7 @@ export * from "./types";
 export * from "./forge-host-name";
 export * from "./forge-host-account";
 export * from "./forge-product";
+export * from "./forge-sign-in";
 export * from "./change-request-query";
 export * from "./search-name";
 export * from "./forge-remote";

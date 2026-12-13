@@ -18186,17 +18186,214 @@ body.is-col-resizing {
   min-width: calc(8ch + 18px);
   max-width: calc(24ch + 18px);
 }
-/* The add-host field takes a whole hostname. */
-.settings-input--host {
-  width: 26ch;
-  max-width: 100%;
-  height: 28px;
-}
-.settings-add-host {
+/* ---- Forge sign-in doors (ForgeSignIn.tsx) ----
+   Forge Sign-In - UX Review, 3a and 4. One door per host: buttons, then the
+   device code, then the outcome, swapped in place so nothing around it moves. */
+.forge-door,
+.forge-door__token,
+.forge-door__self {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  align-items: flex-start;
+  gap: 7px;
   min-width: 0;
+  width: 100%;
+}
+.forge-door__help {
+  font: 400 11px/1.5 var(--font-sans);
+  color: var(--text-subtle);
+  max-width: 54ch;
+}
+.forge-door__help code,
+.forge-door__lead code,
+.forge-door__wait code,
+.forge-door__terminal code {
+  font: 500 11px var(--font-mono);
+  color: var(--text-secondary);
+}
+.forge-door__help code.forge-door__scope {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 2px 5px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel-elevated);
+  font-size: 10.5px;
+  line-height: 1.2;
+}
+/* The device code is the hero: big, mono, spaced so it reads off the screen
+   and into another device without a misread 0/O. */
+.forge-door__device {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  max-width: 460px;
+  padding: 14px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-lg);
+  background: var(--accent-soft);
+}
+.forge-door__lead {
+  font: 400 11.5px/1.45 var(--font-sans);
+  color: var(--text-secondary);
+}
+.forge-door__code {
+  font: 650 26px/1 var(--font-mono);
+  letter-spacing: 0.16em;
+  color: var(--text-primary);
+  user-select: all;
+}
+.forge-door__pending {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.forge-door__wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: 400 11.5px/1.4 var(--font-sans);
+  color: var(--text-secondary);
+}
+.forge-door__spinner {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--accent-border);
+  border-top-color: var(--accent);
+  animation: pg-spin 700ms linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .forge-door__spinner {
+    animation: none;
+  }
+}
+.forge-door__done {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--success-soft);
+  color: var(--success-text);
+  font: 550 12px/1.4 var(--font-sans);
+}
+.forge-door__done svg {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.forge-door__token-row,
+.forge-door__host-row {
+  width: 100%;
+  flex-wrap: nowrap;
+}
+/* A token is pasted, never read back, so the box only has to be wide enough
+   to see that something landed in it. */
+.settings-input--token {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 320px;
+  height: 32px;
+  font-size: 12.5px;
+}
+/* The self-hosted hostname box. Replaces the 26ch × 28px placeholder-only field
+   that read as a stray filter (UX Review 1a): 32px, as wide as the column
+   allows, with an https:// prefix that frames what to type and is not part of
+   the value. The ring sits on the wrapper because the input is borderless. */
+.settings-hostbox {
+  display: flex;
+  align-items: stretch;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 340px;
+  height: 32px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  cursor: text;
+}
+.settings-hostbox:focus-within {
+  border-color: var(--accent-border);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+  scroll-margin: 4px;
+}
+.settings-hostbox__pre {
+  display: flex;
+  align-items: center;
+  padding: 0 1px 0 10px;
+  font: 500 12.5px/1 var(--font-mono);
+  color: var(--text-subtle);
+  user-select: none;
+}
+.settings-hostbox__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 10px 0 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: 500 12.5px/1 var(--font-mono);
+}
+.settings-hostbox__input::placeholder {
+  color: var(--text-subtle);
+}
+.forge-door__chosen {
+  font: 600 12.5px/1.3 var(--font-mono);
+  color: var(--text-primary);
+}
+.forge-door__chosen-pre {
+  color: var(--text-subtle);
+  font-weight: 500;
+}
+/* The terminal, demoted to the card's quiet last line. */
+.forge-door__terminal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 4px 0 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  font: 400 11.5px/1.5 var(--font-sans);
+  color: var(--text-subtle);
+}
+/* The Setup step has to fit a 552px dialog with the code on screen (the
+   tallest state; e2e/forge-sign-in.spec.ts measures it at a 600px window), so
+   there the lead and the code share a row and the box is tighter. */
+.onboarding-wizard__panel .forge-door__device {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  max-width: 540px;
+  padding: 11px 14px;
+}
+.onboarding-wizard__panel .forge-door__device .forge-door__code {
+  font-size: 22px;
+}
+.onboarding-wizard__panel .forge-door__device > .settings-field__actions,
+.onboarding-wizard__panel .forge-door__device > .forge-door__wait {
+  flex-basis: 100%;
+}
+.onboarding-wizard__panel .forge-door,
+.onboarding-wizard__panel .forge-door__device,
+.onboarding-wizard__panel .forge-door__pending,
+.onboarding-wizard__panel .forge-door__token,
+.onboarding-wizard__panel .forge-door__done {
+  margin-top: 10px;
 }
 /* One sentence under a product's host rows that every short-name field is
    described by. */

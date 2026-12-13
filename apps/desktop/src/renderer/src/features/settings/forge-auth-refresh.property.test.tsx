@@ -101,6 +101,8 @@ async function withForges(
       throw new Error(`Unexpected command ${channel}`);
     },
     on: (channel, listener) => {
+      // Sign-in doors listen for their own attempts; none starts here.
+      if (channel === "forge:signInChanged") return () => {};
       if (channel !== "forge:statusChanged") throw new Error(`Unexpected event ${channel}`);
       return status.onChange((forges) => {
         if (!holdPushes) listener({ forges } satisfies EventPayload<"forge:statusChanged">);
@@ -180,7 +182,7 @@ async function replayLogin(
     fixture.setLogin(nextLogin);
     await fixture.enter(route, focusEvents);
     if (nextLogin === null) {
-      expect(fixture.row()).toContain(`Not signed in. Run gh auth login --hostname ${GHE}`);
+      expect(fixture.row()).toContain(`Or run gh auth login --hostname ${GHE} in a terminal.`);
       expect(fixture.row()).not.toContain(`signed in as ${initialLogin}`);
     } else {
       expect(fixture.row()).toContain(`signed in as ${nextLogin}`);

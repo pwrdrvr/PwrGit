@@ -24,6 +24,7 @@ import type { CloneHistoryLimit, DeepenHistoryMode, DeepenHistoryResult } from "
 import { DEFAULT_HOT_CPU_RULES, type HotCpuCaptureRules, type HotCpuRuleOverride } from "./hot-cpu-rules";
 import type { StartupCpuProfileCapturedEvent } from "./startup-cpu-profile";
 import type { ForgeHostMap } from "./forge-remote";
+import type { ForgeSignInEvent } from "./forge-sign-in";
 import type { ContributionAccountScope, ContributionCoverage, ContributionIdentity, ContributionLedger, ContributionProgress, ContributionSyncMode } from "./contributions";
 import type { GhDefaultRepository, HookRun, IgnoreDestination, IgnoreOptions, IgnorePatternChoice, IgnoredSummary, RepositorySetup, SetupIgnoreTest } from "./git-discovery";
 import type { MaintenanceScope, MaintenanceAction, MaintenanceSummary, MaintenanceProgress, MaintenanceCurrent, BranchCleanupKeepDays } from "./maintenance";
@@ -1685,6 +1686,32 @@ export interface Commands {
     };
   };
   /**
+   * Start a browser (device-code) sign-in to one host through its CLI.
+   *
+   * Answers at once with the attempt's id; the code, the URL to open and the
+   * outcome arrive as `forge:signInChanged`. A second start for the same host
+   * cancels the first. Refused for a host whose product cannot run the browser
+   * flow there (`forgeSignInMethods`).
+   */
+  "forge:signInStart": {
+    req: { kind: ForgeKind; host: string };
+    res: { attemptId: string };
+  };
+  /**
+   * Sign in to one host with a pasted token, handed to the CLI on stdin.
+   * Resolves once the host reads as signed in, or with the reason it does not.
+   * The token is never logged, echoed or kept.
+   */
+  "forge:signInToken": {
+    req: { kind: ForgeKind; host: string; token: string };
+    res: { account?: string };
+  };
+  /** Stop a browser sign-in and the CLI it started. Unknown ids are a no-op. */
+  "forge:signInCancel": {
+    req: { attemptId: string };
+    res: null;
+  };
+  /**
    * Every locally proven identity for these exact commits. Strictly a cache
    * read: it never asks a forge and never starts a refresh, however stale a
    * row is. Refreshing is the people store's decision (`people:replaceInterest`).
@@ -3023,6 +3050,8 @@ export interface Events {
    * the affected surfaces instead of re-probing.
    */
   "forge:statusChanged": { forges: ForgeStatus[] };
+  /** A step of a browser sign-in started with `forge:signInStart`. */
+  "forge:signInChanged": ForgeSignInEvent;
   /**
    * The people store learned something new about some of a worktree's commit
    * authors — a targeted delta keyed by `commitAuthorPersonKey`.

@@ -168,11 +168,15 @@ function addField(kind: Kind): HTMLInputElement {
   return found;
 }
 
-/** Its Add button: visible "Add", named after the field (SC 2.5.3). */
+/** Its Continue button — the self-hosted door's first step, beside the field.
+ *  Named `addButton` because every test below is about adding a host; the
+ *  add itself is "Add without signing in", one step later (`add`). */
 function addButton(kind: Kind): HTMLButtonElement {
-  const name = `Add ${forgeProduct(kind).addHost.field}`;
-  const found = container.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
-  if (found === null) throw new Error(`no add button for ${kind}`);
+  const row = addField(kind).closest(".forge-door__host-row");
+  const found = [...(row?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+    (candidate) => candidate.textContent?.trim() === "Continue"
+  );
+  if (found === undefined) throw new Error(`no Continue button for ${kind}`);
   return found;
 }
 
@@ -188,10 +192,22 @@ async function typeHostname(kind: Kind, value: string): Promise<void> {
   });
 }
 
-/** Type a hostname into a product's add field and submit. */
+/** The self-hosted door's second step: list the host without signing in. */
+function addWithoutSigningIn(): HTMLButtonElement | undefined {
+  return [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+    (candidate) => candidate.textContent?.trim() === "Add without signing in"
+  );
+}
+
+/** Type a hostname into a product's self-hosted field, continue, and add it
+ *  without signing in — the old add-host path, one step further in. When the
+ *  first step refuses the host, there is no add to click and the refusal is
+ *  what the caller asserts. */
 async function add(kind: Kind, hostname: string): Promise<void> {
   await typeHostname(kind, hostname);
   await click(addButton(kind));
+  const addWithout = addWithoutSigningIn();
+  if (addWithout !== undefined) await click(addWithout);
 }
 
 /** The short-name box on one host's row. */
@@ -352,6 +368,9 @@ describe("Settings → Forges — adding a host by hand", () => {
     // Main is what turns the entry into a row; stand in for it having stored it.
     rows = [...rows, added({ host: "ghe.acme-inc.com", kind: "github", cli: "gh" })];
     await click(addButton("github"));
+    // Continue offers the sign-in door first; the add is the step after it.
+    expect(container.textContent).toContain("Sign in with browser");
+    await click(addWithoutSigningIn()!);
 
     // `enabled: true` is not decoration. Main MERGES into the stored entry, so
     // a stale `enabled:false` from a since-signed-out CLI would otherwise
@@ -393,10 +412,23 @@ describe("Settings → Forges — adding a host by hand", () => {
     ]);
   });
 
-  it("refuses a pasted URL in front of the user instead of writing one main drops", async () => {
+  it("takes a pasted address-bar URL as its host, canonicalized as main will store it", async () => {
+    // People paste what is in their address bar. The old field refused it;
+    // the self-hosted door keeps only the host, so what is written is still
+    // a key main can canonicalize.
     await render();
 
-    await add("github", "https://ghe.acme-inc.com/");
+    await add("github", "https://GHE.acme-inc.com/login?return_to=%2F");
+
+    expect(writes).toEqual([
+      { forgeHosts: { "ghe.acme-inc.com": { kind: "github", enabled: true } } }
+    ]);
+  });
+
+  it("refuses what is not a hostname in front of the user instead of writing one main drops", async () => {
+    await render();
+
+    await add("github", "https://ghe.acme-inc.com:8443/");
 
     expect(writes).toEqual([]);
     // Names no specific cause: the shared regex also rejects underscores, a
@@ -404,7 +436,7 @@ describe("Settings → Forges — adding a host by hand", () => {
     // those users they had done something they had not.
     expect(alertIn(section("GitHub"))).toContain("That is not a hostname");
     // What they typed stays, so the fix is one edit away.
-    expect(addField("github").value).toBe("https://ghe.acme-inc.com/");
+    expect(addField("github").value).toBe("https://ghe.acme-inc.com:8443/");
   });
 
   it("refuses a host already on the list rather than writing a no-op", async () => {
@@ -433,15 +465,14 @@ describe("Settings → Forges — adding a host by hand", () => {
     forges = () => statuses(false);
     await render([]);
 
-    // Each product says which CLI is not signed in, in its own section. Both
-    // sentences are built from the registry, so a third product gets a third
-    // accurate one.
-    expect(section("GitHub").textContent).toContain(
-      "gh is not signed in to a GitHub host"
-    );
-    expect(section("GitLab").textContent).toContain(
-      "glab is not signed in to a GitLab host"
-    );
+    // Each product leads with its own hosted service and a way in — the
+    // control the signed-out card used to lack (Forge Sign-In - UX Review,
+    // 1a). Both rows are built from the registry, so a third product gets a
+    // third accurate one.
+    expect(section("GitHub").textContent).toContain("github.com");
+    expect(section("GitHub").textContent).toContain("Sign in with browser");
+    expect(section("GitLab").textContent).toContain("gitlab.com");
+    expect(section("GitLab").textContent).toContain("Sign in with browser");
     await typeHostname("github", "ghe.acme-inc.com");
     expect(addButton("github").disabled).toBe(false);
   });
@@ -497,7 +528,7 @@ describe("Settings → Forges — adding a host by hand", () => {
     // React bails out of a state update to the same string, so resubmitting an
     // unchanged bad value left the alert node untouched and a reader silent.
     await render();
-    await typeHostname("github", "https://ghe.acme-inc.com/");
+    await typeHostname("github", "ghe_acme.example");
 
     await click(addButton("github"));
     const first = section("GitHub").querySelector("[role='alert']");
@@ -514,8 +545,9 @@ describe("Settings → Forges — adding a host by hand", () => {
     // direct dispatches, so only a synchronous ref can gate this.
     await render();
     await typeHostname("github", "ghe.acme-inc.com");
+    await click(addButton("github"));
 
-    const confirm = addButton("github");
+    const confirm = addWithoutSigningIn()!;
     await act(async () => {
       confirm.click();
       confirm.click();
@@ -664,9 +696,9 @@ describe("Settings → Forges — one section per product", () => {
     forges = () => statuses(false);
     await render([host({ host: "github.com" })]);
 
-    expect(section("GitLab").textContent).toContain(
-      "glab is not signed in to a GitLab host"
-    );
+    // Its own hosted service and its own way in, not the other product's.
+    expect(section("GitLab").textContent).toContain("gitlab.com");
+    expect(section("GitLab").textContent).toContain("Sign in with browser");
     expect(section("GitLab").contains(addField("gitlab"))).toBe(true);
   });
 
