@@ -314,8 +314,8 @@
           <span class="dv-tname">3a, every state it passes through</span>
         </div>
         <p class="dv-sub">
-          The sign-in row swaps its control in place &mdash; the card never grows a modal, and the rows above and below do
-          not move. Focus follows the reader&rsquo;s own action only: <i>Sign in</i> &rarr; the code&rsquo;s copy button;
+          The sign-in row swaps its control in place &mdash; nothing opens over the card, and the rows above it do not move
+          (the code box is taller than the buttons, so the rows below step down once and back). Focus follows the reader&rsquo;s own action only: <i>Sign in</i> &rarr; the code&rsquo;s copy button;
           <i>Use a token</i> &rarr; the token field; Cancel &rarr; back to the button it came from.
         </p>
         <div class="dv-opts">
@@ -408,6 +408,38 @@
           &ldquo;Sign in another account&rdquo; door beside it is the gap) &middot; sign out from the row &middot; the clone
           dialog&rsquo;s &ldquo;signed out: run &hellip;&rdquo; hint could carry the same button.
         </p>
+      </div>
+      <!-- ================= TURN 5 ================= -->
+      <div class="dv-turn">
+        <div class="dv-thd">
+          <a class="dv-tid" href="#t5" id="t5">5</a>
+          <span class="dv-tname">As shipped &mdash; harness renders of the real components</span>
+        </div>
+        <p class="dv-sub">
+          Built from the branch with <code>e2e/forge-sign-in.spec.ts</code>: the real Settings window and Setup wizard,
+          the shipping stylesheet and fonts, against a fake bridge that plays main&rsquo;s half of a sign-in. Every host,
+          account, code and token is contrived. The spec also measures what the operator complained about: the hostname
+          box is 32px tall and at least 280px wide, the code&rsquo;s copy button takes focus, and the Setup step still
+          fits its 552px dialog at a 600px window with a code on screen.
+        </p>
+        <div class="dv-opts">
+          <div class="dv-opt" id="o5a">
+            <div class="dv-olabel"><a class="dv-oid" href="#o5a">5a</a><span>Signed out, light. Compare 1a.</span></div>
+            <div class="dv-card"><img src="assets/forge-signin-shipped-signed-out.png" alt="The shipped GitLab card signed out: gitlab.com with Sign in with browser and Use a token, a Self-managed GitLab row with an https:// hostname box and Continue, and the terminal command as the last line." width="739" style="display: block; width: 739px; height: auto;" /></div>
+          </div>
+          <div class="dv-opt" id="o5b">
+            <div class="dv-olabel"><a class="dv-oid" href="#o5b">5b</a><span>The device code, dark.</span></div>
+            <div class="dv-card"><img src="assets/forge-signin-shipped-device-code.png" alt="The shipped device-code state: the code WDJBMJHT in large mono type, Copy code and open gitlab.com, Cancel, and a waiting line." width="739" style="display: block; width: 739px; height: auto;" /></div>
+          </div>
+          <div class="dv-opt" id="o5c">
+            <div class="dv-olabel"><a class="dv-oid" href="#o5c">5c</a><span>Self-managed GitLab after Continue: a pasted address-bar URL became its host; the token form is the way in.</span></div>
+            <div class="dv-card"><img src="assets/forge-signin-shipped-self-managed.png" alt="The shipped self-managed state: https://gitlab.acme.dev, a focused token field with Sign in and Cancel, the required scopes, a link to create a token, and Add without signing in." width="739" style="display: block; width: 739px; height: auto;" /></div>
+          </div>
+          <div class="dv-opt" id="o5d">
+            <div class="dv-olabel"><a class="dv-oid" href="#o5d">5d</a><span>Setup &rsaquo; Forges at the smallest window, code on screen.</span></div>
+            <div class="dv-card"><img src="assets/forge-signin-shipped-wizard.png" alt="The shipped Setup wizard Forges step with the GitLab device code shown inside the panel, still inside the dialog." width="712" style="display: block; width: 712px; height: auto;" /></div>
+          </div>
+        </div>
       </div>
     </x-dc>
   </body>
