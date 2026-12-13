@@ -678,4 +678,80 @@ describe("live Contributions window", () => {
       { numRuns: 100 }
     );
   });
+
+  it("keeps the chart tooltip mounted when moving between sibling bars and hides on chart exit", async () => {
+    await mount();
+    const barsGroup = container.querySelector<HTMLElement>(".usage-overview__bars")!;
+    const bars = [
+      ...barsGroup.querySelectorAll<HTMLElement>(".usage-overview__bar")
+    ];
+    expect(bars.length).toBeGreaterThan(2);
+    const first = bars[0]!;
+    const second = bars[1]!;
+
+    await act(async () => {
+      first.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    const tooltipEl = document.querySelector("[data-viewport-tooltip]");
+    expect(tooltipEl).not.toBeNull();
+    const firstHeading = document.querySelector(
+      ".contributions-chart-tip strong"
+    )?.textContent;
+    expect(firstHeading).toBeTruthy();
+
+    // Leaving bar 0 while staying inside the chart group must not unmount the
+    // tooltip before the next sibling bar enters.
+    await act(async () => {
+      first.dispatchEvent(
+        new MouseEvent("mouseout", { bubbles: true, relatedTarget: barsGroup })
+      );
+    });
+    expect(document.querySelector("[data-viewport-tooltip]")).toBe(tooltipEl);
+
+    await act(async () => {
+      barsGroup.dispatchEvent(
+        new MouseEvent("mouseout", { bubbles: true, relatedTarget: second })
+      );
+    });
+    expect(document.querySelector("[data-viewport-tooltip]")).toBe(tooltipEl);
+    const secondHeading = document.querySelector(
+      ".contributions-chart-tip strong"
+    )?.textContent;
+    expect(secondHeading).toBeTruthy();
+    expect(secondHeading).not.toBe(firstHeading);
+
+    // Leaving the chart altogether dismisses the tooltip.
+    await act(async () => {
+      second.dispatchEvent(
+        new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })
+      );
+    });
+    expect(document.querySelector(".contributions-chart-tip")).toBeNull();
+
+    // Keyboard focus transfer between sibling bars also keeps the tooltip mounted
+    // across the blur → focus boundary, and hides when focus leaves the chart.
+    await act(async () => {
+      first.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    });
+    const focusTooltipEl = document.querySelector("[data-viewport-tooltip]");
+    expect(focusTooltipEl).not.toBeNull();
+    await act(async () => {
+      first.dispatchEvent(
+        new FocusEvent("focusout", { bubbles: true, relatedTarget: second })
+      );
+    });
+    expect(document.querySelector("[data-viewport-tooltip]")).toBe(focusTooltipEl);
+    await act(async () => {
+      second.dispatchEvent(
+        new FocusEvent("focusin", { bubbles: true, relatedTarget: first })
+      );
+    });
+    expect(document.querySelector("[data-viewport-tooltip]")).toBe(focusTooltipEl);
+    await act(async () => {
+      second.dispatchEvent(
+        new FocusEvent("focusout", { bubbles: true, relatedTarget: document.body })
+      );
+    });
+    expect(document.querySelector(".contributions-chart-tip")).toBeNull();
+  });
 });

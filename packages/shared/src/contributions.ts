@@ -258,31 +258,38 @@ export function contributionRows(
   options: ContributionOptions = {}
 ): ContributionRecord[] {
   const seen = new Set<string>();
+  const windowStart = Date.parse(window.start);
+  const windowEnd = Date.parse(window.end);
+  const metric = options.metric ?? "merged";
   return records.filter((row) => {
     const key = rowKey(row);
     if (seen.has(key)) return false;
     seen.add(key);
-    const date =
-      options.metric === "created" ? row.lifecycle?.createdAt : row.mergedAt;
-    const at = date ? Date.parse(date) : NaN;
-    if (!(at >= Date.parse(window.start) && at < Date.parse(window.end)))
-      return false;
     if (options.ownerId && row.repo.ownerId !== options.ownerId) return false;
     if (options.repoId && row.repo.id !== options.repoId) return false;
     const via = row.kind ?? "pr";
-    if (via === "commit" && (options.unit !== "lines" || options.metric === "created"))
+    if (via === "commit" && (options.unit !== "lines" || metric === "created"))
       return false;
     if (options.via && via !== options.via) return false;
-    switch (options.metric ?? "merged") {
+    let matchesActor: boolean;
+    switch (metric) {
       case "merged":
-        return row.mergedBy === viewerId;
+        matchesActor = row.mergedBy === viewerId;
+        break;
       case "authored":
-        return row.author === viewerId;
+        matchesActor = row.author === viewerId;
+        break;
       case "overlap":
-        return row.mergedBy === viewerId && row.author === viewerId;
+        matchesActor = row.mergedBy === viewerId && row.author === viewerId;
+        break;
       case "created":
-        return row.author === viewerId;
+        matchesActor = row.author === viewerId;
+        break;
     }
+    if (!matchesActor) return false;
+    const date = metric === "created" ? row.lifecycle?.createdAt : row.mergedAt;
+    const at = date ? Date.parse(date) : NaN;
+    return at >= windowStart && at < windowEnd;
   });
 }
 
@@ -328,9 +335,6 @@ function laneWindow(lane: Lane, from: number, through: number): ContributionLine
     deleted: lane.deleted[high]! - lane.deleted[low]!
   };
 }
-const time = (row: ContributionRecord) => Date.parse(row.mergedAt!);
-const byTime = (a: ContributionRecord, b: ContributionRecord) => time(a) - time(b);
-
 /**
  * Lines each record landed, keyed like `contributionRows` dedupes (repo id,
  * newline, record id); a missing key means unknown, never 0.
@@ -353,18 +357,28 @@ export function contributionLineCounts(
   // repo id, base ref → what landed there; repo id, head ref → the pull
   // requests that merged it somewhere, each in time order.
   const into = new Map<string, Lane>();
-  const from = new Map<string, ContributionRecord[]>();
+  const from = new Map<string, { row: ContributionRecord; at: number }[]>();
   const branch = (row: ContributionRecord, ref: string | undefined) => `${row.repo.id}\n${ref}`;
-  for (const row of [...unique.values()].filter(landing).sort(byTime)) {
-    const lane = into.get(branch(row, row.baseRef)) ?? emptyLane();
-    into.set(branch(row, row.baseRef), lane);
-    extendLane(lane, time(row), knownLines(row));
+  const landings: { row: ContributionRecord; at: number }[] = [];
+  for (const row of unique.values())
+    if (landing(row)) landings.push({ row, at: Date.parse(row.mergedAt!) });
+  landings.sort((a, b) => a.at - b.at);
+  for (const entry of landings) {
+    const { row, at } = entry;
+    const baseKey = branch(row, row.baseRef);
+    let lane = into.get(baseKey);
+    if (!lane) {
+      lane = emptyLane();
+      into.set(baseKey, lane);
+    }
+    extendLane(lane, at, knownLines(row));
     // A pull request into its own branch name (a fork's `main` into `main`)
     // promotes nothing.
     if (row.kind !== "commit" && row.headRef && row.headRef !== row.baseRef) {
-      const list = from.get(branch(row, row.headRef));
-      if (list) list.push(row);
-      else from.set(branch(row, row.headRef), [row]);
+      const headKey = branch(row, row.headRef);
+      const list = from.get(headKey);
+      if (list) list.push(entry);
+      else from.set(headKey, [entry]);
     }
   }
   const promoted = new Set<string>();
@@ -372,12 +386,12 @@ export function contributionLineCounts(
     const landed = into.get(head) ?? emptyLane();
     const carried = emptyLane();
     const lastInto = new Map<string | undefined, number>();
-    for (const row of pulls) {
-      const end = time(row);
+    for (const { row, at: end } of pulls) {
       const since = lastInto.get(row.baseRef) ?? -Infinity;
       lastInto.set(row.baseRef, end);
       const own = knownLines(row);
-      promoted.add(rowKey(row));
+      const key = rowKey(row);
+      promoted.add(key);
       const before = laneWindow(landed, since, end);
       const already = laneWindow(carried, since, end);
       const lines =
@@ -387,7 +401,7 @@ export function contributionLineCounts(
               deleted: Math.max(0, own.deleted - before.deleted - already.deleted)
             }
           : null;
-      if (lines) counts.set(rowKey(row), lines);
+      if (lines) counts.set(key, lines);
       extendLane(carried, end, lines);
     }
   }
@@ -718,17 +732,27 @@ export function aggregateAuthorFlow(
     end = Date.parse(window.end);
   const rows = authored.filter((row) => row.lifecycle?.complete);
   type State = "OPEN" | "CLOSED" | "MERGED";
-  const mergeCloseIdsOf = (row: ContributionRecord): Set<string> => {
+  type ParsedEvent = { event: ContributionEvent; at: number };
+  const mergeCloseIdsOf = (
+    list: readonly ParsedEvent[],
+    mergedAtMs: number | null
+  ): Set<string> | null => {
+    let hasClosed = false;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i]!.event.kind === "closed") {
+        hasClosed = true;
+        break;
+      }
+    }
+    if (!hasClosed) return null;
     const ids = new Set<string>();
-    const list = row.lifecycle!.events;
     let mergeIndex = -1;
     let anyMergeAt: number | null = null;
-    let floor = row.mergedAt !== null ? Date.parse(row.mergedAt) : Infinity;
+    let floor = mergedAtMs !== null ? mergedAtMs : Infinity;
     let lastReopenIdx = -1;
     let lastReopenAt = -Infinity;
     for (let i = 0; i < list.length; i++) {
-      const event = list[i]!;
-      const at = Date.parse(event.at);
+      const { event, at } = list[i]!;
       if (event.kind === "merged") {
         if (mergeIndex === -1) {
           mergeIndex = i;
@@ -748,9 +772,8 @@ export function aggregateAuthorFlow(
     let hasAfterMerge = false;
     let trailingBefore: ContributionEvent | null = null;
     for (let i = 0; i < list.length; i++) {
-      const event = list[i]!;
+      const { event, at } = list[i]!;
       if (event.kind !== "closed") continue;
-      const at = Date.parse(event.at);
       const isAfterMerge =
         anyMergeAt !== null
           ? at > anyMergeAt || (at === anyMergeAt && i > mergeIndex)
@@ -769,42 +792,109 @@ export function aggregateAuthorFlow(
     if (!hasAfterMerge && trailingBefore) ids.add(trailingBefore.id);
     return ids;
   };
-  const stateAt = (row: ContributionRecord, cutoff: number): State | null => {
-    if (Date.parse(row.lifecycle!.createdAt) >= cutoff) return null;
-    if (row.mergedAt && Date.parse(row.mergedAt) < cutoff) return "MERGED";
-    if (row.lifecycle!.frozenState) return row.lifecycle!.frozenState;
+  const stateAt = (
+    createdAtMs: number,
+    mergedAtMs: number | null,
+    frozenState: "OPEN" | "CLOSED" | undefined,
+    sortedEvents: readonly ParsedEvent[],
+    mergeCloseIds: ReadonlySet<string> | null,
+    cutoff: number
+  ): State | null => {
+    if (createdAtMs >= cutoff) return null;
+    if (mergedAtMs !== null && mergedAtMs < cutoff) return "MERGED";
+    if (frozenState) return frozenState;
     let state: State = "OPEN";
-    const mergeCloseIds = mergeCloseIdsOf(row);
-    for (const event of [...row.lifecycle!.events].sort(
-      (a, b) => Date.parse(a.at) - Date.parse(b.at)
-    )) {
-      if (Date.parse(event.at) >= cutoff) break;
-      if (event.kind === "merged" || mergeCloseIds.has(event.id)) continue;
+    for (const { event, at } of sortedEvents) {
+      if (at >= cutoff) break;
+      if (event.kind === "merged" || mergeCloseIds?.has(event.id)) continue;
       state = event.kind === "closed" ? "CLOSED" : "OPEN";
     }
     return state;
   };
   const states = new Map<string, State>();
-  const stateKey = (row: ContributionRecord) =>
-    rowKey(row);
+  const stateKey = (row: ContributionRecord) => rowKey(row);
   let open = 0;
-  const events: {
+  let cohortCreated = 0;
+  let cohortMerged = 0;
+  let cohortClosed = 0;
+  let unmergedBaseline = 0;
+  let unmergedEnding = 0;
+  let closedBaseline = 0;
+  let closedEnding = 0;
+  const ordered: {
     row: ContributionRecord;
     kind: "created" | ContributionEvent["kind"];
-    at: string;
+    time: number;
   }[] = [];
   for (const row of rows) {
-    const state = stateAt(row, start);
-    if (state) {
-      states.set(stateKey(row), state);
-      if (state === "OPEN") open++;
+    const lifecycle = row.lifecycle!;
+    const createdAtMs = Date.parse(lifecycle.createdAt);
+    const mergedAtMs = row.mergedAt ? Date.parse(row.mergedAt) : null;
+    const rawEvents = lifecycle.events;
+    const needsEventWalk =
+      createdAtMs < end && !(mergedAtMs !== null && mergedAtMs < start);
+    let parsedEvents: ParsedEvent[] = [];
+    let sortedEvents: ParsedEvent[] = [];
+    let mergeCloseIds: Set<string> | null = null;
+    if (needsEventWalk && rawEvents.length > 0) {
+      parsedEvents = rawEvents.map((event) => ({ event, at: Date.parse(event.at) }));
+      mergeCloseIds = mergeCloseIdsOf(parsedEvents, mergedAtMs);
+      sortedEvents =
+        parsedEvents.length > 1
+          ? [...parsedEvents].sort((a, b) => a.at - b.at)
+          : parsedEvents;
     }
-    events.push({ row, kind: "created", at: row.lifecycle!.createdAt });
-    const mergeCloseIds = mergeCloseIdsOf(row);
-    for (const event of row.lifecycle!.events)
-      if (event.kind !== "merged" && !mergeCloseIds.has(event.id))
-        events.push({ row, kind: event.kind, at: event.at });
-    if (row.mergedAt) events.push({ row, kind: "merged", at: row.mergedAt });
+    const startState = stateAt(
+      createdAtMs,
+      mergedAtMs,
+      lifecycle.frozenState,
+      sortedEvents,
+      mergeCloseIds,
+      start
+    );
+    if (startState) {
+      states.set(stateKey(row), startState);
+      if (startState === "OPEN") {
+        open++;
+        unmergedBaseline++;
+      } else if (startState === "CLOSED") {
+        unmergedBaseline++;
+        closedBaseline++;
+      }
+    }
+    const endState = stateAt(
+      createdAtMs,
+      mergedAtMs,
+      lifecycle.frozenState,
+      sortedEvents,
+      mergeCloseIds,
+      end
+    );
+    if (endState === "OPEN") {
+      unmergedEnding++;
+    } else if (endState === "CLOSED") {
+      unmergedEnding++;
+      closedEnding++;
+    }
+    if (createdAtMs >= start && createdAtMs < end) {
+      cohortCreated++;
+      if (mergedAtMs !== null && mergedAtMs < end) cohortMerged++;
+      if (endState === "CLOSED") cohortClosed++;
+      ordered.push({ row, kind: "created", time: createdAtMs });
+    }
+    for (const { event, at } of parsedEvents) {
+      if (
+        at >= start &&
+        at < end &&
+        event.kind !== "merged" &&
+        !mergeCloseIds?.has(event.id)
+      ) {
+        ordered.push({ row, kind: event.kind, time: at });
+      }
+    }
+    if (mergedAtMs !== null && mergedAtMs >= start && mergedAtMs < end) {
+      ordered.push({ row, kind: "merged", time: mergedAtMs });
+    }
   }
   const baseline = open;
   const days = new Map<
@@ -834,12 +924,9 @@ export function aggregateAuthorFlow(
       delta: 0
     });
   const dayOf = contributionDayLookup(window);
-  const ordered = events
-    .map((event) => ({ event, time: Date.parse(event.at) }))
-    .filter(({ time }) => time >= start && time < end)
-    .sort((a, b) => a.time - b.time);
-  for (const { event, time } of ordered) {
-    const day = days.get(dayOf(time)!)!;
+  ordered.sort((a, b) => a.time - b.time);
+  for (const event of ordered) {
+    const day = days.get(dayOf(event.time)!)!;
     const id = stateKey(event.row),
       state = states.get(id);
     if (event.kind === "created") {
@@ -878,24 +965,6 @@ export function aggregateAuthorFlow(
     open += day.delta;
     day.open = open;
   }
-  const cohort = rows.filter(
-    (row) =>
-      Date.parse(row.lifecycle!.createdAt) >= start &&
-      Date.parse(row.lifecycle!.createdAt) < end
-  );
-  const cohortMerged = cohort.filter(
-    (row) => row.mergedAt && Date.parse(row.mergedAt) < end
-  ).length;
-  const cohortClosed = cohort.filter(
-    (row) => stateAt(row, end) === "CLOSED"
-  ).length;
-  const unmergedAt = (cutoff: number) =>
-    rows.filter((row) => {
-      const state = stateAt(row, cutoff);
-      return state === "OPEN" || state === "CLOSED";
-    }).length;
-  const closedAt = (cutoff: number) =>
-    rows.filter((row) => stateAt(row, cutoff) === "CLOSED").length;
   const values = [...days.values()].map(({ delta: _delta, ...day }) => day);
   return {
     complete,
@@ -906,16 +975,16 @@ export function aggregateAuthorFlow(
     merged: values.reduce((sum, day) => sum + day.merged, 0),
     closedUnmerged: values.reduce((sum, day) => sum + day.closedUnmerged, 0),
     reopened: values.reduce((sum, day) => sum + day.reopened, 0),
-    cohortCreated: cohort.length,
+    cohortCreated,
     cohortMerged,
     cohortClosed,
-    cohortNotMerged: cohort.length - cohortMerged,
-    unmergedBaseline: unmergedAt(start),
-    unmergedEnding: unmergedAt(end),
-    closedBaseline: closedAt(start),
-    closedEnding: closedAt(end),
-    cohortMergePercentage: cohort.length
-      ? (cohortMerged / cohort.length) * 100
+    cohortNotMerged: cohortCreated - cohortMerged,
+    unmergedBaseline,
+    unmergedEnding,
+    closedBaseline,
+    closedEnding,
+    cohortMergePercentage: cohortCreated
+      ? (cohortMerged / cohortCreated) * 100
       : 0
   };
 }

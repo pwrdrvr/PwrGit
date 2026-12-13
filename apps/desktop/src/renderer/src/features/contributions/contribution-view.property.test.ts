@@ -1,13 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import fc from "fast-check";
 import {
   aggregateContributions,
   contributionWindow,
+  dayStart,
   localContributionDate,
   shiftContributionDate,
   type ContributionRecord
 } from "@pwrgit/shared";
-import { completeDayStatistics, contributionView } from "./contribution-view";
+import {
+  completeDayStatistics,
+  contributionView,
+  prepareContributionAccounts
+} from "./contribution-view";
 import { contributionFixture, contributionLedgerFixture } from "./contribution-fixture";
 
 describe("contribution time oracles", () => {
@@ -165,5 +170,205 @@ describe("line counts across view windows", () => {
         }
       )
     );
+  });
+});
+
+describe("typical-by-now pace oracle and prepared-account reuse", () => {
+  it("matches the ICU wall-clock oracle across DST transitions and uses zero ICU calls on standard 24h windows", () => {
+    const tzArb = fc.constantFrom(
+      "America/New_York",
+      "UTC",
+      "Asia/Tokyo",
+      "Australia/Lord_Howe"
+    );
+    // Cover DST spring-forward (Mar 8), DST fall-back (Nov 1), and a standard date (Oct 11).
+    const todayArb = fc.constantFrom(
+      "2026-03-08",
+      "2026-03-15",
+      "2026-10-11",
+      "2026-11-01",
+      "2026-11-10"
+    );
+    const { identity, repos } = contributionFixture();
+    fc.assert(
+      fc.property(
+        tzArb,
+        todayArb,
+        fc.integer({ min: 0, max: 23 * 3600 + 3599 }),
+        fc.array(
+          fc.record({
+            daysAgo: fc.integer({ min: 1, max: 30 }),
+            secOfDay: fc.integer({ min: 0, max: 23 * 3600 + 3599 }),
+            added: fc.integer({ min: 1, max: 500 })
+          }),
+          { minLength: 1, maxLength: 30 }
+        ),
+        (timezone, todayDate, nowSec, events) => {
+          const todayStartMs = Date.parse(dayStart(todayDate, timezone));
+          const todayEndLimit = Date.parse(
+            dayStart(shiftContributionDate(todayDate, 1), timezone)
+          );
+          const now = new Date(
+            Math.min(todayStartMs + nowSec * 1000, todayEndLimit - 1000)
+          );
+          const todayWin = contributionWindow(todayDate, todayDate, timezone, now);
+          const startDate = shiftContributionDate(todayDate, -30);
+          const viewWin = contributionWindow(startDate, todayDate, timezone, now);
+          const records: ContributionRecord[] = events.map((ev, index) => {
+            const d = shiftContributionDate(todayDate, -ev.daysAgo);
+            const dStart = Date.parse(dayStart(d, timezone));
+            const dEnd = Date.parse(dayStart(shiftContributionDate(d, 1), timezone));
+            const at = new Date(Math.min(dStart + ev.secOfDay * 1000, dEnd - 1000));
+            return {
+              id: `PACE_${index}`,
+              number: index + 1,
+              repo: repos[0]!,
+              author: identity.id,
+              mergedBy: identity.id,
+              mergedAt: at.toISOString(),
+              additions: ev.added,
+              deletions: 0
+            };
+          });
+          const ledger = {
+            ...contributionLedgerFixture(),
+            identity,
+            records,
+            coverage: [{ start: viewWin.start, end: todayWin.end }],
+            coveredFrom: viewWin.start,
+            syncedThrough: todayWin.end
+          };
+          const view = contributionView(
+            [ledger],
+            viewWin,
+            todayWin,
+            new Map(),
+            { metric: "merged", interval: "day", unit: "lines" }
+          );
+
+          // Independent naive ICU oracle.
+          const clock = new Intl.DateTimeFormat("en-GB", {
+            timeZone: timezone,
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hourCycle: "h23"
+          });
+          const cutoff = clock.format(new Date(todayWin.end));
+          let oracleCount = 0;
+          let oracleAdded = 0;
+          for (const rec of records) {
+            const dt = new Date(rec.mergedAt!);
+            const localDay = localContributionDate(dt, timezone);
+            if (
+              localDay >= startDate &&
+              localDay < todayDate &&
+              clock.format(dt) <= cutoff
+            ) {
+              oracleCount++;
+              oracleAdded += rec.additions!;
+            }
+          }
+          expect(view.typical).toBeCloseTo(oracleCount / 30, 10);
+          expect(view.typicalAdded).toBeCloseTo(oracleAdded / 30, 10);
+        }
+      ),
+      { numRuns: 80 }
+    );
+  });
+
+  it("reusing prepareContributionAccounts matches uncached contributionView and avoids full-ledger Date.parse churn", () => {
+    const base = contributionLedgerFixture();
+    // Give every merged PR a baseRef so contributionLineCounts parses all of them.
+    const ledger = {
+      ...base,
+      records: base.records.map((record) =>
+        record.mergedAt
+          ? { ...record, baseRef: "main", additions: 42, deletions: 7 }
+          : record
+      )
+    };
+    const mergedCount = ledger.records.filter((r) => r.mergedAt !== null).length;
+    expect(mergedCount).toBeGreaterThan(100);
+    const now = new Date("2026-10-11T16:00:00Z");
+    const tz = "America/New_York";
+    const todayWin = contributionWindow("2026-10-11", "2026-10-11", tz, now);
+    const w30 = contributionWindow(
+      shiftContributionDate("2026-10-11", -30),
+      "2026-10-11",
+      tz,
+      now
+    );
+    const prepared = prepareContributionAccounts([ledger]);
+    const parseSpy = vi.spyOn(Date, "parse");
+    let direct: ReturnType<typeof contributionView>;
+    let reused: ReturnType<typeof contributionView>;
+    let directParseCalls = 0;
+    let reusedParseCalls = 0;
+    try {
+      parseSpy.mockClear();
+      direct = contributionView([ledger], w30, todayWin, new Map(), {
+        metric: "merged",
+        interval: "day",
+        unit: "lines"
+      });
+      directParseCalls = parseSpy.mock.calls.length;
+
+      parseSpy.mockClear();
+      reused = contributionView(
+        [ledger],
+        w30,
+        todayWin,
+        new Map(),
+        { metric: "merged", interval: "day", unit: "lines" },
+        prepared
+      );
+      reusedParseCalls = parseSpy.mock.calls.length;
+    } finally {
+      parseSpy.mockRestore();
+    }
+    expect(reused.lines).toBe(prepared.lines);
+    expect(directParseCalls - reusedParseCalls).toBeGreaterThanOrEqual(mergedCount);
+    expect(reused.data).toEqual(direct.data);
+    expect(reused.stats).toEqual(direct.stats);
+    expect(reused.typical).toBe(direct.typical);
+    expect(reused.typicalAdded).toBe(direct.typicalAdded);
+
+    // Warm pass on a standard 24h window invokes zero Intl.DateTimeFormat calls
+    // (neither `format` nor `formatToParts`).
+    let intlCalls = 0;
+    const fmtDesc = Object.getOwnPropertyDescriptor(
+      Intl.DateTimeFormat.prototype,
+      "format"
+    )!;
+    const origFmtParts = Intl.DateTimeFormat.prototype.formatToParts;
+    Intl.DateTimeFormat.prototype.formatToParts = function (...args) {
+      intlCalls++;
+      return origFmtParts.apply(this, args);
+    };
+    Object.defineProperty(Intl.DateTimeFormat.prototype, "format", {
+      configurable: true,
+      get() {
+        const bound = fmtDesc.get!.call(this);
+        return (...args: Parameters<Intl.DateTimeFormat["format"]>) => {
+          intlCalls++;
+          return bound(...args);
+        };
+      }
+    });
+    try {
+      contributionView(
+        [ledger],
+        w30,
+        todayWin,
+        new Map(),
+        { metric: "merged", interval: "day", unit: "lines" },
+        prepared
+      );
+      expect(intlCalls).toBe(0);
+    } finally {
+      Intl.DateTimeFormat.prototype.formatToParts = origFmtParts;
+      Object.defineProperty(Intl.DateTimeFormat.prototype, "format", fmtDesc);
+    }
   });
 });

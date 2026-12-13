@@ -3,10 +3,10 @@ import {
   aggregateContributions,
   contributionChurn,
   contributionCoverageGap,
+  contributionDayLookup,
   contributionLineCounts,
   contributionRows,
   dayStart,
-  localContributionDate,
   shiftContributionDate,
   type ContributionCoverage,
   type ContributionCollectionStage,
@@ -125,15 +125,34 @@ export function completeDayStatistics<
   };
 }
 
+export type PreparedContributionAccounts = {
+  identity: ContributionShareIdentity;
+  records: ContributionRecord[];
+  /** Line counts computed over the whole ledger so promotion subtractions stay exact across any view window. */
+  lines: Map<string, ContributionLines>;
+};
+
+export function prepareContributionAccounts(
+  accounts: readonly ContributionLedger[]
+): PreparedContributionAccounts {
+  const { identity, records } = combineAccounts(accounts);
+  return {
+    identity,
+    records,
+    lines: contributionLineCounts(records)
+  };
+}
+
 export function contributionView(
   accounts: readonly ContributionLedger[],
   window: ContributionWindow,
   todayWindow: ContributionWindow,
   filters: OwnerFilters,
-  options: ContributionOptions
+  options: ContributionOptions,
+  prepared: PreparedContributionAccounts = prepareContributionAccounts(accounts)
 ) {
   const { timezone } = window;
-  const { identity, records } = combineAccounts(accounts);
+  const { identity, records, lines } = prepared;
   const hasIncludes = [...filters.values()].includes("include");
   const filtered = filters.size
     ? records.filter((record) =>
@@ -154,10 +173,6 @@ export function contributionView(
     (record.lifecycle !== undefined && Date.parse(record.lifecycle.createdAt) >= earliest);
   const recent = filtered.filter(inView);
   const recentAll = filters.size ? records.filter(inView) : recent;
-  // Unknown counts stay out of every sum; `counted < total` marks the gap.
-  // Counted over the whole ledger, never `recent`: a promotion subtracts
-  // landings from before the view's start.
-  const lines = contributionLineCounts(records);
   const windowAggregate = aggregateContributions(
     recent,
     identity.id,
@@ -221,17 +236,21 @@ export function contributionView(
     end: todayWindow.start,
     partialDay: false
   };
+  const coverageByDate = new Map<string, boolean>();
   const isCovered = (date: string) => {
+    const cached = coverageByDate.get(date);
+    if (cached !== undefined) return cached;
     const bounds: ContributionCoverage = {
       start: dayStart(date, timezone),
       end: dayStart(shiftContributionDate(date, 1), timezone)
     };
-    return (
+    const covered =
       accounts.length > 0 &&
       accounts.every(
         (account) => !contributionCoverageGap(account.coverage, bounds)
-      )
-    );
+      );
+    coverageByDate.set(date, covered);
+    return covered;
   };
   const statsDays =
     options.interval === "hour"
@@ -253,22 +272,46 @@ export function contributionView(
         ).busiest
       }
     : counts;
-  const clock = new Intl.DateTimeFormat("en-GB", {
-    timeZone: timezone,
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23"
-  });
-  const cutoffClock = clock.format(new Date(todayWindow.end));
-  const paceDays = new Set<string>();
+  const paceDays = new Map<string, { startMs: number; isStandard24h: boolean }>();
   for (
     let day = paceStart;
     day < todayWindow.startDate;
     day = shiftContributionDate(day, 1)
   ) {
-    if (isCovered(day)) paceDays.add(day);
+    if (!isCovered(day)) continue;
+    const startMs = Date.parse(dayStart(day, timezone));
+    const endMs = Date.parse(dayStart(shiftContributionDate(day, 1), timezone));
+    paceDays.set(day, { startMs, isStandard24h: endMs - startMs === 86_400_000 });
   }
+  const todayStartMs = Date.parse(todayWindow.start);
+  const todayEndMs = Date.parse(todayWindow.end);
+  const todayNextStartMs = Date.parse(
+    dayStart(shiftContributionDate(todayWindow.startDate, 1), timezone)
+  );
+  const todayIsStandard24h =
+    todayNextStartMs - todayStartMs === 86_400_000 &&
+    todayEndMs >= todayStartMs &&
+    todayEndMs < todayNextStartMs;
+  const todayCutoffSec = Math.floor((todayEndMs - todayStartMs) / 1000);
+  let clock: Intl.DateTimeFormat | null = null;
+  let cutoffClock: string | null = null;
+  const isAtOrBeforeCutoff = (at: number, dayInfo: { startMs: number; isStandard24h: boolean }) => {
+    if (todayIsStandard24h && dayInfo.isStandard24h) {
+      return Math.floor((at - dayInfo.startMs) / 1000) <= todayCutoffSec;
+    }
+    if (clock === null) {
+      clock = new Intl.DateTimeFormat("en-GB", {
+        timeZone: timezone,
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hourCycle: "h23"
+      });
+      cutoffClock = clock.format(new Date(todayWindow.end));
+    }
+    return clock.format(new Date(at)) <= cutoffClock!;
+  };
+  const paceDayOf = contributionDayLookup(paceWindow);
   let priorAtThisTime = 0,
     priorAdded = 0;
   for (const record of contributionRows(
@@ -277,11 +320,10 @@ export function contributionView(
     paceWindow,
     options
   )) {
-    const date = new Date(record.mergedAt!);
-    if (
-      paceDays.has(localContributionDate(date, timezone)) &&
-      clock.format(date) <= cutoffClock
-    ) {
+    const at = Date.parse(record.mergedAt!);
+    const day = paceDayOf(at);
+    const dayInfo = day === null ? undefined : paceDays.get(day);
+    if (dayInfo && isAtOrBeforeCutoff(at, dayInfo)) {
       priorAtThisTime++;
       priorAdded += linesOf(record)?.added ?? 0;
     }
