@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.78.0 - 2026-12-14
+
+- Sync - Avoid redundant background fetches when profiles share a repository or a tracked branch no longer exists on the remote.
+- Git remotes - Use Git’s configured SSH command and client when testing an SSH remote during recovery.
+
 ## v0.77.1 - 2026-12-14
 
 - Forges - Add another GitHub account or switch the signed-in account on GitLab and GitCafe without signing out first.
