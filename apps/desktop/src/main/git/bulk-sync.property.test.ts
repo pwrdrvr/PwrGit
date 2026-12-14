@@ -392,3 +392,57 @@ describe("bulk sync start order property", () => {
     ));
   });
 });
+
+const sshFailures = [
+  ["riser: invalid SSH identification", "Riser rejected"],
+  ["Host key verification failed.", "host key verification failed"],
+  ["ssh: Could not resolve hostname example.invalid", "could not resolve"],
+  ["kex_exchange_identification: Connection closed", "SSH identification failed"]
+] as const;
+
+async function checkSshFailures(
+  mode: BulkSyncMode,
+  count: number,
+  remoteCount: number,
+  [stderr, diagnosis]: typeof sshFailures[number]
+) {
+  vi.mocked(logMain).mockClear();
+  const names = Array.from({ length: remoteCount }, (_, i) => ["origin", "upstream"][i] ?? `mirror${i}`);
+  const fetches: string[] = [];
+  const git: GitExec = async (args, cwd) => {
+    if (args.includes("--show-ref-format")) return ok({ stdout: "", stderr: "", exitCode: 128 });
+    if (args[0] === "remote") return ok({ stdout: names.join("\n") + "\n", stderr: "", exitCode: 0 });
+    if (args[0] === "config") return ok({ stdout: "", stderr: "", exitCode: 1 });
+    if (args[0] !== "fetch") throw new Error(`Unexpected command: ${args[0]}`);
+    fetches.push(`${cwd}/${args.at(-1)}`);
+    return ok({ stdout: "", stderr: `${stderr}\nfatal: private-detail`, exitCode: 128 });
+  };
+  const repos = Array.from({ length: count }, (_, i) => repository(i));
+  const summary = await bulkSyncRepositories(git, repos, { operationId: "ssh", mode });
+  expect(fetches.sort()).toEqual(repos.flatMap(repo => names.map(name => `${repo.path}/${name}`)).sort());
+  const warnings = vi.mocked(logMain).mock.calls.filter(([level]) => level === "warn");
+  expect(warnings).toHaveLength(count * remoteCount);
+  for (const result of summary.results) {
+    expect(result.remotes.map(r => r.remote)).toEqual(names);
+    for (const remote of result.remotes) {
+      expect(remote).toMatchObject({ reason: "fetch_failed", message: expect.stringContaining(diagnosis) });
+      expect(remote.message).not.toContain("private-detail");
+      expect(warnings).toContainEqual(["warn", "remote", expect.stringContaining(`${remote.remote} (${result.path})`)]);
+    }
+  }
+  for (const [, , message] of warnings) {
+    expect(message).toContain("exit 128");
+    expect(message).toContain(diagnosis);
+  }
+  expect(JSON.stringify(warnings)).not.toContain("private-detail");
+}
+
+it("reports SSH identification failures once per fork and upstream without retrying", async () => {
+  await checkSshFailures("soft-pull", 1, 2, sshFailures[0]);
+});
+
+it("bounds SSH diagnostics by repository and remote count", async () => {
+  await fc.assert(fc.asyncProperty(fc.constantFrom("fetch" as const, "soft-pull" as const),
+    fc.integer({ min: 1, max: 4 }), fc.integer({ min: 1, max: 8 }), fc.constantFrom(...sshFailures), checkSshFailures),
+    { seed: 1214, numRuns: 20 });
+});
