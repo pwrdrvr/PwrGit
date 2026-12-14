@@ -508,7 +508,14 @@ export function ForgeSelfHostedDoor(props: {
           kind={kind}
           host={chosen}
           startWithToken={!methods.browser}
-          {...(props.onSignedIn === undefined ? {} : { onDone: props.onSignedIn })}
+          onDone={(signedHost, account) => {
+            // Back to an empty field: the card announces the sign-in and the
+            // host arrives as a row, and the next instance is typed here.
+            // Keeping `chosen` left a bare hostname with no controls.
+            setChosen(null);
+            setValue("");
+            props.onSignedIn?.(signedHost, account);
+          }}
           onBack={() => {
             setChosen(null);
             requestAnimationFrame(() => field.current?.focus());

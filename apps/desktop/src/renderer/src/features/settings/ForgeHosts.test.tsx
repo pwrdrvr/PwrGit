@@ -477,6 +477,53 @@ describe("Settings → Forges — adding a host by hand", () => {
     ]);
   });
 
+  it("takes a second self-managed host after signing in to the first", async () => {
+    // The self-hosted door handed its success to the card but kept the host
+    // it had chosen, so after one sign-in it showed a bare hostname with no
+    // field and no controls: a second instance could not be added without
+    // reopening the pane.
+    const tokens: string[] = [];
+    mocks.dispatch.mockImplementation(async (channel: string, req: unknown) => {
+      if (channel === "forge:hosts") return ok({ hosts: rows });
+      if (channel === "forge:status") return ok({ forges: forges() });
+      if (channel === "settings:update") {
+        writes.push((req as { patch: unknown }).patch);
+        return writeResult;
+      }
+      if (channel === "forge:signInToken") {
+        const { host: signedHost } = req as { host: string };
+        tokens.push(signedHost);
+        // Main has re-read its hosts: the instance is now a CLI row.
+        rows = [...rows, host({ host: signedHost, kind: "gitlab", cli: "glab", account: "o.dev" })];
+        return ok({ account: "o.dev" });
+      }
+      throw new Error(`unexpected channel: ${channel}`);
+    });
+    await render([]);
+
+    // First instance: GitLab self-managed goes straight to a token.
+    await typeHostname("gitlab", "gitlab.one.example");
+    await click(addButton("gitlab"));
+    const token = section("GitLab").querySelector<HTMLInputElement>(
+      "input[aria-label='Access token for gitlab.one.example']"
+    )!;
+    expect(token).not.toBeNull();
+    token.value = "glpat-contrived-one";
+    await click(button("Sign in"));
+
+    expect(tokens).toEqual(["gitlab.one.example"]);
+    expect(section("GitLab").textContent).toContain("Signed in to gitlab.one.example as o.dev.");
+    // The field is back, empty, for the next instance.
+    expect(addField("gitlab").value).toBe("");
+
+    // Second instance, listed without signing in.
+    await add("gitlab", "gitlab.two.example");
+    expect(writes).toEqual([
+      { forgeHosts: { "gitlab.two.example": { kind: "gitlab", enabled: true } } }
+    ]);
+    expect(addField("gitlab").value).toBe("");
+  });
+
   it("keeps what was typed and says why when the write fails", async () => {
     await render();
     writeResult = WRITE_FAILED;
