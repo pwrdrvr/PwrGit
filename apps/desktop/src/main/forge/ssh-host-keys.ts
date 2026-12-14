@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ForgeKind } from "@pwrgit/shared";
+import { publishesSshHostKeys, type ForgeKind } from "@pwrgit/shared";
 
 export type SshPublicKey = { algorithm: string; key: string; fingerprint: string };
 export type PublishedSshHostKeys = {
@@ -11,11 +11,13 @@ export interface ForgeSshHostKeyProvider {
   lookup(hostname: string, port: number): Promise<PublishedSshHostKeys | null>;
 }
 
+const ECDSA_POINT_BYTES: Readonly<Record<string, number>> = { nistp256: 65, nistp384: 97, nistp521: 133 };
+
 export function parseSshPublicKey(text: string): SshPublicKey | null {
   const parts = text.trim().split(/\s+/);
   const algorithm = parts[0];
   const key = parts[1];
-  if (!algorithm || !key || !/^(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa)$/.test(algorithm)
+  if (!algorithm || !key || !/^(ssh-ed25519|ecdsa-sha2-nistp(?:256|384|521)|ssh-rsa)$/.test(algorithm)
     || !/^[A-Za-z0-9+/]+={0,2}$/.test(key)) return null;
   const bytes = Buffer.from(key, "base64");
   if (bytes.length < 8 || bytes.length > 16384) return null;
@@ -32,10 +34,15 @@ export function parseSshPublicKey(text: string): SshPublicKey | null {
   if (field()?.toString() !== algorithm) return null;
   if (algorithm === "ssh-ed25519") {
     if (field()?.length !== 32) return null;
-  } else if (algorithm === "ecdsa-sha2-nistp256") {
-    if (field()?.toString() !== "nistp256") return null;
+  } else if (algorithm.startsWith("ecdsa-sha2-")) {
+    // P-256, P-384 and P-521: an uncompressed point is 0x04 then two
+    // coordinates of the curve's size. A server that moves its host key to a
+    // larger curve must still parse, or its new key reads as "no key".
+    const curve = algorithm.slice("ecdsa-sha2-".length);
+    if (field()?.toString() !== curve) return null;
     const point = field();
-    if (point?.length !== 65 || point[0] !== 4) return null;
+    const size = ECDSA_POINT_BYTES[curve];
+    if (size === undefined || point?.length !== size || point[0] !== 4) return null;
   } else {
     const exponent = field();
     const modulus = field();
@@ -70,7 +77,7 @@ export function createForgeSshHostKeyProviders(fetcher: typeof fetch = fetch): R
   return {
     github: {
       async lookup(hostname, port) {
-        if (hostname !== "github.com" || port !== 22) return null;
+        if (!publishesSshHostKeys("github", hostname) || port !== 22) return null;
         const sourceUrl = "https://api.github.com/meta";
         const data = JSON.parse(await publicText(sourceUrl, fetcher)) as { ssh_keys?: unknown };
         if (!Array.isArray(data.ssh_keys)) throw new Error("GitHub did not return its SSH host keys.");
@@ -84,12 +91,12 @@ export function createForgeSshHostKeyProviders(fetcher: typeof fetch = fetch): R
     },
     gitlab: {
       async lookup(hostname, port) {
-        if (hostname !== "gitlab.com" || port !== 22) return null;
+        if (!publishesSshHostKeys("gitlab", hostname) || port !== 22) return null;
         const sourceUrl = "https://docs.gitlab.com/user/gitlab_com/";
         // Official documentation publishes literal known_hosts records. Fail
         // closed if its markup changes; never substitute a network keyscan.
         const text = (await publicText(sourceUrl, fetcher)).replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ");
-        const records = text.match(/(?:^|\s)gitlab\.com\s+(?:ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256)\s+[A-Za-z0-9+/=]+/g) ?? [];
+        const records = text.match(/(?:^|\s)gitlab\.com\s+(?:ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521))\s+[A-Za-z0-9+/=]+/g) ?? [];
         const keys = records.flatMap((record) => {
           const key = parseSshPublicKey(record.trim().replace(/^gitlab\.com\s+/, ""));
           return key === null ? [] : [key];

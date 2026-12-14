@@ -1,4 +1,6 @@
 import { expect, it, vi } from "vitest";
+import fc from "fast-check";
+import { publishesSshHostKeys, type ForgeKind } from "@pwrgit/shared";
 import { createForgeSshHostKeyProviders, parseSshPublicKey } from "./ssh-host-keys";
 const blob = Buffer.concat([Buffer.from([0, 0, 0, 11]), Buffer.from("ssh-ed25519"), Buffer.from([0, 0, 0, 32]), Buffer.alloc(32, 2)]).toString("base64");
 const key = `ssh-ed25519 ${blob}`;
@@ -35,4 +37,19 @@ it("rejects malformed keys and algorithm/blob mismatches", () => {
   expect(parseSshPublicKey(`ssh-rsa ${blob}`)).toBeNull();
   expect(parseSshPublicKey("ssh-ed25519 !!!")).toBeNull();
   expect(parseSshPublicKey("ssh-ed25519 AAAA")).toBeNull();
+});
+// The clone dialog promises a green "check" exactly where this file can
+// answer one. If the two lists drift, the card offers a check that comes back
+// "no published key list", or hides one that would have matched.
+it("asks a forge for its published keys exactly for the hosts the clone card offers to check", async () => {
+  const kinds: ForgeKind[] = ["github", "gitlab", "gitcafe"];
+  await fc.assert(fc.asyncProperty(
+    fc.constantFrom(...kinds),
+    fc.constantFrom("github.com", "gitlab.com", "GitLab.com", "ghe.example", "gitlab.internal", "git.cafe", "github.com.evil"),
+    async (kind, hostname) => {
+      const fetcher = vi.fn<typeof fetch>(async () => new Response("unreachable", { status: 503 }));
+      await createForgeSshHostKeyProviders(fetcher)[kind].lookup(hostname, 22).catch(() => null);
+      expect(fetcher.mock.calls.length > 0).toBe(publishesSshHostKeys(kind, hostname));
+    }
+  ), { numRuns: 60 });
 });

@@ -17,11 +17,9 @@ import {
   type ForkPreflight,
   type ForkProgress,
   type Profile,
-  type Repo,
-  type SshHostVerification
+  type Repo
 } from "@pwrgit/shared";
 import { dispatch, subscribe } from "../../lib/pwrgit";
-import { copyText } from "../../lib/copyText";
 import {
   clampedTooltip,
   hoverTooltip,
@@ -39,7 +37,9 @@ import {
   moveCloneSelection,
   rankCloneRepositories,
   skippedInstancesLine,
+  sshHostCardStance,
   sshHostVerificationCommand,
+  type SshHostCardStance,
   unverifiedCloneRepository
 } from "./clone-dialog";
 import {
@@ -74,9 +74,10 @@ import { useForgeHostMap } from "../../lib/useForgeHostMap";
 import { useModal } from "../../lib/useModal";
 import { cloneSearchKey, FORGE_UNASKED_CODES, useCloneCatalog, useCloneSearch } from "./useCloneSearch";
 import { autoPickCloneSource } from "./clone-auto-pick";
-import { SshHostTrustPanel, sshTrustTone } from "./SshHostTrustPanel";
+import { SshHostTrustCard, sshPrimaryAction, useSshHostTrust } from "./SshHostTrustPanel";
 import { RepoIdentityChips } from "./RepoIdentityMarks";
 import { CloseGlyph } from "../../lib/CloseGlyph";
+import { prefersReducedMotion } from "../../lib/reducedMotion";
 import { cloneHistoryChoice, INITIAL_CLONE_HISTORY } from "./clone-history";
 import { CloneHistoryRow } from "./CloneHistoryRow";
 
@@ -404,6 +405,7 @@ export function CloneRepoDialog({
   const [arrowedKey, setArrowedKey] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [protocol, setProtocol] = useState<CloneProtocol>("ssh");
+  const selectedProtocol = protocol;
   /** "Recent history only": off is a full clone, the default. */
   const [historyState, setHistoryState] = useState(INITIAL_CLONE_HISTORY);
   const [scopeHostname, setScopeHostname] = useState<string | null>(null);
@@ -437,11 +439,13 @@ export function CloneRepoDialog({
   const [operation, setOperation] = useState<"clone" | "fork">("clone");
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [hostVerificationCommand, setHostVerificationCommand] = useState<string | null>(null);
-  /** What the trust panel found, lifted so the whole card can carry the
-   *  verdict: a key that matches the forge's published list must not keep
-   *  wearing the red of the clone failure that exposed it. */
-  const [hostVerification, setHostVerification] = useState<SshHostVerification | null>(null);
-  const [commandCopied, setCommandCopied] = useState(false);
+  /** How the SSH card opens before anything is checked: calm with a green
+   *  check for a first connection to github.com or gitlab.com, red only for
+   *  a key that changed. Fixed at the failure, from the URL that failed. */
+  const [sshStance, setSshStance] = useState<SshHostCardStance | null>(null);
+  /** Counts SSH host-key failures, so a retry that fails again checks the
+   *  server again instead of showing the answer to the previous attempt. */
+  const [sshAttempt, setSshAttempt] = useState(0);
   const activeCloneIdRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -453,6 +457,25 @@ export function CloneRepoDialog({
   const sourceInputRef = useRef<HTMLInputElement>(null);
   const destinationInputRef = useRef<HTMLInputElement>(null);
   const submitRef = useRef<HTMLButtonElement>(null);
+  const submitErrorRef = useRef<HTMLDivElement>(null);
+
+  // The failure card is the body's last child, and the button that failed is
+  // in the footer. With the destination list open, the card landed below the
+  // fold and the dialog looked as if nothing had happened. Every submit clears
+  // the message first, so each failure is a fresh non-null value here, and a
+  // retry that fails again scrolls again. Focus stays on the button; the
+  // card's `role="alert"` already announces it.
+  useEffect(() => {
+    if (submitError === null) return;
+    const card = submitErrorRef.current;
+    // Guarded as `FileInsightsPane` guards it: jsdom elements carry no
+    // scrollIntoView.
+    if (typeof card?.scrollIntoView !== "function") return;
+    card.scrollIntoView({
+      block: "nearest",
+      behavior: prefersReducedMotion() ? "auto" : "smooth"
+    });
+  }, [submitError]);
 
   // Escape, the focus trap, and handing focus back to whatever opened this —
   // the contract ForkCheckoutDialog already had. It refuses while a clone is
@@ -466,13 +489,6 @@ export function CloneRepoDialog({
     },
     initialFocusRef: sourceInputRef
   });
-
-  // "Copied" acknowledges a click; it is not a state the button rests in.
-  useEffect(() => {
-    if (!commandCopied) return;
-    const timer = setTimeout(() => setCommandCopied(false), 2000);
-    return () => clearTimeout(timer);
-  }, [commandCopied]);
 
   useEffect(
     () =>
@@ -1155,7 +1171,7 @@ export function CloneRepoDialog({
   const clearSubmitError = (): void => {
     setSubmitError(null);
     setHostVerificationCommand(null);
-    setHostVerification(null);
+    setSshStance(null);
   };
 
   /** Make `repository` the selected source without rewriting the box or moving
@@ -1221,7 +1237,14 @@ export function CloneRepoDialog({
     ? noFolderDestination
     : selectedDestination ?? destinationResults[destinationSelection] ?? null;
 
-  const submit = async (destination = activeDestination): Promise<void> => {
+  /** Starts the clone or fork. `protocol` overrides the selected one for a
+   *  retry the SSH card asks for (HTTPS, the forge CLI), whose `setProtocol`
+   *  has not rendered yet. */
+  const submit = async (
+    options: { destination?: CloneDestination | null; protocol?: CloneProtocol } = {}
+  ): Promise<void> => {
+    const destination = options.destination === undefined ? activeDestination : options.destination;
+    const protocol = options.protocol ?? selectedProtocol;
     if (clonedRepo !== null) {
       onCloned(clonedRepo);
       return;
@@ -1296,12 +1319,50 @@ export function CloneRepoDialog({
     else {
       setCloneProgress(null);
       setSubmitError(result.error.message);
-      setCommandCopied(false);
-      setHostVerificationCommand(protocol === "ssh"
+      const command = protocol === "ssh"
         ? sshHostVerificationCommand(result.error.message, originRepository.sshUrl)
-        : null);
+        : null;
+      setHostVerificationCommand(command);
+      if (command !== null) setSshAttempt((value) => value + 1);
+      setSshStance(command === null
+        ? null
+        : sshHostCardStance(
+            result.error.message,
+            originRepository.sshUrl,
+            selectedRepository.host,
+            selectedRepository.hostname
+          ));
     }
   };
+
+  // ── The SSH card ────────────────────────────────────────────────────────
+  // Open after `Host key verification failed`: it checks the server's key at
+  // once, and the footer button becomes whatever the answer allows (design:
+  // design/SSH First Connection - UX Review.dc.html, 2c).
+  const sshTarget =
+    hostVerificationCommand !== null && selectedRepository !== null && isForgeKind(selectedRepository.host)
+      ? { kind: selectedRepository.host, hostname: selectedRepository.hostname, attempt: sshAttempt }
+      : null;
+  const sshTrust = useSshHostTrust(sshTarget, () => { void submit(); });
+  const sshAction = sshTarget === null ? null : sshPrimaryAction(sshTrust.state, forking ? "fork" : "clone");
+  const cloneOverHttps = (): void => {
+    setProtocol("https");
+    void submit({ protocol: "https" });
+  };
+  const cloneWithCli = (): void => {
+    setProtocol("cli");
+    void submit({ protocol: "cli" });
+  };
+  // When the answer lands, the footer button is the next step: put focus
+  // there, unless the user has already moved it somewhere in the dialog.
+  const sshReady = sshAction !== null && sshAction.kind !== "checking";
+  useEffect(() => {
+    if (!sshReady) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === submitRef.current) {
+      submitRef.current?.focus({ preventScroll: true });
+    }
+  }, [sshReady, sshTrust.state.proposal?.id]);
 
   const cancel = async (): Promise<void> => {
     if (!busy) {
@@ -1840,7 +1901,7 @@ export function CloneRepoDialog({
                         destinationResults[destinationSelection];
                       if (destination !== undefined) {
                         event.preventDefault();
-                        void submit(destination);
+                        void submit({ destination });
                       }
                     }
                   }}
@@ -1947,51 +2008,25 @@ export function CloneRepoDialog({
 
           {submitError !== null && (
             hostVerificationCommand === null ? (
-              <div className="clone-submit-error" role="alert">{submitError}</div>
+              <div ref={submitErrorRef} className="clone-submit-error" role="alert">{submitError}</div>
             ) : (
-              <div className={`clone-submit-error clone-submit-error--${
-                hostVerification === null ? "danger" : sshTrustTone(hostVerification)
-              }`}>
-                {/* Only the headline is the alert. The panel below it is an
-                    interactive region whose contents change as the user works
-                    through it; inside a live region every one of those changes
-                    would re-announce the whole card. */}
-                <strong className="clone-submit-error__title" role="alert">
-                  SSH could not verify the server’s identity.
-                </strong>
-                {selectedRepository !== null && selectedRepository.host !== "other" && <SshHostTrustPanel
-                  key={selectedRepository.hostname}
-                  kind={selectedRepository.host}
-                  hostname={selectedRepository.hostname}
-                  onTrusted={() => { void submit(); }}
-                  onVerification={setHostVerification}
-                />}
-                {/* Folded, because it is the fallback. Left open it competes
-                    with the in-app path for the same decision, and the user
-                    reads four same-weight buttons instead of one next step. */}
-                <details className="clone-submit-error__more">
-                  <summary>Verify in a terminal instead</summary>
-                  <p>Compare the fingerprint with one published by the host or supplied by its administrator before accepting it, then retry the clone. If the key has changed, verify why before replacing a saved key.</p>
-                  <p className="clone-submit-error__command">
-                    <code className="selectable">{hostVerificationCommand}</code>
-                    <button type="button" className="ssh-trust__button ssh-trust__button--quiet" onClick={() => {
-                      void copyText(hostVerificationCommand).then(() => setCommandCopied(true)).catch(() => setCommandCopied(false));
-                    }}>{commandCopied ? "Copied" : "Copy command"}</button>
-                  </p>
-                  {!cliDisabled && (
-                    <p>
-                      <button type="button" className="ssh-trust__button ssh-trust__button--quiet" onClick={() => {
-                        setProtocol("cli");
-                        clearSubmitError();
-                      }}>Use {cliProtocolLabel(activeHost).label}</button>{" "}
-                      Selects the CLI option; click Clone repository to retry. CLI login is separate from SSH trust, and some CLIs may still use SSH.
-                    </p>
-                  )}
-                </details>
-                <details className="clone-submit-error__more">
-                  <summary>Git error</summary>
-                  <p className="clone-submit-error__git selectable">{submitError}</p>
-                </details>
+              <div ref={submitErrorRef} className="clone-submit-error clone-submit-error--ssh">
+                {sshTarget !== null ? (
+                  <SshHostTrustCard
+                    hostname={sshTarget.hostname}
+                    forge={forgeLabel(sshTarget.kind)}
+                    stance={sshStance ?? "check-yourself"}
+                    state={sshTrust.state}
+                    onAcknowledge={sshTrust.acknowledge}
+                    onRecheck={sshTrust.recheck}
+                    terminalCommand={hostVerificationCommand}
+                    gitError={submitError}
+                    onHttps={sshAction?.kind === "https" ? null : cloneOverHttps}
+                    cli={cliDisabled ? null : { label: cliProtocolLabel(activeHost).label, onUse: cloneWithCli }}
+                  />
+                ) : (
+                  <p className="clone-submit-error__git selectable" role="alert">{submitError}</p>
+                )}
               </div>
             )
           )}
@@ -2060,15 +2095,41 @@ export function CloneRepoDialog({
                 ? "Finishing…"
                 : "Cancel"}
           </button>
-          <button
-            type="button"
-            ref={submitRef}
-            className="modal__create clone-dialog__submit"
-            disabled={submitDisabled}
-            onClick={() => void submit()}
-          >
-            {submitLabel}
-          </button>
+          {sshAction === null || busy ? (
+            <button
+              type="button"
+              ref={submitRef}
+              className="modal__create clone-dialog__submit"
+              disabled={submitDisabled}
+              onClick={() => void submit()}
+            >
+              {submitLabel}
+            </button>
+          ) : (
+            <button
+              type="button"
+              ref={submitRef}
+              className={`modal__create clone-dialog__submit${
+                sshAction.kind === "checking" || (sshAction.kind === "trust" && sshAction.tone === "go")
+                  ? " clone-dialog__submit--go"
+                  : ""
+              }`}
+              // Checking and saving are in flight: aria-disabled, so focus
+              // stays put. A trust waiting for its tick is genuinely
+              // unavailable, which stays a real `disabled`.
+              disabled={submitDisabled || (sshAction.kind === "trust" && !sshAction.enabled && !sshTrust.state.saving)}
+              aria-disabled={sshAction.kind === "checking" || sshTrust.state.saving}
+              aria-busy={sshAction.kind === "checking" || sshTrust.state.saving}
+              onClick={() => {
+                if (sshAction.kind === "trust") sshTrust.trust();
+                else if (sshAction.kind === "https") cloneOverHttps();
+              }}
+            >
+              {sshAction.kind === "checking"
+                ? "Checking key…"
+                : sshAction.kind === "trust" ? sshAction.label : "Clone over HTTPS"}
+            </button>
+          )}
         </div>
       </div>
       {tip.tooltipNode}

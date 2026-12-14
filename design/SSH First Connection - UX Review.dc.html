@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SSH First Connection - UX Review</title>
+    <script src="./support.js"></script>
+  </head>
+  <body>
+    <x-dc>
+      <helmet data-dc-atomics>
+        <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&amp;family=Geist+Mono:wght@400..700&amp;display=swap" rel="stylesheet" />
+        <style>
+          :root {
+            --rv-bg: #050505; --rv-line: rgba(247, 243, 235, 0.1);
+            --rv-t1: #f7f3eb; --rv-t2: #b8b0a5; --rv-t3: #8c857a; --rv-tsub: rgba(247, 243, 235, 0.54);
+            --rv-acc: #ff8a1f; --rv-accb: #ffb35c; --rv-accon: #160a00;
+            --rv-bad: #e0705f; --rv-ok: #6fbf7a;
+            --font-sans: "Geist", "SF Pro Text", system-ui, sans-serif;
+            --font-mono: "Geist Mono", "SF Mono", "JetBrains Mono", Consolas, monospace;
+          }
+          *, *::before, *::after { box-sizing: border-box; }
+          html { background: var(--rv-bg); }
+          body { margin: 0; background: var(--rv-bg); font-family: var(--font-sans); }
+          a { color: var(--rv-accb); text-decoration: none; } a:hover { color: var(--rv-acc); }
+
+          .dv-turn { padding: 40px 44px 32px; background: var(--rv-bg); border-bottom: 1px solid var(--rv-line); }
+          .dv-thd { display: flex; align-items: baseline; gap: 10px; margin: 0 0 6px; }
+          .dv-tid { font: 600 10px var(--font-mono); padding: 3px 7px; background: var(--rv-t1); color: var(--rv-bg); border-radius: 4px; }
+          .dv-tname { font: 600 13px/1.2 var(--font-sans); color: var(--rv-t1); }
+          .dv-sub { margin: 0 0 22px; font: 400 11.5px/1.55 var(--font-sans); color: var(--rv-t3); max-width: 880px; text-wrap: pretty; }
+          .dv-sub b { color: var(--rv-t2); font-weight: 600; }
+          .dv-opts { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+          .dv-opt { flex: 0 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 9px; }
+          .dv-oid { font: 600 10.5px var(--font-mono); padding: 3px 7px; background: rgba(247, 243, 235, 0.08); color: var(--rv-t1); border-radius: 5px; }
+          .dv-olabel { display: flex; align-items: baseline; gap: 8px; font: 400 11px/1.3 var(--font-sans); color: var(--rv-tsub); max-width: 620px; flex-wrap: wrap; }
+          .dv-olabel b { color: var(--rv-accb); font-weight: 600; }
+          .dv-rec { font: 700 9px/1 var(--font-sans); letter-spacing: .07em; text-transform: uppercase; padding: 4px 6px; border-radius: 4px; background: var(--rv-ok); color: #06200c; }
+          .dv-rej { font: 700 9px/1 var(--font-sans); letter-spacing: .07em; text-transform: uppercase; padding: 4px 6px; border-radius: 4px; background: rgba(247, 243, 235, 0.12); color: var(--rv-t2); }
+          .note { margin: 0; font: 400 10.5px/1.55 var(--font-sans); color: var(--rv-t3); text-wrap: pretty; max-width: 600px; }
+          .note b { color: var(--rv-t2); font-weight: 600; }
+          .dv-next { margin: 26px 0 0; font: 400 11px/1.6 var(--font-sans); color: var(--rv-t3); max-width: 880px; }
+          .dv-next b { color: var(--rv-accb); font-weight: 600; }
+
+          .brief { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; max-width: 1100px; }
+          .bcard { padding: 16px 18px; border: 1px solid var(--rv-line); border-radius: 9px; background: #0b0b0b; display: flex; flex-direction: column; gap: 9px; }
+          .bcard h3 { margin: 0; font: 650 12px/1.3 var(--font-sans); color: var(--rv-t1); }
+          .bcard p, .bcard li { margin: 0; font: 400 11px/1.55 var(--font-sans); color: var(--rv-t3); text-wrap: pretty; }
+          .bcard b { color: var(--rv-t2); font-weight: 600; }
+          .bcard ol, .bcard ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+          .bcard em { font-style: normal; color: var(--rv-ok); font-weight: 600; }
+
+          .th-light {
+            --bg-stage: #efe9df; --bg-panel: #fdfcfa; --bg-menu: #ffffff; --bg-panel-elevated: #ffffff; --bg-input: #ffffff; --bg-hover: #f4f0e8;
+            --border-faint: rgba(0, 0, 0, 0.05); --border-subtle: rgba(0, 0, 0, 0.08); --border-default: rgba(0, 0, 0, 0.12); --border-strong: rgba(0, 0, 0, 0.18);
+            --text-primary: #1a1612; --text-secondary: #524a40; --text-muted: #736c64;
+            --accent: #b74c00; --accent-bright: #994c00; --accent-on: #ffffff;
+            --danger-text: #8a1f12; --danger-soft: rgba(138, 31, 18, 0.09); --danger-border: rgba(138, 31, 18, 0.28);
+            --success-text: #1a5c2e; --success-soft: rgba(46, 110, 64, 0.1); --status-ok: #2e7d3c;
+            --status-warning: #805200; --warn-soft: rgba(128, 82, 0, 0.1);
+            --focus-ring: #b74c00;
+            --shadow-overlay: 0 24px 60px rgba(40, 28, 12, 0.18);
+          }
+          .stage { position: relative; padding: 22px; border-radius: 10px; background: var(--bg-stage); }
+
+          /* The clone dialog, condensed to the part this review is about. */
+          .cd { width: 600px; max-width: 100%; display: flex; flex-direction: column; overflow: hidden; background: var(--bg-menu); border: 1px solid var(--border-strong); border-radius: 14px; box-shadow: var(--shadow-overlay); color: var(--text-primary); }
+          .cd.sm { width: 470px; }
+          .cd-hd { display: flex; align-items: center; gap: 11px; padding: 14px 16px; border-bottom: 1px solid var(--border-subtle); }
+          .cd-ic { width: 30px; height: 30px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 12%, transparent); display: flex; align-items: center; justify-content: center; color: var(--accent); flex: none; }
+          .cd-hd strong { display: block; font: 650 13.5px/1.2 var(--font-sans); }
+          .cd-hd small { display: block; margin-top: 2px; color: var(--text-secondary); font: 400 11px/1.2 var(--font-sans); }
+          .cd-x { margin-left: auto; color: var(--text-muted); font: 400 16px/1 var(--font-sans); }
+          .cd-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px 14px; }
+          .cd-ctx { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 4px 10px; padding: 9px 11px; border: 1px solid var(--border-faint); border-radius: 8px; background: var(--bg-panel); }
+          .cd-ctx dt { color: var(--text-muted); font: 700 9px/1.6 var(--font-sans); letter-spacing: .07em; text-transform: uppercase; }
+          .cd-ctx dd { margin: 0; min-width: 0; color: var(--text-primary); font: 500 10.5px/1.6 var(--font-mono); overflow-wrap: anywhere; }
+          .cd-ctx dd .h { color: var(--text-muted); font-family: var(--font-sans); }
+          .cd-ft { display: flex; align-items: center; gap: 8px; padding: 11px 16px; border-top: 1px solid var(--border-subtle); background: var(--bg-panel); }
+          .cd-keys { margin-right: auto; color: var(--text-muted); font: 500 10px/1.2 var(--font-mono); }
+          .cd-prog { margin-right: auto; display: flex; flex-direction: column; gap: 5px; min-width: 0; flex: 1; }
+          .cd-prog .pt { color: var(--text-secondary); font: 500 10.5px/1.2 var(--font-sans); }
+          .cd-bar { height: 4px; border-radius: 4px; background: var(--border-default); overflow: hidden; }
+          .cd-bar i { display: block; height: 100%; width: 42%; background: var(--accent); }
+
+          .btn { appearance: none; border: 1px solid var(--border-default); border-radius: 7px; background: var(--bg-panel-elevated); color: var(--text-primary); font: 600 12px/1 var(--font-sans); padding: 8px 13px; cursor: pointer; white-space: nowrap; }
+          .btn:focus-visible, .lnk:focus-visible, .ack input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+          .btn.pri { border-color: transparent; background: var(--accent); color: var(--accent-on); }
+          .btn.go { border-color: transparent; background: var(--status-ok); color: #ffffff; }
+          .btn.sm { padding: 6px 10px; font-size: 10.5px; }
+          .btn.dim, .btn[aria-disabled="true"] { opacity: .5; cursor: default; }
+          .btn.ring { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+          /* The SSH card. Calm by default; colour is reserved for verdicts. */
+          .sc { display: flex; flex-direction: column; gap: 8px; padding: 11px 12px; border: 1px solid var(--border-default); border-radius: 9px; background: var(--bg-panel); }
+          .sc.danger { border-color: var(--danger-border); background: var(--danger-soft); }
+          .sc.warn { border-color: color-mix(in srgb, var(--status-warning) 34%, transparent); background: var(--warn-soft); }
+          .sc.ok { border-color: color-mix(in srgb, var(--status-ok) 34%, transparent); background: var(--success-soft); }
+          .sc-title { margin: 0; font: 650 12.5px/1.3 var(--font-sans); color: var(--text-primary); }
+          .sc.danger .sc-title { color: var(--danger-text); }
+          .sc-lead { margin: 0; color: var(--text-secondary); font: 400 11px/1.5 var(--font-sans); text-wrap: pretty; }
+          .sc-verdict { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font: 600 11px/1.3 var(--font-sans); }
+          .sc-verdict.ok { color: var(--success-text); }
+          .sc-verdict.warn { color: var(--status-warning); }
+          .sc-verdict.bad { color: var(--danger-text); }
+          .sc-verdict.mute { color: var(--text-muted); }
+          .sc-verdict svg { flex: none; }
+          .sc-verdict .alg { padding: 2px 6px; border: 1px solid var(--border-default); border-radius: 999px; color: var(--text-muted); font: 500 9.5px/1.2 var(--font-mono); }
+          .sc-check { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font: 500 11px/1.3 var(--font-sans); }
+          .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--border-default); border-top-color: var(--accent); flex: none; }
+          .sc-key { display: flex; flex-direction: column; gap: 6px; padding: 9px 10px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-panel-elevated); }
+          .sc-key .ep { display: flex; align-items: baseline; gap: 8px; font: 600 10.5px/1.2 var(--font-sans); }
+          .sc-key .ep .kt { color: var(--text-muted); font: 500 9.5px/1.2 var(--font-mono); }
+          .sc-key code { color: var(--text-primary); font: 500 11.5px/1.45 var(--font-mono); overflow-wrap: anywhere; }
+          .sc-key p { margin: 0; color: var(--text-secondary); font: 400 10.5px/1.45 var(--font-sans); }
+          .sc-key .src { color: var(--accent-bright); text-decoration: underline; text-underline-offset: 2px; }
+          .sc-row { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; }
+          .lnk { appearance: none; border: 0; padding: 0; background: none; cursor: pointer; color: var(--accent-bright); font: 600 10.5px/1.4 var(--font-sans); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent-bright) 35%, transparent); text-underline-offset: 2px; }
+          .sc-ways { display: flex; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; padding-top: 7px; border-top: 1px solid var(--border-faint); }
+          .sc-ways em { font-style: normal; color: var(--text-muted); font: 500 10.5px/1.4 var(--font-sans); }
+          .sc-fold { color: var(--text-secondary); font: 600 10.5px/1.4 var(--font-sans); }
+          .sc-fold::before { content: "\25B8\00A0"; }
+          .ack { display: flex; align-items: flex-start; gap: 7px; color: var(--text-primary); font: 500 10.5px/1.45 var(--font-sans); cursor: pointer; }
+          .ack input { margin: 2px 0 0; accent-color: var(--accent); }
+          .term { display: flex; flex-direction: column; gap: 6px; padding: 9px 10px; border-radius: 8px; background: var(--bg-panel-elevated); border: 1px solid var(--border-subtle); }
+          .term p { margin: 0; color: var(--text-secondary); font: 400 10.5px/1.45 var(--font-sans); }
+          .term code { color: var(--text-primary); font: 500 10.5px/1.45 var(--font-mono); overflow-wrap: anywhere; }
+          .done { display: flex; align-items: center; gap: 7px; color: var(--success-text); font: 600 11px/1.3 var(--font-sans); }
+          .hl { outline: 2px dashed var(--rv-acc); outline-offset: 3px; border-radius: 6px; }
+
+          .tbl { border-collapse: collapse; max-width: 1100px; font: 400 10.5px/1.45 var(--font-sans); color: var(--rv-t3); }
+          .tbl th { text-align: left; padding: 7px 12px 7px 0; color: var(--rv-t2); font: 600 10px/1.3 var(--font-sans); letter-spacing: .05em; text-transform: uppercase; border-bottom: 1px solid var(--rv-line); }
+          .tbl td { padding: 8px 12px 8px 0; vertical-align: top; border-bottom: 1px solid var(--rv-line); }
+          .tbl td b { color: var(--rv-t1); font-weight: 600; }
+          .tbl .g { color: var(--rv-ok); font-weight: 600; }
+          .tbl .r { color: var(--rv-bad); font-weight: 600; }
+          .tbl .a { color: var(--rv-accb); font-weight: 600; }
+
+          .proto { display: flex; gap: 22px; flex-wrap: wrap; align-items: flex-start; }
+          .picker { display: flex; flex-direction: column; gap: 6px; width: 230px; }
+          .picker em { font-style: normal; color: var(--rv-t2); font: 700 9.5px/1.2 var(--font-sans); letter-spacing: .07em; text-transform: uppercase; margin-bottom: 2px; }
+          .pk { appearance: none; text-align: left; padding: 8px 10px; border: 1px solid var(--rv-line); border-radius: 7px; background: #0d0d0d; color: var(--rv-t2); font: 500 11px/1.35 var(--font-sans); cursor: pointer; }
+          .pk small { display: block; color: var(--rv-t3); font: 400 10px/1.35 var(--font-sans); }
+          .pk.on { border-color: var(--rv-acc); background: rgba(255, 138, 31, 0.1); color: var(--rv-t1); }
+          .pk:focus-visible { outline: 2px solid var(--rv-acc); outline-offset: 2px; }
+          .replay { appearance: none; border: 0; background: none; padding: 4px 0; color: var(--rv-accb); font: 600 10.5px/1.3 var(--font-sans); cursor: pointer; text-align: left; }
+        </style>
+      </helmet>
+
+      <!-- ─────────────────────────── Turn 0 ─────────────────────────── -->
+      <section class="dv-turn" id="t0" data-screen-label="Turn 0 Brief">
+        <div class="dv-thd"><span class="dv-tid">T0</span><span class="dv-tname">Brief: the first SSH connection to a forge</span></div>
+        <p class="dv-sub">A new machine has never connected to gitlab.com or github.com over SSH, so the first clone stops with <b>Host key verification failed</b>. That is the normal path for almost everyone, and PwrGit can answer it: both forges publish their server keys over HTTPS, and main already compares the key the server sends against that list. The card should say so calmly, let the user approve in one click, and keep inspection and other routes one step away. <b>We expect about 99% of users to press the green button.</b></p>
+        <div class="brief">
+          <div class="bcard">
+            <h3>What is safe to do without asking</h3>
+            <ul>
+              <li><b>Checking is read-only.</b> Main scans the key the server offers and fetches the forge's published list (<b>api.github.com/meta</b>, GitLab's docs page). No credentials, nothing written.</li>
+              <li><b>Trusting writes one line</b> to <b>~/.ssh/known_hosts</b>: the key that was shown. It never replaces a saved key, and SSH still refuses any other key next time.</li>
+              <li>Only github.com and gitlab.com on port 22 have a published list. Everything else needs a human to compare the fingerprint.</li>
+            </ul>
+          </div>
+          <div class="bcard">
+            <h3>What the user should be able to do</h3>
+            <ol>
+              <li><b>Understand</b> it in one sentence: new server, PwrGit checked it, it matches.</li>
+              <li><b>Approve</b> with one green button, which also retries the clone.</li>
+              <li><b>Inspect</b> the fingerprint and its source if they want, without that being in the way.</li>
+              <li><b>Take another path</b>: HTTPS, the forge CLI, or verify in a terminal.</li>
+            </ol>
+          </div>
+          <div class="bcard">
+            <h3>Open decisions</h3>
+            <ol>
+              <li>Check when the card opens, or wait for a click? <em>Recommend: on open</em> (read-only, ~1 s).</li>
+              <li>Where does the green button live? <em>Recommend: the footer primary</em> becomes <b>Trust &amp; clone</b>, so there is one primary and Enter hits it (2c).</li>
+              <li>Should "Clone over HTTPS instead" switch protocol and retry at once? <em>Recommend: yes</em>, it is a complete answer, unlike the CLI option today, which only selects.</li>
+              <li>Trust silently when the key matches (2d)? <em>Recommend: no.</em> Writing known_hosts stays a click the user makes.</li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <!-- ─────────────────────────── Turn 1 ─────────────────────────── -->
+      <section class="dv-turn" id="t1" data-screen-label="Turn 1 As built">
+        <div class="dv-thd"><span class="dv-tid">T1</span><span class="dv-tname">As built</span></div>
+        <p class="dv-sub">1a is what shipped: the normal path reads as an alarm, and the reassuring answer appears only after "Inspect host key". 1b is the first fix on this branch: calm, with a green check, but still two clicks and two primaries (the card's check and the footer's Clone).</p>
+        <div class="dv-opts">
+          <div class="dv-opt" id="1a" data-screen-label="1a Shipped">
+            <div class="dv-olabel"><a class="dv-oid" href="#1a">1a</a><b>Shipped</b> — red, forensic, the good answer hidden behind a button</div>
+            <div class="stage th-light">
+              <section class="cd sm" aria-label="Clone dialog, shipped">
+                <div class="cd-body">
+                  <div class="sc danger">
+                    <p class="sc-title">SSH could not verify the server’s identity.</p>
+                    <div><button class="btn pri sm" type="button">Inspect host key</button></div>
+                    <span class="sc-fold">Verify in a terminal instead</span>
+                    <span class="sc-fold">Git error</span>
+                  </div>
+                </div>
+                <div class="cd-ft"><span class="cd-keys">⏎ clone</span><button class="btn" type="button">Cancel</button><button class="btn pri" type="button">Clone repository</button></div>
+              </section>
+            </div>
+            <p class="note">Also below the fold when the destination list was open; that part is fixed on this branch (the card scrolls into view).</p>
+          </div>
+
+          <div class="dv-opt" id="1b" data-screen-label="1b This branch">
+            <div class="dv-olabel"><a class="dv-oid" href="#1b">1b</a><b>This branch</b> — calm, green check, then a second green Trust</div>
+            <div class="stage th-light">
+              <section class="cd sm" aria-label="Clone dialog, this branch">
+                <div class="cd-body">
+                  <div class="sc">
+                    <p class="sc-title">First SSH connection to gitlab.com</p>
+                    <p class="sc-lead">SSH asks before it remembers a new server. GitLab publishes its server keys, so PwrGit can check this one against them.</p>
+                    <div><button class="btn go sm hl" type="button">Check gitlab.com’s key</button></div>
+                    <span class="sc-fold">Verify in a terminal instead</span>
+                    <span class="sc-fold">Git error</span>
+                  </div>
+                </div>
+                <div class="cd-ft"><span class="cd-keys">⏎ clone</span><button class="btn" type="button">Cancel</button><button class="btn pri hl" type="button">Clone repository</button></div>
+              </section>
+            </div>
+            <p class="note">Two highlighted primaries. Enter still means "Clone repository", which fails the same way again.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ─────────────────────────── Turn 2 ─────────────────────────── -->
+      <section class="dv-turn" id="t2" data-screen-label="Turn 2 Options">
+        <div class="dv-thd"><span class="dv-tid">T2</span><span class="dv-tname">Four ways to handle a first connection to github.com or gitlab.com</span></div>
+        <p class="dv-sub">All four show the same facts. They differ in when the check runs, how many clicks approval takes, and where the button sits.</p>
+        <div class="dv-opts">
+          <div class="dv-opt" id="2a" data-screen-label="2a Check then trust">
+            <div class="dv-olabel"><a class="dv-oid" href="#2a">2a</a><b>Check, then trust</b> — 1b, after its first click</div>
+            <div class="stage th-light">
+              <section class="cd sm" aria-label="Option 2a">
+                <div class="cd-body">
+                  <div class="sc ok">
+                    <p class="sc-title">This key matches the one the forge publishes</p>
+                    <div class="sc-key"><div class="ep">gitlab.com:22 <span class="kt">ssh-ed25519</span></div><code>SHA256:eUXGGm1YGsMAS7vkcx6JOJdOGHPem5gQp4taiCfCLB8</code></div>
+                    <div class="sc-row"><button class="btn go sm" type="button">Trust and retry</button><button class="btn sm" type="button">Cancel</button></div>
+                  </div>
+                </div>
+                <div class="cd-ft"><span class="cd-keys">⏎ clone</span><button class="btn" type="button">Cancel</button><button class="btn pri" type="button">Clone repository</button></div>
+              </section>
+            </div>
+            <p class="note"><b>2 clicks</b>, and a nested Cancel beside the dialog's own. The question "may I check?" has no wrong answer, so asking it costs a click for nothing.</p>
+          </div>
+
+          <div class="dv-opt" id="2b" data-screen-label="2b Checked on arrival, button in card">
+            <div class="dv-olabel"><a class="dv-oid" href="#2b">2b</a><b>Checked on arrival</b> — green button in the card</div>
+            <div class="stage th-light">
+              <section class="cd sm" aria-label="Option 2b">
+                <div class="cd-body">
+                  <div class="sc">
+                    <p class="sc-title">First connection to gitlab.com</p>
+                    <p class="sc-lead">SSH asks once before it remembers a new server. PwrGit checked the key gitlab.com sent against the list GitLab publishes, and it matches.</p>
+                    <div class="sc-verdict ok"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Matches GitLab’s published key <span class="alg">ED25519</span></div>
+                    <div class="sc-row"><button class="btn go sm" type="button">Trust gitlab.com and clone</button><button class="lnk" type="button">Show key</button></div>
+                  </div>
+                </div>
+                <div class="cd-ft"><span class="cd-keys">⏎ clone</span><button class="btn" type="button">Cancel</button><button class="btn pri" type="button">Clone repository</button></div>
+              </section>
+            </div>
+            <p class="note"><b>1 click.</b> But the footer still offers an orange "Clone repository" that would fail again, and the green button scrolls with the body.</p>
+          </div>
+
+          <div class="dv-opt" id="2c" data-screen-label="2c Checked on arrival, footer primary">
+            <div class="dv-olabel"><a class="dv-oid" href="#2c">2c</a><b>Checked on arrival</b> — the footer primary becomes Trust &amp; clone <span class="dv-rec">Recommended</span></div>
+            <div class="stage th-light">
+              <section class="cd sm" aria-label="Option 2c">
+                <div class="cd-body">
+                  <div class="sc">
+                    <p class="sc-title">First connection to gitlab.com</p>
+                    <p class="sc-lead">SSH asks once before it remembers a new server. PwrGit checked the key gitlab.com sent against the list GitLab publishes, and it matches.</p>
+                    <div class="sc-verdict ok"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Matches GitLab’s published key <span class="alg">ED25519</span><button class="lnk" type="button">Show key</button></div>
+                    <div class="sc-ways"><em>Or</em><button class="lnk" type="button">Clone over HTTPS instead</button><button class="lnk" type="button">Use GitLab CLI</button><button class="lnk" type="button">Check in a terminal</button></div>
+                  </div>
+                </div>
+                <div class="cd-ft"><span class="cd-keys">⏎ trust &amp; clone</span><button class="btn" type="button">Cancel</button><button class="btn go ring" type="button">Trust &amp; clone</button></div>
+              </section>
+            </div>
+            <p class="note"><b>1 click, one primary, always visible, and Enter does it.</b> The card explains; the footer acts. The alternatives are a quiet row, not a fold, so nobody has to open anything to find HTTPS.</p>
+          </div>
+
+          <div class="dv-opt" id="2d" data-screen-label="2d Silent trust">
+            <div class="dv-olabel"><a class="dv-oid" href="#2d">2d</a><b>Trust silently on a match</b> — no card at all <span class="dv-rej">Not recommended</span></div>
+            <div class="stage th-light">
+              <section class="cd sm" aria-label="Option 2d">
+                <div class="cd-body">
+                  <div class="done"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Saved gitlab.com’s key (matches GitLab’s published list)</div>
+                </div>
+                <div class="cd-ft"><div class="cd-prog"><span class="pt">Cloning esr/loccount… Receiving objects</span><div class="cd-bar"><i></i></div></div><button class="btn" type="button">Cancel</button></div>
+              </section>
+            </div>
+            <p class="note"><b>0 clicks</b>, but PwrGit edits the user's SSH trust file on its own. That file is shared with every other SSH tool on the machine, so the write stays a choice the user makes.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ─────────────────────────── Turn 3 ─────────────────────────── -->
+      <section class="dv-turn" id="t3" data-screen-label="Turn 3 2c states">
+        <div class="dv-thd"><span class="dv-tid">T3</span><span class="dv-tname">2c, through its states</span></div>
+        <p class="dv-sub">The check takes about a second. The card opens already checking, so the user never sees an alarm first. The footer button waits for the answer, then turns green.</p>
+        <div class="dv-opts">
+          <div class="dv-opt" id="3a" data-screen-label="3a Checking">
+            <div class="dv-olabel"><a class="dv-oid" href="#3a">3a</a><b>Checking</b> — the first frame the user sees</div>
+            <div class="stage th-light">
+              <section class="cd" aria-label="Checking">
+                <div class="cd-body">
+                  <dl class="cd-ctx"><dt>Repository</dt><dd>esr/loccount <span class="h">· gitlab.com</span></dd><dt>Clone with</dt><dd>git@gitlab.com:esr/loccount.git</dd><dt>Check out to</dt><dd>~/src/loccount</dd></dl>
+                  <div class="sc">
+                    <p class="sc-title">First connection to gitlab.com</p>
+                    <p class="sc-lead">SSH asks once before it remembers a new server.</p>
+                    <div class="sc-check"><span class="spin" aria-hidden="true"></span>Checking gitlab.com’s key against the list GitLab publishes…</div>
+                  </div>
+                </div>
+                <div class="cd-ft"><span class="cd-keys">⏎ trust &amp; clone</span><button class="btn" type="button">Cancel</button><button class="btn go" type="button" aria-disabled="true">Checking…</button></div>
+              </section>
+            </div>
+          </div>
+
+          <div class="dv-opt" id="3b" data-screen-label="3b Ready">
+            <div class="dv-olabel"><a class="dv-oid" href="#3b">3b</a><b>Ready</b> — what 99% of users see, then press</div>
+            <div class="stage th-light">
+              <section class="cd" aria-label="Ready">
+                <div class="cd-body">
+                  <dl class="cd-ctx"><dt>Repository</dt><dd>esr/loccount <span class="h">· gitlab.com</span></dd><dt>Clone with</dt><dd>git@gitlab.com:esr/loccount.git</dd><dt>Check out to</dt><dd>~/src/loccount</dd></dl>
+                  <div class="sc">
+                    <p class="sc-title">First connection to gitlab.com</p>
+                    <p class="sc-lead">SSH asks once before it remembers a new server. PwrGit checked the key gitlab.com sent against the list GitLab publishes, and it matches.</p>
+                    <div class="sc-verdict ok"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Matches GitLab’s published key <span class="alg">ED25519</span><button class="lnk" type="button" aria-expanded="false">Show key</button></div>
+                    <div class="sc-ways"><em>Or</em><button class="lnk" type="button">Clone over HTTPS instead</button><button class="lnk" type="button">Use GitLab CLI</button><button class="lnk" type="button">Check in a terminal</button></div>
+                  </div>
+                </div>
+                <div class="cd-ft"><span class="cd-keys">⏎ trust &amp; clone</span><button class="btn" type="button">Cancel</button><button class="btn go ring" type="button">Trust &amp; clone</button></div>
+              </section>
+            </div>
+            <p class="note">Focus moves to <b>Trust &amp; clone</b> when the answer lands. The git error itself moves behind "Check in a terminal", which shows it with the command.</p>
+          </div>
+
+          <div class="dv-opt" id="3c" data-screen-label="3c Show key">
+            <div class="dv-olabel"><a class="dv-oid" href="#3c">3c</a><b>Show key</b> — for the user who wants to look</div>
+            <div class="stage th-light">
+              <section class="cd" aria-label="Show key">
+                <div class="cd-body">
+                  <div class="sc">
+                    <p class="sc-title">First connection to gitlab.com</p>
+                    <p class="sc-lead">SSH asks once before it remembers a new server. PwrGit checked the key gitlab.com sent against the list GitLab publishes, and it matches.</p>
+                    <div class="sc-verdict ok"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Matches GitLab’s published key <span class="alg">ED25519</span><button class="lnk" type="button" aria-expanded="true">Hide key</button></div>
+                    <div class="sc-key">
+                      <div class="ep">gitlab.com:22 <span class="kt">ssh-ed25519</span></div>
+                      <code>SHA256:eUXGGm1YGsMAS7vkcx6JOJdOGHPem5gQp4taiCfCLB8</code>
+                      <div class="sc-row"><button class="btn sm" type="button">Copy fingerprint</button></div>
+                      <p>Compared with <span class="src">docs.gitlab.com/user/gitlab_com/</span></p>
+                      <p>Trusting adds this one key to <b>~/.ssh/known_hosts</b>. SSH will still refuse any other key for gitlab.com.</p>
+                    </div>
+                    <div class="sc-ways"><em>Or</em><button class="lnk" type="button">Clone over HTTPS instead</button><button class="lnk" type="button">Use GitLab CLI</button><button class="lnk" type="button">Check in a terminal</button></div>
+                  </div>
+                </div>
+                <div class="cd-ft"><span class="cd-keys">⏎ trust &amp; clone</span><button class="btn" type="button">Cancel</button><button class="btn go" type="button">Trust &amp; clone</button></div>
+              </section>
+            </div>
+          </div>
+
+          <div class="dv-opt" id="3d" data-screen-label="3d Check in a terminal">
+            <div class="dv-olabel"><a class="dv-oid" href="#3d">3d</a><b>Check in a terminal</b> — the expert route, with the git error</div>
+            <div class="stage th-light">
+              <section class="cd" aria-label="Check in a terminal">
+                <div class="cd-body">
+                  <div class="sc">
+                    <p class="sc-title">First connection to gitlab.com</p>
+                    <div class="sc-verdict ok"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Matches GitLab’s published key <span class="alg">ED25519</span><button class="lnk" type="button">Show key</button></div>
+                    <div class="term">
+                      <p>Run this, compare the fingerprint SSH prints with GitLab’s published one, answer yes, then press Retry clone.</p>
+                      <code>ssh -T -o StrictHostKeyChecking=ask -- 'git@gitlab.com'</code>
+                      <div class="sc-row"><button class="btn sm" type="button">Copy command</button><button class="lnk" type="button">Retry clone</button></div>
+                      <p>Git said: <code>Host key verification failed. fatal: Could not read from remote repository.</code></p>
+                    </div>
+                    <div class="sc-ways"><em>Or</em><button class="lnk" type="button">Clone over HTTPS instead</button><button class="lnk" type="button">Use GitLab CLI</button></div>
+                  </div>
+                </div>
+                <div class="cd-ft"><span class="cd-keys">⏎ trust &amp; clone</span><button class="btn" type="button">Cancel</button><button class="btn go" type="button">Trust &amp; clone</button></div>
+              </section>
+            </div>
+          </div>
+
+          <div class="dv-opt" id="3e" data-screen-label="3e After the click">
+            <div class="dv-olabel"><a class="dv-oid" href="#3e">3e</a><b>After the click</b> — the card collapses to a receipt, the clone runs</div>
+            <div class="stage th-light">
+              <section class="cd" aria-label="After the click">
+                <div class="cd-body">
+                  <dl class="cd-ctx"><dt>Repository</dt><dd>esr/loccount <span class="h">· gitlab.com</span></dd><dt>Clone with</dt><dd>git@gitlab.com:esr/loccount.git</dd><dt>Check out to</dt><dd>~/src/loccount</dd></dl>
+                  <div class="done"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Saved gitlab.com’s key. SSH won’t ask again for this server.</div>
+                </div>
+                <div class="cd-ft"><div class="cd-prog"><span class="pt">Cloning esr/loccount… Receiving objects</span><div class="cd-bar"><i></i></div></div><button class="btn" type="button">Cancel</button></div>
+              </section>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ─────────────────────────── Turn 4 ─────────────────────────── -->
+      <section class="dv-turn" id="t4" data-screen-label="Turn 4 When the check cannot vouch">
+        <div class="dv-thd"><span class="dv-tid">T4</span><span class="dv-tname">When the check can’t vouch for the key</span></div>
+        <p class="dv-sub">The calm card is earned by the match. Everything else keeps its caution, in the same layout, so the 1% who land here see what changed. <b>Green appears only on a published match.</b></p>
+        <div class="dv-opts">
+          <div class="dv-opt" id="4a" data-screen-label="4a List unreachable">
+            <div class="dv-olabel"><a class="dv-oid" href="#4a">4a</a><b>Published list unreachable</b> — offline, a captive portal, the docs page changed</div>
+            <div class="stage th-light">
+              <section class="cd sm" aria-label="List unreachable">
+                <div class="cd-body">
+                  <div class="sc warn">
+                    <p class="sc-title">First connection to gitlab.com</p>
+                    <p class="sc-lead">PwrGit couldn’t reach GitLab’s published key list, so it can’t vouch for this key. Compare the fingerprint with GitLab’s, or clone over HTTPS.</p>
+                    <div class="sc-verdict warn">Couldn’t check against GitLab’s list <button class="lnk" type="button">Check again</button></div>
+                    <div class="sc-key"><div class="ep">gitlab.com:22 <span class="kt">ssh-ed25519</span></div><code>SHA256:eUXGGm1YGsMAS7vkcx6JOJdOGHPem5gQp4taiCfCLB8</code></div>
+                    <label class="ack"><input type="checkbox" />I compared this fingerprint with one GitLab publishes.</label>
+                    <div class="sc-ways"><em>Or</em><button class="lnk" type="button">Clone over HTTPS instead</button><button class="lnk" type="button">Use GitLab CLI</button><button class="lnk" type="button">Check in a terminal</button></div>
+                  </div>
+                </div>
+                <div class="cd-ft"><button class="btn" type="button">Cancel</button><button class="btn pri dim" type="button" disabled="">Trust &amp; clone</button></div>
+              </section>
+            </div>
+            <p class="note">Orange, not green, and held until the box is ticked: the app is no longer vouching.</p>
+          </div>
+
+          <div class="dv-opt" id="4b" data-screen-label="4b Mismatch">
+            <div class="dv-olabel"><a class="dv-oid" href="#4b">4b</a><b>Key not on the published list</b> — the one dangerous answer</div>
+            <div class="stage th-light">
+              <section class="cd sm" aria-label="Mismatch">
+                <div class="cd-body">
+                  <div class="sc danger">
+                    <p class="sc-title">github.com sent a key GitHub doesn’t publish</p>
+                    <p class="sc-lead">Something between this computer and GitHub may be intercepting the connection. PwrGit won’t trust this key. Clone over HTTPS, or try again from another network.</p>
+                    <div class="sc-verdict bad">Not on GitHub’s published list <button class="lnk" type="button">Show key</button></div>
+                    <div class="sc-ways"><em>Or</em><button class="lnk" type="button">Use GitHub CLI</button><button class="lnk" type="button">Check in a terminal</button></div>
+                  </div>
+                </div>
+                <div class="cd-ft"><button class="btn" type="button">Cancel</button><button class="btn pri" type="button">Clone over HTTPS</button></div>
+              </section>
+            </div>
+            <p class="note">No trust button anywhere. The safe alternative takes the primary slot.</p>
+          </div>
+
+          <div class="dv-opt" id="4c" data-screen-label="4c Self-hosted">
+            <div class="dv-olabel"><a class="dv-oid" href="#4c">4c</a><b>Self-hosted server</b> — nothing publishes its key</div>
+            <div class="stage th-light">
+              <section class="cd sm" aria-label="Self-hosted">
+                <div class="cd-body">
+                  <div class="sc warn">
+                    <p class="sc-title">First connection to git.corp.example</p>
+                    <p class="sc-lead">SSH asks once before it remembers a new server. Nothing publishes this server’s key, so compare its fingerprint with the server’s administrator before you trust it.</p>
+                    <div class="sc-key"><div class="ep">git.corp.example:22 <span class="kt">ssh-ed25519</span></div><code>SHA256:Qm9yZWFsaXMgc2FtcGxlIGZpbmdlcnByaW50IG9ubHk</code><div class="sc-row"><button class="btn sm" type="button">Copy fingerprint</button></div></div>
+                    <label class="ack"><input type="checkbox" />I checked this fingerprint with the server’s administrator.</label>
+                    <div class="sc-ways"><em>Or</em><button class="lnk" type="button">Clone over HTTPS instead</button><button class="lnk" type="button">Check in a terminal</button></div>
+                  </div>
+                </div>
+                <div class="cd-ft"><button class="btn" type="button">Cancel</button><button class="btn pri dim" type="button" disabled="">Trust &amp; clone</button></div>
+              </section>
+            </div>
+            <p class="note">Same check on open, so the fingerprint is already there to compare.</p>
+          </div>
+
+          <div class="dv-opt" id="4d" data-screen-label="4d Changed key">
+            <div class="dv-olabel"><a class="dv-oid" href="#4d">4d</a><b>Saved key changed</b> — git said REMOTE HOST IDENTIFICATION HAS CHANGED</div>
+            <div class="stage th-light">
+              <section class="cd sm" aria-label="Changed key">
+                <div class="cd-body">
+                  <div class="sc danger">
+                    <p class="sc-title">gitlab.com’s key has changed</p>
+                    <p class="sc-lead">SSH remembers a different key for gitlab.com. The server may have been rebuilt, or someone may be intercepting the connection. PwrGit won’t replace a saved key; check why in a terminal first.</p>
+                    <div class="sc-ways"><em>Or</em><button class="lnk" type="button">Check in a terminal</button><button class="lnk" type="button">Use GitLab CLI</button></div>
+                  </div>
+                </div>
+                <div class="cd-ft"><button class="btn" type="button">Cancel</button><button class="btn pri" type="button">Clone over HTTPS</button></div>
+              </section>
+            </div>
+          </div>
+        </div>
+
+        <table class="tbl" style="margin-top: 26px;">
+          <thead><tr><th>Case</th><th>Card</th><th>Footer primary</th><th>Key shown</th><th>Trust needs</th></tr></thead>
+          <tbody>
+            <tr><td><b>github.com / gitlab.com, key matches</b></td><td>Neutral, green check line</td><td class="g">Trust &amp; clone (green)</td><td>On request</td><td>One click</td></tr>
+            <tr><td><b>Published list unreachable</b></td><td class="a">Amber</td><td class="a">Trust &amp; clone (orange)</td><td>Always</td><td>Checkbox, then click</td></tr>
+            <tr><td><b>Self-hosted, port ≠ 22, other forge</b></td><td class="a">Amber</td><td class="a">Trust &amp; clone (orange)</td><td>Always</td><td>Checkbox, then click</td></tr>
+            <tr><td><b>Key not on the published list</b></td><td class="r">Red</td><td>Clone over HTTPS</td><td>On request</td><td class="r">Not offered</td></tr>
+            <tr><td><b>Saved key changed</b></td><td class="r">Red</td><td>Clone over HTTPS</td><td>Not scanned</td><td class="r">Not offered (terminal only)</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- ─────────────────────────── Turn 5 ─────────────────────────── -->
+      <section class="dv-turn" id="t5" data-screen-label="Turn 5 Prototype">
+        <div class="dv-thd"><span class="dv-tid">T5</span><span class="dv-tname">Prototype: 2c, every case</span></div>
+        <p class="dv-sub">Pick what the server and the published list answer. The card opens checking, as it would after the failed clone. Try Show key, the alternatives, and the button.</p>
+        <div class="proto">
+          <div class="picker" role="group" aria-label="Scenario">
+            <em>What happens</em>
+            <button class="{{pkGh}}" type="button" onClick="{{toGh}}">github.com, key matches<small>The 99% path</small></button>
+            <button class="{{pkGl}}" type="button" onClick="{{toGl}}">gitlab.com, key matches<small>Your first GitLab clone</small></button>
+            <button class="{{pkOff}}" type="button" onClick="{{toOff}}">Published list unreachable<small>Offline or a captive portal</small></button>
+            <button class="{{pkBad}}" type="button" onClick="{{toBad}}">Key not on the list<small>Possible interception</small></button>
+            <button class="{{pkSelf}}" type="button" onClick="{{toSelf}}">Self-hosted server<small>No published list</small></button>
+            <button class="{{pkChg}}" type="button" onClick="{{toChg}}">Saved key changed<small>REMOTE HOST IDENTIFICATION HAS CHANGED</small></button>
+            <button class="replay" type="button" onClick="{{replay}}">Replay from the failed clone</button>
+          </div>
+
+          <div class="stage th-light">
+            <section class="cd" aria-label="Clone dialog prototype">
+              <div class="cd-hd">
+                <span class="cd-ic"><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M4.5 6.8L8 10.3l3.5-3.5M3 13.5h10" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <div><strong>Clone a repository</strong><small>Search github.com · gitlab.com</small></div>
+                <span class="cd-x" aria-hidden="true">×</span>
+              </div>
+              <div class="cd-body">
+                <dl class="cd-ctx"><dt>Repository</dt><dd>{{repo}} <span class="h">· {{host}}</span></dd><dt>Clone with</dt><dd>{{url}}</dd><dt>Check out to</dt><dd>{{dest}}</dd></dl>
+
+                <sc-if value="{{showDone}}" hint-placeholder-val="{{ false }}">
+                  <div class="done"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>{{doneText}}</div>
+                </sc-if>
+
+                <sc-if value="{{showCard}}" hint-placeholder-val="{{ true }}">
+                  <div class="{{cardCls}}">
+                    <p class="sc-title">{{title}}</p>
+                    <p class="sc-lead">{{lead}}</p>
+                    <sc-if value="{{checking}}" hint-placeholder-val="{{ false }}">
+                      <div class="sc-check"><span class="spin" aria-hidden="true"></span>{{checkText}}</div>
+                    </sc-if>
+                    <sc-if value="{{showVerdict}}" hint-placeholder-val="{{ true }}">
+                      <div class="{{verdictCls}}">
+                        <sc-if value="{{verdictOk}}" hint-placeholder-val="{{ true }}"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></sc-if>
+                        {{verdict}}
+                        <sc-if value="{{verdictOk}}" hint-placeholder-val="{{ true }}"><span class="alg">ED25519</span></sc-if>
+                        <sc-if value="{{keyToggle}}" hint-placeholder-val="{{ true }}"><button class="lnk" type="button" aria-expanded="{{keyExpanded}}" onClick="{{toggleKey}}">{{keyLabel}}</button></sc-if>
+                        <sc-if value="{{canRecheck}}" hint-placeholder-val="{{ false }}"><button class="lnk" type="button" onClick="{{replay}}">Check again</button></sc-if>
+                      </div>
+                    </sc-if>
+                    <sc-if value="{{showKey}}" hint-placeholder-val="{{ false }}">
+                      <div class="sc-key">
+                        <div class="ep">{{endpoint}} <span class="kt">ssh-ed25519</span></div>
+                        <code>{{fingerprint}}</code>
+                        <div class="sc-row"><button class="btn sm" type="button" onClick="{{copyFp}}">{{copyLabel}}</button></div>
+                        <sc-if value="{{hasSource}}" hint-placeholder-val="{{ true }}"><p>Compared with <span class="src">{{source}}</span></p></sc-if>
+                        <sc-if value="{{trustable}}" hint-placeholder-val="{{ true }}"><p>Trusting adds this one key to <b>~/.ssh/known_hosts</b>. SSH will still refuse any other key for {{host}}.</p></sc-if>
+                      </div>
+                    </sc-if>
+                    <sc-if value="{{needsAck}}" hint-placeholder-val="{{ false }}">
+                      <label class="ack"><input type="checkbox" checked="{{ack}}" onChange="{{toggleAck}}" />{{ackText}}</label>
+                    </sc-if>
+                    <sc-if value="{{showTerm}}" hint-placeholder-val="{{ false }}">
+                      <div class="term">
+                        <p>Run this, compare the fingerprint SSH prints, answer yes if it is right, then retry the clone.</p>
+                        <code>{{termCmd}}</code>
+                        <div class="sc-row"><button class="btn sm" type="button" onClick="{{copyCmd}}">{{copyCmdLabel}}</button></div>
+                        <p>Git said: <code>{{gitError}}</code></p>
+                      </div>
+                    </sc-if>
+                    <sc-if value="{{showWays}}" hint-placeholder-val="{{ true }}">
+                      <div class="sc-ways">
+                        <em>Or</em>
+                        <sc-if value="{{httpsInRow}}" hint-placeholder-val="{{ true }}"><button class="lnk" type="button" onClick="{{useHttps}}">Clone over HTTPS instead</button></sc-if>
+                        <button class="lnk" type="button" onClick="{{useCli}}">{{cliLabel}}</button>
+                        <button class="lnk" type="button" aria-expanded="{{termExpanded}}" onClick="{{toggleTerm}}">{{termLabel}}</button>
+                      </div>
+                    </sc-if>
+                  </div>
+                </sc-if>
+              </div>
+              <div class="cd-ft">
+                <sc-if value="{{showProgress}}" hint-placeholder-val="{{ false }}">
+                  <div class="cd-prog"><span class="pt">{{progressText}}</span><div class="cd-bar"><i></i></div></div>
+                </sc-if>
+                <sc-if value="{{showKeys}}" hint-placeholder-val="{{ true }}"><span class="cd-keys">{{keysHint}}</span></sc-if>
+                <button class="btn" type="button" onClick="{{replay}}">Cancel</button>
+                <sc-if value="{{showPrimary}}" hint-placeholder-val="{{ true }}">
+                  <button class="{{primaryCls}}" type="button" aria-disabled="{{primaryDisabled}}" onClick="{{primary}}">{{primaryLabel}}</button>
+                </sc-if>
+              </div>
+            </section>
+          </div>
+        </div>
+        <p class="dv-next">Next: <b>pick 2c or another option</b>, and answer the four open decisions in T0. If 2c holds, the build is: check on open in <b>CloneRepoDialog</b>, the footer primary retargets to trust while the card waits, HTTPS retries at once, and the scroll-into-view fix stays. Say if the same card should also serve Fetch and Pull, which can hit a first connection too.</p>
+      </section>
+    </x-dc>
+    <script type="text/x-dc" data-dc-script data-props='{}'>
+      class Component extends DCLogic {
+        constructor(props) {
+          super(props);
+          this.state = { s: "gh", phase: "ready", showKey: false, ack: false, term: false, copied: "", via: "" };
+          this.timer = null;
+          this.sc = {
+            gh: { host: "github.com", forge: "GitHub", repo: "octo-labs/sparkline", fp: "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU", src: "api.github.com/meta", kind: "match" },
+            gl: { host: "gitlab.com", forge: "GitLab", repo: "esr/loccount", fp: "SHA256:eUXGGm1YGsMAS7vkcx6JOJdOGHPem5gQp4taiCfCLB8", src: "docs.gitlab.com/user/gitlab_com/", kind: "match" },
+            off: { host: "gitlab.com", forge: "GitLab", repo: "esr/loccount", fp: "SHA256:eUXGGm1YGsMAS7vkcx6JOJdOGHPem5gQp4taiCfCLB8", src: "", kind: "offline" },
+            bad: { host: "github.com", forge: "GitHub", repo: "octo-labs/sparkline", fp: "SHA256:Zm9yZ2VkIGtleSBmb3IgYSByZXZpZXcgb25seQ", src: "api.github.com/meta", kind: "mismatch" },
+            self: { host: "git.corp.example", forge: "", repo: "platform/billing", fp: "SHA256:Qm9yZWFsaXMgc2FtcGxlIGZpbmdlcnByaW50IG9ubHk", src: "", kind: "self" },
+            chg: { host: "gitlab.com", forge: "GitLab", repo: "esr/loccount", fp: "", src: "", kind: "changed" }
+          };
+        }
+        go(s) {
+          if (this.timer) clearTimeout(this.timer);
+          this.setState({ s: s, phase: "checking", showKey: false, ack: false, term: false, copied: "", via: "" });
+          this.timer = setTimeout(() => this.setState({ phase: "ready" }), 1100);
+        }
+        primaryAct() {
+          const c = this.sc[this.state.s];
+          const st = this.state;
+          if (st.phase !== "ready") return;
+          if (c.kind === "mismatch" || c.kind === "changed") { this.cloneVia("https"); return; }
+          if ((c.kind === "offline" || c.kind === "self") && !st.ack) return;
+          this.setState({ phase: "cloning", via: "trust" });
+        }
+        cloneVia(via) { if (this.timer) clearTimeout(this.timer); this.setState({ phase: "cloning", via: via }); }
+        renderVals() {
+          const st = this.state;
+          const c = this.sc[st.s];
+          const k = c.kind;
+          const checking = st.phase === "checking";
+          const cloning = st.phase === "cloning";
+          const ready = st.phase === "ready";
+          const slug = c.repo;
+          const sshUrl = "git@" + c.host + ":" + slug + ".git";
+          const pk = (id) => (st.s === id ? "pk on" : "pk");
+          const titles = {
+            match: "First connection to " + c.host,
+            offline: "First connection to " + c.host,
+            self: "First connection to " + c.host,
+            mismatch: c.host + " sent a key " + c.forge + " doesn’t publish",
+            changed: c.host + "’s key has changed"
+          };
+          const leads = {
+            match: checking ? "SSH asks once before it remembers a new server." : "SSH asks once before it remembers a new server. PwrGit checked the key " + c.host + " sent against the list " + c.forge + " publishes, and it matches.",
+            offline: checking ? "SSH asks once before it remembers a new server." : "PwrGit couldn’t reach " + c.forge + "’s published key list, so it can’t vouch for this key. Compare the fingerprint with " + c.forge + "’s, or clone over HTTPS.",
+            self: "SSH asks once before it remembers a new server. Nothing publishes this server’s key, so compare its fingerprint with the server’s administrator before you trust it.",
+            mismatch: checking ? "SSH asks once before it remembers a new server." : "Something between this computer and " + c.forge + " may be intercepting the connection. PwrGit won’t trust this key. Clone over HTTPS, or try again from another network.",
+            changed: "SSH remembers a different key for " + c.host + ". The server may have been rebuilt, or someone may be intercepting the connection. PwrGit won’t replace a saved key; check why in a terminal first."
+          };
+          const cardTone = checking && k !== "changed" ? "sc" : ({ match: "sc", offline: "sc warn", self: "sc warn", mismatch: "sc danger", changed: "sc danger" })[k];
+          const verdicts = { match: c.forge ? "Matches " + c.forge + "’s published key" : "", offline: "Couldn’t check against " + c.forge + "’s list", mismatch: "Not on " + c.forge + "’s published list", self: "", changed: "" };
+          const verdictCls = { match: "sc-verdict ok", offline: "sc-verdict warn", mismatch: "sc-verdict bad", self: "sc-verdict mute", changed: "sc-verdict mute" }[k];
+          const keyAlways = k === "offline" || k === "self";
+          const trustable = k === "match" || k === "offline" || k === "self";
+          const needsAck = ready && (k === "offline" || k === "self");
+          let primaryLabel = "Trust & clone";
+          let primaryCls = k === "match" ? "btn go" : "btn pri";
+          let primaryDisabled = "false";
+          if (checking && k !== "changed") { primaryLabel = "Checking…"; primaryCls = "btn go"; primaryDisabled = "true"; }
+          else if (k === "mismatch" || k === "changed") { primaryLabel = "Clone over HTTPS"; primaryCls = "btn pri"; }
+          else if (needsAck && !st.ack) { primaryDisabled = "true"; }
+          if (k === "match" && ready) primaryCls = "btn go ring";
+          const doneText = st.via === "https" ? "Switched to HTTPS. Git may ask " + (c.forge || "the server") + " for a sign-in." : st.via === "cli" ? "Switched to the " + c.forge + " CLI." : "Saved " + c.host + "’s key. SSH won’t ask again for this server.";
+          const cloneUrl = st.via === "https" ? "https://" + c.host + "/" + slug + ".git" : st.via === "cli" ? (c.forge === "GitHub" ? "gh" : "glab") + " repo clone " + slug : sshUrl;
+          const gitError = k === "changed" ? "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! Host key verification failed." : "Host key verification failed. fatal: Could not read from remote repository.";
+          return {
+            pkGh: pk("gh"), pkGl: pk("gl"), pkOff: pk("off"), pkBad: pk("bad"), pkSelf: pk("self"), pkChg: pk("chg"),
+            toGh: () => this.go("gh"), toGl: () => this.go("gl"), toOff: () => this.go("off"), toBad: () => this.go("bad"), toSelf: () => this.go("self"), toChg: () => this.go("chg"),
+            replay: () => this.go(st.s),
+            repo: slug, host: c.host, url: cloning ? cloneUrl : sshUrl, dest: "~/src/" + slug.split("/")[1],
+            showDone: cloning, doneText: doneText,
+            showCard: !cloning,
+            cardCls: cardTone,
+            title: titles[k],
+            lead: leads[k],
+            checking: checking && k !== "changed",
+            checkText: k === "self" ? "Reading " + c.host + "’s key…" : "Checking " + c.host + "’s key against the list " + c.forge + " publishes…",
+            showVerdict: ready && verdicts[k] !== "",
+            verdictCls: verdictCls, verdict: verdicts[k], verdictOk: k === "match",
+            keyToggle: ready && !keyAlways && k !== "changed",
+            keyExpanded: st.showKey ? "true" : "false",
+            keyLabel: st.showKey ? "Hide key" : "Show key",
+            toggleKey: () => this.setState({ showKey: !st.showKey }),
+            canRecheck: ready && k === "offline",
+            showKey: ready && k !== "changed" && (keyAlways || st.showKey),
+            endpoint: c.host + ":22", fingerprint: c.fp,
+            copyLabel: st.copied === "fp" ? "Copied" : "Copy fingerprint",
+            copyFp: () => this.setState({ copied: "fp" }),
+            hasSource: k === "match" || k === "mismatch", source: c.src,
+            trustable: trustable,
+            needsAck: needsAck, ack: st.ack,
+            toggleAck: () => this.setState({ ack: !st.ack }),
+            ackText: k === "self" ? "I checked this fingerprint with the server’s administrator." : "I compared this fingerprint with one " + c.forge + " publishes.",
+            showTerm: (ready || k === "changed") && st.term,
+            termCmd: "ssh -T -o StrictHostKeyChecking=ask -- 'git@" + c.host + "'",
+            copyCmdLabel: st.copied === "cmd" ? "Copied" : "Copy command",
+            copyCmd: () => this.setState({ copied: "cmd" }),
+            gitError: gitError,
+            showWays: ready || k === "changed",
+            httpsInRow: k !== "mismatch" && k !== "changed",
+            useHttps: () => this.cloneVia("https"),
+            cliLabel: c.forge ? "Use " + c.forge + " CLI" : "Use a forge CLI",
+            useCli: () => this.cloneVia("cli"),
+            termExpanded: st.term ? "true" : "false",
+            termLabel: st.term ? "Hide terminal steps" : "Check in a terminal",
+            toggleTerm: () => this.setState({ term: !st.term }),
+            showProgress: cloning, progressText: "Cloning " + slug + "… Receiving objects",
+            showKeys: !cloning, keysHint: (k === "mismatch" || k === "changed") ? "⏎ clone over https" : "⏎ trust & clone",
+            showPrimary: !cloning,
+            primaryCls: primaryCls, primaryLabel: primaryLabel, primaryDisabled: primaryDisabled,
+            primary: () => this.primaryAct()
+          };
+        }
+      }
+    </script>
+  </body>
+</html>

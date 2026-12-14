@@ -2,13 +2,25 @@ import { execGit } from "./dugite";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readFile, unlink } from "node:fs/promises";
-import { homedir } from "node:os";
+import { chmod, lstat, mkdir, open, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { devNull, homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { canonicalForgeHostname, type ForgeKind, type SshHostTrustProposal } from "@pwrgit/shared";
-import { createForgeSshHostKeyProviders, parseSshPublicKey, type ForgeSshHostKeyProvider } from "../forge/ssh-host-keys";
+import {
+  canonicalForgeHostname,
+  type ForgeKind,
+  type SshHostTrustProposal,
+  type SshHostVerification,
+  type SshKeyExchange,
+  type SshSavedHostKey
+} from "@pwrgit/shared";
+import {
+  createForgeSshHostKeyProviders,
+  parseSshPublicKey,
+  type ForgeSshHostKeyProvider,
+  type SshPublicKey
+} from "../forge/ssh-host-keys";
 
-type Run = (binary: string, args: string[]) => Promise<{ stdout: string; code: number }>;
+type Run = (binary: string, args: string[]) => Promise<{ stdout: string; stderr?: string; code: number }>;
 const runTool: Run = async (binary, args) => {
   if (binary === "git") {
     const result = await execGit(args, homedir(), {
@@ -19,16 +31,152 @@ const runTool: Run = async (binary, args) => {
     return { stdout: result.value.stdout, code: result.value.exitCode };
   }
   return new Promise((resolveRun, reject) => {
-  execFile(binary, args, { timeout: 15000, maxBuffer: 256 * 1024, windowsHide: true, cwd: homedir() }, (error, stdout) => {
+  execFile(binary, args, { timeout: 15000, maxBuffer: 256 * 1024, windowsHide: true, cwd: homedir() }, (error, stdout, stderr) => {
     if (error && (typeof error.code !== "number" || error.killed)) {
       reject(new Error("OpenSSH could not inspect this host. Use the terminal command instead."));
-    } else resolveRun({ stdout, code: error ? Number(error.code) : 0 });
+    } else resolveRun({ stdout, stderr, code: error ? Number(error.code) : 0 });
   });
   });
 };
 
 type Context = { host: string; port: number; files: string[]; config: string; destination: string };
-type Pending = { owner: number; at: number; kind: ForgeKind; originalHost: string; context: Context; snapshots: string[]; key: string; proposal: SshHostTrustProposal };
+type Pending = {
+  owner: number; at: number; kind: ForgeKind; originalHost: string; context: Context; snapshots: string[]; key: string; proposal: SshHostTrustProposal;
+  /** 1-based lines of the destination known_hosts that trusting removes, each
+   *  checked again at write time against `removeKeys`. */
+  remove: number[];
+  removeKeys: string[];
+};
+
+/** One known_hosts entry `ssh-keygen -F` reported for the endpoint. */
+export type SavedHostEntry = {
+  /** Index into the context's known_hosts files. */
+  file: number;
+  /** 1-based line in that file, or `null` when ssh-keygen did not say. */
+  line: number | null;
+  /** `@revoked` / `@cert-authority`, which PwrGit never edits. */
+  marker: string | null;
+  /** `null` when the line holds a key type PwrGit cannot read. */
+  key: SshPublicKey | null;
+};
+
+export type PublishedHostKeys =
+  | { state: "none" }
+  | { state: "failed" }
+  | { state: "listed"; sourceUrl: string; keys: SshPublicKey[] };
+
+export type HostKeyVerdict = {
+  verification: SshHostVerification;
+  canTrust: boolean;
+  sourceUrl: string | null;
+  message: string;
+  previous: SshSavedHostKey[];
+  remove: number[];
+  removeKeys: string[];
+};
+
+const sameKey = (a: SshPublicKey, b: SshPublicKey): boolean => a.algorithm === b.algorithm && a.key === b.key;
+
+/**
+ * What PwrGit may do about the key a server offers, from what SSH already
+ * holds and what the forge publishes. Pure, so the whole table is testable.
+ *
+ * The rules, in the order they win:
+ * - A published list that does not hold the offered key is `mismatch`, always.
+ *   It is the one answer that means "do not connect", and no saved-key state
+ *   may soften it.
+ * - A revoked, CA or unreadable saved entry, or a saved key the server still
+ *   offers, is `existing-key`: SSH's refusal is about something PwrGit does not
+ *   manage, so the answer is the terminal.
+ * - Saved keys the server no longer offers make it a change. Published and
+ *   matching is `changed-published`; anything else is `changed-unverified`.
+ *   Either is replaceable only when every stale entry sits at a known line of
+ *   the file PwrGit writes; one in a global or second file is left alone.
+ * - No saved key is a first connection: `published-match`, `lookup-failed` or
+ *   `unpublished`.
+ */
+export function classifyHostKey(input: {
+  offered: SshPublicKey;
+  scanned: readonly SshPublicKey[];
+  saved: readonly SavedHostEntry[];
+  destination: number;
+  published: PublishedHostKeys;
+}): HostKeyVerdict {
+  const { offered, scanned, saved, destination, published } = input;
+  const listed = published.state === "listed";
+  const matches = listed && published.keys.some((item) => sameKey(item, offered));
+  const sourceUrl = listed ? published.sourceUrl : null;
+  const stale = saved.filter((entry): entry is SavedHostEntry & { key: SshPublicKey } =>
+    entry.marker === null && entry.key !== null && !scanned.some((item) => sameKey(item, entry.key!)));
+  const previous: SshSavedHostKey[] = [];
+  for (const entry of stale) {
+    if (!previous.some((item) => item.fingerprint === entry.key.fingerprint)) {
+      previous.push({ algorithm: entry.key.algorithm, fingerprint: entry.key.fingerprint });
+    }
+  }
+  const none = { previous: [] as SshSavedHostKey[], remove: [] as number[], removeKeys: [] as string[] };
+  if (listed && !matches) {
+    return {
+      verification: "mismatch", canTrust: false, sourceUrl, previous, remove: [], removeKeys: [],
+      message: saved.length === 0
+        ? "Does not match the forge’s published host keys. Do not connect; verify this with the host administrator."
+        : "Does not match the forge’s published host keys, and a key for this endpoint is already trusted. Do not connect; PwrGit will not replace it."
+    };
+  }
+  if (saved.length === 0) {
+    if (matches) return { verification: "published-match", canTrust: true, sourceUrl, message: "Matches the host key published by the forge over HTTPS.", ...none };
+    if (published.state === "failed") {
+      return { verification: "lookup-failed", canTrust: true, sourceUrl: null, message: "The published key lookup failed. This key has NOT been verified. Verify it independently before trusting, or cancel and try again.", ...none };
+    }
+    return { verification: "unpublished", canTrust: true, sourceUrl: null, message: "No published key source is available for this endpoint. Verify this fingerprint with the host administrator before trusting it.", ...none };
+  }
+  if (saved.some((entry) => entry.marker !== null || entry.key === null)) {
+    return { verification: "existing-key", canTrust: false, sourceUrl, message: "SSH holds a revoked, certificate-authority or unreadable entry for this endpoint. PwrGit will not change it; check it in a terminal.", ...none };
+  }
+  if (stale.length < saved.length) {
+    return { verification: "existing-key", canTrust: false, sourceUrl, message: "SSH already trusts a key this server offers, so the failure has another cause. Check it in a terminal.", ...none };
+  }
+  const verification: SshHostVerification = matches ? "changed-published" : "changed-unverified";
+  const removable = stale.every((entry) => entry.file === destination && entry.line !== null);
+  if (!removable) {
+    return {
+      verification, canTrust: false, sourceUrl, previous, remove: [], removeKeys: [],
+      message: "The old key is saved in a known_hosts file PwrGit does not edit. Remove it in a terminal, then retry."
+    };
+  }
+  return {
+    verification, canTrust: true, sourceUrl, previous,
+    remove: [...new Set(stale.map((entry) => entry.line!))].sort((a, b) => a - b),
+    removeKeys: [...new Set(stale.map((entry) => entry.key.key))],
+    message: matches
+      ? "The saved key is no longer offered, and the forge publishes the new one: the server's key was rotated."
+      : "The saved key is no longer offered, and nothing can vouch for the new one. Confirm the change with the host administrator before replacing it."
+  };
+}
+
+/** Parses `ssh-keygen -F` output: `# Host x found: line N` before each entry. */
+export function parseSavedEntries(stdout: string, file: number): SavedHostEntry[] {
+  const entries: SavedHostEntry[] = [];
+  let line: number | null = null;
+  for (const raw of stdout.split(/\r?\n/)) {
+    const header = /^#\s*Host .* found: line (\d+)/.exec(raw);
+    if (header) { line = Number(header[1]); continue; }
+    const text = raw.trim();
+    if (text === "" || text.startsWith("#")) continue;
+    const parts = text.split(/\s+/);
+    const marker = parts[0]!.startsWith("@") ? parts.shift()! : null;
+    parts.shift();
+    entries.push({ file, line, marker, key: parseSshPublicKey(parts.join(" ")) });
+    line = null;
+  }
+  return entries;
+}
+
+/** The hybrid ML-KEM and sntrup761 methods OpenSSH names. */
+export function isPostQuantumKex(name: string): boolean {
+  return /^(mlkem\d+|sntrup\d+)/i.test(name);
+}
+
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 async function contents(path: string): Promise<string> {
   try {
@@ -41,8 +189,11 @@ async function contents(path: string): Promise<string> {
   }
 }
 
-/** Only an explicit, main-owned proposal can write a key. Existing host entries
- * (including hashed/revoked/CA entries) are never replaced or bypassed. */
+/** Only an explicit, main-owned proposal can write a key. A saved key is
+ * replaced only when the server no longer offers it, the entry is a plain line
+ * of the user's own known_hosts, and the user approved the proposal that named
+ * it (`classifyHostKey`). Revoked, CA and other files' entries are never
+ * touched or bypassed. */
 export class SshHostTrustService {
   private readonly pending = new Map<string, Pending>();
   private busy = false;
@@ -107,7 +258,13 @@ export class SshHostTrustService {
       for (const [id, item] of this.pending) if (item.owner === owner || this.now - item.at > 300000) this.pending.delete(id);
       if (this.pending.size >= 16) throw new Error("Too many pending host verifications.");
       const context = await this.context(canonical);
-      const scan = await this.run("ssh-keyscan", ["-T", "5", "-p", String(context.port), "-t", "ed25519,ecdsa,rsa", context.host]);
+      // Three independent questions, asked at once: what the server offers,
+      // what the forge publishes, and how this computer's SSH talks to it.
+      const [scan, published, keyExchange] = await Promise.all([
+        this.run("ssh-keyscan", ["-T", "5", "-p", String(context.port), "-t", "ed25519,ecdsa,rsa", context.host]),
+        this.published(kind, context),
+        this.keyExchange(context)
+      ]);
       const keys = scan.stdout.split(/\r?\n/).flatMap((line) => {
         if (line.startsWith("#")) return [];
         const parts = line.trim().split(/\s+/);
@@ -118,51 +275,73 @@ export class SshHostTrustService {
       const key = keys.find((item) => item.algorithm === "ssh-ed25519") ?? keys[0]!;
       const snapshots = await Promise.all(context.files.map(contents));
       const target = context.port === 22 ? context.host : `[${context.host}]:${context.port}`;
-      let existing = false;
+      const saved: SavedHostEntry[] = [];
       for (let i = 0; i < context.files.length; i++) {
         if (!snapshots[i]) continue;
         const found = await this.run("ssh-keygen", ["-F", target, "-f", context.files[i]!]);
         if (found.code !== 0 && found.code !== 1) throw new Error("Existing SSH trust could not be checked.");
-        if (found.code === 0) existing = true;
+        if (found.code === 0) {
+          const entries = parseSavedEntries(found.stdout, i);
+          // Found, but nothing readable came back: never treat that as "no
+          // saved key", which would offer a first-connection trust.
+          saved.push(...(entries.length > 0 ? entries : [{ file: i, line: null, marker: null, key: null }]));
+        }
       }
+      const verdict = classifyHostKey({
+        offered: key, scanned: keys, saved, published,
+        destination: context.files.indexOf(context.destination)
+      });
       const proposal: SshHostTrustProposal = {
         id: randomUUID(), hostname: context.host, port: context.port,
         algorithm: key.algorithm, fingerprint: key.fingerprint,
-        verification: "unpublished", sourceUrl: null, canTrust: true,
-        message: "No published key source is available for this endpoint. Verify this fingerprint with the host administrator before trusting it."
+        verification: verdict.verification, sourceUrl: verdict.sourceUrl,
+        message: verdict.message, canTrust: verdict.canTrust,
+        previous: verdict.previous, keyExchange
       };
-      try {
-        const provider = (this.deps.providers ?? createForgeSshHostKeyProviders())[kind];
-        const published = await provider.lookup(context.host, context.port);
-        if (published !== null) {
-          proposal.sourceUrl = published.sourceUrl;
-          const matches = published.keys.some((item) => item.algorithm === key.algorithm && item.key === key.key);
-          proposal.verification = matches ? "published-match" : "mismatch";
-          proposal.canTrust = matches;
-          proposal.message = matches ? "Matches the host key published by the forge over HTTPS." : "Does not match the forge’s published host keys. Do not connect; verify this with the host administrator.";
-        }
-      } catch {
-        proposal.verification = "lookup-failed";
-        proposal.message = "The published key lookup failed. This key has NOT been verified. Verify it independently before trusting, or cancel and try again.";
-      }
-      if (existing) {
-        // Both states refuse the write, so this only decides what the user is
-        // told — and a key that CONTRADICTS the forge's published list while a
-        // different one is already trusted is the signature of an active
-        // interception, not a housekeeping note. Keep the stronger verdict:
-        // overwriting it buried "Do not connect" under "an entry already
-        // exists" and painted the worst case in the milder tone.
-        proposal.canTrust = false;
-        if (proposal.verification !== "mismatch") {
-          proposal.verification = "existing-key";
-          proposal.message = "An SSH trust entry already exists for this endpoint. PwrGit will not replace it. A changed, revoked, or conflicting key requires investigation in your terminal.";
-        } else {
-          proposal.message = `${proposal.message} A different key is already trusted for this endpoint; PwrGit will not replace it.`;
-        }
-      }
-      this.pending.set(proposal.id, { owner, at: this.now, kind, originalHost: canonical, context, snapshots: snapshots.map(digest), key: `${key.algorithm} ${key.key}`, proposal });
+      this.pending.set(proposal.id, {
+        owner, at: this.now, kind, originalHost: canonical, context,
+        snapshots: snapshots.map(digest), key: `${key.algorithm} ${key.key}`, proposal,
+        remove: verdict.remove, removeKeys: verdict.removeKeys
+      });
       return proposal;
     } finally { this.busy = false; }
+  }
+
+  private async published(kind: ForgeKind, context: Context): Promise<PublishedHostKeys> {
+    try {
+      const provider = (this.deps.providers ?? createForgeSshHostKeyProviders())[kind];
+      const found = await provider.lookup(context.host, context.port);
+      return found === null ? { state: "none" } : { state: "listed", sourceUrl: found.sourceUrl, keys: found.keys };
+    } catch {
+      return { state: "failed" };
+    }
+  }
+
+  /**
+   * Which key exchange this computer's SSH and the server agree on, from a
+   * connection that ends at host-key verification: an empty known_hosts with
+   * strict checking means SSH stops before any authentication, so no key or
+   * password is ever offered. The probe reads trust from nowhere and writes
+   * none. A probe that fails answers `null`; it never blocks the verdict.
+   */
+  private async keyExchange(context: Context): Promise<SshKeyExchange | null> {
+    try {
+      const [probe, supported] = await Promise.all([
+        this.run("ssh", [
+          "-v", "-o", "BatchMode=yes", "-o", "PreferredAuthentications=none", "-o", "PubkeyAuthentication=no",
+          "-o", `UserKnownHostsFile=${devNull}`, "-o", `GlobalKnownHostsFile=${devNull}`,
+          "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no", "-o", "ControlMaster=no",
+          "-o", "ControlPath=none", "-o", "ConnectTimeout=5", "-o", "PermitLocalCommand=no",
+          "-p", String(context.port), "--", `git@${context.host}`, "exit"
+        ]),
+        this.run("ssh", ["-Q", "kex"])
+      ]);
+      const clientSupportsPostQuantum = supported.code === 0 && supported.stdout.split(/\r?\n/).some((line) => isPostQuantumKex(line.trim()));
+      const algorithm = /kex: algorithm: (\S+)/.exec(probe.stderr ?? "")?.[1] ?? null;
+      return { algorithm, postQuantum: algorithm !== null && isPostQuantumKex(algorithm), clientSupportsPostQuantum };
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -214,24 +393,65 @@ export class SshHostTrustService {
       const snapshots = await Promise.all(context.files.map(contents));
       if (snapshots.some((text, i) => digest(text) !== item.snapshots[i])) throw new Error("SSH trust changed while approval was open. Inspect the host again.");
       const target = context.port === 22 ? context.host : `[${context.host}]:${context.port}`;
-      // Append only the exact key shown in this proposal. No scan at approval
-      // time, no replacement, and no StrictHostKeyChecking bypass on retry.
-      const file = await open(context.destination, constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0), 0o600);
-      try {
-        const before = snapshots[context.files.indexOf(context.destination)] ?? "";
-        const current = await file.readFile("utf8");
-        const handleStat = await file.stat();
-        const pathStat = await lstat(context.destination);
-        if (current !== before || pathStat.isSymbolicLink() || pathStat.ino !== handleStat.ino || !handleStat.isFile()) {
-          throw new Error("SSH trust changed while approval was open. Inspect the host again.");
-        }
-        await file.writeFile(`${before !== "" && !before.endsWith("\n") ? "\n" : ""}${target} ${item.key}\n`, "utf8");
-        await file.sync();
-      } finally { await file.close(); }
+      const before = snapshots[context.files.indexOf(context.destination)] ?? "";
+      if (item.remove.length > 0) await this.replace(context.destination, before, item, `${target} ${item.key}`);
+      else await this.append(context.destination, before, `${target} ${item.key}`);
     } finally {
       try {
         if (lock) { await lock.close(); await unlink(lockPath); }
       } finally { this.busy = false; }
+    }
+  }
+
+  /** Append only the exact key shown in the proposal. No scan at approval
+   *  time and no StrictHostKeyChecking bypass on retry. */
+  private async append(destination: string, before: string, line: string): Promise<void> {
+    const file = await open(destination, constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0), 0o600);
+    try {
+      const current = await file.readFile("utf8");
+      const handleStat = await file.stat();
+      const pathStat = await lstat(destination);
+      if (current !== before || pathStat.isSymbolicLink() || pathStat.ino !== handleStat.ino || !handleStat.isFile()) {
+        throw new Error("SSH trust changed while approval was open. Inspect the host again.");
+      }
+      await file.writeFile(`${before !== "" && !before.endsWith("\n") ? "\n" : ""}${line}\n`, "utf8");
+      await file.sync();
+    } finally { await file.close(); }
+  }
+
+  /**
+   * Swap the stale saved key for the one the proposal showed, and nothing
+   * else: every other line keeps its bytes and its place. The old file is kept
+   * as `known_hosts.old`, the name `ssh-keygen -R` uses, and the new one lands
+   * by rename so a reader never sees half a file.
+   */
+  private async replace(destination: string, before: string, item: Pending, line: string): Promise<void> {
+    const pathStat = await lstat(destination);
+    if (pathStat.isSymbolicLink() || !pathStat.isFile()) throw new Error("SSH trust changed while approval was open. Inspect the host again.");
+    const lines = before.split("\n");
+    const remove = new Set(item.remove);
+    for (const number of remove) {
+      const text = lines[number - 1];
+      if (text === undefined || !item.removeKeys.some((blob) => text.split(/\s+/).includes(blob))) {
+        throw new Error("SSH trust changed while approval was open. Inspect the host again.");
+      }
+    }
+    const kept = lines.filter((_, index) => !remove.has(index + 1));
+    let text = kept.join("\n");
+    if (text !== "" && !text.endsWith("\n")) text += "\n";
+    text += `${line}\n`;
+    const temporary = `${destination}.pwrgit-${randomUUID()}`;
+    await writeFile(`${destination}.old`, before, { mode: 0o600 });
+    await writeFile(temporary, text, { mode: 0o600, flag: "wx" });
+    try {
+      await chmod(temporary, pathStat.mode & 0o777);
+      if (digest(await readFile(destination, "utf8")) !== digest(before)) {
+        throw new Error("SSH trust changed while approval was open. Inspect the host again.");
+      }
+      await rename(temporary, destination);
+    } catch (error) {
+      await unlink(temporary).catch(() => undefined);
+      throw error;
     }
   }
 }

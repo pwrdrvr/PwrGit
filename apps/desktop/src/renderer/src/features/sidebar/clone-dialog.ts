@@ -5,6 +5,7 @@ import {
   forgeProduct,
   forgeSaasHost,
   forgeSignInCommand,
+  publishesSshHostKeys,
   searchableForgeInstances,
   isSafeProjectPath,
   parseForgeRemote,
@@ -131,6 +132,39 @@ export function sshHostVerificationCommand(error: string, remote: string): strin
   // Keep the copied command safe in both POSIX shells and PowerShell.
   if (!/^[\w.\-@:[\]]+$/.test(target)) return null;
   return `ssh -T -o StrictHostKeyChecking=ask${port === "" ? "" : ` -p ${port}`} -- '${target}'`;
+}
+
+/** How the SSH card opens, before anything has been checked.
+ *
+ *  - `changed`: SSH already holds a different key for this server. That is
+ *    the one failure worth alarm, and the card stays red.
+ *  - `check-published`: a first connection to a host whose forge publishes
+ *    its keys (github.com, gitlab.com on port 22). This is the normal path for
+ *    a new machine and PwrGit can answer it, so the card is calm and leads with
+ *    a green check. Trusting still takes a click after the check matches.
+ *  - `check-yourself`: a first connection anywhere else. Nothing can vouch
+ *    for the key, so the user compares it with the host's administrator. */
+export type SshHostCardStance = "changed" | "check-published" | "check-yourself";
+
+export function sshHostCardStance(
+  error: string,
+  remote: string,
+  kind: ForgeHost,
+  hostname: string
+): SshHostCardStance {
+  if (/REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(error)) return "changed";
+  if (kind === "other" || !publishesSshHostKeys(kind, hostname)) return "check-yourself";
+  // Main compares against the published list on port 22 only; a card that
+  // promised a check main then answers with "unpublished" would mislead.
+  if (remote.startsWith("ssh://")) {
+    try {
+      const port = new URL(remote).port;
+      if (port !== "" && port !== "22") return "check-yourself";
+    } catch {
+      return "check-yourself";
+    }
+  }
+  return "check-published";
 }
 
 /** Path forms whose meaning does not depend on the app process's cwd. Actual

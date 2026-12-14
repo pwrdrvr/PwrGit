@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fc from "fast-check";
-import { ok, type CloneRepository, type ForkPreflight } from "@pwrgit/shared";
+import { err, ok, type CloneRepository, type ForkPreflight } from "@pwrgit/shared";
 
 const dispatchMock = vi.hoisted(() => vi.fn());
 const subscribeMock = vi.hoisted(() => vi.fn<(channel: string, listener: (event: unknown) => void) => () => void>());
@@ -610,6 +610,151 @@ it("shows the checkout instead of retrying when only the upstream remote failed"
   await act(async () => submit().click());
   expect(onCloned).toHaveBeenCalledWith(cloned);
   expect(dispatchMock.mock.calls.filter(([channel]) => channel === "repo:clone")).toHaveLength(1);
+});
+
+// The failure card is the body's last child and the button that failed is in
+// the footer, so with the destination list open the card landed below the fold
+// and a failed clone looked like nothing had happened. Whatever failed, and
+// however many times in a row, the card that answers it is scrolled to.
+it("every failed submit scrolls its error card into view", async () => {
+  const failures = {
+    generic: () => err({ code: "git_failed", message: "fatal: repository not found" }),
+    ssh: () => err({
+      code: "git_failed",
+      message: "Host key verification failed.\nfatal: Could not read from remote repository."
+    })
+  };
+  const scrolled: Element[] = [];
+  const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+  Object.defineProperty(Element.prototype, "scrollIntoView", {
+    configurable: true,
+    value(this: Element) { scrolled.push(this); }
+  });
+  try {
+    await fc.assert(fc.asyncProperty(
+      fc.array(fc.constantFrom("generic", "ssh" as const), { minLength: 1, maxLength: 3 }),
+      fc.boolean(),
+      async (kinds, endsWithUpstreamFailure) => {
+        await act(async () => root.unmount());
+        root = createRoot(container);
+        vi.resetAllMocks();
+        subscribeMock.mockImplementation(() => () => undefined);
+        (window as unknown as { pwrgit: { platform: string } }).pwrgit = { platform: "darwin" };
+        mockForge(preflight());
+        const answers: (() => unknown)[] = kinds.map((kind) => failures[kind]);
+        if (endsWithUpstreamFailure) {
+          answers.push(() => ok({
+            id: "r1", name: "sparkline", path: "/src/github/sparkline", profileId: "p",
+            pinned: false, worktrees: [],
+            upstreamFailure: "Cloned, but couldn't add octo-labs/sparkline as a remote."
+          }));
+        }
+        const base = dispatchMock.getMockImplementation()!;
+        let next = 0;
+        dispatchMock.mockImplementation((channel: string, ...rest: unknown[]) =>
+          channel === "repo:clone"
+            ? Promise.resolve(answers[next++]!())
+            : channel === "forge:inspectSshHost"
+              ? Promise.resolve(err({ code: "unknown", message: "Custom SSH commands require terminal verification." }))
+              : base(channel, ...rest)
+        );
+        await openAndPick();
+        for (const _ of answers) {
+          scrolled.length = 0;
+          await act(async () => submit().click());
+          const card = container.querySelector(".clone-submit-error");
+          expect(card).not.toBeNull();
+          expect(scrolled.at(-1)).toBe(card);
+        }
+        expect(next).toBe(answers.length);
+      }
+    ), { numRuns: 12 });
+  } finally {
+    if (original === undefined) delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    else Object.defineProperty(Element.prototype, "scrollIntoView", original);
+  }
+});
+
+// design/SSH First Connection - UX Review.dc.html, 2c. After `Host key
+// verification failed`, the card checks the key on open and the FOOTER button
+// becomes the answer: green "Trust & clone" for a key GitHub publishes,
+// "Replace key & clone" for a published rotation, "Clone over HTTPS" for a key
+// that must not be trusted. The old card opened red with a forensic "Inspect
+// host key", and the footer kept offering a "Clone repository" that failed
+// the same way again.
+describe("the SSH card's footer button", () => {
+  const PROPOSAL = {
+    id: "proposal", hostname: "github.com", port: 22, algorithm: "ssh-ed25519",
+    fingerprint: "SHA256:contrived", sourceUrl: "https://api.github.com/meta", message: "",
+    previous: [] as { algorithm: string; fingerprint: string }[],
+    keyExchange: { algorithm: "mlkem768x25519-sha256", postQuantum: true, clientSupportsPostQuantum: true }
+  };
+  async function failOnce(
+    gitMessage: string,
+    proposal: Partial<typeof PROPOSAL> & { verification: string; canTrust: boolean }
+  ): Promise<{ clones: () => unknown[][] }> {
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    vi.resetAllMocks();
+    subscribeMock.mockImplementation(() => () => undefined);
+    (window as unknown as { pwrgit: { platform: string } }).pwrgit = { platform: "darwin" };
+    mockForge(preflight());
+    const base = dispatchMock.getMockImplementation()!;
+    let clones = 0;
+    dispatchMock.mockImplementation((channel: string, ...rest: unknown[]) => {
+      if (channel === "repo:clone") {
+        clones += 1;
+        return clones === 1 ? Promise.resolve(err({ code: "git_failed", message: gitMessage })) : new Promise(() => undefined);
+      }
+      if (channel === "forge:inspectSshHost") return Promise.resolve(ok({ ...PROPOSAL, ...proposal }));
+      if (channel === "forge:trustSshHost") return Promise.resolve(ok(null));
+      return base(channel, ...rest);
+    });
+    await openAndPick();
+    // Let the pick's own focus move (one frame) land first, as it does
+    // long before a person reaches the button.
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    // A real click focuses the button; the clone then disables it, which
+    // drops focus to the page — where the card's answer picks it back up.
+    await act(async () => { submit().focus(); submit().click(); submit().blur(); });
+    return { clones: () => dispatchMock.mock.calls.filter(([channel]) => channel === "repo:clone") };
+  }
+  const card = (): Element => container.querySelector(".ssh-trust")!;
+
+  it("is one green Trust & clone for a key GitHub publishes, and retries the clone after saving", async () => {
+    const { clones } = await failOnce("Host key verification failed.", { verification: "published-match", canTrust: true });
+    expect(card().querySelector(".ssh-trust__title")?.textContent).toBe("First connection to github.com");
+    expect(card().textContent).toContain("Matches GitHub’s published key");
+    expect(submit().textContent).toBe("Trust & clone");
+    expect(submit().classList.contains("clone-dialog__submit--go")).toBe(true);
+    expect(submit().disabled).toBe(false);
+    // Focus lands on the next step, so Enter approves.
+    expect(document.activeElement).toBe(submit());
+    await act(async () => submit().click());
+    expect(dispatchMock).toHaveBeenCalledWith("forge:trustSshHost", { proposalId: "proposal" });
+    expect(clones()).toHaveLength(2);
+    expect(clones()[1]![1]).toMatchObject({ protocol: "ssh" });
+  });
+
+  it("offers Replace key & clone for a rotation the forge publishes, and shows the key being replaced", async () => {
+    await failOnce(
+      "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed.",
+      { verification: "changed-published", canTrust: true, previous: [{ algorithm: "ssh-rsa", fingerprint: "SHA256:old" }] }
+    );
+    expect(card().querySelector(".ssh-trust__title")?.textContent).toBe("github.com’s key has changed");
+    expect(submit().textContent).toBe("Replace key & clone");
+    expect(submit().classList.contains("clone-dialog__submit--go")).toBe(true);
+  });
+
+  it("turns into Clone over HTTPS for a key that must not be trusted, and that retry uses HTTPS", async () => {
+    const { clones } = await failOnce("Host key verification failed.", { verification: "mismatch", canTrust: false });
+    expect(card().classList.contains("ssh-trust--danger")).toBe(true);
+    expect(submit().textContent).toBe("Clone over HTTPS");
+    expect(submit().classList.contains("clone-dialog__submit--go")).toBe(false);
+    await act(async () => submit().click());
+    expect(dispatchMock).not.toHaveBeenCalledWith("forge:trustSshHost", expect.anything());
+    expect(clones()[1]![1]).toMatchObject({ protocol: "https" });
+  });
 });
 
 it("offers no upstream for a repository that is not a fork", async () => {

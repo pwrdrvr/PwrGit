@@ -504,6 +504,22 @@ export function forgeLabel(kind: ForgeKind): string {
   return FORGE_PRODUCTS[kind].label;
 }
 
+/** The one host per forge whose SSH server keys the forge publishes over
+ *  HTTPS: GitHub's `api.github.com/meta`, GitLab's documentation page. Main's
+ *  `forge/ssh-host-keys.ts` compares a scanned key against those lists only
+ *  for this host, and the clone dialog's SSH card leads with a green "check"
+ *  for it, because a first connection there is the normal path and PwrGit
+ *  can answer it. Every other host still needs the user to check the
+ *  fingerprint with whoever runs it. Port 22 is the caller's to require. */
+const PUBLISHED_SSH_HOST_KEYS: Readonly<Partial<Record<ForgeKind, string>>> = Object.freeze({
+  github: "github.com",
+  gitlab: "gitlab.com"
+});
+
+export function publishesSshHostKeys(kind: ForgeKind, hostname: string): boolean {
+  return PUBLISHED_SSH_HOST_KEYS[kind] === hostname.toLowerCase();
+}
+
 /** The hosted instance of a host's product. */
 export function forgeSaasHost(host: ForgeHost): string {
   return forgeProductOrAssumed(host).saasHost;
