@@ -1,12 +1,15 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { BulkSyncRemoteResult } from "@pwrgit/shared";
+import type { ReviewedRemoteFetch } from "./bulk-fetch-collisions";
+import type { TargetedRemotePlan } from "./bulk-targeted-fetch";
 
 /** Minimum quiet period between automatic fetches of the same physical Git
- *  repository. Safely under the shortest 1-minute auto-sync interval so a
- *  1-minute cadence still runs every minute, while eliminating duplicate bursts
- *  from staggered windows, overlapping profiles, reloads, or manual-then-auto
- *  ticks. Explicit manual Fetch/Pull always bypasses this cooldown. */
+ *  repository/remote. Safely under the shortest 1-minute auto-sync interval so
+ *  a 1-minute cadence still runs every minute, while eliminating duplicate
+ *  bursts from staggered windows, overlapping profiles, reloads, or
+ *  manual-then-auto ticks. Explicit manual Fetch/Pull always bypasses this
+ *  cooldown. */
 export const AUTO_FETCH_COOLDOWN_MS = 45_000;
 
 /** How long a targeted branch confirmed absent by `ls-remote` is omitted from
@@ -14,10 +17,23 @@ export const AUTO_FETCH_COOLDOWN_MS = 45_000;
  *  remote URL changes, or a manual full Fetch clears the cache. */
 export const KNOWN_ABSENT_REF_TTL_MS = 60 * 60_000;
 
+export type RemoteFreshnessRecord = {
+  at: number;
+  /** Reviewed fetch state captured when the remote was fetched (preserves
+   *  targeted ref coverage and case-folding review data). */
+  reviewed?: ReviewedRemoteFetch;
+  /** True when the recorded fetch covered all configured branches of the
+   *  remote (full bulk fetch or manual fetch), not just a targeted subset. */
+  full: boolean;
+};
+
 export type CoalescedFetchOutcome = {
   succeeded: boolean;
   cancelled: boolean;
   remotes: BulkSyncRemoteResult[];
+  /** Per-remote reviewed fetch state from the leader (preserves held-back
+   *  branches, prune failures, and targeted coverage for coalesced soft-pull). */
+  reviewedFetches: ReadonlyMap<string, ReviewedRemoteFetch>;
 };
 
 export type FetchAdmission =
@@ -82,7 +98,12 @@ function awaitWithSignal<T>(
         signal.removeEventListener("abort", onAbort);
         resolvePromise({
           aborted: false,
-          value: { succeeded: false, cancelled: false, remotes: [] } as unknown as T
+          value: {
+            succeeded: false,
+            cancelled: false,
+            remotes: [],
+            reviewedFetches: new Map()
+          } as unknown as T
         });
       }
     );
@@ -90,6 +111,35 @@ function awaitWithSignal<T>(
 }
 
 type AbsentEntry = { at: number; fetchUrl: string };
+type FullRepoFreshEntry = { at: number; remoteNames: string[]; full: boolean };
+
+/** True when a remote completed cleanly without failures, held-back case
+ *  collisions, or prune failures. */
+export function isCleanRemoteFetch(remote: BulkSyncRemoteResult): boolean {
+  const succeeded =
+    remote.outcome === "fetched" ||
+    (remote.outcome === "skipped" && remote.reason === "unchanged");
+  return (
+    succeeded &&
+    remote.heldBackBranches === undefined &&
+    remote.reason !== "prune_failed"
+  );
+}
+
+/** True when a reviewed fetch covers every branch target requested by `plan`. */
+export function reviewedCoversTargetedPlan(
+  reviewed: ReviewedRemoteFetch | undefined,
+  plan: TargetedRemotePlan | undefined
+): boolean {
+  if (plan === undefined || plan.kind !== "targeted") return true;
+  if (reviewed === undefined || !reviewed.targeted) return true;
+  return plan.refs.every(
+    (target) =>
+      reviewed.fetchedRefs.has(target.destination) ||
+      reviewed.absentRefs?.has(target.destination) === true ||
+      reviewed.heldBackRefs.has(target.destination)
+  );
+}
 
 /**
  * Process-wide coordinator for automatic repository fetches, keyed by
@@ -97,11 +147,14 @@ type AbsentEntry = { at: number; fetchUrl: string };
  *
  * 1. Serializes fetches across distinct `repoId`s that share a physical
  *    `.git` directory (linked worktrees, symlinks, multiple profiles).
- * 2. Coalesces concurrent automatic fetches onto an already in-flight fetch.
- * 3. Suppresses duplicate automatic fetches within `AUTO_FETCH_COOLDOWN_MS`
- *    after any successful fetch (automatic or manual), while never blocking
- *    explicit user-initiated Fetch/Pull.
- * 4. Remembers confirmed-absent targeted refs across scheduled cycles so a
+ * 2. Coalesces concurrent automatic fetches onto an already in-flight fetch,
+ *    preserving per-remote failures and case-folding review data.
+ * 3. Tracks cooldown per `(canonicalKey, remoteName)` so a partial failure or
+ *    single-remote manual fetch never suppresses unfetched/failed remotes.
+ * 4. Tracks a per-`canonicalKey` ref-change generation so coalesced or cooldown
+ *    sibling `repoId`s still refresh their SQLite/UI state when another entry
+ *    fetched new commits.
+ * 5. Remembers confirmed-absent targeted refs across scheduled cycles so a
  *    missing branch never triggers repeated `fetch -> exit 128 -> ls-remote`
  *    double-SSH cascades.
  */
@@ -111,7 +164,18 @@ export class AutoFetchCoordinator {
   private readonly now: () => number;
   private readonly locks = new Map<string, Promise<void>>();
   private readonly inFlight = new Map<string, Promise<CoalescedFetchOutcome>>();
-  private readonly lastFetched = new Map<string, { at: number; remoteNames: string[] }>();
+  /** Per-remote freshness records keyed by `canonicalKey -> remoteName`. */
+  private readonly freshRemotes = new Map<string, Map<string, RemoteFreshnessRecord>>();
+  /** Repo-wide clean freshness set ONLY when every eligible remote completed
+   *  cleanly with no failures, held-back refs, prune failures, or untargeted
+   *  skips (or after `fetchAllRemotes`). Used for fast-path cooldown on
+   *  automatic `fetch` runs. */
+  private readonly fullRepoFresh = new Map<string, FullRepoFreshEntry>();
+  /** Monotonic generation incremented whenever a fetch updates refs on a
+   *  canonical repository, so sibling `repoId`s know to refresh SQLite/UI. */
+  private readonly refGenerations = new Map<string, number>();
+  /** Last refreshed generation keyed by `${canonicalKey}\0${repoId}`. */
+  private readonly repoRefreshedGeneration = new Map<string, number>();
   /** Keyed by `${canonicalKey}\0${remoteName}` -> Map<sourceRef, AbsentEntry>. */
   private readonly knownAbsent = new Map<string, Map<string, AbsentEntry>>();
 
@@ -146,14 +210,14 @@ export class AutoFetchCoordinator {
   }
 
   /** Atomically elect a leader for `canonicalKey`, coalesce an automatic caller
-   *  onto an in-flight fetch, or suppress an automatic caller within the recent
-   *  fetch cooldown. Explicit manual fetches (`automatic: false`) never skip
-   *  due to cooldown or coalesce onto an automatic fetch, and still register as
-   *  leader once their turn starts so concurrent automatic callers coalesce
-   *  onto them. */
+   *  onto an in-flight fetch, or take the fast-path repo-wide cooldown when
+   *  `fastPathCooldown` is allowed and every eligible remote is cleanly fresh.
+   *  Explicit manual fetches (`automatic: false`) never skip due to cooldown or
+   *  coalesce onto an automatic fetch, and still register as leader once their
+   *  turn starts so concurrent automatic callers coalesce onto them. */
   async acquireFetch(
     canonicalKey: string,
-    options: { automatic: boolean; signal?: AbortSignal }
+    options: { automatic: boolean; fastPathCooldown?: boolean; signal?: AbortSignal }
   ): Promise<FetchAdmission> {
     const startLeader = (): FetchAdmission => {
       let settle!: (outcome: CoalescedFetchOutcome) => void;
@@ -177,7 +241,7 @@ export class AutoFetchCoordinator {
       if (options.signal?.aborted) {
         return {
           kind: "coalesced",
-          outcome: { succeeded: false, cancelled: true, remotes: [] }
+          outcome: { succeeded: false, cancelled: true, remotes: [], reviewedFetches: new Map() }
         };
       }
       const active = this.inFlight.get(canonicalKey);
@@ -186,7 +250,7 @@ export class AutoFetchCoordinator {
         if (awaited.aborted) {
           return {
             kind: "coalesced",
-            outcome: { succeeded: false, cancelled: true, remotes: [] }
+            outcome: { succeeded: false, cancelled: true, remotes: [], reviewedFetches: new Map() }
           };
         }
         if (options.automatic) {
@@ -199,48 +263,203 @@ export class AutoFetchCoordinator {
         // become the next leader without skipping.
         continue;
       }
-      if (options.automatic) {
-        const recent = this.lastFetched.get(canonicalKey);
+      if (options.automatic && options.fastPathCooldown === true) {
+        const recent = this.fullRepoFresh.get(canonicalKey);
         if (recent !== undefined) {
           const elapsed = this.now() - recent.at;
           if (elapsed >= 0 && elapsed < this.cooldownMs) {
             return { kind: "cooldown", remoteNames: [...recent.remoteNames] };
           }
-          this.lastFetched.delete(canonicalKey);
+          this.fullRepoFresh.delete(canonicalKey);
         }
       }
       return startLeader();
     }
   }
 
+  /** Check whether a specific remote on `canonicalKey` is cleanly fresh within
+   *  the automatic cooldown window AND covers the requested targeted plan. */
+  freshRemote(
+    canonicalKey: string,
+    remoteName: string,
+    plan?: TargetedRemotePlan
+  ): { fresh: true; reviewed?: ReviewedRemoteFetch } | { fresh: false } {
+    const now = this.now();
+    const byRemote = this.freshRemotes.get(canonicalKey);
+    const entry = byRemote?.get(remoteName);
+    if (entry !== undefined) {
+      const elapsed = now - entry.at;
+      if (elapsed >= 0 && elapsed < this.cooldownMs) {
+        if (plan?.kind === "targeted") {
+          if (entry.full || reviewedCoversTargetedPlan(entry.reviewed, plan)) {
+            return entry.reviewed === undefined
+              ? { fresh: true }
+              : { fresh: true, reviewed: entry.reviewed };
+          }
+        } else if (entry.full || entry.reviewed === undefined || !entry.reviewed.targeted) {
+          return entry.reviewed === undefined
+            ? { fresh: true }
+            : { fresh: true, reviewed: entry.reviewed };
+        }
+      } else {
+        byRemote!.delete(remoteName);
+        if (byRemote!.size === 0) this.freshRemotes.delete(canonicalKey);
+      }
+    }
+    const fullRepo = this.fullRepoFresh.get(canonicalKey);
+    if (fullRepo !== undefined) {
+      const elapsed = now - fullRepo.at;
+      if (elapsed >= 0 && elapsed < this.cooldownMs) {
+        if (fullRepo.full) {
+          return { fresh: true };
+        }
+      } else {
+        this.fullRepoFresh.delete(canonicalKey);
+      }
+    }
+    return { fresh: false };
+  }
+
+  /** Record per-remote completion after a bulk sync run. Only cleanly
+   *  refreshed remotes enter cooldown; failed, cancelled, untargeted,
+   *  held-back, and prune-failed remotes are never suppressed. */
   recordCompleted(
     canonicalKey: string,
-    remoteNames: readonly string[],
-    options?: { clearKnownAbsent?: boolean }
+    remotes: readonly BulkSyncRemoteResult[],
+    options?: {
+      reviewedFetches?: ReadonlyMap<string, ReviewedRemoteFetch>;
+      full?: boolean;
+      clearKnownAbsent?: boolean;
+    }
   ): void {
-    this.lastFetched.set(canonicalKey, {
-      at: this.now(),
-      remoteNames: [...remoteNames]
-    });
+    const now = this.now();
+    let byRemote = this.freshRemotes.get(canonicalKey);
+    const eligibleRemotes = remotes.filter((remote) => remote.reason !== "skip_fetch_all");
+    let allEligibleClean = eligibleRemotes.length > 0;
+    const cleanNames: string[] = [];
+
+    for (const remote of eligibleRemotes) {
+      const reviewed = options?.reviewedFetches?.get(remote.remote);
+      if (isCleanRemoteFetch(remote)) {
+        if (byRemote === undefined) {
+          byRemote = new Map();
+          this.freshRemotes.set(canonicalKey, byRemote);
+        }
+        const isFull = options?.full === true && reviewed?.targeted !== true;
+        byRemote.set(remote.remote, {
+          at: now,
+          ...(reviewed === undefined ? {} : { reviewed }),
+          full: isFull
+        });
+        cleanNames.push(remote.remote);
+      } else {
+        allEligibleClean = false;
+        // A failure, held-back collision, or prune failure invalidates any
+        // prior clean freshness for this remote so it is not suppressed.
+        if (remote.reason !== "not_targeted") {
+          byRemote?.delete(remote.remote);
+        }
+      }
+    }
+
+    if (byRemote !== undefined && byRemote.size === 0) {
+      this.freshRemotes.delete(canonicalKey);
+    }
+
+    if (allEligibleClean) {
+      const allFull =
+        options?.full === true &&
+        eligibleRemotes.every((r) => options?.reviewedFetches?.get(r.remote)?.targeted !== true);
+      this.fullRepoFresh.set(canonicalKey, {
+        at: now,
+        remoteNames: cleanNames,
+        full: allFull
+      });
+    } else {
+      this.fullRepoFresh.delete(canonicalKey);
+    }
+
     if (options?.clearKnownAbsent) {
       this.clearKnownAbsentByKey(canonicalKey);
     }
   }
 
+  /** Record a manual fetch/pull from `remote-handlers.ts`:
+   *  - `allRemotes: true` (e.g. `fetchAllRemotes`): marks all remotes fresh.
+   *  - `remoteNames: [...]`: marks ONLY those specific remotes fresh.
+   *  - Neither (e.g. single-branch `remote:pull` or bare `git fetch`): bumps
+   *    the shared ref generation so sibling profiles refresh without
+   *    suppressing unfetched remotes. */
   recordManualFetch(
     repoPath: string,
-    options?: { remoteNames?: readonly string[]; clearKnownAbsent?: boolean }
+    options?: {
+      remoteNames?: readonly string[];
+      allRemotes?: boolean;
+      repoId?: string;
+      clearKnownAbsent?: boolean;
+    }
   ): void {
     const key = resolveCanonicalRepoKey(repoPath);
-    const existing = this.lastFetched.get(key);
-    this.recordCompleted(key, options?.remoteNames ?? existing?.remoteNames ?? [], {
-      ...(options?.clearKnownAbsent ? { clearKnownAbsent: true } : {})
-    });
+    const now = this.now();
+    if (options?.allRemotes === true) {
+      this.fullRepoFresh.set(key, {
+        at: now,
+        remoteNames: [...(options.remoteNames ?? [])],
+        full: true
+      });
+    }
+    if (options?.remoteNames !== undefined && options.remoteNames.length > 0) {
+      let byRemote = this.freshRemotes.get(key);
+      if (byRemote === undefined) {
+        byRemote = new Map();
+        this.freshRemotes.set(key, byRemote);
+      }
+      for (const remoteName of options.remoteNames) {
+        byRemote.set(remoteName, { at: now, full: true });
+      }
+    }
+    if (options?.clearKnownAbsent) {
+      this.clearKnownAbsentByKey(key);
+    }
+    const gen = this.bumpRefGeneration(key);
+    if (options?.repoId !== undefined) {
+      this.markRepoRefreshed(key, options.repoId, gen);
+    }
+  }
+
+  /** Increment the shared ref-change generation for `canonicalKey` so sibling
+   *  `repoId`s sharing this physical `.git` directory know to refresh their
+   *  SQLite/UI state even when their network fetch is coalesced or skipped. */
+  bumpRefGeneration(canonicalKey: string): number {
+    const next = (this.refGenerations.get(canonicalKey) ?? 0) + 1;
+    this.refGenerations.set(canonicalKey, next);
+    return next;
+  }
+
+  currentRefGeneration(canonicalKey: string): number {
+    return this.refGenerations.get(canonicalKey) ?? 0;
+  }
+
+  needsRepoRefresh(canonicalKey: string, repoId: string): boolean {
+    const current = this.refGenerations.get(canonicalKey) ?? 0;
+    if (current === 0) return false;
+    const seen = this.repoRefreshedGeneration.get(`${canonicalKey}\0${repoId}`) ?? 0;
+    return current > seen;
+  }
+
+  markRepoRefreshed(canonicalKey: string, repoId: string, generation?: number): void {
+    const target = generation ?? this.currentRefGeneration(canonicalKey);
+    const mapKey = `${canonicalKey}\0${repoId}`;
+    const prev = this.repoRefreshedGeneration.get(mapKey) ?? 0;
+    if (target > prev) {
+      this.repoRefreshedGeneration.set(mapKey, target);
+    }
   }
 
   clearCooldown(repoPath: string): void {
     const key = resolveCanonicalRepoKey(repoPath);
-    this.lastFetched.delete(key);
+    this.fullRepoFresh.delete(key);
+    this.freshRemotes.delete(key);
   }
 
   clearKnownAbsent(repoPath: string): void {

@@ -59,7 +59,9 @@ import {
 } from "./bulk-sync-fork";
 import {
   AutoFetchCoordinator,
+  isCleanRemoteFetch,
   resolveCanonicalRepoKey,
+  reviewedCoversTargetedPlan,
   type CoalescedFetchOutcome
 } from "./auto-fetch-coordinator";
 
@@ -124,7 +126,7 @@ export type BulkSyncOptions = {
   onRepoCompleted?: (
     repo: BulkSyncRepoInput,
     result: BulkSyncRepoResult,
-    meta?: { coalesced?: boolean }
+    meta?: { coalesced?: boolean; canonicalKey?: string }
   ) => void | Promise<void>;
   now?: () => Date;
 };
@@ -1556,10 +1558,16 @@ function cancelledRepo(repo: BulkSyncRepoInput): BulkSyncRepoResult {
 
 type SyncRepoInternalOptions = {
   canonicalKey?: string;
-  skipNetworkFetch?: {
-    remotes?: BulkSyncRemoteResult[];
-    remoteNames?: readonly string[];
-  };
+  coordinator?: AutoFetchCoordinator;
+  allowRemoteCooldown?: boolean;
+  coalescedOutcome?: CoalescedFetchOutcome;
+  cooldownRemoteNames?: readonly string[];
+};
+
+type SyncRepoOutput = {
+  result: BulkSyncRepoResult;
+  reviewedFetches: Map<string, ReviewedRemoteFetch>;
+  didNetworkFetch: boolean;
 };
 
 async function syncRepo(
@@ -1568,33 +1576,68 @@ async function syncRepo(
   options: BulkSyncOptions,
   report: ReportProgress,
   internal?: SyncRepoInternalOptions
-): Promise<BulkSyncRepoResult> {
-  if (isAborted(options.signal)) return cancelledRepo(repo);
-  const skipNetwork = internal?.skipNetworkFetch;
-  if (skipNetwork !== undefined && (options.mode === "fetch" || repo.worktrees.length === 0)) {
-    const skippedRemotes: BulkSyncRemoteResult[] =
-      skipNetwork.remotes !== undefined
-        ? skipNetwork.remotes.map((remote) =>
-            remote.outcome === "fetched"
-              ? { remote: remote.remote, outcome: "skipped", reason: "unchanged", message: "Recently fetched." }
-              : remote
-          )
-        : (skipNetwork.remoteNames ?? []).map((remote) => ({
-            remote,
-            outcome: "skipped" as const,
-            reason: "unchanged" as const,
-            message: "Recently fetched."
-          }));
+): Promise<SyncRepoOutput> {
+  const emptyReviewed = new Map<string, ReviewedRemoteFetch>();
+  if (isAborted(options.signal)) {
+    return { result: cancelledRepo(repo), reviewedFetches: emptyReviewed, didNetworkFetch: false };
+  }
+
+  // Fast-path: automatic `fetch` when every eligible remote is cleanly fresh.
+  if (internal?.cooldownRemoteNames !== undefined && options.mode === "fetch") {
+    const skippedRemotes: BulkSyncRemoteResult[] = internal.cooldownRemoteNames.map((remote) => ({
+      remote,
+      outcome: "skipped",
+      reason: "unchanged",
+      message: "Recently fetched."
+    }));
     return {
-      repoId: repo.id,
-      name: repo.name,
-      path: repo.path,
-      outcome: repoOutcome(options.mode, skippedRemotes, []),
-      remotes: skippedRemotes,
-      worktrees: [],
-      refsChanged: false
+      result: {
+        repoId: repo.id,
+        name: repo.name,
+        path: repo.path,
+        outcome: repoOutcome(options.mode, skippedRemotes, []),
+        remotes: skippedRemotes,
+        worktrees: [],
+        refsChanged: false
+      },
+      reviewedFetches: emptyReviewed,
+      didNetworkFetch: false
     };
   }
+
+  // Fast-path: coalesced `fetch` when the leader covered every remote (no `not_targeted`).
+  // Failures, held-back case collisions, and prune failures are preserved verbatim.
+  const coalesced = internal?.coalescedOutcome;
+  if (
+    coalesced !== undefined &&
+    options.mode === "fetch" &&
+    !coalesced.remotes.some((remote) => remote.reason === "not_targeted")
+  ) {
+    const mappedRemotes: BulkSyncRemoteResult[] = coalesced.remotes.map((remote) =>
+      isCleanRemoteFetch(remote)
+        ? {
+            remote: remote.remote,
+            outcome: "skipped",
+            reason: "unchanged",
+            message: "Recently fetched."
+          }
+        : { ...remote }
+    );
+    return {
+      result: {
+        repoId: repo.id,
+        name: repo.name,
+        path: repo.path,
+        outcome: repoOutcome(options.mode, mappedRemotes, []),
+        remotes: mappedRemotes,
+        worktrees: [],
+        refsChanged: false
+      },
+      reviewedFetches: new Map(coalesced.reviewedFetches),
+      didNetworkFetch: false
+    };
+  }
+
   const git = watchedGit(exec, options.signal);
   const automatic = options.withAutomaticSync !== undefined;
   const fetchScope = options.fetchScope ?? (options.mode === "soft-pull" || automatic ? "targeted" : "full");
@@ -1604,19 +1647,25 @@ async function syncRepo(
     ? await readBulkSyncSnapshot(git, repo.path) : null;
   const remotes = snapshot === null ? await configuredRemotes(git, repo.path) : ok(snapshot.remotes);
   if (!remotes.ok) {
-    if (isAborted(options.signal)) return cancelledRepo(repo);
+    if (isAborted(options.signal)) {
+      return { result: cancelledRepo(repo), reviewedFetches: emptyReviewed, didNetworkFetch: false };
+    }
     return {
-      repoId: repo.id,
-      name: repo.name,
-      path: repo.path,
-      outcome: "failed",
-      remotes: [],
-      worktrees: [],
-      message: "Git could not read or fetch the repository's remotes."
+      result: {
+        repoId: repo.id,
+        name: repo.name,
+        path: repo.path,
+        outcome: "failed",
+        remotes: [],
+        worktrees: [],
+        message: "Git could not read or fetch the repository's remotes."
+      },
+      reviewedFetches: emptyReviewed,
+      didNetworkFetch: false
     };
   }
   let targetedPlans: Map<string, TargetedRemotePlan> | null = null;
-  if (skipNetwork === undefined && targeted && snapshot !== null) {
+  if (targeted && snapshot !== null) {
     const worktreeOverrides = snapshot.checkoutDependent
       ? await readLinkedCheckoutTracking(git, snapshot)
       : undefined;
@@ -1631,7 +1680,82 @@ async function syncRepo(
       skipGoneUpstreams: automatic
     });
   }
-  const hasOrdinaryFetch = skipNetwork === undefined && remotes.value.some(
+
+  const reviewedFetches = new Map<string, ReviewedRemoteFetch>();
+  const reusedByName = new Map<string, BulkSyncRemoteResult>();
+  const remotesToFetch: ConfiguredRemote[] = [];
+  const leaderByName =
+    coalesced === undefined
+      ? null
+      : new Map(coalesced.remotes.map((remote) => [remote.remote, remote]));
+
+  for (const remote of remotes.value) {
+    const plan = targetedPlans?.get(remote.name);
+    if (remote.configError || remote.skipFetchAll || plan?.kind === "skip") {
+      remotesToFetch.push(remote);
+      continue;
+    }
+
+    // 1. Reuse in-flight leader result for this remote when it covers our plan,
+    // preserving failures, held-back case collisions, and prune failures verbatim.
+    const leaderRemote = leaderByName?.get(remote.name);
+    if (leaderRemote !== undefined) {
+      const leaderReviewed = coalesced!.reviewedFetches.get(remote.name);
+      if (leaderRemote.outcome === "failed" || leaderRemote.outcome === "cancelled") {
+        if (leaderReviewed !== undefined) reviewedFetches.set(remote.name, leaderReviewed);
+        reusedByName.set(remote.name, { ...leaderRemote });
+        continue;
+      }
+      if (
+        leaderRemote.reason !== "not_targeted" &&
+        reviewedCoversTargetedPlan(leaderReviewed, plan)
+      ) {
+        if (leaderReviewed !== undefined) reviewedFetches.set(remote.name, leaderReviewed);
+        reusedByName.set(
+          remote.name,
+          isCleanRemoteFetch(leaderRemote)
+            ? {
+                remote: remote.name,
+                outcome: "skipped",
+                reason: "unchanged",
+                message: "Recently fetched."
+              }
+            : { ...leaderRemote }
+        );
+        continue;
+      }
+    }
+
+    // 2. Per-remote cooldown for automatic / duplicate-in-run entries: only
+    // bypass network fetch for remotes that completed cleanly and cover `plan`.
+    if (
+      internal?.allowRemoteCooldown === true &&
+      internal.canonicalKey !== undefined &&
+      internal.coordinator !== undefined
+    ) {
+      const fresh = internal.coordinator.freshRemote(internal.canonicalKey, remote.name, plan);
+      if (fresh.fresh) {
+        if (fresh.reviewed !== undefined) reviewedFetches.set(remote.name, fresh.reviewed);
+        reusedByName.set(remote.name, {
+          remote: remote.name,
+          outcome: "skipped",
+          reason: "unchanged",
+          message: "Recently fetched."
+        });
+        continue;
+      }
+    }
+
+    remotesToFetch.push(remote);
+  }
+
+  const didNetworkFetch = remotesToFetch.some(
+    (remote) =>
+      !remote.skipFetchAll &&
+      !remote.configError &&
+      targetedPlans?.get(remote.name)?.kind !== "skip"
+  );
+  const hasOrdinaryFetch = remotesToFetch.some(
     (remote) =>
       !remote.skipFetchAll &&
       !remote.configError &&
@@ -1640,37 +1764,14 @@ async function syncRepo(
   );
   const beforeFetch = automatic && options.mode === "fetch" && hasOrdinaryFetch
     ? await readFetchRefs(git, repo.path) : null;
-  const reviewedFetches = new Map<string, ReviewedRemoteFetch>();
-  const fetched: BulkSyncRemoteResult[] =
-    skipNetwork !== undefined
-      ? remotes.value.map((remote) => {
-          if (remote.configError) {
-            return {
-              remote: remote.name,
-              outcome: "failed",
-              reason: "fetch_failed",
-              message: "Git could not read this remote's fetch configuration."
-            };
-          }
-          if (remote.skipFetchAll) {
-            return {
-              remote: remote.name,
-              outcome: "skipped",
-              reason: "skip_fetch_all",
-              message: "This remote opts out through remote.*.skipFetchAll."
-            };
-          }
-          return {
-            remote: remote.name,
-            outcome: "skipped",
-            reason: "unchanged",
-            message: "Recently fetched."
-          };
-        })
+
+  const networkFetched =
+    remotesToFetch.length === 0
+      ? []
       : await fetchConfiguredRemotes(
           git,
           repo,
-          remotes.value,
+          remotesToFetch,
           options.signal,
           report,
           snapshot,
@@ -1687,6 +1788,18 @@ async function syncRepo(
                 )
             : undefined
         );
+  const networkByName = new Map(networkFetched.map((result) => [result.remote, result]));
+  const fetched: BulkSyncRemoteResult[] = [];
+  for (const remote of remotes.value) {
+    const reused = reusedByName.get(remote.name);
+    if (reused !== undefined) {
+      report({ remoteResult: reused });
+      fetched.push(reused);
+    } else {
+      const result = networkByName.get(remote.name);
+      if (result !== undefined) fetched.push(result);
+    }
+  }
   let worktrees: BulkSyncWorktreeResult[] = [];
   let refsChanged: boolean | undefined;
   const anyFetched = fetched.some((remote) => remote.outcome === "fetched");
@@ -1788,13 +1901,17 @@ async function syncRepo(
     }
   }
   return {
-    repoId: repo.id,
-    name: repo.name,
-    path: repo.path,
-    outcome: repoOutcome(options.mode, fetched, worktrees),
-    remotes: fetched,
-    worktrees,
-    ...(refsChanged === undefined ? {} : { refsChanged })
+    result: {
+      repoId: repo.id,
+      name: repo.name,
+      path: repo.path,
+      outcome: repoOutcome(options.mode, fetched, worktrees),
+      remotes: fetched,
+      worktrees,
+      ...(refsChanged === undefined ? {} : { refsChanged })
+    },
+    reviewedFetches,
+    didNetworkFetch
   };
 }
 
@@ -1878,7 +1995,7 @@ export async function bulkSyncRepositories(
   const complete = async (
     index: number,
     result: BulkSyncRepoResult,
-    meta?: { coalesced?: boolean }
+    meta?: { coalesced?: boolean; canonicalKey?: string }
   ): Promise<void> => {
     results[index] = result;
     completedRepos += 1;
@@ -1950,62 +2067,95 @@ export async function bulkSyncRepositories(
             ...update
           });
           report({ detail: "Waiting for another repository operation…" });
+          options.onRepoSyncStart?.(repo);
+          const allowCooldown = automatic || duplicateInRun;
           const admission = await coordinator.acquireFetch(canonicalKey, {
-            automatic: automatic || duplicateInRun,
+            automatic: allowCooldown,
+            fastPathCooldown: options.mode === "fetch",
             ...(options.signal === undefined ? {} : { signal: options.signal })
           });
           if (admission.kind === "coalesced") {
-            coalesced = true;
             if (admission.outcome.cancelled || isAborted(options.signal)) {
+              coalesced = true;
               result = cancelledRepo(repo);
             } else {
-              result = await coordinator.runExclusive(canonicalKey, () =>
+              const output = await coordinator.runExclusive(canonicalKey, () =>
                 runRepository(repo.id, () =>
                   syncRepo(git, repo, options, report, {
                     canonicalKey,
-                    skipNetworkFetch: { remotes: admission.outcome.remotes }
+                    coordinator,
+                    allowRemoteCooldown: allowCooldown,
+                    coalescedOutcome: admission.outcome
                   })
                 )
               );
+              result = output.result;
+              coalesced = !output.didNetworkFetch;
+              const fetchedChanges =
+                result.remotes.some((remote) => remote.outcome === "fetched") &&
+                result.refsChanged !== false;
+              const cancelled = result.outcome === "cancelled" || isAborted(options.signal);
+              if (fetchedChanges) coordinator.bumpRefGeneration(canonicalKey);
+              if (output.didNetworkFetch && !cancelled) {
+                coordinator.recordCompleted(canonicalKey, result.remotes, {
+                  reviewedFetches: output.reviewedFetches,
+                  full: !automatic && options.mode === "fetch"
+                });
+              }
             }
           } else if (admission.kind === "cooldown") {
             coalesced = true;
-            result = await coordinator.runExclusive(canonicalKey, () =>
+            const output = await coordinator.runExclusive(canonicalKey, () =>
               runRepository(repo.id, () =>
                 syncRepo(git, repo, options, report, {
                   canonicalKey,
-                  skipNetworkFetch: { remoteNames: admission.remoteNames }
+                  coordinator,
+                  allowRemoteCooldown: true,
+                  cooldownRemoteNames: admission.remoteNames
                 })
               )
             );
+            result = output.result;
           } else {
             let outcome: CoalescedFetchOutcome = {
               succeeded: false,
               cancelled: false,
-              remotes: []
+              remotes: [],
+              reviewedFetches: new Map()
             };
             try {
-              options.onRepoSyncStart?.(repo);
-              result = await coordinator.runExclusive(canonicalKey, () =>
+              const output = await coordinator.runExclusive(canonicalKey, () =>
                 runRepository(repo.id, () =>
-                  syncRepo(git, repo, options, report, { canonicalKey })
+                  syncRepo(git, repo, options, report, {
+                    canonicalKey,
+                    coordinator,
+                    allowRemoteCooldown: allowCooldown
+                  })
                 )
               );
-              const anyFetchedOrUnchanged = result.remotes.some(
-                (remote) => remote.outcome === "fetched" || remote.reason === "unchanged"
-              );
+              result = output.result;
+              coalesced = !output.didNetworkFetch;
+              const fetchedAny = result.remotes.some((remote) => remote.outcome === "fetched");
+              const fetchedChanges = fetchedAny && result.refsChanged !== false;
+              const anyClean = result.remotes.some(isCleanRemoteFetch);
               const cancelled = result.outcome === "cancelled" || isAborted(options.signal);
+              if (fetchedChanges) {
+                // Bump BEFORE releasing `admission.finish` so coalesced siblings
+                // observe the new ref generation immediately upon waking.
+                coordinator.bumpRefGeneration(canonicalKey);
+              }
               outcome = {
-                succeeded: anyFetchedOrUnchanged && !cancelled,
+                succeeded: anyClean && !cancelled,
                 cancelled,
-                remotes: result.remotes
+                remotes: result.remotes,
+                reviewedFetches: output.reviewedFetches
               };
-              if (outcome.succeeded) {
-                coordinator.recordCompleted(
-                  canonicalKey,
-                  result.remotes.map((remote) => remote.remote),
-                  { clearKnownAbsent: !automatic && options.mode === "fetch" }
-                );
+              if (!cancelled && output.didNetworkFetch) {
+                coordinator.recordCompleted(canonicalKey, result.remotes, {
+                  reviewedFetches: output.reviewedFetches,
+                  full: !automatic && options.mode === "fetch",
+                  clearKnownAbsent: !automatic && options.mode === "fetch"
+                });
               }
             } finally {
               admission.finish(outcome);
@@ -2022,7 +2172,7 @@ export async function bulkSyncRepositories(
             message: "An unexpected synchronization failure occurred. See Logs for details."
           };
         }
-        await complete(index, result, coalesced ? { coalesced: true } : undefined);
+        await complete(index, result, { coalesced, canonicalKey });
       };
       if (options.withAutomaticSync === undefined) await run();
       else await options.withAutomaticSync(repo, run);

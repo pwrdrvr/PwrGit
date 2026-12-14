@@ -871,6 +871,7 @@ export function registerRemoteHandlers(
     tipChecker.noteRepositoryChecked(worktree.repoId);
     fetchCoordinator?.recordManualFetch(worktree.path, {
       ...(asked.length > 0 ? { remoteNames: asked } : {}),
+      repoId: worktree.repoId,
       clearKnownAbsent: true
     });
     tagChecks.afterSync(worktree.repoId);
@@ -911,7 +912,8 @@ export function registerRemoteHandlers(
     refresher.refreshRepoWorktrees(req.repoId);
     tipChecker.noteRepositoryChecked(req.repoId);
     fetchCoordinator?.recordManualFetch(repo.path, {
-      ...(req.remote !== undefined ? { remoteNames: [req.remote] } : {}),
+      ...(req.remote !== undefined ? { remoteNames: [req.remote] } : { allRemotes: true }),
+      repoId: req.repoId,
       clearKnownAbsent: true
     });
     tagChecks.afterSync(req.repoId);
@@ -1576,7 +1578,9 @@ export function registerRemoteHandlers(
       // After finish: the check skips a repository with a live activity.
       if (synced) {
         tipChecker.noteRepositoryChecked(worktree.repoId);
-        fetchCoordinator?.recordManualFetch(worktree.path);
+        fetchCoordinator?.recordManualFetch(worktree.path, {
+          repoId: worktree.repoId
+        });
         tagChecks.afterSync(worktree.repoId);
       }
       // Pull retains its recovery copy after successful and failed restoration.

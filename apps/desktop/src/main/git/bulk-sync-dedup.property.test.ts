@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
+  existsSync,
   mkdtempSync,
   realpathSync,
   rmSync,
@@ -15,7 +16,11 @@ import { openDatabase, type DB } from "../persistence/db";
 import { ProfileService } from "../profiles/profile-service";
 import { bulkSyncRepositories, type BulkSyncRepoInput } from "./bulk-sync";
 import { registerBulkSyncHandlers } from "./bulk-sync-handlers";
-import { AUTO_FETCH_COOLDOWN_MS, AutoFetchCoordinator } from "./auto-fetch-coordinator";
+import {
+  AUTO_FETCH_COOLDOWN_MS,
+  AutoFetchCoordinator,
+  KNOWN_ABSENT_REF_TTL_MS
+} from "./auto-fetch-coordinator";
 import { execGit, type GitExec } from "./dugite";
 import { REMOTE_VISIBLE_INTERVAL_MS, RemoteTipChecker } from "./remote-tip-checker";
 import { createSystemGit } from "./test-support/system-git";
@@ -602,36 +607,490 @@ describe("multi-window and staggered-timer deduplication model (remote:bulkSync)
     }
   });
 
-  it("suppresses immediate RemoteTipChecker ambient polls after bulk sync while keeping direct hover/selection checks immediate", async () => {
-    let now = 10_000;
-    const checked: string[] = [];
-    const tipChecker = new RemoteTipChecker({
-      isFocused: () => true,
-      now: () => now,
-      repositoryFor: () => "r1",
-      check: async (ids) => {
-        checked.push(...ids);
-        return new Map(ids.map((id) => [id, ok({ status: "checked" as const })]));
-      }
-    });
+  it("preserves leader fetch failures and case-folding collision guards on coalesced and cooldown soft-pull", async () => {
+    const tempRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "pwrgit-coalesce-safety-")));
     try {
-      tipChecker.noteRepositoryChecked("r1");
-      // Viewport reports visible worktree and periodic ticks run right after bulk sync.
-      tipChecker.report(1, ["wt-1"]);
-      tipChecker.tick();
-      expect(checked).toEqual([]);
+      const bare = join(tempRoot, "origin.git");
+      const pub = join(tempRoot, "pub");
+      const primary = join(tempRoot, "primary");
+      const linked = join(tempRoot, "linked");
+      git(tempRoot, "init", "--bare", "-b", "main", bare);
+      git(tempRoot, "clone", bare, pub);
+      git(pub, "config", "core.autocrlf", "false");
+      writeFileSync(join(pub, "a.txt"), "1\n");
+      git(pub, "add", ".");
+      git(pub, "commit", "-m", "init");
+      const base = git(pub, "rev-parse", "HEAD");
+      git(pub, "push", "-u", "origin", "main");
+      git(tempRoot, "clone", bare, primary);
+      git(primary, "worktree", "add", "--track", "-b", "side", linked, "origin/main");
 
-      // Direct user selection still bypasses repository freshness immediately.
-      const direct = await tipChecker.request("wt-1", "selected").result;
-      expect(direct).toEqual(ok({ status: "checked" }));
-      expect(checked).toEqual(["wt-1"]);
+      // Advance origin/main and update primary's remote-tracking ref without moving HEAD,
+      // then fail the leader fetch: coalesced soft-pull must NOT fast-forward or claim up_to_date.
+      writeFileSync(join(pub, "a.txt"), "2\n");
+      git(pub, "add", ".");
+      git(pub, "commit", "-m", "advance");
+      git(pub, "push", "origin", "main");
+      git(primary, "fetch", "origin");
 
-      // After the visible interval passes, ambient tick checks normally again.
-      now += REMOTE_VISIBLE_INTERVAL_MS + 1;
-      tipChecker.tick();
-      await vi.waitFor(() => expect(checked).toEqual(["wt-1", "wt-1"]));
+      let releaseLeader!: () => void;
+      const leaderGate = new Promise<void>((resolveGate) => {
+        releaseLeader = resolveGate;
+      });
+      let fetchCalls = 0;
+      const failingGit: GitExec = async (args, cwd, options) => {
+        if (args[0] === "fetch") {
+          fetchCalls += 1;
+          if (fetchCalls === 1) await leaderGate;
+          return ok({ exitCode: 128, stdout: "", stderr: "fatal: unable to access remote" });
+        }
+        return systemGit(args, cwd, options);
+      };
+
+      const coordinator = new AutoFetchCoordinator();
+      const run1 = bulkSyncRepositories(
+        failingGit,
+        [{ id: "r1", name: "Repo", path: primary, worktrees: [{ id: "wt1", branch: "main", path: primary }] }],
+        { ...scheduled, operationId: "fail-leader", mode: "soft-pull", fetchCoordinator: coordinator }
+      );
+      await vi.waitFor(() => expect(fetchCalls).toBe(1));
+      const run2 = bulkSyncRepositories(
+        failingGit,
+        [{ id: "r2", name: "RepoLinked", path: linked, worktrees: [{ id: "wt2", branch: "side", path: linked }] }],
+        { ...scheduled, operationId: "fail-coalesced", mode: "soft-pull", fetchCoordinator: coordinator }
+      );
+      releaseLeader();
+      const [s1, s2] = await Promise.all([run1, run2]);
+
+      expect(fetchCalls).toBe(1);
+      expect(s1.results[0]?.remotes[0]?.outcome).toBe("failed");
+      expect(s2.results[0]?.remotes[0]?.outcome).toBe("failed");
+      expect(s2.results[0]?.worktrees[0]).toMatchObject({
+        outcome: "skipped",
+        reason: "fetch_failed"
+      });
+      // Linked checkout must NOT have fast-forwarded against stale/unverified refs.
+      expect(git(linked, "rev-parse", "HEAD")).toBe(base);
+
+      // Case-folding collision guard: if the filesystem folds ref case, a coalesced
+      // soft-pull must still block the colliding branch with `ref_case_collision`.
+      writeFileSync(join(tempRoot, "CaseProbe"), "");
+      if (existsSync(join(tempRoot, "caseprobe"))) {
+        const cDir = join(tempRoot, "case-repo");
+        const cBare = join(cDir, "origin.git");
+        const cPub = join(cDir, "pub");
+        const cLocal = join(cDir, "local");
+        git(tempRoot, "init", "--bare", "-b", "main", cBare);
+        git(cDir, "clone", cBare, cPub);
+        git(cPub, "config", "core.autocrlf", "false");
+        git(cPub, "commit", "--allow-empty", "-m", "base");
+        const cBase = git(cPub, "rev-parse", "HEAD");
+        git(cPub, "push", "-u", "origin", "main");
+        git(cPub, "branch", "team/feature", cBase);
+        git(cPub, "push", "origin", "team/feature");
+        git(cDir, "-c", "init.defaultRefFormat=files", "clone", cBare, cLocal);
+        git(cLocal, "update-ref", "-d", "refs/remotes/origin/team/feature");
+        git(cLocal, "update-ref", "refs/remotes/origin/Team/other", cBase);
+        const featWt = join(cDir, "feat-wt");
+        git(cLocal, "worktree", "add", "-b", "feat", featWt, cBase);
+        git(featWt, "config", "branch.feat.remote", "origin");
+        git(featWt, "config", "branch.feat.merge", "refs/heads/team/feature");
+
+        let releaseCaseLeader!: () => void;
+        const caseGate = new Promise<void>((resolveGate) => {
+          releaseCaseLeader = resolveGate;
+        });
+        let caseFetches = 0;
+        const gatedGit: GitExec = async (args, cwd, options) => {
+          if (args[0] === "fetch") {
+            caseFetches += 1;
+            if (caseFetches === 1) await caseGate;
+          }
+          return systemGit(args, cwd, options);
+        };
+        const caseCoord = new AutoFetchCoordinator();
+        const cRun1 = bulkSyncRepositories(
+          gatedGit,
+          [{
+            id: "c1", name: "Case", path: cLocal,
+            worktrees: [
+              { id: "c-wt1", branch: "main", path: cLocal },
+              { id: "c-wt2", branch: "feat", path: featWt }
+            ]
+          }],
+          { operationId: "case-leader", mode: "soft-pull", fetchCoordinator: caseCoord }
+        );
+        await vi.waitFor(() => expect(caseFetches).toBe(1));
+        const cRun2 = bulkSyncRepositories(
+          gatedGit,
+          [{
+            id: "c2", name: "CaseSibling", path: featWt,
+            worktrees: [{ id: "c-wt2-dup", branch: "feat", path: featWt }]
+          }],
+          { ...scheduled, operationId: "case-coalesced", mode: "soft-pull", fetchCoordinator: caseCoord }
+        );
+        releaseCaseLeader();
+        const [cs1, cs2] = await Promise.all([cRun1, cRun2]);
+        expect(caseFetches).toBe(1);
+        expect(cs1.results[0]?.remotes[0]?.heldBackBranches).toEqual(["team/feature"]);
+        expect(cs2.results[0]?.remotes[0]?.heldBackBranches).toEqual(["team/feature"]);
+        expect(cs2.results[0]?.worktrees[0]).toMatchObject({
+          outcome: "skipped",
+          reason: "ref_case_collision"
+        });
+      }
     } finally {
-      tipChecker.stop();
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("refreshes DB, branch index, identity, and RemoteTipChecker for coalesced and cooldown sibling profiles", async () => {
+    const tempRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "pwrgit-sibling-refresh-")));
+    try {
+      const bare = join(tempRoot, "origin.git");
+      const pub = join(tempRoot, "pub");
+      const primary = join(tempRoot, "primary");
+      const linked = join(tempRoot, "linked");
+      git(tempRoot, "init", "--bare", "-b", "main", bare);
+      git(tempRoot, "clone", bare, pub);
+      git(pub, "config", "core.autocrlf", "false");
+      writeFileSync(join(pub, "a.txt"), "1\n");
+      git(pub, "add", ".");
+      git(pub, "commit", "-m", "init");
+      git(pub, "push", "-u", "origin", "main");
+      git(tempRoot, "clone", bare, primary);
+      git(primary, "worktree", "add", "-b", "side", linked);
+
+      // Push a new commit to origin so the leader observes refsChanged === true.
+      writeFileSync(join(pub, "a.txt"), "2\n");
+      git(pub, "add", ".");
+      git(pub, "commit", "-m", "new commit");
+      git(pub, "push", "origin", "main");
+
+      const db = openDatabase(":memory:");
+      dbs.push(db);
+      const profiles = new ProfileService(db);
+      const p1 = profiles.create({ name: "P1", email: "p1@example.test", roots: [] }).id;
+      const p2 = profiles.create({ name: "P2", email: "p2@example.test", roots: [] }).id;
+      db.prepare("INSERT INTO repos (id, profile_id, name, path) VALUES (?, ?, ?, ?)")
+        .run("r-p1", p1, "Repo", primary);
+      db.prepare("INSERT INTO repos (id, profile_id, name, path) VALUES (?, ?, ?, ?)")
+        .run("r-p2", p2, "RepoLinked", linked);
+
+      let now = 1_000_000;
+      const coordinator = new AutoFetchCoordinator({ now: () => now });
+      const tipChecked: string[] = [];
+      const tipChecker = new RemoteTipChecker({
+        isFocused: () => true,
+        now: () => now,
+        repositoryFor: (id) => (id === "wt-p1" ? "r-p1" : "r-p2"),
+        check: async (ids) => {
+          tipChecked.push(...ids);
+          return new Map(ids.map((id) => [id, ok({ status: "checked" as const })]));
+        }
+      });
+
+      const refreshIdentity = vi.fn();
+      const refreshRepoRemoteBranches = vi.fn().mockResolvedValue(ok(undefined));
+      const refreshRepoWorktrees = vi.fn().mockResolvedValue(undefined);
+      let fetchStarts = 0;
+      vi.mocked(execGit).mockImplementation(async (args, cwd, options) => {
+        if (args[0] === "fetch") fetchStarts += 1;
+        return systemGit(args, cwd, options);
+      });
+
+      const bus = new CommandBus();
+      registerBulkSyncHandlers(
+        bus,
+        db,
+        { refreshWorktree: vi.fn(), refreshRepoWorktrees },
+        new WorktreeOperationQueue(),
+        { refreshRepoRemoteBranches },
+        refreshIdentity,
+        undefined,
+        undefined,
+        coordinator,
+        tipChecker
+      );
+
+      try {
+        // Profile 1 fetches new commits -> leader refreshes r-p1.
+        const res1 = await bus.dispatch("remote:bulkSync", {
+          profileId: p1,
+          operationId: "leader-new-commits",
+          mode: "fetch",
+          automatic: true
+        });
+        expect(res1.ok).toBe(true);
+        expect(fetchStarts).toBe(1);
+        expect(refreshIdentity).toHaveBeenCalledWith("r-p1");
+        expect(refreshRepoRemoteBranches).toHaveBeenCalledWith("r-p1");
+        expect(refreshRepoWorktrees).toHaveBeenCalledWith("r-p1");
+
+        // Profile 2 hits cooldown right after -> 0 extra fetches, YET r-p2 STILL
+        // refreshes its SQLite branch index, worktrees, and identity because the
+        // shared `.git` ref generation advanced!
+        const res2 = await bus.dispatch("remote:bulkSync", {
+          profileId: p2,
+          operationId: "sibling-cooldown",
+          mode: "fetch",
+          automatic: true
+        });
+        expect(res2.ok).toBe(true);
+        expect(fetchStarts).toBe(1);
+        expect(refreshIdentity).toHaveBeenCalledWith("r-p2");
+        expect(refreshRepoRemoteBranches).toHaveBeenCalledWith("r-p2");
+        expect(refreshRepoWorktrees).toHaveBeenCalledWith("r-p2");
+
+        // Real bulk-sync wiring suppressed RemoteTipChecker ambient polls for BOTH
+        // leader (r-p1) and coalesced/cooldown sibling (r-p2).
+        tipChecker.report(1, ["wt-p1", "wt-p2"]);
+        tipChecker.tick();
+        expect(tipChecked).toEqual([]);
+
+        // Direct user selection still bypasses repository freshness immediately.
+        const direct = await tipChecker.request("wt-p2", "selected").result;
+        expect(direct).toEqual(ok({ status: "checked" }));
+        expect(tipChecked).toEqual(["wt-p2"]);
+
+        // Once the visible interval passes, ambient polling resumes normally.
+        now += REMOTE_VISIBLE_INTERVAL_MS + 1;
+        tipChecker.tick();
+        await vi.waitFor(() => expect(tipChecked).toEqual(["wt-p2", "wt-p1", "wt-p2"]));
+      } finally {
+        tipChecker.stop();
+      }
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("tracks cooldown per remote so partial failures and single-remote manual fetches never suppress unfetched remotes", async () => {
+    const tempRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "pwrgit-per-remote-cooldown-")));
+    try {
+      const originBare = join(tempRoot, "origin.git");
+      const upstreamBare = join(tempRoot, "upstream.git");
+      const pub = join(tempRoot, "pub");
+      const local = join(tempRoot, "local");
+      git(tempRoot, "init", "--bare", "-b", "main", originBare);
+      git(tempRoot, "init", "--bare", "-b", "main", upstreamBare);
+      git(tempRoot, "clone", originBare, pub);
+      git(pub, "config", "core.autocrlf", "false");
+      writeFileSync(join(pub, "a.txt"), "1\n");
+      git(pub, "add", ".");
+      git(pub, "commit", "-m", "init");
+      git(pub, "push", "-u", "origin", "main");
+      git(pub, "remote", "add", "upstream", upstreamBare);
+      git(pub, "push", "upstream", "main");
+      git(tempRoot, "clone", originBare, local);
+      git(local, "remote", "add", "upstream", upstreamBare);
+      git(local, "fetch", "upstream");
+
+      let now = 1_000_000;
+      const coordinator = new AutoFetchCoordinator({ now: () => now });
+      let failUpstream = true;
+      const fetchedRemotes: string[] = [];
+      const gitMock: GitExec = async (args, cwd, options) => {
+        if (args[0] === "fetch") {
+          const remote = networkTargetRemote(args);
+          fetchedRemotes.push(remote);
+          if (remote === "upstream" && failUpstream) {
+            return ok({ exitCode: 128, stdout: "", stderr: "fatal: transient upstream outage" });
+          }
+        }
+        return systemGit(args, cwd, options);
+      };
+
+      const repoInput: BulkSyncRepoInput = {
+        id: "multi",
+        name: "multi",
+        path: local,
+        worktrees: [{ id: "wt", branch: "main", path: local }]
+      };
+
+      // 1. Automatic run: origin succeeds, upstream fails.
+      const s1 = await bulkSyncRepositories(gitMock, [repoInput], {
+        ...scheduled,
+        operationId: "partial-1",
+        mode: "fetch",
+        fetchCoordinator: coordinator
+      });
+      expect(s1.results[0]?.remotes.find((r) => r.remote === "origin")?.outcome).toBe("fetched");
+      expect(s1.results[0]?.remotes.find((r) => r.remote === "upstream")?.outcome).toBe("failed");
+      expect(fetchedRemotes).toEqual(["origin", "upstream"]);
+
+      // 2. Immediate retry within cooldown: origin is skipped (fresh), upstream IS retried!
+      fetchedRemotes.length = 0;
+      failUpstream = false;
+      const s2 = await bulkSyncRepositories(gitMock, [repoInput], {
+        ...scheduled,
+        operationId: "partial-2",
+        mode: "fetch",
+        fetchCoordinator: coordinator
+      });
+      expect(s2.results[0]?.remotes.find((r) => r.remote === "origin")?.reason).toBe("unchanged");
+      expect(s2.results[0]?.remotes.find((r) => r.remote === "upstream")?.outcome).toBe("fetched");
+      expect(fetchedRemotes).toEqual(["upstream"]);
+
+      // 3. After cooldown expires, single-remote manual fetch of `origin` ONLY suppresses `origin`,
+      //    never `upstream`.
+      now += AUTO_FETCH_COOLDOWN_MS + 1;
+      coordinator.recordManualFetch(local, { remoteNames: ["origin"], clearKnownAbsent: true });
+      fetchedRemotes.length = 0;
+      await bulkSyncRepositories(gitMock, [repoInput], {
+        ...scheduled,
+        operationId: "after-single-manual",
+        mode: "fetch",
+        fetchCoordinator: coordinator
+      });
+      expect(fetchedRemotes).toEqual(["upstream"]);
+
+      // 4. Full manual fetch (`allRemotes: true`) suppresses both remotes within cooldown.
+      now += AUTO_FETCH_COOLDOWN_MS + 1;
+      coordinator.recordManualFetch(local, { allRemotes: true, clearKnownAbsent: true });
+      fetchedRemotes.length = 0;
+      await bulkSyncRepositories(gitMock, [repoInput], {
+        ...scheduled,
+        operationId: "after-all-manual",
+        mode: "fetch",
+        fetchCoordinator: coordinator
+      });
+      expect(fetchedRemotes).toEqual([]);
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("caches confirmed-absent targets across shared coordinator runs and invalidates on URL change, TTL, manual fetch, and resumeAutomaticSync", async () => {
+    const tempRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "pwrgit-absent-cache-")));
+    try {
+      const bare = join(tempRoot, "origin.git");
+      const pub = join(tempRoot, "pub");
+      const local = join(tempRoot, "local");
+      git(tempRoot, "init", "--bare", "-b", "main", bare);
+      git(tempRoot, "clone", bare, pub);
+      git(pub, "config", "core.autocrlf", "false");
+      writeFileSync(join(pub, "a.txt"), "1\n");
+      git(pub, "add", ".");
+      git(pub, "commit", "-m", "init");
+      git(pub, "push", "-u", "origin", "main");
+      git(tempRoot, "clone", bare, local);
+      // Configure a tracking ref that does NOT exist on origin, in manual soft-pull
+      // (where `skipGoneUpstreams` is false, so `knownAbsent` alone skips it on run 2).
+      const wtPath = join(tempRoot, "wt-missing");
+      git(local, "worktree", "add", "-b", "ghost", wtPath);
+      git(wtPath, "config", "branch.ghost.remote", "origin");
+      git(wtPath, "config", "branch.ghost.merge", "refs/heads/never-existed");
+
+      let now = 5_000_000;
+      const coordinator = new AutoFetchCoordinator({ now: () => now });
+      const calls: string[] = [];
+      const observed: GitExec = (args, cwd, options) => {
+        if (isNetworkCommand(args)) calls.push(args[0]!);
+        return systemGit(args, cwd, options);
+      };
+      const repoInput: BulkSyncRepoInput = {
+        id: "r-absent",
+        name: "absent",
+        path: local,
+        worktrees: [
+          { id: "w1", branch: "main", path: local },
+          { id: "w2", branch: "ghost", path: wtPath }
+        ]
+      };
+
+      // Manual soft-pull #1: discovers `refs/heads/never-existed` is absent via ls-remote and caches it.
+      await bulkSyncRepositories(observed, [repoInput], {
+        operationId: "absent-1",
+        mode: "soft-pull",
+        fetchCoordinator: coordinator
+      });
+      expect(calls).toEqual(["fetch", "ls-remote"]);
+
+      // Manual soft-pull #2: `knownAbsent` omits `refs/heads/never-existed` -> 1 clean fetch, 0 ls-remote.
+      calls.length = 0;
+      await bulkSyncRepositories(observed, [repoInput], {
+        operationId: "absent-2",
+        mode: "soft-pull",
+        fetchCoordinator: coordinator
+      });
+      expect(calls).toEqual(["fetch"]);
+
+      // Clearing knownAbsent (e.g. after manual full Fetch or Push) re-probes it.
+      coordinator.clearKnownAbsent(local);
+      calls.length = 0;
+      await bulkSyncRepositories(observed, [repoInput], {
+        operationId: "absent-after-clear",
+        mode: "soft-pull",
+        fetchCoordinator: coordinator
+      });
+      expect(calls).toEqual(["fetch", "ls-remote"]);
+
+      // TTL expiry also invalidates the absent entry.
+      now += KNOWN_ABSENT_REF_TTL_MS + 1;
+      calls.length = 0;
+      await bulkSyncRepositories(observed, [repoInput], {
+        operationId: "absent-after-ttl",
+        mode: "soft-pull",
+        fetchCoordinator: coordinator
+      });
+      expect(calls).toEqual(["fetch", "ls-remote"]);
+
+      // Changing the remote URL also invalidates the cached absent entry.
+      const bare2 = join(tempRoot, "origin2.git");
+      git(tempRoot, "clone", "--bare", bare, bare2);
+      git(local, "remote", "set-url", "origin", bare2);
+      calls.length = 0;
+      await bulkSyncRepositories(observed, [repoInput], {
+        operationId: "absent-after-url-change",
+        mode: "soft-pull",
+        fetchCoordinator: coordinator
+      });
+      expect(calls).toEqual(["fetch", "ls-remote"]);
+
+      // `remote:resumeAutomaticSync` clears cooldown so an immediate automatic sync runs.
+      now += AUTO_FETCH_COOLDOWN_MS + 1;
+      const db = openDatabase(":memory:");
+      dbs.push(db);
+      const profiles = new ProfileService(db);
+      const p1 = profiles.create({ name: "Resume", email: "r@example.test", roots: [] }).id;
+      db.prepare("INSERT INTO repos (id, profile_id, name, path) VALUES ('r-res', ?, 'local', ?)")
+        .run(p1, local);
+      let busFetches = 0;
+      vi.mocked(execGit).mockImplementation(async (args, cwd, options) => {
+        if (args[0] === "fetch") busFetches += 1;
+        return systemGit(args, cwd, options);
+      });
+      const bus = new CommandBus();
+      registerBulkSyncHandlers(
+        bus,
+        db,
+        { refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn() },
+        new WorktreeOperationQueue(),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        coordinator
+      );
+      await bus.dispatch("remote:bulkSync", {
+        profileId: p1,
+        operationId: "before-pause",
+        mode: "fetch",
+        automatic: true
+      });
+      expect(busFetches).toBe(1);
+      await bus.dispatch("remote:pauseAutomaticSync", { profileId: p1, repoId: "r-res" });
+      await bus.dispatch("remote:resumeAutomaticSync", { profileId: p1, repoId: "r-res" });
+      await bus.dispatch("remote:bulkSync", {
+        profileId: p1,
+        operationId: "after-resume",
+        mode: "fetch",
+        automatic: true
+      });
+      expect(busFetches).toBe(2);
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
     }
   });
 });

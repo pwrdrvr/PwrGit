@@ -23,7 +23,7 @@ import { WorktreeOperationQueue } from "./worktree-operation-queue";
 import { visibleRepoSql } from "./hidden-repos";
 import { tagAutoChecksFor } from "./tag-auto-check";
 import { AutomaticSyncPauses } from "./automatic-sync-pauses";
-import { AutoFetchCoordinator } from "./auto-fetch-coordinator";
+import { AutoFetchCoordinator, resolveCanonicalRepoKey } from "./auto-fetch-coordinator";
 import type { RemoteTipChecker } from "./remote-tip-checker";
 
 export type BulkSyncHandlers = {
@@ -345,10 +345,14 @@ export function registerBulkSyncHandlers(
         onProgress: (progress) =>
           emitEvent("remote:bulkSyncProgress", progress),
         onRepoCompleted: async (repo, result, meta) => {
+          const canonicalKey = meta?.canonicalKey ?? resolveCanonicalRepoKey(repo.path);
+          const targetGen = fetchCoordinator.currentRefGeneration(canonicalKey);
           const fetched = result.remotes.some(
             (remote) => remote.outcome === "fetched"
           );
           const fetchedChanges = fetched && result.refsChanged !== false;
+          const sharedRefsAdvanced = fetchCoordinator.needsRepoRefresh(canonicalKey, repo.id);
+          const shouldRefreshRemoteState = fetchedChanges || sharedRefsAdvanced;
           const headMoved = result.worktrees.some(
             (worktree) =>
               worktree.outcome === "updated" ||
@@ -360,8 +364,8 @@ export function registerBulkSyncHandlers(
               worktree.forkPushes?.some((push) => push.outcome === "pushed") ===
               true
           );
-          if (fetchedChanges) refreshIdentity?.(repo.id);
-          if ((fetchedChanges || pushedFork) && indexer !== undefined) {
+          if (shouldRefreshRemoteState) refreshIdentity?.(repo.id);
+          if ((shouldRefreshRemoteState || pushedFork) && indexer !== undefined) {
             try {
               const indexed = await operations.runRepository(repo.id, () =>
                 indexer.refreshRepoRemoteBranches(repo.id)
@@ -381,7 +385,7 @@ export function registerBulkSyncHandlers(
               );
             }
           }
-          if (fetchedChanges || headMoved || pushedFork) {
+          if (shouldRefreshRemoteState || headMoved || pushedFork) {
             try {
               await refresher.refreshRepoWorktrees(repo.id);
             } catch (cause) {
@@ -392,14 +396,23 @@ export function registerBulkSyncHandlers(
               );
             }
           }
+          if (shouldRefreshRemoteState && targetGen > 0) {
+            fetchCoordinator.markRepoRefreshed(canonicalKey, repo.id, targetGen);
+          }
           if (headMoved || pushedFork) {
             emitEvent("graph:changed", { repoId: repo.id });
           }
-          if (meta?.coalesced !== true && (fetched || result.remotes.some((remote) => remote.reason === "unchanged"))) {
+          const remoteChecked =
+            fetched || result.remotes.some((remote) => remote.reason === "unchanged");
+          if (remoteChecked) {
+            // Always record tip-checker freshness for both leader and coalesced/cooldown
+            // sibling repoIds so viewport polls do not immediately re-probe them.
             tipChecker?.noteRepositoryChecked(repo.id);
             // Timed and bulk syncs check tags as a toolbar Fetch does: behind
             // the sync menu's switch, hourly at most, a few at a time.
-            tagAutoChecksFor(db).afterSync(repo.id);
+            if (meta?.coalesced !== true) {
+              tagAutoChecksFor(db).afterSync(repo.id);
+            }
           }
           logMain(
             result.outcome === "failed" ? "warn" : "info",
