@@ -35,7 +35,7 @@
     "lint:syntax": "node scripts/resource-run.mjs oxlint"
   },
   "devDependencies": {
-    "@types/node": "24.19.2",
+    "@types/node": "24.19.4",
     "cross-spawn": "^7.1.2",
     "dependency-cruiser": "^18.9.1",
     "fast-check": "^4.11.0",
