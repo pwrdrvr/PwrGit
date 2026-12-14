@@ -170,12 +170,13 @@
             </ol>
           </div>
           <div class="bcard">
-            <h3>Open decisions</h3>
+            <h3>Decided: 2c, built</h3>
             <ol>
-              <li>Check when the card opens, or wait for a click? <em>Recommend: on open</em> (read-only, ~1 s).</li>
-              <li>Where does the green button live? <em>Recommend: the footer primary</em> becomes <b>Trust &amp; clone</b>, so there is one primary and Enter hits it (2c).</li>
-              <li>Should "Clone over HTTPS instead" switch protocol and retry at once? <em>Recommend: yes</em>, it is a complete answer, unlike the CLI option today, which only selects.</li>
-              <li>Trust silently when the key matches (2d)? <em>Recommend: no.</em> Writing known_hosts stays a click the user makes.</li>
+              <li>The card <em>checks on open</em> (read-only, about a second).</li>
+              <li>The <em>footer primary</em> becomes <b>Trust &amp; clone</b>: one primary, always visible, and Enter reaches it.</li>
+              <li><em>"Clone over HTTPS instead" and "Use GitLab CLI" retry at once.</em></li>
+              <li><em>Nothing trusts silently.</em> Writing known_hosts stays a click the user makes.</li>
+              <li>A <b>changed key</b> gets the same treatment (T6), and the card says whether the connection is <b>post-quantum</b>.</li>
             </ol>
           </div>
         </div>
@@ -463,7 +464,7 @@
           </div>
 
           <div class="dv-opt" id="4d" data-screen-label="4d Changed key">
-            <div class="dv-olabel"><a class="dv-oid" href="#4d">4d</a><b>Saved key changed</b> — git said REMOTE HOST IDENTIFICATION HAS CHANGED</div>
+            <div class="dv-olabel"><a class="dv-oid" href="#4d">4d</a><b>Saved key changed</b> — superseded by T6, which lets a vouched change be approved</div>
             <div class="stage th-light">
               <section class="cd sm" aria-label="Changed key">
                 <div class="cd-body">
@@ -582,6 +583,73 @@
           </div>
         </div>
         <p class="dv-next">Next: <b>pick 2c or another option</b>, and answer the four open decisions in T0. If 2c holds, the build is: check on open in <b>CloneRepoDialog</b>, the footer primary retargets to trust while the card waits, HTTPS retries at once, and the scroll-into-view fix stays. Say if the same card should also serve Fetch and Pull, which can hit a first connection too.</p>
+      </section>
+
+      <!-- ─────────────────────────── Turn 6 ─────────────────────────── -->
+      <section class="dv-turn" id="t6" data-screen-label="Turn 6 Key changes and post-quantum">
+        <div class="dv-thd"><span class="dv-tid">T6</span><span class="dv-tname">When a saved key changes, and whether the connection is post-quantum</span></div>
+        <p class="dv-sub">Forges will rotate host keys, and the move to post-quantum SSH makes that more likely. A change the forge publishes earns the same one green click as a first connection, labelled <b>Replace key &amp; clone</b>. Post-quantum protection in SSH lives in the <b>key exchange</b> (ML-KEM-768 or sntrup761, each hybrid with X25519). Host keys, P-384 included, are all classical signatures, so the card reports the exchange it measured and never calls a host key post-quantum.</p>
+        <div class="dv-opts">
+          <div class="dv-opt" id="6a" data-screen-label="6a Rotation the forge publishes">
+            <div class="dv-olabel"><a class="dv-oid" href="#6a">6a</a><b>Rotation the forge publishes</b>: one click, old and new side by side</div>
+            <div class="stage th-light">
+              <section class="cd sm" aria-label="Rotation">
+                <div class="cd-body">
+                  <div class="sc ok">
+                    <p class="sc-title">github.com’s key has changed</p>
+                    <p class="sc-lead">SSH remembers a different key for github.com. GitHub publishes the new one, and it matches, so the server’s key was rotated.</p>
+                    <div class="sc-verdict ok"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Matches GitHub’s published key <span class="alg">Ed25519</span><span class="alg">Post-quantum connection</span><button class="lnk" type="button" aria-expanded="true">Hide key</button></div>
+                    <div class="sc-key">
+                      <p>Saved key, to be replaced</p>
+                      <code style="text-decoration: line-through;">RSA SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8</code>
+                      <div class="ep">github.com:22 <span class="kt">ssh-ed25519</span></div>
+                      <code>SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU</code>
+                      <p>Post-quantum key exchange (ML-KEM-768 with X25519). Traffic recorded today stays private from a future quantum computer.</p>
+                      <p>Replacing removes the old key for github.com from <b>~/.ssh/known_hosts</b> and adds this one. The previous file is kept as known_hosts.old.</p>
+                    </div>
+                    <div class="sc-ways"><em>Or</em><button class="lnk" type="button">Clone over HTTPS instead</button><button class="lnk" type="button">Use GitHub CLI</button><button class="lnk" type="button">Check in a terminal</button></div>
+                  </div>
+                </div>
+                <div class="cd-ft"><span class="cd-keys">⏎ replace key &amp; clone</span><button class="btn" type="button">Cancel</button><button class="btn go ring" type="button">Replace key &amp; clone</button></div>
+              </section>
+            </div>
+            <p class="note">Only lines that name this host alone are replaced. A key on a shared line (<b>git.cafe,10.0.0.5</b>) or a wildcard (<b>*.cafe</b>) also vouches for other hosts, so that case goes to the terminal instead.</p>
+          </div>
+
+          <div class="dv-opt" id="6b" data-screen-label="6b Change nothing vouches for">
+            <div class="dv-olabel"><a class="dv-oid" href="#6b">6b</a><b>Change nothing vouches for</b>: self-hosted, or the list was unreachable</div>
+            <div class="stage th-light">
+              <section class="cd sm" aria-label="Unverified change">
+                <div class="cd-body">
+                  <div class="sc warn">
+                    <p class="sc-title">git.corp.example’s key has changed</p>
+                    <p class="sc-lead">SSH remembers a different key for git.corp.example. The server may have been rebuilt, or someone may be intercepting the connection. Nothing can vouch for the new key, so confirm the change with the server’s administrator before you replace it.</p>
+                    <div class="sc-key">
+                      <p>Saved key, to be replaced</p>
+                      <code style="text-decoration: line-through;">Ed25519 SHA256:Qm9yZWFsaXMgb2xkIGZpbmdlcnByaW50IG9ubHk</code>
+                      <div class="ep">git.corp.example:22 <span class="kt">ssh-ed25519</span></div>
+                      <code>SHA256:Qm9yZWFsaXMgc2FtcGxlIGZpbmdlcnByaW50IG9ubHk</code>
+                      <p>Classical key exchange (curve25519-sha256). git.corp.example doesn’t offer a post-quantum one yet.</p>
+                    </div>
+                    <label class="ack"><input type="checkbox" />I confirmed with the server’s administrator that its key changed.</label>
+                    <div class="sc-ways"><em>Or</em><button class="lnk" type="button">Clone over HTTPS instead</button><button class="lnk" type="button">Check in a terminal</button></div>
+                  </div>
+                </div>
+                <div class="cd-ft"><button class="btn" type="button">Cancel</button><button class="btn pri dim" type="button" disabled="">Replace key &amp; clone</button></div>
+              </section>
+            </div>
+          </div>
+        </div>
+        <table class="tbl" style="margin-top: 26px;">
+          <thead><tr><th>Quantum-safety line</th><th>When</th></tr></thead>
+          <tbody>
+            <tr><td class="g">Post-quantum key exchange (ML-KEM-768 with X25519)</td><td>SSH negotiated a hybrid ML-KEM or sntrup761 method. Also shown as a chip beside the verdict.</td></tr>
+            <tr><td><b>Classical key exchange (…). host doesn’t offer a post-quantum one yet.</b></td><td>This computer’s SSH config offers one; the server didn’t take it.</td></tr>
+            <tr><td><b>… This computer’s SSH has no post-quantum method</b></td><td>The effective KexAlgorithms (ssh -G) offers none: an old OpenSSH, or the user’s own config.</td></tr>
+            <tr><td>Nothing</td><td>The probe could not run. It never blocks the verdict.</td></tr>
+          </tbody>
+        </table>
+        <p class="dv-next">Built in branch <b>ssh-first-connection</b>. Next: the same card for <b>Fetch and Pull</b>, which can hit a first connection or a rotation too.</p>
       </section>
     </x-dc>
     <script type="text/x-dc" data-dc-script data-props='{}'>
