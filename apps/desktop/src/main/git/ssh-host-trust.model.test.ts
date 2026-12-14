@@ -17,7 +17,8 @@ describe("classifyHostKey", () => {
     file: fc.constantFrom(0, 1),
     line: fc.option(fc.integer({ min: 1, max: 40 }), { nil: null }),
     marker: fc.option(fc.constantFrom("@revoked", "@cert-authority"), { nil: null, freq: 6 }),
-    key: fc.option(fc.constantFrom(...POOL), { nil: null, freq: 8 })
+    key: fc.option(fc.constantFrom(...POOL), { nil: null, freq: 8 }),
+    only: fc.boolean()
   });
   const published = fc.oneof(
     fc.constant<PublishedHostKeys>({ state: "none" }),
@@ -43,7 +44,7 @@ describe("classifyHostKey", () => {
         expect(verdict.verification).toBe(expected);
 
         const changed = expected === "changed-published" || expected === "changed-unverified";
-        const removable = changed && saved.every((e) => e.file === 0 && e.line !== null);
+        const removable = changed && saved.every((e) => e.file === 0 && e.line !== null && e.only);
         const firstContactTrust = ["published-match", "lookup-failed", "unpublished"].includes(expected);
         expect(verdict.canTrust).toBe(firstContactTrust || removable);
         // Only a replaceable change removes anything, and it removes exactly
@@ -68,12 +69,13 @@ describe("classifyHostKey", () => {
       "# Host git.cafe found: line 12",
       "git.cafe ecdsa-sha2-nistp999 AAAA"
     ].join("\n");
-    const entries: SavedHostEntry[] = parseSavedEntries(out, 0);
-    expect(entries.map((e) => [e.line, e.marker, e.key?.fingerprint ?? null])).toEqual([
-      [3, null, POOL[0]!.fingerprint],
-      [9, "@revoked", POOL[1]!.fingerprint],
-      [12, null, null]
+    const entries: SavedHostEntry[] = parseSavedEntries(out, 0, "git.cafe");
+    expect(entries.map((e) => [e.line, e.marker, e.key?.fingerprint ?? null, e.only])).toEqual([
+      [3, null, POOL[0]!.fingerprint, true],
+      [9, "@revoked", POOL[1]!.fingerprint, true],
+      [12, null, null, true]
     ]);
+    expect(parseSavedEntries(`git.cafe,10.0.0.5 ${ed(1)}\n*.cafe ${ed(1)}`, 0, "git.cafe").map((e) => e.only)).toEqual([false, false]);
   });
 
   it("names only the hybrid ML-KEM and sntrup761 methods post-quantum", () => {
@@ -168,5 +170,38 @@ describe("replacing a changed key", () => {
     } finally {
       await rm(home, { recursive: true, force: true });
     }
+  });
+});
+
+// React's StrictMode runs the card's check-on-open effect twice in a dev
+// build, and two windows can each open a card: either way two inspections
+// overlap. Each must get an answer; the second used to be refused outright
+// with "Another SSH host verification is in progress", which the card showed
+// as a failed check on the normal path.
+describe("overlapping checks", () => {
+  it("answers every overlapping inspection and approval, in order", async () => {
+    await fc.assert(fc.asyncProperty(fc.scheduler(), fc.integer({ min: 2, max: 4 }), async (s, overlap) => {
+      const home = await mkdtemp(join(tmpdir(), "pwrgit-ssh-overlap-"));
+      try {
+        const knownHosts = join(home, ".ssh", "known_hosts");
+        const config = `hostname git.cafe\nport 22\nstricthostkeychecking ask\nuserknownhostsfile "${knownHosts}"\n`;
+        const service = new SshHostTrustService({
+          home, env: {}, now: () => 1000, allowed: () => true,
+          providers: Object.fromEntries(["github", "gitlab", "gitcafe"].map((k) => [k, { lookup: async () => null }])) as never,
+          run: (binary, args) => s.schedule(Promise.resolve(
+            binary === "git" ? { stdout: "", code: 1 }
+              : binary === "ssh" ? { stdout: args[0] === "-G" ? config : "", code: 0 }
+                : binary === "ssh-keyscan" ? { stdout: `git.cafe ${ed(3)}\n`, code: 0 }
+                  : { stdout: "", code: 1 }
+          ))
+        });
+        const answers = Array.from({ length: overlap }, (_, owner) => service.inspect("gitcafe", "git.cafe", owner));
+        await s.waitFor(Promise.allSettled(answers));
+        const settled = await Promise.allSettled(answers);
+        expect(settled.map((r) => r.status)).toEqual(settled.map(() => "fulfilled"));
+      } finally {
+        await rm(home, { recursive: true, force: true });
+      }
+    }), { numRuns: 30 });
   });
 });

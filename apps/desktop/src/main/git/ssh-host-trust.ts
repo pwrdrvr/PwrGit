@@ -58,6 +58,10 @@ export type SavedHostEntry = {
   marker: string | null;
   /** `null` when the line holds a key type PwrGit cannot read. */
   key: SshPublicKey | null;
+  /** The line names this endpoint alone: its exact name, or a hashed entry
+   *  (OpenSSH hashes one host per line). A comma list or a wildcard also
+   *  vouches for other hosts, so removing it would take their trust too. */
+  only: boolean;
 };
 
 export type PublishedHostKeys =
@@ -137,11 +141,11 @@ export function classifyHostKey(input: {
     return { verification: "existing-key", canTrust: false, sourceUrl, message: "SSH already trusts a key this server offers, so the failure has another cause. Check it in a terminal.", ...none };
   }
   const verification: SshHostVerification = matches ? "changed-published" : "changed-unverified";
-  const removable = stale.every((entry) => entry.file === destination && entry.line !== null);
+  const removable = stale.every((entry) => entry.file === destination && entry.line !== null && entry.only);
   if (!removable) {
     return {
       verification, canTrust: false, sourceUrl, previous, remove: [], removeKeys: [],
-      message: "The old key is saved in a known_hosts file PwrGit does not edit. Remove it in a terminal, then retry."
+      message: "The old key is saved where PwrGit will not edit it: another known_hosts file, or a line shared with other hosts. Remove it in a terminal, then retry."
     };
   }
   return {
@@ -155,7 +159,7 @@ export function classifyHostKey(input: {
 }
 
 /** Parses `ssh-keygen -F` output: `# Host x found: line N` before each entry. */
-export function parseSavedEntries(stdout: string, file: number): SavedHostEntry[] {
+export function parseSavedEntries(stdout: string, file: number, target: string): SavedHostEntry[] {
   const entries: SavedHostEntry[] = [];
   let line: number | null = null;
   for (const raw of stdout.split(/\r?\n/)) {
@@ -165,8 +169,11 @@ export function parseSavedEntries(stdout: string, file: number): SavedHostEntry[
     if (text === "" || text.startsWith("#")) continue;
     const parts = text.split(/\s+/);
     const marker = parts[0]!.startsWith("@") ? parts.shift()! : null;
-    parts.shift();
-    entries.push({ file, line, marker, key: parseSshPublicKey(parts.join(" ")) });
+    const hosts = parts.shift() ?? "";
+    entries.push({
+      file, line, marker, key: parseSshPublicKey(parts.join(" ")),
+      only: hosts === target || hosts.startsWith("|1|")
+    });
     line = null;
   }
   return entries;
@@ -196,7 +203,19 @@ async function contents(path: string): Promise<string> {
  * touched or bypassed. */
 export class SshHostTrustService {
   private readonly pending = new Map<string, Pending>();
-  private busy = false;
+  /** Inspections and approvals run one at a time, in arrival order. A second
+   *  caller waits its turn rather than being refused: React's StrictMode runs
+   *  the card's check twice in a dev build, and two windows can each open a
+   *  card. The wait is bounded so a burst cannot queue scans without limit. */
+  private tail: Promise<void> = Promise.resolve();
+  private waiting = 0;
+  private serial<T>(work: () => Promise<T>): Promise<T> {
+    if (this.waiting >= 4) return Promise.reject(new Error("Too many SSH host checks are waiting. Try again in a moment."));
+    this.waiting++;
+    const run = this.tail.then(work);
+    this.tail = run.then(() => undefined, () => undefined);
+    return run.finally(() => { this.waiting--; });
+  }
   constructor(private readonly deps: {
     allowed: (kind: ForgeKind, hostname: string) => boolean;
     providers?: Record<ForgeKind, ForgeSshHostKeyProvider>;
@@ -249,12 +268,14 @@ export class SshHostTrustService {
     return { host, port, files: [...new Set([...userFiles, ...globalFiles])], destination, config: config.stdout };
   }
 
-  async inspect(kind: ForgeKind, hostname: string, owner: number): Promise<SshHostTrustProposal> {
-    if (this.busy) throw new Error("Another SSH host verification is in progress.");
+  inspect(kind: ForgeKind, hostname: string, owner: number): Promise<SshHostTrustProposal> {
+    return this.serial(() => this.inspectNow(kind, hostname, owner));
+  }
+
+  private async inspectNow(kind: ForgeKind, hostname: string, owner: number): Promise<SshHostTrustProposal> {
     const canonical = canonicalForgeHostname(hostname);
     if (canonical === null || !this.deps.allowed(kind, canonical)) throw new Error("This forge host is not enabled.");
-    this.busy = true;
-    try {
+    {
       for (const [id, item] of this.pending) if (item.owner === owner || this.now - item.at > 300000) this.pending.delete(id);
       if (this.pending.size >= 16) throw new Error("Too many pending host verifications.");
       const context = await this.context(canonical);
@@ -281,10 +302,10 @@ export class SshHostTrustService {
         const found = await this.run("ssh-keygen", ["-F", target, "-f", context.files[i]!]);
         if (found.code !== 0 && found.code !== 1) throw new Error("Existing SSH trust could not be checked.");
         if (found.code === 0) {
-          const entries = parseSavedEntries(found.stdout, i);
+          const entries = parseSavedEntries(found.stdout, i, target);
           // Found, but nothing readable came back: never treat that as "no
           // saved key", which would offer a first-connection trust.
-          saved.push(...(entries.length > 0 ? entries : [{ file: i, line: null, marker: null, key: null }]));
+          saved.push(...(entries.length > 0 ? entries : [{ file: i, line: null, marker: null, key: null, only: false }]));
         }
       }
       const verdict = classifyHostKey({
@@ -304,7 +325,7 @@ export class SshHostTrustService {
         remove: verdict.remove, removeKeys: verdict.removeKeys
       });
       return proposal;
-    } finally { this.busy = false; }
+    }
   }
 
   private async published(kind: ForgeKind, context: Context): Promise<PublishedHostKeys> {
@@ -374,12 +395,14 @@ export class SshHostTrustService {
     }
   }
 
-  async trust(id: string, owner: number): Promise<void> {
-    if (this.busy) throw new Error("Another SSH host verification is in progress.");
+  trust(id: string, owner: number): Promise<void> {
+    return this.serial(() => this.trustNow(id, owner));
+  }
+
+  private async trustNow(id: string, owner: number): Promise<void> {
     const item = this.pending.get(id);
     if (!item || item.owner !== owner || !item.proposal.canTrust || this.now < item.at || this.now - item.at > 300000) throw new Error("This SSH approval is unavailable or expired. Inspect the host again.");
     if (!this.deps.allowed(item.kind, item.originalHost)) throw new Error("This forge host is no longer enabled.");
-    this.busy = true;
     this.pending.delete(id);
     let lock: Awaited<ReturnType<typeof open>> | undefined;
     const directory = join(this.home, ".ssh");
@@ -394,12 +417,10 @@ export class SshHostTrustService {
       if (snapshots.some((text, i) => digest(text) !== item.snapshots[i])) throw new Error("SSH trust changed while approval was open. Inspect the host again.");
       const target = context.port === 22 ? context.host : `[${context.host}]:${context.port}`;
       const before = snapshots[context.files.indexOf(context.destination)] ?? "";
-      if (item.remove.length > 0) await this.replace(context.destination, before, item, `${target} ${item.key}`);
+      if (item.remove.length > 0) await this.replace(context.destination, before, item, target, `${target} ${item.key}`);
       else await this.append(context.destination, before, `${target} ${item.key}`);
     } finally {
-      try {
-        if (lock) { await lock.close(); await unlink(lockPath); }
-      } finally { this.busy = false; }
+      if (lock) { await lock.close(); await unlink(lockPath); }
     }
   }
 
@@ -425,14 +446,16 @@ export class SshHostTrustService {
    * as `known_hosts.old`, the name `ssh-keygen -R` uses, and the new one lands
    * by rename so a reader never sees half a file.
    */
-  private async replace(destination: string, before: string, item: Pending, line: string): Promise<void> {
+  private async replace(destination: string, before: string, item: Pending, target: string, line: string): Promise<void> {
     const pathStat = await lstat(destination);
     if (pathStat.isSymbolicLink() || !pathStat.isFile()) throw new Error("SSH trust changed while approval was open. Inspect the host again.");
     const lines = before.split("\n");
     const remove = new Set(item.remove);
     for (const number of remove) {
       const text = lines[number - 1];
-      if (text === undefined || !item.removeKeys.some((blob) => text.split(/\s+/).includes(blob))) {
+      const fields = text?.trim().split(/\s+/) ?? [];
+      if (text === undefined || !item.removeKeys.some((blob) => fields.includes(blob)) ||
+        !(fields[0] === target || fields[0]?.startsWith("|1|"))) {
         throw new Error("SSH trust changed while approval was open. Inspect the host again.");
       }
     }
