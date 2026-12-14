@@ -275,57 +275,55 @@ export class SshHostTrustService {
   private async inspectNow(kind: ForgeKind, hostname: string, owner: number): Promise<SshHostTrustProposal> {
     const canonical = canonicalForgeHostname(hostname);
     if (canonical === null || !this.deps.allowed(kind, canonical)) throw new Error("This forge host is not enabled.");
-    {
-      for (const [id, item] of this.pending) if (item.owner === owner || this.now - item.at > 300000) this.pending.delete(id);
-      if (this.pending.size >= 16) throw new Error("Too many pending host verifications.");
-      const context = await this.context(canonical);
-      // Three independent questions, asked at once: what the server offers,
-      // what the forge publishes, and how this computer's SSH talks to it.
-      const [scan, published, keyExchange] = await Promise.all([
-        this.run("ssh-keyscan", ["-T", "5", "-p", String(context.port), "-t", "ed25519,ecdsa,rsa", context.host]),
-        this.published(kind, context),
-        this.keyExchange(context)
-      ]);
-      const keys = scan.stdout.split(/\r?\n/).flatMap((line) => {
-        if (line.startsWith("#")) return [];
-        const parts = line.trim().split(/\s+/);
-        const key = parseSshPublicKey(parts.slice(1).join(" "));
-        return key === null ? [] : [key];
-      });
-      if (keys.length === 0) throw new Error("No SSH server key was received. Use the terminal command.");
-      const key = keys.find((item) => item.algorithm === "ssh-ed25519") ?? keys[0]!;
-      const snapshots = await Promise.all(context.files.map(contents));
-      const target = context.port === 22 ? context.host : `[${context.host}]:${context.port}`;
-      const saved: SavedHostEntry[] = [];
-      for (let i = 0; i < context.files.length; i++) {
-        if (!snapshots[i]) continue;
-        const found = await this.run("ssh-keygen", ["-F", target, "-f", context.files[i]!]);
-        if (found.code !== 0 && found.code !== 1) throw new Error("Existing SSH trust could not be checked.");
-        if (found.code === 0) {
-          const entries = parseSavedEntries(found.stdout, i, target);
-          // Found, but nothing readable came back: never treat that as "no
-          // saved key", which would offer a first-connection trust.
-          saved.push(...(entries.length > 0 ? entries : [{ file: i, line: null, marker: null, key: null, only: false }]));
-        }
+    for (const [id, item] of this.pending) if (item.owner === owner || this.now - item.at > 300000) this.pending.delete(id);
+    if (this.pending.size >= 16) throw new Error("Too many pending host verifications.");
+    const context = await this.context(canonical);
+    // Three independent questions, asked at once: what the server offers,
+    // what the forge publishes, and how this computer's SSH talks to it.
+    const [scan, published, keyExchange] = await Promise.all([
+      this.run("ssh-keyscan", ["-T", "5", "-p", String(context.port), "-t", "ed25519,ecdsa,rsa", context.host]),
+      this.published(kind, context),
+      this.keyExchange(context)
+    ]);
+    const keys = scan.stdout.split(/\r?\n/).flatMap((line) => {
+      if (line.startsWith("#")) return [];
+      const parts = line.trim().split(/\s+/);
+      const key = parseSshPublicKey(parts.slice(1).join(" "));
+      return key === null ? [] : [key];
+    });
+    if (keys.length === 0) throw new Error("No SSH server key was received. Use the terminal command.");
+    const key = keys.find((item) => item.algorithm === "ssh-ed25519") ?? keys[0]!;
+    const snapshots = await Promise.all(context.files.map(contents));
+    const target = context.port === 22 ? context.host : `[${context.host}]:${context.port}`;
+    const saved: SavedHostEntry[] = [];
+    for (let i = 0; i < context.files.length; i++) {
+      if (!snapshots[i]) continue;
+      const found = await this.run("ssh-keygen", ["-F", target, "-f", context.files[i]!]);
+      if (found.code !== 0 && found.code !== 1) throw new Error("Existing SSH trust could not be checked.");
+      if (found.code === 0) {
+        const entries = parseSavedEntries(found.stdout, i, target);
+        // Found, but nothing readable came back: never treat that as "no
+        // saved key", which would offer a first-connection trust.
+        saved.push(...(entries.length > 0 ? entries : [{ file: i, line: null, marker: null, key: null, only: false }]));
       }
-      const verdict = classifyHostKey({
-        offered: key, scanned: keys, saved, published,
-        destination: context.files.indexOf(context.destination)
-      });
-      const proposal: SshHostTrustProposal = {
-        id: randomUUID(), hostname: context.host, port: context.port,
-        algorithm: key.algorithm, fingerprint: key.fingerprint,
-        verification: verdict.verification, sourceUrl: verdict.sourceUrl,
-        message: verdict.message, canTrust: verdict.canTrust,
-        previous: verdict.previous, keyExchange
-      };
-      this.pending.set(proposal.id, {
-        owner, at: this.now, kind, originalHost: canonical, context,
-        snapshots: snapshots.map(digest), key: `${key.algorithm} ${key.key}`, proposal,
-        remove: verdict.remove, removeKeys: verdict.removeKeys
-      });
-      return proposal;
     }
+    const verdict = classifyHostKey({
+      offered: key, scanned: keys, saved, published,
+      destination: context.files.indexOf(context.destination)
+    });
+    const proposal: SshHostTrustProposal = {
+      id: randomUUID(), hostname: context.host, port: context.port,
+      algorithm: key.algorithm, fingerprint: key.fingerprint,
+      verification: verdict.verification, sourceUrl: verdict.sourceUrl,
+      message: verdict.message, canTrust: verdict.canTrust,
+      previous: verdict.previous, keyExchange
+    };
+    this.pending.set(proposal.id, {
+      owner, at: this.now, kind, originalHost: canonical, context,
+      snapshots: snapshots.map(digest), key: `${key.algorithm} ${key.key}`, proposal,
+      remove: verdict.remove, removeKeys: verdict.removeKeys
+    });
+    return proposal;
   }
 
   private async published(kind: ForgeKind, context: Context): Promise<PublishedHostKeys> {
@@ -347,17 +345,18 @@ export class SshHostTrustService {
    */
   private async keyExchange(context: Context): Promise<SshKeyExchange | null> {
     try {
-      const [probe, supported] = await Promise.all([
-        this.run("ssh", [
+      const probe = await this.run("ssh", [
           "-v", "-o", "BatchMode=yes", "-o", "PreferredAuthentications=none", "-o", "PubkeyAuthentication=no",
           "-o", `UserKnownHostsFile=${devNull}`, "-o", `GlobalKnownHostsFile=${devNull}`,
           "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no", "-o", "ControlMaster=no",
           "-o", "ControlPath=none", "-o", "ConnectTimeout=5", "-o", "PermitLocalCommand=no",
           "-p", String(context.port), "--", `git@${context.host}`, "exit"
-        ]),
-        this.run("ssh", ["-Q", "kex"])
       ]);
-      const clientSupportsPostQuantum = supported.code === 0 && supported.stdout.split(/\r?\n/).some((line) => isPostQuantumKex(line.trim()));
+      // What this computer's SSH will OFFER, from the effective config `ssh -G`
+      // already printed — not `ssh -Q kex`, which lists what the build
+      // supports even when the user's KexAlgorithms leaves post-quantum out.
+      const offered = /^kexalgorithms (\S+)$/m.exec(context.config)?.[1]?.split(",") ?? [];
+      const clientSupportsPostQuantum = offered.some(isPostQuantumKex);
       const algorithm = /kex: algorithm: (\S+)/.exec(probe.stderr ?? "")?.[1] ?? null;
       return { algorithm, postQuantum: algorithm !== null && isPostQuantumKex(algorithm), clientSupportsPostQuantum };
     } catch {
@@ -464,13 +463,15 @@ export class SshHostTrustService {
     if (text !== "" && !text.endsWith("\n")) text += "\n";
     text += `${line}\n`;
     const temporary = `${destination}.pwrgit-${randomUUID()}`;
-    await writeFile(`${destination}.old`, before, { mode: 0o600 });
     await writeFile(temporary, text, { mode: 0o600, flag: "wx" });
     try {
       await chmod(temporary, pathStat.mode & 0o777);
       if (digest(await readFile(destination, "utf8")) !== digest(before)) {
         throw new Error("SSH trust changed while approval was open. Inspect the host again.");
       }
+      // Only once the write is certain: a refused one keeps the user's
+      // previous backup.
+      await writeFile(`${destination}.old`, before, { mode: 0o600 });
       await rename(temporary, destination);
     } catch (error) {
       await unlink(temporary).catch(() => undefined);

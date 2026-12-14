@@ -746,6 +746,18 @@ describe("the SSH card's footer button", () => {
     expect(submit().classList.contains("clone-dialog__submit--go")).toBe(true);
   });
 
+  // Review finding: Enter in the destination field re-ran the SSH clone that
+  // had just failed, bypassing the card's answer.
+  it("makes Enter in the destination field do what the footer button does", async () => {
+    const { clones } = await failOnce("Host key verification failed.", { verification: "published-match", canTrust: true });
+    const field = container.querySelector<HTMLInputElement>("#clone-destination")!;
+    await act(async () => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(dispatchMock).toHaveBeenCalledWith("forge:trustSshHost", { proposalId: "proposal" });
+    expect(clones()).toHaveLength(2);
+  });
+
   it("turns into Clone over HTTPS for a key that must not be trusted, and that retry uses HTTPS", async () => {
     const { clones } = await failOnce("Host key verification failed.", { verification: "mismatch", canTrust: false });
     expect(card().classList.contains("ssh-trust--danger")).toBe(true);

@@ -249,3 +249,16 @@ it("checks once per failed attempt, however often the dialog re-renders", async 
   await act(async () => root.render(<Harness attempt={2} onTrusted={vi.fn()} />));
   expect(inspections()).toBe(1);
 });
+
+// Review finding: known_hosts keys a non-default port as `[host]:port`, so a
+// bare hostname in the terminal steps removes nothing.
+it("names the port-qualified entry in the terminal steps for a changed key", async () => {
+  mocks.dispatch.mockImplementation(async (name: string) => name === "forge:inspectSshHost"
+    ? ok(proposalOf({ verification: "changed-unverified", port: 2222, previous: [{ algorithm: "ssh-ed25519", fingerprint: "SHA256:old" }] }))
+    : ok(null));
+  await act(async () => root.render(<Harness attempt={1} onTrusted={vi.fn()} />));
+  await act(async () => button("Check in a terminal")!.click());
+  expect(container.querySelector(".ssh-trust__terminal code")?.textContent).toBe("ssh-keygen -R '[git.cafe]:2222'");
+  // Self-hosted: nothing is "checked against a published list".
+  expect(container.textContent).not.toContain("list GitCafe publishes");
+});

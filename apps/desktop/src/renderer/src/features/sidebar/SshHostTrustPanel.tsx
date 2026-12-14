@@ -295,9 +295,9 @@ export function SshHostTrustCard(props: {
       {state.phase === "checking" && (
         <p className="ssh-trust__checking" role="status">
           <span className="ssh-trust__spin" aria-hidden="true" />
-          {forge === null
-            ? `Reading ${hostname}’s key…`
-            : `Checking ${hostname}’s key against the list ${forge} publishes…`}
+          {forge !== null && stance === "check-published"
+            ? `Checking ${hostname}’s key against the list ${forge} publishes…`
+            : `Reading ${hostname}’s key…`}
         </p>
       )}
       {proposal !== null && (
@@ -384,7 +384,11 @@ export function SshHostTrustCard(props: {
               ? "Find out why the key changed before you replace it. Then remove the old key with the first command, and run the second to see the new fingerprint. Answer yes only if it is right, then retry."
               : "Run this, compare the fingerprint SSH prints with the server’s published one, answer yes only if it is right, then retry."}
           </p>
-          {changed && <code className="selectable">ssh-keygen -R {hostname}</code>}
+          {changed && (
+            <code className="selectable">
+              ssh-keygen -R {proposal !== null && proposal.port !== 22 ? `'[${hostname}]:${proposal.port}'` : hostname}
+            </code>
+          )}
           <code className="selectable">{props.terminalCommand}</code>
           <div>
             <button

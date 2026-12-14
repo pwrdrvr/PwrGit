@@ -1349,6 +1349,10 @@ export function CloneRepoDialog({
     setProtocol("https");
     void submit({ protocol: "https" });
   };
+  const runSshFooterAction = (): void => {
+    if (sshAction?.kind === "trust") sshTrust.trust();
+    else if (sshAction?.kind === "https") cloneOverHttps();
+  };
   const cloneWithCli = (): void => {
     setProtocol("cli");
     void submit({ protocol: "cli" });
@@ -1901,7 +1905,11 @@ export function CloneRepoDialog({
                         destinationResults[destinationSelection];
                       if (destination !== undefined) {
                         event.preventDefault();
-                        void submit({ destination });
+                        // With the SSH card open, Enter means the footer's
+                        // answer (trust, or HTTPS), not the SSH retry that
+                        // just failed.
+                        if (sshAction !== null) runSshFooterAction();
+                        else void submit({ destination });
                       }
                     }
                   }}
@@ -2120,10 +2128,7 @@ export function CloneRepoDialog({
               disabled={submitDisabled || (sshAction.kind === "trust" && !sshAction.enabled && !sshTrust.state.saving)}
               aria-disabled={sshAction.kind === "checking" || sshTrust.state.saving}
               aria-busy={sshAction.kind === "checking" || sshTrust.state.saving}
-              onClick={() => {
-                if (sshAction.kind === "trust") sshTrust.trust();
-                else if (sshAction.kind === "https") cloneOverHttps();
-              }}
+              onClick={runSshFooterAction}
             >
               {sshAction.kind === "checking"
                 ? "Checking key…"

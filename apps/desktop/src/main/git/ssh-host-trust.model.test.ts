@@ -146,7 +146,7 @@ describe("replacing a changed key", () => {
       const knownHosts = join(home, ".ssh", "known_hosts");
       await mkdir(join(home, ".ssh"));
       await writeFile(knownHosts, `git.cafe ${ed(1)}\n`);
-      const config = `hostname git.cafe\nport 22\nstricthostkeychecking ask\nuserknownhostsfile "${knownHosts}"\n`;
+      const config = `hostname git.cafe\nport 22\nstricthostkeychecking ask\nuserknownhostsfile "${knownHosts}"\nkexalgorithms mlkem768x25519-sha256,curve25519-sha256\n`;
       const service = new SshHostTrustService({
         home, env: {}, now: () => 1000, allowed: () => true,
         providers: Object.fromEntries(["github", "gitlab", "gitcafe"].map((k) => [k, { lookup: async () => null }])) as never,
@@ -154,7 +154,6 @@ describe("replacing a changed key", () => {
           if (binary === "git") return { stdout: "", code: 1 };
           if (binary === "ssh") {
             if (args[0] === "-G") return { stdout: config, code: 0 };
-            if (args[0] === "-Q") return { stdout: "curve25519-sha256\nmlkem768x25519-sha256\n", code: 0 };
             return { stdout: "", stderr: "debug1: kex: algorithm: mlkem768x25519-sha256\nHost key verification failed.\n", code: 255 };
           }
           if (binary === "ssh-keyscan") return { stdout: `git.cafe ${ed(3)}\n`, code: 0 };
@@ -204,4 +203,34 @@ describe("overlapping checks", () => {
       }
     }), { numRuns: 30 });
   });
+});
+
+// Review finding: the build can support post-quantum while the user's own
+// KexAlgorithms leaves it out. The card must then blame the config, not the
+// server, so "supports" is read from the effective `ssh -G` list.
+it("reads post-quantum support from the effective KexAlgorithms, not from what the build lists", async () => {
+  const home = await mkdtemp(join(tmpdir(), "pwrgit-ssh-kex-"));
+  try {
+    for (const [kex, expected] of [["curve25519-sha256,ecdh-sha2-nistp256", false], ["sntrup761x25519-sha512@openssh.com,curve25519-sha256", true]] as const) {
+      const config = `hostname git.cafe\nport 22\nstricthostkeychecking ask\nuserknownhostsfile "${join(home, ".ssh", "known_hosts")}"\nkexalgorithms ${kex}\n`;
+      const service = new SshHostTrustService({
+        home, env: {}, now: () => 1000, allowed: () => true,
+        providers: Object.fromEntries(["github", "gitlab", "gitcafe"].map((k) => [k, { lookup: async () => null }])) as never,
+        run: async (binary, args) => {
+          if (binary === "git") return { stdout: "", code: 1 };
+          if (binary === "ssh") {
+            if (args[0] === "-G") return { stdout: config, code: 0 };
+            if (args[0] === "-Q") return { stdout: "mlkem768x25519-sha256\ncurve25519-sha256\n", code: 0 };
+            return { stdout: "", stderr: `debug1: kex: algorithm: ${kex.split(",")[0]}\n`, code: 255 };
+          }
+          if (binary === "ssh-keyscan") return { stdout: `git.cafe ${ed(3)}\n`, code: 0 };
+          return { stdout: "", code: 1 };
+        }
+      });
+      const proposal = await service.inspect("gitcafe", "git.cafe", 1);
+      expect(proposal.keyExchange?.clientSupportsPostQuantum).toBe(expected);
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
 });
