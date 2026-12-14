@@ -100,6 +100,7 @@ import {
   testSshRemoteRecovery
 } from "./ssh-remote-recovery";
 import { RemoteTipChecker, type RemoteCheckAnswer } from "./remote-tip-checker";
+import type { AutoFetchCoordinator } from "./auto-fetch-coordinator";
 import { WorktreeOperationQueue } from "./worktree-operation-queue";
 import { mapLimit } from "../util/map-limit";
 import { inspectForkTracking, repairForkTracking } from "./fork-tracking";
@@ -324,7 +325,10 @@ export function registerRemoteHandlers(
   ensureRemoteIdentities?: (
     repoId: string,
     candidates: readonly SiblingForkCandidate[]
-  ) => Promise<boolean>
+  ) => Promise<boolean>,
+  /** Shared canonical fetch coordinator so explicit Fetch/Pull/Push updates
+   *  automatic sync cooldown and clears confirmed-absent ref entries. */
+  fetchCoordinator?: AutoFetchCoordinator
 ): RemoteTipChecker {
   // Every long-running remote command reports through one registry: the live
   // status surfaces read it, and the cancel button acts on it.
@@ -864,6 +868,12 @@ export function registerRemoteHandlers(
     );
     refreshIdentity?.(worktree.repoId);
     refresher.refreshWorktree(req.worktreeId);
+    tipChecker.noteRepositoryChecked(worktree.repoId);
+    fetchCoordinator?.recordManualFetch(worktree.path, {
+      ...(asked.length > 0 ? { remoteNames: asked } : {}),
+      repoId: worktree.repoId,
+      clearKnownAbsent: true
+    });
     tagChecks.afterSync(worktree.repoId);
     return ok({ remotes: asked });
   });
@@ -900,6 +910,12 @@ export function registerRemoteHandlers(
     );
     refreshIdentity?.(req.repoId);
     refresher.refreshRepoWorktrees(req.repoId);
+    tipChecker.noteRepositoryChecked(req.repoId);
+    fetchCoordinator?.recordManualFetch(repo.path, {
+      ...(req.remote !== undefined ? { remoteNames: [req.remote] } : { allRemotes: true }),
+      repoId: req.repoId,
+      clearKnownAbsent: true
+    });
     tagChecks.afterSync(req.repoId);
     return ok(null);
   });
@@ -1560,7 +1576,13 @@ export function registerRemoteHandlers(
     } finally {
       activity.finish();
       // After finish: the check skips a repository with a live activity.
-      if (synced) tagChecks.afterSync(worktree.repoId);
+      if (synced) {
+        tipChecker.noteRepositoryChecked(worktree.repoId);
+        fetchCoordinator?.recordManualFetch(worktree.path, {
+          repoId: worktree.repoId
+        });
+        tagChecks.afterSync(worktree.repoId);
+      }
       // Pull retains its recovery copy after successful and failed restoration.
       emitEvent("stash:changed", { repoId: worktree.repoId });
     }
@@ -1596,6 +1618,7 @@ export function registerRemoteHandlers(
     if (!result.ok) return err(sanitizeRemoteError(classifyAuthFailure(result.error)));
     logMain("info", "remote", `pushed ${worktree.path} (${seconds(startedAt)})`);
     refresher.refreshWorktree(req.worktreeId);
+    fetchCoordinator?.clearKnownAbsent(worktree.path);
     return ok(null);
   });
 

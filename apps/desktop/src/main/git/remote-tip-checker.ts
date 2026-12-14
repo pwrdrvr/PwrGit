@@ -139,6 +139,20 @@ export class RemoteTipChecker {
     }
   }
 
+  /** Record that another sync path (bulk sync or explicit Fetch/Pull) just
+   *  refreshed this repository so ambient viewport polls do not immediately
+   *  fire a duplicate ls-remote. Direct hover/selection checks still bypass
+   *  repository freshness. */
+  noteRepositoryChecked(repository: string): void {
+    const now = (this.deps.now ?? Date.now)();
+    this.generations.set(repository, (this.generations.get(repository) ?? 0) + 1);
+    this.lastFinished.set(repository, now);
+    for (const [key, cached] of this.answers) if (cached.repository === repository) this.answers.delete(key);
+    for (const entry of [...this.background.values()]) {
+      if (entry.repository === repository) entry.cancel();
+    }
+  }
+
   /**
    * Lock a repository for removal: cancel queued checks, notify the caller to
    * abort any in-flight Git subprocesses, block new checks until released, and

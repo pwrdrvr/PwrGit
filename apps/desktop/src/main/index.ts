@@ -60,6 +60,7 @@ import { activeGitReflinkProbe, configureBundledGit, configureBundledGitConfig, 
 import { openExternalUrlFromMenu } from "./external-links";
 import { registerBranchHandlers } from "./git/branch-handlers";
 import { registerBulkSyncHandlers } from "./git/bulk-sync-handlers";
+import { AutoFetchCoordinator } from "./git/auto-fetch-coordinator";
 import { checkPullWatchdogDeadlines } from "./git/pull-watchdog";
 import { registerMaintenanceHandlers } from "./git/maintenance-handlers";
 import { registerPruneHandlers } from "./git/prune-handlers";
@@ -1455,6 +1456,7 @@ if (!gotSingleInstanceLock) {
     tagAutoChecksFor(db).afterSyncWhen(
       () => settings.get().general?.tagCheckAfterSync ?? GENERAL_DEFAULTS.tagCheckAfterSync
     );
+    const autoFetchCoordinator = new AutoFetchCoordinator();
     const remoteTipChecker = registerRemoteHandlers(
       bus,
       db,
@@ -1472,7 +1474,8 @@ if (!gotSingleInstanceLock) {
       },
       () => BrowserWindow.getFocusedWindow() !== null,
       (repoId, candidates) =>
-        identityService.ensureRemoteIdentities(repoId, candidates)
+        identityService.ensureRemoteIdentities(repoId, candidates),
+      autoFetchCoordinator
     );
     const bulkSyncHandlers = registerBulkSyncHandlers(
       bus,
@@ -1490,7 +1493,9 @@ if (!gotSingleInstanceLock) {
         hostsForRemotes: () => forgeHosts.overrides(),
         ensureRemoteIdentities: (repoId, candidates) =>
           identityService.ensureRemoteIdentities(repoId, candidates)
-      }
+      },
+      autoFetchCoordinator,
+      remoteTipChecker
     );
     const pruneHandlers = registerPruneHandlers(
       bus,
