@@ -355,13 +355,13 @@ function cancelledRemote(remote: string): BulkSyncRemoteResult {
 }
 
 // Only expose known diagnostics. Git and SSH stderr can include credentials.
-function sshFetchFailure(detail: string): string | undefined {
-  if (/^riser: invalid SSH identification\s*$/im.test(detail)) {
+function sshFetchFailure(stderr: string): string | undefined {
+  if (/^riser: invalid SSH identification[ \t]*$/im.test(stderr)) {
     return "Riser rejected the server’s SSH identification. Check the configured Git SSH client.";
   }
-  if (/host key verification failed/i.test(detail)) return "SSH host key verification failed.";
-  if (/could not resolve hostname/i.test(detail)) return "SSH could not resolve the server hostname.";
-  if (/kex_exchange_identification|invalid SSH identification/i.test(detail)) {
+  if (/^host key verification failed/im.test(stderr)) return "SSH host key verification failed.";
+  if (/^ssh: could not resolve hostname /im.test(stderr)) return "SSH could not resolve the server hostname.";
+  if (/^(?:kex_exchange_identification:|invalid SSH identification$)/im.test(stderr)) {
     return "SSH identification failed before authentication. Check the SSH client and server connection.";
   }
   return undefined;
@@ -378,7 +378,7 @@ function failedRemoteResult(
   const authentication = timeoutMessage === null && authFailure(detail);
   const message = timeoutMessage ?? (authentication
     ? "Authentication is required; PwrGit did not open an interactive prompt."
-    : sshFetchFailure(detail) ?? "Git could not fetch this remote. See Logs for details.");
+    : sshFetchFailure(raw.ok ? raw.value.stderr : raw.error.message) ?? "Git could not fetch this remote. See Logs for details.");
   const status = raw.ok ? `exit ${raw.value.exitCode}` : raw.error.code;
   logMain("warn", "remote", sanitizeGitLogDetail(`bulk fetch failed for ${remote} (${repoPath}), ${status}: ${message}`));
   return {
