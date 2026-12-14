@@ -256,7 +256,10 @@ export function ForgeProductSection(props: {
    *  what it read as when it opened — so the outcome can offer the way back. */
   const [addingTo, setAddingTo] = useState<{ host: string; previous?: string; pinned: boolean } | null>(null);
   useEffect(() => {
-    if (justSignedIn === null) return;
+    // An added account's outcome stays until dismissed: it may carry the one
+    // click back to the previous account, or say no account was added. A
+    // timed action is one a slow reader never gets (WCAG 2.2.1).
+    if (justSignedIn === null || justSignedIn.added === true) return;
     const timer = window.setTimeout(() => setJustSignedIn(null), 8000);
     return () => window.clearTimeout(timer);
   }, [justSignedIn]);
@@ -345,11 +348,13 @@ export function ForgeProductSection(props: {
             chipKind: STATE_TONES[state]
           })}
     >
-      {justSignedIn === null ? null : justSignedIn.added === true && accountChoice ? (
+      {justSignedIn === null ? null : justSignedIn.added === true ? (
         <ForgeAccountAddedLine
           cli={cli}
+          accountChoice={accountChoice}
           outcome={justSignedIn}
           blocked={props.blocked}
+          onDismiss={() => setJustSignedIn(null)}
           onKeepPrevious={(previous) => {
             const row = rows.find((entry) => entry.host === justSignedIn.host);
             if (row === undefined || props.blocked) return;
@@ -489,7 +494,7 @@ export function ForgeProductSection(props: {
                     ) : null}
                     {offersAddAccount && addingTo?.host !== row.host ? (
                       <button
-                        aria-label={`${accountChoice ? "Sign in another account on" : "Sign in as someone else on"} ${row.host}`}
+                        aria-label={`${signIn.anotherAccount} on ${row.host}`}
                         className="settings-inline-button"
                         type="button"
                         onClick={() =>
@@ -500,7 +505,7 @@ export function ForgeProductSection(props: {
                           })
                         }
                       >
-                        {accountChoice ? "Sign in another account" : "Sign in as someone else"}
+                        {signIn.anotherAccount}
                       </button>
                     ) : null}
                     {row.kindSource === "config" ? (
@@ -700,25 +705,40 @@ type JustSignedIn = {
  */
 function ForgeAccountAddedLine(props: {
   cli: string;
+  accountChoice: boolean;
   outcome: JustSignedIn;
   blocked: boolean;
   onKeepPrevious: (previous: string) => void;
+  onDismiss: () => void;
 }) {
   const { host, account, previous, pinned } = props.outcome;
-  const moved = pinned !== true && previous !== undefined && account !== undefined && account !== previous;
+  // The browser approved as the account already there: the CLI re-signed it,
+  // and nothing was added. Say so rather than report a success.
+  const same = account !== undefined && account === previous;
+  const moved =
+    props.accountChoice && pinned !== true && previous !== undefined && account !== undefined && !same;
+  const sentence = same
+    ? `${host} is still signed in as ${account}: the browser approved as that same account. To add another, open the code in a private window and sign in to ${host} as the other account there.`
+    : `${account === undefined ? `Signed in another account on ${host}.` : `Signed in ${account} on ${host}.`}${
+        !props.accountChoice
+          ? ""
+          : pinned === true && previous !== undefined
+            ? ` PwrGit still reads ${host} as ${previous}; choose the account below to change it.`
+            : moved
+              ? ` ${props.cli} made it the active account, so PwrGit now reads ${host} as ${account}.`
+              : ""
+      }`;
   return (
-    <div className="forge-door__done forge-door__done--card forge-door__added" role="status">
-      <svg viewBox="0 0 12 12" aria-hidden="true">
-        <path d="M2.5 6.5l2.2 2.2 4.8-5" />
-      </svg>
-      <span>
-        {account === undefined ? `Signed in another account on ${host}.` : `Signed in ${account} on ${host}.`}{" "}
-        {pinned === true && previous !== undefined
-          ? `PwrGit still reads ${host} as ${previous}; choose the account below to change it.`
-          : moved
-            ? `${props.cli} made it the active account, so PwrGit now reads ${host} as ${account}.`
-            : ""}
-      </span>
+    <div
+      className={`forge-door__done forge-door__done--card forge-door__added${same ? " forge-door__added--same" : ""}`}
+      role="status"
+    >
+      {same ? null : (
+        <svg viewBox="0 0 12 12" aria-hidden="true">
+          <path d="M2.5 6.5l2.2 2.2 4.8-5" />
+        </svg>
+      )}
+      <span>{sentence}</span>
       {moved ? (
         <button
           aria-disabled={props.blocked}
@@ -729,6 +749,9 @@ function ForgeAccountAddedLine(props: {
           Keep reading as {previous}
         </button>
       ) : null}
+      <button className="settings-inline-button" type="button" onClick={props.onDismiss}>
+        Dismiss
+      </button>
     </div>
   );
 }

@@ -246,6 +246,23 @@ test("GitHub: sign in another account on a host gh already holds", async () => {
   expect(writes).toContainEqual({ forgeHosts: { "github.com": { account: "octo-dev" } } });
 });
 
+test("GitHub: approving as the account already there is said, not called an add", async () => {
+  await mountSettings("light");
+  const row = github().locator(".settings-field", { hasText: "signed in as octo-dev" }).first();
+  await row.getByRole("button", { name: "Sign in another account" }).click();
+  await row.getByRole("button", { name: "Sign in with browser" }).click();
+  await expect(row.locator(".forge-door__code")).toHaveText("6FE0-0737");
+  // The usual browser is still signed in as octo-dev, so that is who approves.
+  await approve("octo-dev");
+  const outcome = github().locator(".forge-door__added--same");
+  await expect(outcome).toContainText("github.com is still signed in as octo-dev");
+  await expect(outcome).toContainText("private window");
+  await expect(outcome.getByRole("button", { name: /Keep reading as/ })).toHaveCount(0);
+  await shoot("add-account-github-same", "section[aria-label='GitHub']");
+  await outcome.getByRole("button", { name: "Dismiss" }).click();
+  await expect(github().locator(".forge-door__added")).toHaveCount(0);
+});
+
 test("GitLab: sign in as someone else says it replaces the account", async () => {
   await mountConnected();
   const row = gitlab().locator(".settings-field", { hasText: "signed in as o.dev" }).first();

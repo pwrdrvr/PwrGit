@@ -129,6 +129,12 @@ export type ForgeProduct = {
     /** The line under it. */
     readonly selfHostedSub: string;
     /**
+     * The signed-in row's second door: "Sign in another account" where the
+     * CLI keeps several per host (`accountChoice`), "Sign in as someone else"
+     * where the new one replaces the one there.
+     */
+    readonly anotherAccount: string;
+    /**
      * The CLI's device flow works against a self-hosted instance too. `gh`'s
      * does (GitHub Enterprise Server ships its OAuth app) and `cafe`'s does;
      * `glab`'s needs an OAuth app registered on each instance, and refuses
@@ -269,6 +275,7 @@ export const FORGE_PRODUCTS: Readonly<Record<ForgeKind, ForgeProduct>> = freeze(
       saasSub: "GitCafe’s hosted service",
       selfHostedLabel: "Another GitCafe host",
       selfHostedSub: "A GitCafe server other than git.cafe",
+      anotherAccount: "Sign in as someone else",
       browserSelfHosted: true
     },
     forkCompletesAsynchronously: true,
@@ -327,6 +334,7 @@ export const FORGE_PRODUCTS: Readonly<Record<ForgeKind, ForgeProduct>> = freeze(
       // sign in here: gh's device flow and token login work on either.
       selfHostedLabel: "GitHub Enterprise",
       selfHostedSub: "Enterprise Server, or a GHE.com tenant",
+      anotherAccount: "Sign in another account",
       browserSelfHosted: true,
       // `gh auth login --help`: "The minimum required scopes for the token
       // are: repo, read:org, and gist." A classic token; gh warns that a
@@ -394,6 +402,7 @@ export const FORGE_PRODUCTS: Readonly<Record<ForgeKind, ForgeProduct>> = freeze(
       saasSub: "GitLab’s hosted service",
       selfHostedLabel: "Self-managed GitLab",
       selfHostedSub: "Your organization’s own GitLab",
+      anotherAccount: "Sign in as someone else",
       browserSelfHosted: false,
       // glab's documented minimum. `/-/user_settings/personal_access_tokens`
       // takes `name` and `scopes` to pre-fill the form (GitLab 16+).

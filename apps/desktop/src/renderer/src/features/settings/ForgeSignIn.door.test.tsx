@@ -222,6 +222,50 @@ describe("another account on a signed-in host", () => {
     });
   });
 
+  /** Opens the add-account door on `row`, starts it, and lands `account`. */
+  const addAs = async (row: ForgeHostRow, account: string) => {
+    await mount("github", row);
+    await act(async () => button("Sign in another account").click());
+    await act(async () => button("Sign in with browser").click());
+    await act(async () => bridge.startReply?.(ok({ attemptId: "a1" })));
+    const done: ForgeSignInEvent = {
+      attemptId: "a1",
+      kind: "github",
+      host: row.host,
+      phase: "done",
+      account,
+      mode: "addAccount"
+    };
+    await act(async () => {
+      for (const handler of [...bridge.handlers]) handler(done);
+    });
+  };
+
+  it("keeps the way back to the previous account until the reader dismisses it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await addAs(signedInRow("github", "github.com"), "octo-bot");
+      expect(container.textContent).toContain("gh made it the active account, so PwrGit now reads github.com as octo-bot.");
+      // The plain success line goes after 8s; this one carries an action.
+      await act(async () => vi.advanceTimersByTime(60_000));
+      expect(button("Keep reading as octo-dev")).toBeDefined();
+      await act(async () => button("Dismiss").click());
+      expect(container.textContent).not.toContain("Keep reading as");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not call a re-approval of the same account an added one", async () => {
+    await addAs(signedInRow("github", "github.com"), "octo-dev");
+    const line = container.querySelector(".forge-door__added");
+    expect(line?.textContent).toContain("github.com is still signed in as octo-dev");
+    expect(line?.textContent).toContain("private window");
+    expect(line?.textContent).not.toContain("Signed in octo-dev");
+    expect(line?.classList.contains("forge-door__added--same")).toBe(true);
+    expect(container.textContent).not.toContain("Keep reading as");
+  });
+
   it("says a GitLab second sign-in replaces the account, and never offers one over an env token", async () => {
     await mount("gitlab", signedInRow("gitlab", "gitlab.com", { account: "o.dev" }));
     await act(async () => button("Sign in as someone else").click());
