@@ -226,6 +226,18 @@ still rewrites the message through `safePullError`.
   `inspectSshPushRecovery` returns null for a separate `pushurl` and for a
   `pushRemote` / `pushDefault` that names another remote. Otherwise PwrGit
   tests and rewrites a URL the push never used.
+- **`testSshRemoteRecovery` honors the user's configured Git SSH transport.**
+  `resolveSshRecoveryEnv` follows Git's precedence (`GIT_SSH_COMMAND` →
+  `core.sshCommand` → `GIT_SSH` → `ssh`) and case-sensitive variant rules
+  (`GIT_SSH_VARIANT` → `ssh.variant` → `auto`) instead of forcing bare `ssh`.
+  It always sets `SSH_ASKPASS_REQUIRE=never` and appends OpenSSH
+  non-interactive/timeout options (`BatchMode=yes`, `NumberOfPasswordPrompts=0`,
+  `ConnectTimeout=10`, `ConnectionAttempts=1`) only when the effective client is
+  OpenSSH-compatible and the command syntax can safely accept trailing flags.
+  Non-OpenSSH clients (`plink`, `putty`, `tortoiseplink`, `simple`), custom
+  wrappers without an explicit OpenSSH variant, and malformed valueless config
+  keys run untouched (still bounded by `SSH_ASKPASS_REQUIRE=never`, closed
+  stdin, a detached POSIX session, and the probe timeout).
 
 ## SSH host approval
 
