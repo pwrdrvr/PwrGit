@@ -163,6 +163,8 @@ describe("scheduled bulk sync, with real Git", () => {
       expect(await run("first", true)).toBe(1);
       git(f.publisher, "tag", "between-checks");
       git(f.publisher, "push", "origin", "refs/tags/between-checks");
+      // Advance past the automatic fetch dedup cooldown (45s), still well under the 1h maintenance cadence.
+      clock.mockReturnValue(60_001);
       expect(await run("next", true)).toBe(0);
       expect(git(f.path, "tag", "-l", "between-checks")).toBe("");
       expect(await run("manual", false)).toBe(1);
@@ -521,7 +523,8 @@ describe("bulk pull remote preflight, with Git as the oracle", () => {
     expect(git(path, "rev-parse", "HEAD")).toBe(before);
     expect(git(f.path, "for-each-ref", "refs/remotes/origin/topic")).toBe("");
     expect(f.calls.filter((c) => c.args[0] === "ls-remote")).toHaveLength(1);
-    expect(f.calls.filter((c) => c.args[0] === "fetch")).toHaveLength(2);
+    // Surviving `main` is already at the advertised tip, so no redundant second fetch runs.
+    expect(f.calls.filter((c) => c.args[0] === "fetch")).toHaveLength(1);
   });
 
   it("does not move a branch to a force-pushed, diverged upstream", async () => {

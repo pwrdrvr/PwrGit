@@ -32,9 +32,9 @@ export type TargetedRemotePlan =
   /** Non-standard configured fetch mapping or non-branch upstream: stay on Git's ordinary fetch. */
   | { kind: "ordinary" }
   /** Standard remote with zero active targets: skip without network I/O. */
-  | { kind: "skip" }
+  | { kind: "skip"; absentRefs?: ReadonlySet<string> }
   /** Standard remote with a bounded, deduplicated set of active branch refs. */
-  | { kind: "targeted"; refs: TargetedRemoteRef[] };
+  | { kind: "targeted"; refs: TargetedRemoteRef[]; absentRefs?: ReadonlySet<string> };
 
 function isSafeHeadRef(ref: string): boolean {
   if (!ref.startsWith(HEADS) || ref.length <= HEADS.length) return false;
@@ -98,6 +98,13 @@ export function planTargetedRemoteRefs(
   options?: {
     worktreeOverrides?: ReadonlyMap<string, CheckoutTrackingOverride>;
     forkSync?: BulkSyncForkConfig;
+    /** Confirmed-absent remote source refs (`refs/heads/...`) per remote name. */
+    knownAbsentRefs?: ReadonlyMap<string, ReadonlySet<string>>;
+    /** When true (scheduled runs), omit worktree upstreams whose local tracking
+     *  ref is already absent on a remote that has tracking refs (`[gone]`),
+     *  avoiding repeated `couldn't find remote ref` fallback cascades. Manual
+     *  runs still probe unfetched upstreams unless explicitly in `knownAbsentRefs`. */
+    skipGoneUpstreams?: boolean;
   }
 ): Map<string, TargetedRemotePlan> {
   const eligible = snapshot.remotes.filter(
@@ -108,6 +115,46 @@ export function planTargetedRemoteRefs(
     eligible.filter((remote) => !remote.standardMapping).map((remote) => remote.name)
   );
   const targetsByRemote = new Map<string, Map<string, TargetedRemoteRef>>();
+  const absentByRemote = new Map<string, Set<string>>();
+  const knownAbsentRefs = options?.knownAbsentRefs;
+
+  // Remotes that already have at least one non-symbolic local tracking ref.
+  // An active checkout whose upstream tracking ref is absent on such a remote
+  // is a previously-pruned `[gone]` branch — requesting it in an atomic
+  // targeted fetch would fail with `couldn't find remote ref` and force an
+  // extra `ls-remote` + retry `fetch` on every scheduled cycle.
+  const remoteHasTrackingRefs = new Set<string>();
+  const localRemoteSpellings = new Map<string, string | null>();
+  for (const ref of snapshot.refs.values()) {
+    if (!ref.name.startsWith(REMOTES)) continue;
+    for (const prefix of refPrefixes(ref.name)) {
+      const folded = foldRefName(prefix);
+      const existing = localRemoteSpellings.get(folded);
+      if (existing === undefined) localRemoteSpellings.set(folded, prefix);
+      else if (existing !== prefix) localRemoteSpellings.set(folded, null);
+    }
+    if (ref.symbolic !== "") continue;
+    for (const remote of eligible) {
+      if (ref.name.startsWith(trackingPrefix(remote.name))) {
+        remoteHasTrackingRefs.add(remote.name);
+      }
+    }
+  }
+  const hasLocalCaseCollision = (destination: string): boolean => {
+    for (const prefix of refPrefixes(destination)) {
+      const existing = localRemoteSpellings.get(foldRefName(prefix));
+      if (existing !== undefined && existing !== prefix) return true;
+    }
+    return false;
+  };
+  const markAbsent = (remoteName: string, destination: string): void => {
+    let set = absentByRemote.get(remoteName);
+    if (set === undefined) {
+      set = new Set();
+      absentByRemote.set(remoteName, set);
+    }
+    set.add(destination);
+  };
 
   const addBranch = (remoteName: string, branch: string): void => {
     const remote = eligibleByName.get(remoteName);
@@ -148,6 +195,18 @@ export function planTargetedRemoteRefs(
       ordinary.add(remote);
       continue;
     }
+    // Skip already-gone (on scheduled runs) or confirmed-absent upstreams unless
+    // a local case-folding collision exists (which reviewed fetch must report).
+    const trackingExists = snapshot.refs.has(expectedUpstream);
+    const skipAsGone = options?.skipGoneUpstreams === true && remoteHasTrackingRefs.has(remote);
+    if (
+      !trackingExists &&
+      !hasLocalCaseCollision(expectedUpstream) &&
+      (skipAsGone || knownAbsentRefs?.get(remote)?.has(remoteRef) === true)
+    ) {
+      markAbsent(remote, expectedUpstream);
+      continue;
+    }
     addBranch(remote, branch);
     trackedUpstreams.push({ remote, branch });
   }
@@ -179,15 +238,29 @@ export function planTargetedRemoteRefs(
 
     for (const sourceRemote of forkSources) {
       if (sourceRemote === trackedRemote) continue;
-      const sourceHasBranch = snapshot.refs.has(
-        `${trackingPrefix(sourceRemote)}${trackedBranch}`
-      );
-      if (sourceHasBranch || isHomeDefault) {
-        addBranch(sourceRemote, trackedBranch);
+      const sourceTracking = `${trackingPrefix(sourceRemote)}${trackedBranch}`;
+      const sourceHasBranch = snapshot.refs.has(sourceTracking);
+      const sourceDefault = isHomeDefault
+        ? knownDefaultBranchForRemote(snapshot, sourceRemote)
+        : null;
+      // Only request `trackedBranch` from the fork source when the source
+      // actually has it locally, or when its own default branch is not yet
+      // known to be a different name (e.g. fork default `pwrdrvr` vs upstream
+      // default `main`).
+      if (
+        sourceHasBranch ||
+        (isHomeDefault && (sourceDefault === null || sourceDefault === trackedBranch))
+      ) {
+        if (sourceHasBranch || !knownAbsentRefs?.get(sourceRemote)?.has(`${HEADS}${trackedBranch}`)) {
+          addBranch(sourceRemote, trackedBranch);
+        }
       }
-      if (isHomeDefault) {
-        const sourceDefault = knownDefaultBranchForRemote(snapshot, sourceRemote);
-        if (sourceDefault !== null) {
+      if (sourceDefault !== null) {
+        const defaultTracking = `${trackingPrefix(sourceRemote)}${sourceDefault}`;
+        if (
+          snapshot.refs.has(defaultTracking) ||
+          !knownAbsentRefs?.get(sourceRemote)?.has(`${HEADS}${sourceDefault}`)
+        ) {
           addBranch(sourceRemote, sourceDefault);
         }
       }
@@ -221,7 +294,13 @@ export function planTargetedRemoteRefs(
   for (const sourceRemote of forkSources) {
     const sourceDefault = knownDefaultBranchForRemote(snapshot, sourceRemote);
     if (sourceDefault !== null) {
-      addBranch(sourceRemote, sourceDefault);
+      const defaultTracking = `${trackingPrefix(sourceRemote)}${sourceDefault}`;
+      if (
+        snapshot.refs.has(defaultTracking) ||
+        !knownAbsentRefs?.get(sourceRemote)?.has(`${HEADS}${sourceDefault}`)
+      ) {
+        addBranch(sourceRemote, sourceDefault);
+      }
     }
   }
 
@@ -234,7 +313,13 @@ export function planTargetedRemoteRefs(
   if (primaryRemote !== undefined) {
     const primaryDefault = knownDefaultBranchForRemote(snapshot, primaryRemote);
     if (primaryDefault !== null) {
-      addBranch(primaryRemote, primaryDefault);
+      const defaultTracking = `${trackingPrefix(primaryRemote)}${primaryDefault}`;
+      if (
+        snapshot.refs.has(defaultTracking) ||
+        !knownAbsentRefs?.get(primaryRemote)?.has(`${HEADS}${primaryDefault}`)
+      ) {
+        addBranch(primaryRemote, primaryDefault);
+      }
     }
   }
 
@@ -245,13 +330,22 @@ export function planTargetedRemoteRefs(
       plans.set(remote.name, { kind: "ordinary" });
       continue;
     }
+    const absentRefs = absentByRemote.get(remote.name);
     const map = targetsByRemote.get(remote.name);
     if (map === undefined || map.size === 0) {
-      plans.set(remote.name, { kind: "skip" });
+      plans.set(
+        remote.name,
+        absentRefs === undefined ? { kind: "skip" } : { kind: "skip", absentRefs }
+      );
       continue;
     }
     const refs = [...map.values()].sort((a, b) => a.source.localeCompare(b.source));
-    plans.set(remote.name, { kind: "targeted", refs });
+    plans.set(
+      remote.name,
+      absentRefs === undefined
+        ? { kind: "targeted", refs }
+        : { kind: "targeted", refs, absentRefs }
+    );
   }
   return plans;
 }
