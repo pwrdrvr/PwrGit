@@ -234,3 +234,18 @@ it("shows only the latest attempt's answer, whatever order the checks finish in"
     expect(container.querySelector(".ssh-trust__fingerprint")?.textContent).toBe(`SHA256:attempt-${attempts}`);
   }), { numRuns: 40 });
 });
+
+// Work count. The clone dialog re-renders on every keystroke and every forge
+// answer while the card is open; each re-render rebuilds the target object.
+// The card must check once per failed attempt, never once per render.
+it("checks once per failed attempt, however often the dialog re-renders", async () => {
+  mocks.dispatch.mockImplementation(async (name: string) => name === "forge:inspectSshHost" ? ok(proposalOf()) : ok(null));
+  const inspections = () => mocks.dispatch.mock.calls.filter(([name]) => name === "forge:inspectSshHost").length;
+  for (const renders of [10, 20, 40]) {
+    vi.clearAllMocks();
+    for (let i = 0; i < renders; i++) await act(async () => root.render(<Harness attempt={1} onTrusted={vi.fn()} />));
+    expect(inspections()).toBe(renders === 10 ? 1 : 0);
+  }
+  await act(async () => root.render(<Harness attempt={2} onTrusted={vi.fn()} />));
+  expect(inspections()).toBe(1);
+});
