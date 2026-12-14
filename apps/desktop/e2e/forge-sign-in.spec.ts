@@ -21,7 +21,7 @@ import { buildHarness } from "./harness/build";
 
 type Harness = {
   ready: Promise<void>;
-  mountSettings: (theme?: string) => void;
+  mountSettings: (theme?: string, start?: string) => void;
   mountWizard: (theme?: string) => Promise<void>;
   approve: (account?: string) => void;
 };
@@ -34,6 +34,8 @@ const shots = process.env["PWRGIT_HARNESS_SHOTS"];
 type HarnessWindow = { __harness: Harness };
 const mountSettings = (theme: "light" | "dark"): Promise<void> =>
   page.evaluate((t) => (window as unknown as HarnessWindow).__harness.mountSettings(t), theme);
+const mountFresh = (): Promise<void> =>
+  page.evaluate(() => (window as unknown as HarnessWindow).__harness.mountSettings("light", "fresh"));
 const mountWizard = (): Promise<void> =>
   page.evaluate(() => (window as unknown as HarnessWindow).__harness.mountWizard("light"));
 const approve = (account: string): Promise<void> =>
@@ -148,6 +150,66 @@ test("Settings › Forges: a token, and a self-managed instance", async () => {
   await expect(gitlab().locator("input[aria-label='Access token for gitlab.acme.dev']")).toBeFocused();
   await expect(gitlab()).toContainText("Add without signing in");
   await shoot("settings-self-managed", "section[aria-label='GitLab']");
+});
+
+const github = () => page.locator("section[aria-label='GitHub']");
+
+test("GitHub gets the same door, and Enterprise keeps its browser sign-in", async () => {
+  await mountFresh();
+  await expect(github().locator(".settings-panel__header .settings-card__chip")).toHaveText("Signed out");
+  // The same shape as GitLab's: the hosted service named, browser first,
+  // a token second (gh takes one), then the self-hosted row.
+  const door = github().locator(".settings-field", { hasText: "GitHub’s hosted service" });
+  await expect(door).toContainText("github.com");
+  await expect(door.getByRole("button", { name: "Sign in with browser" })).toHaveClass(/settings-button--primary/);
+  await expect(door.getByRole("button", { name: "Use a token" })).toBeVisible();
+  await expect(github()).toContainText("GitHub Enterprise Server");
+  await expect(github().locator(".forge-door__terminal")).toContainText("gh auth login");
+  await shoot("parity-github-signed-out", "section[aria-label='GitHub']");
+
+  // Enterprise differs from self-managed GitLab on purpose: gh's device flow
+  // works on GitHub Enterprise Server, so the browser is offered there too.
+  await github().locator("input[aria-label='GitHub Enterprise hostname']").fill("ghe.acme.test");
+  await github().getByRole("button", { name: "Continue" }).click();
+  await expect(github().locator(".forge-door__chosen")).toHaveText("https://ghe.acme.test");
+  await expect(github().getByRole("button", { name: "Sign in with browser" }).last()).toBeVisible();
+  await expect(github().getByRole("button", { name: "Use a token" }).last()).toBeVisible();
+  await expect(github()).toContainText("Add without signing in");
+  await shoot("parity-github-enterprise", "section[aria-label='GitHub']");
+});
+
+test("GitLab: a second self-managed instance after signing in to the first", async () => {
+  await mountFresh();
+  const box = gitlab().locator("input[aria-label='GitLab hostname']");
+  for (const [index, host] of ["gitlab.one.example", "gitlab.two.example"].entries()) {
+    await box.fill(host);
+    await gitlab().getByRole("button", { name: "Continue" }).click();
+    const token = gitlab().locator(`input[aria-label='Access token for ${host}']`);
+    await expect(token).toBeFocused();
+    await token.fill(`glpat-good-${index}`);
+    await token.press("Enter");
+    // The card says so, the host arrives as a row like GitHub's, and the
+    // field is empty again for the next instance.
+    await expect(gitlab()).toContainText(`Signed in to ${host} as o.dev.`);
+    await expect(gitlab().locator(".settings-field", { hasText: host }).first()).toContainText("signed in as o.dev");
+    await expect(box).toHaveValue("");
+  }
+  await expect(gitlab().locator(".settings-panel__header .settings-card__chip")).toHaveText("Connected");
+  // Connected through its instances, gitlab.com is an optional extra: below
+  // the rows, and not the card's primary button.
+  const saas = gitlab().locator(".settings-field", { hasText: "GitLab’s hosted service" });
+  const saasButton = saas.getByRole("button", { name: "Sign in with browser" });
+  await expect(saasButton).toBeVisible();
+  await expect(saasButton).not.toHaveClass(/settings-button--primary/);
+  const order = await gitlab().evaluate((section) => {
+    const fields = [...section.querySelectorAll(".settings-field")].map((field) => field.textContent ?? "");
+    return {
+      saas: fields.findIndex((text) => text.includes("GitLab’s hosted service")),
+      lastRow: fields.findLastIndex((text) => text.includes("signed in as o.dev"))
+    };
+  });
+  expect(order.saas).toBeGreaterThan(order.lastRow);
+  await shoot("parity-gitlab-two-instances", "section[aria-label='GitLab']");
 });
 
 test("Setup › Forges: the same door, and it still fits the dialog", async () => {

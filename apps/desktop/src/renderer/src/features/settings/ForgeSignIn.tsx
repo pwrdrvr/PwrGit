@@ -171,6 +171,9 @@ export function ForgeSignInDoor(props: {
   kind: ForgeKind;
   host: string;
   browserLabel?: string;
+  /** An optional extra sign-in beside hosts that already work: the browser
+   *  button is a plain one, not the card's call to action. */
+  quiet?: boolean;
   /** The help line under the idle buttons. Omitted where the context says it. */
   idleHelp?: ReactNode;
   /** Replaces the idle state (Back, from the self-hosted door). */
@@ -402,7 +405,7 @@ export function ForgeSignInDoor(props: {
         {methods.browser ? (
           <button
             ref={browserButton}
-            className="settings-button settings-button--primary"
+            className={`settings-button${props.quiet === true ? "" : " settings-button--primary"}`}
             type="button"
             onClick={door.startBrowser}
           >

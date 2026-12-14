@@ -441,6 +441,42 @@
           </div>
         </div>
       </div>
+      <!-- ================= TURN 6 ================= -->
+      <div class="dv-turn">
+        <div class="dv-thd">
+          <a class="dv-tid" href="#t6" id="t6">6</a>
+          <span class="dv-tname">Parity with GitHub, and more than one instance</span>
+        </div>
+        <p class="dv-sub">
+          <b>Operator, after the PR:</b> &ldquo;And we allow adding more than 1 custom GitLab host? &hellip; make sure the
+          workflow we built is similar to what we did with GitHub.&rdquo; There was no in-app GitHub sign-in on main to copy &mdash;
+          Contributions&rsquo; &ldquo;Connect GitHub&hellip;&rdquo; opens this same pane &mdash; so &ldquo;what we did with
+          GitHub&rdquo; is the <b>signed-in GitHub card</b>: a row per host with its account, short name and switch. Turns 3&ndash;5
+          only ever rendered GitHub already signed in. This turn renders it signed out, and checks the rest against it.
+        </p>
+        <div class="dv-opts">
+          <div class="dv-opt" id="o6a">
+            <div class="dv-olabel"><a class="dv-oid" href="#o6a">6a</a><span>GitHub signed out: the same shape as GitLab&rsquo;s 5a, from the same component. gh takes a token, so both ways in are offered.</span></div>
+            <div class="dv-card"><img src="assets/forge-signin-parity-github.png" alt="The GitHub card signed out: github.com with Sign in with browser and Use a token, a GitHub Enterprise Server row with an https:// hostname box, and the gh terminal line." width="739" style="display: block; width: 739px; height: auto;" /></div>
+          </div>
+          <div class="dv-opt" id="o6b">
+            <div class="dv-olabel"><a class="dv-oid" href="#o6b">6b</a><span>GitHub Enterprise after Continue. The one deliberate difference from 5c: gh&rsquo;s device flow works on Enterprise Server, so the browser stays; glab&rsquo;s needs an OAuth app per instance, so self-managed GitLab goes straight to a token.</span></div>
+            <div class="dv-card"><img src="assets/forge-signin-parity-enterprise.png" alt="GitHub Enterprise Server after Continue: https://ghe.acme.test with Sign in with browser, Use a token, Change host, and Add without signing in." width="739" style="display: block; width: 739px; height: auto;" /></div>
+          </div>
+          <div class="dv-opt" id="o6c">
+            <div class="dv-olabel"><a class="dv-oid" href="#o6c">6c</a><span>Two self-managed GitLab instances, each signed in with a token. Each lands as a row identical to GitHub&rsquo;s; the field is empty again for a third; gitlab.com, now an optional extra, sits below the rows as a plain button.</span></div>
+            <div class="dv-card"><img src="assets/forge-signin-parity-two-instances.png" alt="The GitLab card Connected through gitlab.one.example and gitlab.two.example, each a row with signed in as o.dev, short name and switch; gitlab.com below them with plain buttons; an empty self-managed field." width="739" style="display: block; width: 739px; height: auto;" /></div>
+          </div>
+        </div>
+        <div class="dv-annot" style="margin-top: 18px;">
+          <div class="dv-gutter" style="width: 940px;">
+            <div class="dv-flag"><b>Found here: the field never came back</b>After one self-managed sign-in the door kept its chosen host and drew nothing, so a second instance needed the pane reopened. Fixed: success clears it to an empty field (pinned in ForgeHosts.test).</div>
+            <div class="dv-flag"><b>Found here: a loud optional button</b>Connected through its own instances, the card still led with gitlab.com&rsquo;s orange button. Fixed: it sits below the rows, plain, whenever other hosts already work &mdash; GitHub&rsquo;s card behaves the same for an Enterprise-only setup.</div>
+            <div class="dv-flag"><b>Found while fixing that: moving it remounted it</b>Main pushes Connected before an attempt&rsquo;s &ldquo;done&rdquo;, so a row that changes slot on Connected loses its own outcome. It now has one slot (the top of a signed-out card anyway) and only its emphasis changes.</div>
+            <div class="dv-flag fix"><b>Still open</b>A second <i>account</i> on a host gh already holds (gh keeps several per host; the account select exists, a &ldquo;Sign in another account&rdquo; door beside it does not).</div>
+          </div>
+        </div>
+      </div>
     </x-dc>
   </body>
 </html>

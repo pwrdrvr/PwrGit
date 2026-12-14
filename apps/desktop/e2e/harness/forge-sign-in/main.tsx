@@ -39,6 +39,12 @@ const START: World = {
   installed: { github: true, gitlab: true, gitcafe: true },
   signedIn: { github: { "github.com": "octo-dev" }, gitlab: {}, gitcafe: {} }
 };
+/** Nobody signed in anywhere — GitHub's own signed-out card, for parity. */
+const FRESH: World = {
+  installed: { github: true, gitlab: true, gitcafe: true },
+  signedIn: { github: {}, gitlab: {}, gitcafe: {} }
+};
+const STARTS = { default: START, fresh: FRESH } as const;
 
 let world: World = structuredClone(START);
 let theme: "light" | "dark" = "light";
@@ -137,6 +143,16 @@ const bridge = {
       return ok({ attemptId });
     }
     if (name === "forge:signInToken") {
+      // A token with "good" in it is accepted, as main would after the CLI
+      // stored it and the probe read the host as signed in; any other is
+      // turned down the way a 401 is reported.
+      const kind = req["kind"] as ForgeKind;
+      const host = String(req["host"]);
+      if (String(req["token"]).includes("good")) {
+        world.signedIn[kind] = { ...world.signedIn[kind], [host]: "o.dev" };
+        emit("forge:statusChanged", { forges: statuses() });
+        return ok({ account: "o.dev" });
+      }
       return err(
         pwrGitError(
           "remote",
@@ -172,9 +188,9 @@ const harness = {
     );
     await document.fonts.ready;
   })(),
-  mountSettings(nextTheme: "light" | "dark" = "light"): void {
+  mountSettings(nextTheme: "light" | "dark" = "light", start: keyof typeof STARTS = "default"): void {
     root?.unmount();
-    world = structuredClone(START);
+    world = structuredClone(STARTS[start]);
     pending = null;
     theme = nextTheme;
     document.documentElement.dataset["theme"] = nextTheme;

@@ -262,6 +262,38 @@ export function ForgeProductSection(props: {
     current: new Map<string, HTMLSelectElement>()
   }));
 
+  /**
+   * The hosted service's sign-in row. It leads a signed-out card — it is what
+   * nearly everyone came to do — but beside hosts that already work (an
+   * Enterprise-only or self-managed-only setup) it is an optional extra, so
+   * it sits below the rows and loses the primary button. GitHub's card and
+   * GitLab's behave the same; this is one component.
+   */
+  // Other hosts already work, so this is an optional extra. Keyed on OTHER
+  // hosts, so finishing the hosted service's own sign-in never restyles the
+  // row under the reader.
+  const connectedElsewhere = [...signedIn].some((host) => host !== saasHost);
+  const saasDoorField = (
+    <SettingsField
+      label={saasHost}
+      sub={signIn.saasSub}
+      control={
+        <ForgeSignInDoor
+          kind={kind}
+          host={saasHost}
+          quiet={connectedElsewhere}
+          onDone={signedInHere}
+          idleHelp={
+            <>
+              <code>{cli}</code> keeps the credential in your keychain.
+              PwrGit never sees a password and stores no token.
+            </>
+          }
+        />
+      }
+    />
+  );
+
   return (
     <SettingsSection
       // Stable across every state, so a fold survives a probe landing.
@@ -291,25 +323,6 @@ export function ForgeProductSection(props: {
       {justSignedIn === null ? null : (
         <ForgeSignedInLine host={justSignedIn.host} account={justSignedIn.account} card />
       )}
-      {saasDoor ? (
-        <SettingsField
-          label={saasHost}
-          sub={signIn.saasSub}
-          control={
-            <ForgeSignInDoor
-              kind={kind}
-              host={saasHost}
-              onDone={signedInHere}
-              idleHelp={
-                <>
-                  <code>{cli}</code> keeps the credential in your keychain.
-                  PwrGit never sees a password and stores no token.
-                </>
-              }
-            />
-          }
-        />
-      ) : null}
       {props.hosts === undefined ? (
         <SettingsField
           label="Checking…"
@@ -446,6 +459,11 @@ export function ForgeProductSection(props: {
           Short name: what repository rows show instead of the hostname.
         </p>
       )}
+      {/* One slot, always: moving the row when the card turns Connected
+          remounted the door mid-sign-in — main pushes the new status before
+          the attempt's "done" — and the outcome was lost. With no rows (a
+          signed-out card) this slot is the top of the card anyway. */}
+      {saasDoor ? saasDoorField : null}
       {/* A missing CLI is the one state where adding a host helps with nothing:
           there is no binary to sign in with, and the remedy below says so. */}
       {state === "missing" ? null : (
