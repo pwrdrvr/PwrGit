@@ -95,7 +95,10 @@ Sign-in doors (`ForgeSignIn.tsx`) drive the CLI's own login through
 still stores no token. A door adopts only its own attempt's events
 (`foldSignInEvent`, pinned by its property test), and says "signed in" only
 after main's probe does. "Add without signing in" is the old add-host path and
-keeps all three rules above. Design: Forge Sign-In - UX Review.
+keeps all three rules above. A signed-in row's second door is
+`mode: "addAccount"`: another account where the CLI keeps several (`gh`),
+someone else in place of the one there (`glab`, `cafe`).
+Design: Forge Sign-In - UX Review.
 
 Per-product wording (label, CLI name, add-host field, sign-in labels, SaaS host)
 comes from `FORGE_PRODUCTS` (`packages/shared/src/forge-product.ts`). Never

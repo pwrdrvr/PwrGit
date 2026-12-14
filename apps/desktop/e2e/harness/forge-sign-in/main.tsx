@@ -31,8 +31,10 @@ export type Scene = "signed-out" | "device-code" | "token-error" | "self-managed
 
 type World = {
   installed: Record<ForgeKind, boolean>;
-  /** host → account, per CLI. */
+  /** host → active account, per CLI. */
   signedIn: Record<ForgeKind, Record<string, string>>;
+  /** host → the other accounts gh holds there (gh keeps several). */
+  more?: Record<string, string[]>;
 };
 
 const START: World = {
@@ -44,7 +46,13 @@ const FRESH: World = {
   installed: { github: true, gitlab: true, gitcafe: true },
   signedIn: { github: {}, gitlab: {}, gitcafe: {} }
 };
-const STARTS = { default: START, fresh: FRESH } as const;
+/** GitLab already signed in, so its row offers "Sign in as someone else". */
+const CONNECTED: World = {
+  installed: { github: true, gitlab: true, gitcafe: true },
+  signedIn: { github: { "github.com": "octo-dev" }, gitlab: { "gitlab.com": "o.dev" }, gitcafe: {} }
+};
+const STARTS = { default: START, fresh: FRESH, connected: CONNECTED } as const;
+const writes: unknown[] = [];
 
 let world: World = structuredClone(START);
 let theme: "light" | "dark" = "light";
@@ -66,7 +74,10 @@ function rows(): ForgeHostRow[] {
             enabled: true,
             enabledSource: "auto",
             account,
-            accounts: [{ login: account, active: true }]
+            accounts: [
+              { login: account, active: true },
+              ...(world.more?.[host] ?? []).map((login) => ({ login, active: false }))
+            ]
           })
         )
       : []
@@ -95,7 +106,7 @@ const DEVICE_URL: Record<ForgeKind, (host: string) => string> = {
   gitlab: (host) => `https://${host}/oauth/device`,
   gitcafe: (host) => `https://${host}/device?user_code=${CODES.gitcafe}`
 };
-let pending: { attemptId: string; kind: ForgeKind; host: string } | null = null;
+let pending: { attemptId: string; kind: ForgeKind; host: string; mode?: "addAccount" } | null = null;
 let attempts = 0;
 
 const snapshot = { general: GENERAL_DEFAULTS } as AppSettingsSnapshot;
@@ -124,9 +135,10 @@ const bridge = {
     if (name === "forge:signInStart") {
       const kind = req["kind"] as ForgeKind;
       const host = req["host"] as string;
+      const mode = req["mode"] === "addAccount" ? ("addAccount" as const) : undefined;
       attempts += 1;
       const attemptId = `attempt-${attempts}`;
-      pending = { attemptId, kind, host };
+      pending = { attemptId, kind, host, ...(mode === undefined ? {} : { mode }) };
       // As main does: `starting` inside the call, the code once the CLI
       // prints it.
       emit("forge:signInChanged", { attemptId, kind, host, phase: "starting" } satisfies ForgeSignInEvent);
@@ -163,7 +175,10 @@ const bridge = {
     }
     if (name === "forge:signInCancel") return ok(null);
     if (name === "repo:hiddenList") return ok([]);
-    if (name === "settings:update") return ok({});
+    if (name === "settings:update") {
+      writes.push((req as { patch: unknown }).patch);
+      return ok({});
+    }
     return ok(null);
   },
   on: (channel: string, listener: (payload: unknown) => void) => {
@@ -226,10 +241,17 @@ const harness = {
     if (pending === null) return;
     const { attemptId, kind, host } = pending;
     pending = null;
+    // As gh does: an account signed in on a host it already holds joins the
+    // others and becomes the active one.
+    const previous = world.signedIn[kind][host];
+    if (previous !== undefined && previous !== account) {
+      world.more = { ...world.more, [host]: [...(world.more?.[host] ?? []), previous] };
+    }
     world.signedIn[kind] = { ...world.signedIn[kind], [host]: account };
     emit("forge:signInChanged", { attemptId, kind, host, phase: "verifying" } satisfies ForgeSignInEvent);
     emit("forge:statusChanged", { forges: statuses() });
     emit("forge:signInChanged", { attemptId, kind, host, phase: "done", account } satisfies ForgeSignInEvent);
   }
 };
+(harness as unknown as { writes: unknown[] }).writes = writes;
 (window as unknown as { __harness: typeof harness }).__harness = harness;

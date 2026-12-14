@@ -6,6 +6,7 @@ import {
   forgeInstall,
   forgeProduct,
   forgeSignInCommand,
+  forgeSignInMethods,
   type ForgeCapabilities,
   type ForgeHostConfig,
   type ForgeHostRow,
@@ -199,7 +200,7 @@ export function ForgeProductSection(props: {
 }) {
   const { kind, hosts, status } = props;
   const state = forgeProductState(status);
-  const { label, cli, saasHost, signIn } = forgeProduct(kind);
+  const { label, cli, saasHost, signIn, accountChoice } = forgeProduct(kind);
   const rows = hosts ?? [];
   const signedIn = new Set(readableHosts(status));
   const probed = state !== "unknown" && state !== "missing";
@@ -223,7 +224,12 @@ export function ForgeProductSection(props: {
     const offersSignIn =
       probed && row.enabled && row.tokenEnv === undefined &&
       answered !== undefined && answered.enabled && !answered.loggedIn;
-    return { row, connected, needsSignIn, offersSignIn };
+    // A second way in on a host that already works: another account where the
+    // CLI keeps several (gh), someone else in place of the one there (glab,
+    // cafe). Not over an environment token, for the reason above.
+    const offersAddAccount =
+      probed && row.enabled && row.tokenEnv === undefined && connected && !offersSignIn;
+    return { row, connected, needsSignIn, offersSignIn, offersAddAccount };
   });
   /**
    * The hosted service's own row, when nothing else gives it one.
@@ -245,7 +251,10 @@ export function ForgeProductSection(props: {
   const [terminalCopied, setTerminalCopied] = useState(false);
   /** The last sign-in a door here finished. Held by the card, not the door:
    *  the host re-read that follows usually replaces the door with a row. */
-  const [justSignedIn, setJustSignedIn] = useState<{ host: string; account: string | undefined } | null>(null);
+  const [justSignedIn, setJustSignedIn] = useState<JustSignedIn | null>(null);
+  /** The signed-in host whose "another account" door is open, if any, with
+   *  what it read as when it opened — so the outcome can offer the way back. */
+  const [addingTo, setAddingTo] = useState<{ host: string; previous?: string; pinned: boolean } | null>(null);
   useEffect(() => {
     if (justSignedIn === null) return;
     const timer = window.setTimeout(() => setJustSignedIn(null), 8000);
@@ -253,6 +262,18 @@ export function ForgeProductSection(props: {
   }, [justSignedIn]);
   const signedInHere = (host: string, account: string | undefined): void => {
     setJustSignedIn({ host, account });
+    props.onSignedIn();
+  };
+  const accountAddedHere = (host: string, account: string | undefined): void => {
+    const opened = addingTo?.host === host ? addingTo : null;
+    setAddingTo(null);
+    setJustSignedIn({
+      host,
+      account,
+      added: true,
+      ...(opened?.previous === undefined ? {} : { previous: opened.previous }),
+      pinned: opened?.pinned ?? false
+    });
     props.onSignedIn();
   };
   useEffect(() => {
@@ -324,7 +345,19 @@ export function ForgeProductSection(props: {
             chipKind: STATE_TONES[state]
           })}
     >
-      {justSignedIn === null ? null : (
+      {justSignedIn === null ? null : justSignedIn.added === true && accountChoice ? (
+        <ForgeAccountAddedLine
+          cli={cli}
+          outcome={justSignedIn}
+          blocked={props.blocked}
+          onKeepPrevious={(previous) => {
+            const row = rows.find((entry) => entry.host === justSignedIn.host);
+            if (row === undefined || props.blocked) return;
+            props.onWrite(row, { account: previous });
+            setJustSignedIn(null);
+          }}
+        />
+      ) : (
         <ForgeSignedInLine host={justSignedIn.host} account={justSignedIn.account} card />
       )}
       {props.hosts === undefined ? (
@@ -335,7 +368,7 @@ export function ForgeProductSection(props: {
       ) : rows.length === 0 && !saasDoor ? (
         <p className="settings-empty">{emptyNote(kind, state)}</p>
       ) : (
-        rowsWithStatus.map(({ row, connected, needsSignIn, offersSignIn }) => (
+        rowsWithStatus.map(({ row, connected, needsSignIn, offersSignIn, offersAddAccount }) => (
           <SettingsField
             key={row.host}
             label={row.host}
@@ -414,7 +447,36 @@ export function ForgeProductSection(props: {
                   }}
                   onCopy={() => props.onCopy(row)}
                 />
-                {needsSignIn || row.kindSource === "config" ? (
+                {offersAddAccount && addingTo?.host === row.host ? (
+                  <>
+                    {accountChoice ? null : (
+                      <span className="forge-door__help">
+                        Replaces {row.account ?? "the account signed in here"} on {row.host}:{" "}
+                        <code>{row.cli}</code> keeps one account per host.
+                      </span>
+                    )}
+                    <ForgeSignInDoor
+                      kind={row.kind}
+                      host={row.host}
+                      mode="addAccount"
+                      backLabel="Cancel"
+                      startWithToken={!forgeSignInMethods(row.kind, row.host).browser}
+                      onBack={() => setAddingTo(null)}
+                      onDone={accountAddedHere}
+                      // The code signs in whoever approves it, and the browser
+                      // is usually still signed in as the account already
+                      // here — approving there just adds it again.
+                      idleHelp={
+                        <>
+                          Approve it in a browser signed in to {row.host} as the other
+                          account. A private window keeps your current session out of
+                          the way.
+                        </>
+                      }
+                    />
+                  </>
+                ) : null}
+                {needsSignIn || row.kindSource === "config" || (offersAddAccount && addingTo?.host !== row.host) ? (
                   <span className="settings-field__actions">
                     {needsSignIn ? (
                       <button
@@ -423,6 +485,22 @@ export function ForgeProductSection(props: {
                         onClick={() => props.onCopy(row)}
                       >
                         {props.copied === row.host ? "Copied" : "Copy command"}
+                      </button>
+                    ) : null}
+                    {offersAddAccount && addingTo?.host !== row.host ? (
+                      <button
+                        aria-label={`${accountChoice ? "Sign in another account on" : "Sign in as someone else on"} ${row.host}`}
+                        className="settings-inline-button"
+                        type="button"
+                        onClick={() =>
+                          setAddingTo({
+                            host: row.host,
+                            ...(row.account === undefined ? {} : { previous: row.account }),
+                            pinned: row.chosenAccount !== undefined
+                          })
+                        }
+                      >
+                        {accountChoice ? "Sign in another account" : "Sign in as someone else"}
                       </button>
                     ) : null}
                     {row.kindSource === "config" ? (
@@ -596,6 +674,62 @@ function ForgeHostNameField(props: {
         }}
       />
     </label>
+  );
+}
+
+/** What the card says about the sign-in a door here just finished. */
+type JustSignedIn = {
+  host: string;
+  account: string | undefined;
+  /** An `addAccount` sign-in on a host that already worked. */
+  added?: boolean;
+  /** The account the host read as before it. */
+  previous?: string;
+  /** The host was pinned to an account, so its reads did not move. */
+  pinned?: boolean;
+};
+
+/**
+ * The outcome of adding an account on a host `gh` already held.
+ *
+ * `gh` makes the account it just signed in the active one. A host that follows
+ * the active account therefore now reads as the new one — which may not be
+ * what the reader wanted from "another account", so the way back is one click
+ * here rather than a hunt through the select. A pinned host's reads did not
+ * move, and the line says so.
+ */
+function ForgeAccountAddedLine(props: {
+  cli: string;
+  outcome: JustSignedIn;
+  blocked: boolean;
+  onKeepPrevious: (previous: string) => void;
+}) {
+  const { host, account, previous, pinned } = props.outcome;
+  const moved = pinned !== true && previous !== undefined && account !== undefined && account !== previous;
+  return (
+    <div className="forge-door__done forge-door__done--card forge-door__added" role="status">
+      <svg viewBox="0 0 12 12" aria-hidden="true">
+        <path d="M2.5 6.5l2.2 2.2 4.8-5" />
+      </svg>
+      <span>
+        {account === undefined ? `Signed in another account on ${host}.` : `Signed in ${account} on ${host}.`}{" "}
+        {pinned === true && previous !== undefined
+          ? `PwrGit still reads ${host} as ${previous}; choose the account below to change it.`
+          : moved
+            ? `${props.cli} made it the active account, so PwrGit now reads ${host} as ${account}.`
+            : ""}
+      </span>
+      {moved ? (
+        <button
+          aria-disabled={props.blocked}
+          className="settings-inline-button"
+          type="button"
+          onClick={() => props.onKeepPrevious(previous)}
+        >
+          Keep reading as {previous}
+        </button>
+      ) : null}
+    </div>
   );
 }
 

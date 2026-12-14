@@ -168,3 +168,65 @@ describe("env-token hosts", () => {
     expect(field?.textContent).not.toContain("Sign in with browser");
   });
 });
+
+describe("another account on a signed-in host", () => {
+  const status = (kind: "github" | "gitlab", host: string) => ({
+    kind,
+    cli: FORGE_PRODUCTS[kind].cli,
+    installed: true,
+    loggedIn: true,
+    capabilities: forgeCapabilities(kind),
+    hosts: [{ host, enabled: true, loggedIn: true }]
+  });
+  const signedInRow = (kind: "github" | "gitlab", host: string, extra: Partial<ForgeHostRow> = {}): ForgeHostRow => ({
+    host,
+    kind,
+    cli: FORGE_PRODUCTS[kind].cli,
+    origin: "cli",
+    kindSource: "auto",
+    enabled: true,
+    enabledSource: "auto",
+    account: "octo-dev",
+    ...extra
+  });
+  const mount = async (kind: "github" | "gitlab", row: ForgeHostRow) =>
+    act(async () =>
+      root.render(
+        <ForgeProductSection
+          kind={kind}
+          hosts={[row]}
+          status={status(kind, row.host)}
+          blocked={false}
+          loading={false}
+          copied={undefined}
+          names={new Map()}
+          rowError={undefined}
+          onWrite={() => {}}
+          onCopy={() => {}}
+          listed={[row.host]}
+          onAdd={async () => null}
+          onSignedIn={() => {}}
+        />
+      )
+    );
+
+  it("starts gh's login in add-account mode, with the browser caveat said first", async () => {
+    await mount("github", signedInRow("github", "github.com"));
+    await act(async () => button("Sign in another account").click());
+    expect(container.textContent).toContain("Approve it in a browser signed in to github.com as the other account.");
+    await act(async () => button("Sign in with browser").click());
+    expect(bridge.calls.find((call) => call.name === "forge:signInStart")?.req).toEqual({
+      kind: "github",
+      host: "github.com",
+      mode: "addAccount"
+    });
+  });
+
+  it("says a GitLab second sign-in replaces the account, and never offers one over an env token", async () => {
+    await mount("gitlab", signedInRow("gitlab", "gitlab.com", { account: "o.dev" }));
+    await act(async () => button("Sign in as someone else").click());
+    expect(container.textContent).toContain("Replaces o.dev on gitlab.com: glab keeps one account per host.");
+    await mount("gitlab", signedInRow("gitlab", "gitlab.com", { account: "o.dev", tokenEnv: "GITLAB_TOKEN" }));
+    expect(container.textContent).not.toContain("Sign in as someone else");
+  });
+});

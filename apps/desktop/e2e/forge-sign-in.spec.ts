@@ -212,6 +212,42 @@ test("GitLab: a second self-managed instance after signing in to the first", asy
   await shoot("parity-gitlab-two-instances", "section[aria-label='GitLab']");
 });
 
+const mountConnected = (): Promise<void> =>
+  page.evaluate(() => (window as unknown as HarnessWindow).__harness.mountSettings("light", "connected"));
+
+test("GitHub: sign in another account on a host gh already holds", async () => {
+  await mountSettings("light");
+  const row = github().locator(".settings-field", { hasText: "signed in as octo-dev" }).first();
+  await row.getByRole("button", { name: "Sign in another account" }).click();
+  await row.getByRole("button", { name: "Sign in with browser" }).click();
+  await expect(row.locator(".forge-door__code")).toHaveText("6FE0-0737");
+  await shoot("add-account-github-code", "section[aria-label='GitHub']");
+  await approve("octo-bot");
+  // gh made the new account active; the host followed it, and the card offers
+  // the way back in one click.
+  const outcome = github().locator(".forge-door__added");
+  await expect(outcome).toContainText("Signed in octo-bot on github.com.");
+  await expect(outcome).toContainText("gh made it the active account, so PwrGit now reads github.com as octo-bot.");
+  await shoot("add-account-github-done", "section[aria-label='GitHub']");
+  await outcome.getByRole("button", { name: "Keep reading as octo-dev" }).click();
+  const writes = await page.evaluate(
+    () => (window as unknown as { __harness: { writes: unknown[] } }).__harness.writes
+  );
+  expect(writes).toContainEqual({ forgeHosts: { "github.com": { account: "octo-dev" } } });
+});
+
+test("GitLab: sign in as someone else says it replaces the account", async () => {
+  await mountConnected();
+  const row = gitlab().locator(".settings-field", { hasText: "signed in as o.dev" }).first();
+  await row.getByRole("button", { name: "Sign in as someone else" }).click();
+  await expect(row).toContainText("Replaces o.dev on gitlab.com: glab keeps one account per host.");
+  await expect(row.getByRole("button", { name: "Sign in with browser" })).toBeVisible();
+  await expect(row.getByRole("button", { name: "Use a token" })).toBeVisible();
+  await shoot("add-account-gitlab-replace", "section[aria-label='GitLab']");
+  await row.getByRole("button", { name: "Cancel" }).click();
+  await expect(row.getByRole("button", { name: "Sign in as someone else" })).toBeVisible();
+});
+
 test("Setup › Forges: the same door, and it still fits the dialog", async () => {
   // The smallest window the app allows: 600px tall leaves the wizard a 552px
   // dialog (92vh), which is what the Forges step was laid out to fit.

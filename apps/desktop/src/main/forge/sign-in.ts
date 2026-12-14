@@ -12,6 +12,7 @@ import {
   normalizeForgeToken,
   type ForgeKind,
   type ForgeSignInEvent,
+  type ForgeSignInMode,
   type ForgeStatus
 } from "@pwrgit/shared";
 import type { CommandBus } from "../command-bus";
@@ -132,6 +133,9 @@ export type ForgeSignInDeps = {
   readStatus: () => Promise<ForgeStatus[]>;
   /** The account a host's row reads as, if any. */
   accountFor: (host: string) => string | undefined;
+  /** Every account the CLI reports holding on a host — what an `addAccount`
+   *  attempt diffs against to name the account it added. */
+  accountsFor?: (host: string) => readonly string[];
   /**
    * The host's switch. `off` is a known host the user (or an env allowlist)
    * switched off: it is never probed, so verification cannot ask about it.
@@ -159,6 +163,9 @@ type Attempt = {
   host: string;
   controller: AbortController;
   cancelled: boolean;
+  mode: ForgeSignInMode;
+  /** The CLI's accounts on the host when the attempt began. */
+  accountsBefore: readonly string[];
   /** The last step a browser attempt emitted, so a door that remounts (a
    *  Setup chip switched away and back, a row re-keyed) can pick it up. */
   last?: ForgeSignInEvent;
@@ -176,14 +183,15 @@ export class ForgeSignInService {
 
   /** Start a device-code sign-in. Answers with its id at once; the rest
    *  arrives through `emit`. */
-  startBrowser(kind: unknown, rawHost: unknown): { attemptId: string } {
+  startBrowser(kind: unknown, rawHost: unknown, rawMode?: unknown): { attemptId: string } {
     const { product, host } = this.target(kind, rawHost);
+    const mode = signInMode(rawMode);
     if (!forgeSignInMethods(product, host).browser) {
       throw new ForgeSignInError(
         `${forgeProduct(product).cli} can't sign in to ${host} with a browser. Use a token instead.`
       );
     }
-    const attempt = this.begin(product, host);
+    const attempt = this.begin(product, host, mode);
     void this.runBrowser(attempt);
     return { attemptId: attempt.id };
   }
@@ -192,9 +200,11 @@ export class ForgeSignInService {
   async submitToken(
     kind: unknown,
     rawHost: unknown,
-    rawToken: unknown
+    rawToken: unknown,
+    rawMode?: unknown
   ): Promise<{ account?: string }> {
     const { product, host } = this.target(kind, rawHost);
+    const mode = signInMode(rawMode);
     const recipe = this.recipes[product];
     if (recipe.token === undefined || !forgeSignInMethods(product, host).token) {
       throw new ForgeSignInError(`${forgeProduct(product).cli} doesn't take a token. Sign in with a browser.`);
@@ -203,7 +213,7 @@ export class ForgeSignInService {
     if (token === null) {
       throw new ForgeSignInError("That doesn't look like a token. Paste it again, on its own.");
     }
-    const attempt = this.begin(product, host);
+    const attempt = this.begin(product, host, mode);
     const cli = forgeProduct(product).cli;
     try {
       let account: string | undefined;
@@ -228,7 +238,7 @@ export class ForgeSignInService {
         if (attempt.cancelled) throw new ForgeSignInError("Sign-in was cancelled.");
         throw new ForgeSignInError(tokenRejection(host, cause, token));
       }
-      const verified = await this.verify(product, host, true);
+      const verified = await this.verify(attempt, true);
       if (!verified.signedIn) {
         throw new ForgeSignInError(
           `${cli} stored the token, but ${host} still reads as signed out. Check the token's scopes and try again.`
@@ -283,7 +293,7 @@ export class ForgeSignInService {
     return { product: kind, host };
   }
 
-  private begin(kind: ForgeKind, host: string): Attempt {
+  private begin(kind: ForgeKind, host: string, mode: ForgeSignInMode): Attempt {
     // A second door on the same host replaces the first: two CLIs writing one
     // host's credential at once would leave whichever finished last.
     const previous = this.byHost.get(host);
@@ -293,7 +303,9 @@ export class ForgeSignInService {
       kind,
       host,
       controller: new AbortController(),
-      cancelled: false
+      cancelled: false,
+      mode,
+      accountsBefore: this.deps.accountsFor?.(host) ?? []
     };
     this.byHost.set(host, attempt);
     this.byId.set(attempt.id, attempt);
@@ -308,7 +320,12 @@ export class ForgeSignInService {
   private async runBrowser(attempt: Attempt): Promise<void> {
     const { kind, host } = attempt;
     const recipe = this.recipes[kind];
-    const base = { attemptId: attempt.id, kind, host };
+    const base = {
+      attemptId: attempt.id,
+      kind,
+      host,
+      ...(attempt.mode === "signIn" ? {} : { mode: attempt.mode })
+    };
     const emit = (event: Omit<ForgeSignInEvent, "attemptId" | "kind" | "host">): void => {
       const full: ForgeSignInEvent = { ...base, ...event };
       // A step without the code keeps the code: `verifying` must still let a
@@ -347,7 +364,7 @@ export class ForgeSignInService {
         return;
       }
       emit({ phase: "verifying" });
-      const verified = await this.verify(kind, host, failure === undefined);
+      const verified = await this.verify(attempt, failure === undefined);
       if (verified.signedIn) {
         emit({ phase: "done", ...(verified.account === undefined ? {} : { account: verified.account }) });
         return;
@@ -368,16 +385,23 @@ export class ForgeSignInService {
 
   /**
    * Re-read the hosts and ask whether this one now reads as signed in.
-   * `cliSucceeded` is consulted only for a switched-off host, the one case the
-   * probe cannot answer.
+   *
+   * `cliSucceeded` decides two cases the probe cannot: a switched-off host,
+   * which is never probed, and an `addAccount` attempt, whose host already
+   * read as signed in before the CLI ran — the probe would call a cancelled
+   * or expired code a success.
    */
   private async verify(
-    kind: ForgeKind,
-    host: string,
+    attempt: Attempt,
     cliSucceeded: boolean
   ): Promise<{ signedIn: boolean; account?: string }> {
+    const { kind, host } = attempt;
+    if (attempt.mode === "addAccount" && !cliSucceeded) return { signedIn: false };
     await this.deps.refresh();
-    const account = this.deps.accountFor(host);
+    // The account the sign-in added, when the CLI now reports one it did not
+    // hold before; otherwise the account the host reads as.
+    const added = (this.deps.accountsFor?.(host) ?? []).find((login) => !attempt.accountsBefore.includes(login));
+    const account = attempt.mode === "addAccount" ? (added ?? this.deps.accountFor(host)) : this.deps.accountFor(host);
     const toggle = this.deps.hostSwitch(host);
     // Not enumerated even after the refresh: the CLI does not hold it.
     if (toggle === "unknown") return { signedIn: false };
@@ -395,6 +419,10 @@ export class ForgeSignInService {
     if (!signedIn) return { signedIn: false };
     return account === undefined ? { signedIn: true } : { signedIn: true, account };
   }
+}
+
+function signInMode(value: unknown): ForgeSignInMode {
+  return value === "addAccount" ? "addAccount" : "signIn";
 }
 
 /** Unset each name for the child. `undefined` drops a variable from a spawn. */
@@ -466,14 +494,14 @@ export function registerForgeSignInHandlers(bus: CommandBus, service: ForgeSignI
     );
   bus.register("forge:signInStart", async (req) => {
     try {
-      return ok(service.startBrowser(req.kind, req.host));
+      return ok(service.startBrowser(req.kind, req.host, req.mode));
     } catch (cause) {
       return refusal(cause);
     }
   });
   bus.register("forge:signInToken", async (req) => {
     try {
-      return ok(await service.submitToken(req.kind, req.host, req.token));
+      return ok(await service.submitToken(req.kind, req.host, req.token, req.mode));
     } catch (cause) {
       return refusal(cause);
     }

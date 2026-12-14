@@ -6,7 +6,8 @@ import {
   normalizeForgeToken,
   parseForgeHostInput,
   type ForgeKind,
-  type ForgeSignInEvent
+  type ForgeSignInEvent,
+  type ForgeSignInMode
 } from "@pwrgit/shared";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { copyText } from "../../lib/copyText";
@@ -95,7 +96,7 @@ export function resumeSignInView(event: ForgeSignInEvent | null | undefined): Fo
 }
 
 /** A door's state and the actions that move it. */
-function useForgeSignIn(kind: ForgeKind, host: string) {
+function useForgeSignIn(kind: ForgeKind, host: string, mode: ForgeSignInMode) {
   const [view, setView] = useState<ForgeSignInView>({ step: "idle" });
   const viewRef = useRef(view);
   viewRef.current = view;
@@ -128,7 +129,7 @@ function useForgeSignIn(kind: ForgeKind, host: string) {
 
   const startBrowser = useCallback(() => {
     setView({ step: "browser", phase: "starting" });
-    void dispatch("forge:signInStart", { kind, host })
+    void dispatch("forge:signInStart", { kind, host, ...(mode === "signIn" ? {} : { mode }) })
       .then((result) => {
         if (!mounted.current) {
           // Unmounted before the reply: the attempt is resumable, so leave it.
@@ -158,7 +159,7 @@ function useForgeSignIn(kind: ForgeKind, host: string) {
         if (!mounted.current) return;
         setView({ step: "failed", via: "browser", message: cause instanceof Error ? cause.message : String(cause) });
       });
-  }, [kind, host]);
+  }, [kind, host, mode]);
 
   const cancel = useCallback(() => {
     const current = viewRef.current;
@@ -175,7 +176,12 @@ function useForgeSignIn(kind: ForgeKind, host: string) {
     async (token: string): Promise<void> => {
       setView({ step: "token", busy: true });
       try {
-        const result = await dispatch("forge:signInToken", { kind, host, token });
+        const result = await dispatch("forge:signInToken", {
+          kind,
+          host,
+          token,
+          ...(mode === "signIn" ? {} : { mode })
+        });
         if (!mounted.current) return;
         if (result.ok) {
           setView(result.value.account === undefined ? { step: "done" } : { step: "done", account: result.value.account });
@@ -187,7 +193,7 @@ function useForgeSignIn(kind: ForgeKind, host: string) {
         setView({ step: "token", busy: false, error: cause instanceof Error ? cause.message : String(cause) });
       }
     },
-    [kind, host]
+    [kind, host, mode]
   );
 
   return { view, startBrowser, cancel, openToken, submitToken, reset: () => setView({ step: "idle" }) };
@@ -211,6 +217,11 @@ export function ForgeSignInDoor(props: {
   idleHelp?: ReactNode;
   /** Replaces the idle state (Back, from the self-hosted door). */
   onBack?: () => void;
+  /** The words on the idle state's way out: "Change host" by default, where
+   *  `onBack` returns to the hostname box. */
+  backLabel?: string;
+  /** `addAccount` on a host that already reads as signed in. */
+  mode?: ForgeSignInMode;
   /** Starts on the token form (a self-managed GitLab has no other way in). */
   startWithToken?: boolean;
   /**
@@ -224,7 +235,7 @@ export function ForgeSignInDoor(props: {
   const { kind, host } = props;
   const { cli } = forgeProduct(kind);
   const methods = forgeSignInMethods(kind, host);
-  const door = useForgeSignIn(kind, host);
+  const door = useForgeSignIn(kind, host, props.mode ?? "signIn");
   const { view } = door;
   const browserButton = useRef<HTMLButtonElement>(null);
   const tokenButton = useRef<HTMLButtonElement>(null);
@@ -289,7 +300,16 @@ export function ForgeSignInDoor(props: {
       return (
         <div className="forge-door__device" aria-label={`Sign in to ${host}`} role="group">
           <span className="forge-door__lead">
-            Enter this code on {host} to let <code>{cli}</code> sign in:
+            {props.mode === "addAccount" ? (
+              <>
+                Enter this code on {host} while signed in there as the account you want{" "}
+                <code>{cli}</code> to use:
+              </>
+            ) : (
+              <>
+                Enter this code on {host} to let <code>{cli}</code> sign in:
+              </>
+            )}
           </span>
           <span className="forge-door__code" id={codeId}>
             {viewCode}
@@ -465,7 +485,7 @@ export function ForgeSignInDoor(props: {
         ) : null}
         {props.onBack === undefined ? null : (
           <button className="settings-button settings-button--quiet" type="button" onClick={props.onBack}>
-            Change host
+            {props.backLabel ?? "Change host"}
           </button>
         )}
       </div>
