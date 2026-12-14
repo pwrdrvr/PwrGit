@@ -6150,11 +6150,13 @@ a.forge-chip:focus-visible {
 /* The go-ahead on the path PwrGit can vouch for: a server key the forge
    publishes. Text takes the elevated panel colour, as the danger pill does,
    so it holds contrast on the green in both themes. */
-.clone-dialog__submit--go {
+/* Two classes: `.modal__create` paints the accent later in this file at the
+   same weight, and a single class here lost to it in a real render. */
+.modal__create.clone-dialog__submit--go {
   background: var(--status-ok);
   color: var(--bg-panel-elevated);
 }
-.clone-dialog__submit--go:hover:not(:disabled):not([aria-disabled="true"]) {
+.modal__create.clone-dialog__submit--go:hover:not(:disabled):not([aria-disabled="true"]) {
   background: color-mix(in srgb, var(--status-ok) 86%, var(--text-primary));
 }
 .clone-dialog__submit[aria-disabled="true"] {

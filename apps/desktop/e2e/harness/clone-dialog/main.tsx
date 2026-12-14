@@ -84,6 +84,9 @@ const destinations: CloneDestination[] = [
 let enterpriseKnown = true;
 /** When set, `repo:forkTargets` and `repo:forkPreflight` wait for the spec. */
 let holdFork = false;
+/** An SSH clone failure and what main's host-key check answers, for the SSH
+ *  card's shots. `null`: clones never settle, as before. */
+let ssh: { gitError: string; proposal: unknown } | null = null;
 const listeners = new Map<string, Set<(event: unknown) => void>>();
 
 function statuses(): ForgeStatus[] {
@@ -149,6 +152,10 @@ const bridge = {
       case "repo:forkPreflight":
         if (holdFork) await hold<void>(name, request);
         return ok(preflight(request as { source: string; hostname?: string; targetOwner: string }));
+      case "repo:clone":
+        return ssh === null ? new Promise(() => undefined) : err({ code: "git_failed", message: ssh.gitError });
+      case "forge:inspectSshHost":
+        return ssh === null ? ok(null) : ok(ssh.proposal);
       case "repo:checkCloneSource": {
         const outcome = await hold<CheckOutcome>(name, request);
         const req = request as { nameWithOwner: string; hostname?: string };
@@ -186,12 +193,16 @@ const harness = {
     );
     await document.fonts.ready;
   })(),
-  mount(options: { theme?: "light" | "dark"; extraOrgs?: number; lateDiscovery?: boolean; holdFork?: boolean } = {}): void {
+  mount(options: {
+    theme?: "light" | "dark"; extraOrgs?: number; lateDiscovery?: boolean; holdFork?: boolean;
+    ssh?: { gitError: string; proposal: unknown };
+  } = {}): void {
     const theme = options.theme ?? "light";
     root?.unmount();
     pending.length = 0;
     enterpriseKnown = options.lateDiscovery !== true;
     holdFork = options.holdFork === true;
+    ssh = options.ssh ?? null;
     owners = [
       ...BASE_OWNERS,
       ...MORE_ORGS.slice(0, options.extraOrgs ?? 0).map(

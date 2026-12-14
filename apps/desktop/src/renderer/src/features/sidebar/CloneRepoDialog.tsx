@@ -1357,6 +1357,16 @@ export function CloneRepoDialog({
     setProtocol("cli");
     void submit({ protocol: "cli" });
   };
+  // The card opens short ("checking") and grows when the answer lands, so the
+  // reveal the failure did is redone for the answer; otherwise the verdict
+  // and the other ways forward sit under the footer.
+  const sshPhase = sshTarget === null ? null : sshTrust.state.phase;
+  useEffect(() => {
+    if (sshPhase === null || sshPhase === "checking") return;
+    const card = submitErrorRef.current;
+    if (typeof card?.scrollIntoView !== "function") return;
+    card.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+  }, [sshPhase, sshTrust.state.proposal?.id]);
   // When the answer lands, the footer button is the next step: put focus
   // there, unless the user has already moved it somewhere in the dialog.
   const sshReady = sshAction !== null && sshAction.kind !== "checking";
