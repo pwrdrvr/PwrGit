@@ -163,7 +163,8 @@ test("GitHub gets the same door, and Enterprise keeps its browser sign-in", asyn
   await expect(door).toContainText("github.com");
   await expect(door.getByRole("button", { name: "Sign in with browser" })).toHaveClass(/settings-button--primary/);
   await expect(door.getByRole("button", { name: "Use a token" })).toBeVisible();
-  await expect(github()).toContainText("GitHub Enterprise Server");
+  await expect(github()).toContainText("GitHub Enterprise");
+  await expect(github()).toContainText("Enterprise Server, or a GHE.com tenant");
   await expect(github().locator(".forge-door__terminal")).toContainText("gh auth login");
   await shoot("parity-github-signed-out", "section[aria-label='GitHub']");
 
@@ -176,6 +177,15 @@ test("GitHub gets the same door, and Enterprise keeps its browser sign-in", asyn
   await expect(github().getByRole("button", { name: "Use a token" }).last()).toBeVisible();
   await expect(github()).toContainText("Add without signing in");
   await shoot("parity-github-enterprise", "section[aria-label='GitHub']");
+});
+
+test("GitHub: a GHE.com tenant signs in through the same Enterprise row", async () => {
+  await mountFresh();
+  await github().locator("input[aria-label='GitHub Enterprise hostname']").fill("https://octocorp.ghe.com/");
+  await github().getByRole("button", { name: "Continue" }).click();
+  await expect(github().locator(".forge-door__chosen")).toHaveText("https://octocorp.ghe.com");
+  await expect(github().getByRole("button", { name: "Sign in with browser" }).last()).toBeVisible();
+  await expect(github().getByRole("button", { name: "Use a token" }).last()).toBeVisible();
 });
 
 test("GitLab: a second self-managed instance after signing in to the first", async () => {
@@ -210,6 +220,59 @@ test("GitLab: a second self-managed instance after signing in to the first", asy
   });
   expect(order.saas).toBeGreaterThan(order.lastRow);
   await shoot("parity-gitlab-two-instances", "section[aria-label='GitLab']");
+});
+
+const mountConnected = (): Promise<void> =>
+  page.evaluate(() => (window as unknown as HarnessWindow).__harness.mountSettings("light", "connected"));
+
+test("GitHub: sign in another account on a host gh already holds", async () => {
+  await mountSettings("light");
+  const row = github().locator(".settings-field", { hasText: "signed in as octo-dev" }).first();
+  await row.getByRole("button", { name: "Sign in another account" }).click();
+  await row.getByRole("button", { name: "Sign in with browser" }).click();
+  await expect(row.locator(".forge-door__code")).toHaveText("6FE0-0737");
+  await shoot("add-account-github-code", "section[aria-label='GitHub']");
+  await approve("octo-bot");
+  // gh made the new account active; the host followed it, and the card offers
+  // the way back in one click.
+  const outcome = github().locator(".forge-door__added");
+  await expect(outcome).toContainText("Signed in octo-bot on github.com.");
+  await expect(outcome).toContainText("gh made it the active account, so PwrGit now reads github.com as octo-bot.");
+  await shoot("add-account-github-done", "section[aria-label='GitHub']");
+  await outcome.getByRole("button", { name: "Keep reading as octo-dev" }).click();
+  const writes = await page.evaluate(
+    () => (window as unknown as { __harness: { writes: unknown[] } }).__harness.writes
+  );
+  expect(writes).toContainEqual({ forgeHosts: { "github.com": { account: "octo-dev" } } });
+});
+
+test("GitHub: approving as the account already there is said, not called an add", async () => {
+  await mountSettings("light");
+  const row = github().locator(".settings-field", { hasText: "signed in as octo-dev" }).first();
+  await row.getByRole("button", { name: "Sign in another account" }).click();
+  await row.getByRole("button", { name: "Sign in with browser" }).click();
+  await expect(row.locator(".forge-door__code")).toHaveText("6FE0-0737");
+  // The usual browser is still signed in as octo-dev, so that is who approves.
+  await approve("octo-dev");
+  const outcome = github().locator(".forge-door__added--same");
+  await expect(outcome).toContainText("github.com is still signed in as octo-dev");
+  await expect(outcome).toContainText("private window");
+  await expect(outcome.getByRole("button", { name: /Keep reading as/ })).toHaveCount(0);
+  await shoot("add-account-github-same", "section[aria-label='GitHub']");
+  await outcome.getByRole("button", { name: "Dismiss" }).click();
+  await expect(github().locator(".forge-door__added")).toHaveCount(0);
+});
+
+test("GitLab: sign in as someone else says it replaces the account", async () => {
+  await mountConnected();
+  const row = gitlab().locator(".settings-field", { hasText: "signed in as o.dev" }).first();
+  await row.getByRole("button", { name: "Sign in as someone else" }).click();
+  await expect(row).toContainText("Replaces o.dev on gitlab.com: glab keeps one account per host.");
+  await expect(row.getByRole("button", { name: "Sign in with browser" })).toBeVisible();
+  await expect(row.getByRole("button", { name: "Use a token" })).toBeVisible();
+  await shoot("add-account-gitlab-replace", "section[aria-label='GitLab']");
+  await row.getByRole("button", { name: "Cancel" }).click();
+  await expect(row.getByRole("button", { name: "Sign in as someone else" })).toBeVisible();
 });
 
 test("Setup › Forges: the same door, and it still fits the dialog", async () => {

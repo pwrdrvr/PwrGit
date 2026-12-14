@@ -15,6 +15,18 @@ import type { ForgeKind } from "./types";
  * Design: Forge Sign-In - UX Review (turn 3a, turn 4).
  */
 
+/**
+ * What a sign-in is for.
+ *
+ * `signIn` gets a signed-out host a credential. `addAccount` runs the same
+ * CLI login on a host that already reads as signed in: `gh` keeps several
+ * accounts per host and adds this one (making it active), while `glab` and
+ * `cafe` hold one per host and replace it. The difference that matters to
+ * main: on such a host the probe says "signed in" whatever the CLI did, so
+ * only the CLI's own success can make an `addAccount` attempt `done`.
+ */
+export type ForgeSignInMode = "signIn" | "addAccount";
+
 /** Where a sign-in attempt is. `code` carries the one-time code to show. */
 export type ForgeSignInPhase =
   | "starting"
@@ -38,8 +50,10 @@ export type ForgeSignInEvent = {
   phase: ForgeSignInPhase;
   code?: string;
   url?: string;
-  /** The account the host now reads as, once `done`. */
+  /** The account the host now reads as, once `done` — for `addAccount`, the
+   *  account the sign-in added when the CLI reports one it did not hold. */
   account?: string;
+  mode?: ForgeSignInMode;
   /** Why it failed, sanitized; absent on every other phase. */
   message?: string;
 };

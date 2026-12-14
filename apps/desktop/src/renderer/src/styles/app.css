@@ -18287,6 +18287,22 @@ body.is-col-resizing {
 .forge-door__done--card {
   margin-top: 10px;
 }
+/* An added account's outcome: a sentence and, when the reads moved, the way
+   back — long enough to wrap, so it is a flex row that may. */
+.forge-door__added {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  max-width: 100%;
+  font-weight: 500;
+}
+/* The browser approved as the account already there: nothing was added, so
+   it is not a success. */
+.forge-door__added--same {
+  background: var(--warn-soft);
+  color: var(--text-primary);
+}
 .forge-door__done svg {
   flex: 0 0 auto;
   width: 12px;

@@ -24,7 +24,7 @@ import type { CloneHistoryLimit, DeepenHistoryMode, DeepenHistoryResult } from "
 import { DEFAULT_HOT_CPU_RULES, type HotCpuCaptureRules, type HotCpuRuleOverride } from "./hot-cpu-rules";
 import type { StartupCpuProfileCapturedEvent } from "./startup-cpu-profile";
 import type { ForgeHostMap } from "./forge-remote";
-import type { ForgeSignInEvent } from "./forge-sign-in";
+import type { ForgeSignInEvent, ForgeSignInMode } from "./forge-sign-in";
 import type { ContributionAccountScope, ContributionCoverage, ContributionIdentity, ContributionLedger, ContributionProgress, ContributionSyncMode } from "./contributions";
 import type { GhDefaultRepository, HookRun, IgnoreDestination, IgnoreOptions, IgnorePatternChoice, IgnoredSummary, RepositorySetup, SetupIgnoreTest } from "./git-discovery";
 import type { MaintenanceScope, MaintenanceAction, MaintenanceSummary, MaintenanceProgress, MaintenanceCurrent, BranchCleanupKeepDays } from "./maintenance";
@@ -1694,7 +1694,7 @@ export interface Commands {
    * flow there (`forgeSignInMethods`).
    */
   "forge:signInStart": {
-    req: { kind: ForgeKind; host: string };
+    req: { kind: ForgeKind; host: string; mode?: ForgeSignInMode };
     res: { attemptId: string };
   };
   /**
@@ -1703,7 +1703,7 @@ export interface Commands {
    * The token is never logged, echoed or kept.
    */
   "forge:signInToken": {
-    req: { kind: ForgeKind; host: string; token: string };
+    req: { kind: ForgeKind; host: string; token: string; mode?: ForgeSignInMode };
     res: { account?: string };
   };
   /**

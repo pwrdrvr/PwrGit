@@ -56,7 +56,8 @@ before changing host enumeration, `ForgeHosts`, `forge:hosts`,
 `sign-in.ts` drives `gh` / `glab` / `cafe auth login` (device code or a token
 on stdin); `sign-in.property.test.ts` is its model.
 
-- **Success is the probe's answer**, never the CLI's exit code.
+- **Success is the probe's answer**, never the CLI's exit code. An
+  `addAccount` attempt needs both: its host read as signed in before it ran.
 - **Validate a GitLab token first:** `glab auth login --stdin` stores anything.
 - **Tokens go on stdin**, never argv; pass them as `secrets` to the runner.
 - **Open only a URL on the attempt's own host** (`forgeSignInVerificationUrl`).

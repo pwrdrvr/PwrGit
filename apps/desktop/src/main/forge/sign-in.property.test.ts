@@ -28,6 +28,9 @@ import { ForgeSignInService, type SignInRecipe } from "./sign-in";
  *    the attempt's own host.
  * 5. **A token never leaves.** No event, no thrown message, carries it.
  * 6. **GitLab self-managed has no browser door.** Refused, with no process.
+ * 8. **An added account is the CLI's word.** An `addAccount` attempt is
+ *    `done` only when its own CLI succeeded; its host read as signed in
+ *    before it ran, so the probe proves nothing.
  * 7. **A remounted door resumes the live attempt.** `current(host)` is the
  *    latest step of the attempt still running there, or null.
  *
@@ -59,18 +62,23 @@ type Proc = {
 };
 
 type Op =
-  | { op: "start"; target: number }
+  | { op: "start"; target: number; add: boolean }
   | { op: "print"; proc: number; foreign: boolean }
   | { op: "exit"; proc: number; approved: boolean }
   | { op: "cancel"; attempt: number }
-  | { op: "token"; target: number; good: boolean };
+  | { op: "token"; target: number; good: boolean; add?: boolean };
 
 const opArb: fc.Arbitrary<Op> = fc.oneof(
-  fc.record({ op: fc.constant("start" as const), target: fc.nat({ max: HOSTS.length - 1 }) }),
+  fc.record({ op: fc.constant("start" as const), target: fc.nat({ max: HOSTS.length - 1 }), add: fc.boolean() }),
   fc.record({ op: fc.constant("print" as const), proc: fc.nat({ max: 7 }), foreign: fc.boolean() }),
   fc.record({ op: fc.constant("exit" as const), proc: fc.nat({ max: 7 }), approved: fc.boolean() }),
   fc.record({ op: fc.constant("cancel" as const), attempt: fc.nat({ max: 7 }) }),
-  fc.record({ op: fc.constant("token" as const), target: fc.nat({ max: HOSTS.length - 1 }), good: fc.boolean() })
+  fc.record({
+    op: fc.constant("token" as const),
+    target: fc.nat({ max: HOSTS.length - 1 }),
+    good: fc.boolean(),
+    add: fc.boolean()
+  })
 );
 
 const settle = async (): Promise<void> => {
@@ -85,6 +93,12 @@ async function replay(ops: Op[], off: readonly string[] = []): Promise<void> {
   /** Browser processes whose CLI exited successfully. */
   const succeeded = new Set<Proc>();
   const browserProcOf = new Map<string, Proc>();
+  const addMode = new Set<string>();
+  const signedInAtEnd = new Map<string, boolean>();
+  /** Token sign-ins that resolved, with whether they were add-account ones. */
+  const tokenSuccesses: { host: string; add: boolean }[] = [];
+  /** Store processes that exited successfully, by host. */
+  const storedOn = new Set<string>();
   const procs: Proc[] = [];
   const events: ForgeSignInEvent[] = [];
   const attempts: string[] = [];
@@ -167,7 +181,14 @@ async function replay(ops: Op[], off: readonly string[] = []): Promise<void> {
     accountFor: (host) => (signedIn.has(host) ? "o.dev" : undefined),
     hostSwitch: (host) =>
       SELF_HOSTED.has(host) && !signedIn.has(host) ? "unknown" : off.includes(host) ? "off" : "on",
-    emit: (event) => events.push(event)
+    emit: (event) => {
+      events.push(event);
+      // What the world said when the attempt ended. A later sign-in on the
+      // same host must not make an earlier, correct "failed" look wrong.
+      if (event.phase === "done" || event.phase === "failed") {
+        signedInAtEnd.set(event.attemptId, signedIn.has(event.host));
+      }
+    }
   });
 
   const live = (host: string) => procs.filter((proc) => proc.host === host && !proc.settled);
@@ -176,8 +197,9 @@ async function replay(ops: Op[], off: readonly string[] = []): Promise<void> {
     if (op.op === "start") {
       const { kind, host } = HOSTS[op.target]!;
       try {
-        const { attemptId } = service.startBrowser(kind, host);
+        const { attemptId } = service.startBrowser(kind, host, op.add ? "addAccount" : "signIn");
         attempts.push(attemptId);
+        if (op.add) addMode.add(attemptId);
         const spawned = procs[procs.length - 1];
         if (spawned !== undefined && spawned.host === host && spawned.mode === "browser") browserProcOf.set(attemptId, spawned);
         // Promise 6.
@@ -206,6 +228,7 @@ async function replay(ops: Op[], off: readonly string[] = []): Promise<void> {
           const token = proc.input?.trim();
           if (token === TOKEN_GOOD) {
             signedIn.add(proc.host);
+            storedOn.add(proc.host);
             proc.resolve("");
           } else if (HOSTS.find((entry) => entry.host === proc.host)?.kind === "github") {
             proc.reject(new Error(`error validating token: HTTP 401: Bad credentials (${token ?? ""})`));
@@ -219,8 +242,11 @@ async function replay(ops: Op[], off: readonly string[] = []): Promise<void> {
     } else {
       const { kind, host } = HOSTS[op.target]!;
       const token = op.good ? TOKEN_GOOD : TOKEN_BAD;
-      void service.submitToken(kind, host, ` ${token}\n`).then(
-        () => undefined,
+      const add = op.add === true;
+      void service.submitToken(kind, host, ` ${token}\n`, add ? "addAccount" : "signIn").then(
+        () => {
+          tokenSuccesses.push({ host, add });
+        },
         (cause: unknown) => thrown.push(cause instanceof Error ? cause.message : String(cause))
       );
     }
@@ -260,6 +286,12 @@ async function replay(ops: Op[], off: readonly string[] = []): Promise<void> {
     await settle();
   }
 
+  // Promise 8, token side: an add-account token sign-in that resolved had a
+  // store succeed on its host — never the probe alone.
+  for (const success of tokenSuccesses.filter((entry) => entry.add)) {
+    expect(storedOn.has(success.host)).toBe(true);
+  }
+
   // Promises 2, 3 and 4, per attempt.
   for (const attemptId of attempts) {
     const mine = events.filter((event) => event.attemptId === attemptId);
@@ -276,14 +308,22 @@ async function replay(ops: Op[], off: readonly string[] = []): Promise<void> {
     }
     const terminal = terminals[0]!;
     const proc = browserProcOf.get(attemptId);
-    if (off.includes(terminal.host) && signedIn.has(terminal.host)) {
+    // Promise 8: an added account is the CLI's word, never the probe's — the
+    // host read as signed in before this attempt ran.
+    if (addMode.has(attemptId) && terminal.phase === "done") {
+      expect(proc !== undefined && succeeded.has(proc)).toBe(true);
+    }
+    const wasSignedIn = signedInAtEnd.get(attemptId) ?? signedIn.has(terminal.host);
+    if (off.includes(terminal.host) && wasSignedIn) {
       // Switched off: the probe cannot answer, so only this attempt's own
       // CLI success may make it `done`.
       if (terminal.phase === "done") expect(proc !== undefined && succeeded.has(proc)).toBe(true);
       if (terminal.phase === "failed") expect(proc !== undefined && succeeded.has(proc)).toBe(false);
     } else {
-      if (terminal.phase === "done") expect(signedIn.has(terminal.host)).toBe(true);
-      if (terminal.phase === "failed") expect(signedIn.has(terminal.host)).toBe(false);
+      if (terminal.phase === "done") expect(wasSignedIn).toBe(true);
+      // An add-account attempt fails on a host that is (still) signed in;
+      // promise 8 is its rule.
+      if (terminal.phase === "failed" && !addMode.has(attemptId)) expect(wasSignedIn).toBe(false);
     }
   }
 }
@@ -304,16 +344,16 @@ describe("ForgeSignInService model", () => {
 
   it("a second start on the same host cancels the first, which says so", async () => {
     await replay([
-      { op: "start", target: 2 },
+      { op: "start", add: false, target: 2 },
       { op: "print", proc: 0, foreign: false },
-      { op: "start", target: 2 },
+      { op: "start", add: false, target: 2 },
       { op: "exit", proc: 0, approved: true }
     ]);
   });
 
   it("never opens a URL the CLI printed for another host", async () => {
     await replay([
-      { op: "start", target: 0 },
+      { op: "start", add: false, target: 0 },
       { op: "print", proc: 0, foreign: true },
       { op: "exit", proc: 0, approved: true }
     ]);
@@ -332,7 +372,7 @@ describe("ForgeSignInService model", () => {
   it("a browser start kills a GitLab token check still running on that host", async () => {
     await replay([
       { op: "token", target: 2, good: false },
-      { op: "start", target: 2 },
+      { op: "start", add: false, target: 2 },
       { op: "cancel", attempt: 0 }
     ]);
   });
@@ -342,7 +382,7 @@ describe("ForgeSignInService model", () => {
   // Enterprise host reported `done`.
   it("an expired code on a host nothing lists yet fails, not done", async () => {
     await replay([
-      { op: "start", target: 1 },
+      { op: "start", add: false, target: 1 },
       { op: "exit", proc: 0, approved: false }
     ]);
   });
@@ -350,16 +390,38 @@ describe("ForgeSignInService model", () => {
   it("a switched-off host is done only when its own CLI succeeded", async () => {
     await replay(
       [
-        { op: "start", target: 0 },
+        { op: "start", add: false, target: 0 },
         { op: "exit", proc: 0, approved: false }
       ],
       ["github.com"]
     );
   });
 
+  it("an expired code on an already signed-in host is not an added account", async () => {
+    await replay([
+      { op: "start", target: 0, add: false },
+      { op: "exit", proc: 0, approved: true },
+      { op: "start", target: 0, add: true },
+      { op: "exit", proc: 0, approved: false }
+    ]);
+  });
+
+  // Shrunk from a wide sweep on #772: the oracle judged an earlier, correct
+  // "failed" against the world AFTER a later token sign-in on the same host.
+  it("a browser failure stays a failure when a later token signs that host in", async () => {
+    await replay([
+      { op: "start", target: 0, add: false },
+      { op: "start", target: 1, add: false },
+      { op: "exit", proc: 1, approved: false },
+      { op: "token", target: 1, good: true, add: false },
+      { op: "exit", proc: 1, approved: false },
+      { op: "print", proc: 0, foreign: false }
+    ]);
+  });
+
   it("a token sign-in replaces a waiting browser one on the same host", async () => {
     await replay([
-      { op: "start", target: 0 },
+      { op: "start", add: false, target: 0 },
       { op: "token", target: 0, good: true },
       { op: "exit", proc: 0, approved: true }
     ]);

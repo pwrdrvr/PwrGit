@@ -1597,6 +1597,10 @@ if (!gotSingleInstanceLock) {
       refresh: () => forgeHostsView.refresh(),
       readStatus: () => forgeStatus.list(),
       accountFor: (host) => forgeHostsView.rows().find((row) => row.host === host)?.account,
+      accountsFor: (host) => {
+        const row = forgeHostsView.rows().find((entry) => entry.host === host);
+        return row?.accounts?.map((entry) => entry.login) ?? (row?.account === undefined ? [] : [row.account]);
+      },
       hostSwitch: (host) =>
         forgeHosts.kindFor(host).kind === null
           ? "unknown"

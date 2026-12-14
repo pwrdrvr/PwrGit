@@ -92,6 +92,11 @@ export function githubGraphqlBaseUrl(
   const key = repo.host.trim().toLowerCase();
   if (key === "") return undefined;
   if (key === GITHUB_DOT_COM && repo.port === undefined) return undefined;
+  // GitHub Enterprise Cloud with data residency: the tenant's API lives on its
+  // own subdomain (`https://api.octocorp.ghe.com`), the shape github.com has,
+  // not under `/api` on the web host as Enterprise Server's does. The host is
+  // already known to be GitHub here; this only picks that product's API shape.
+  if (key.endsWith(".ghe.com") && repo.port === undefined) return `https://api.${key}`;
   return `${forgeOrigin({ ...repo, host: key })}/api`;
 }
 

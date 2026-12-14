@@ -23,9 +23,12 @@ import {
  * every size.
  */
 
-const handlers = vi.hoisted(() => ({ list: [] as ((event: ForgeSignInEvent) => void)[] }));
+const handlers = vi.hoisted(() => ({ list: [] as ((event: ForgeSignInEvent) => void)[], currentReads: 0 }));
 vi.mock("../../lib/pwrgit", () => ({
-  dispatch: vi.fn(async () => ({ ok: true, value: null })),
+  dispatch: vi.fn(async (name: string) => {
+    if (name === "forge:signInCurrent") handlers.currentReads += 1;
+    return { ok: true, value: null };
+  }),
   subscribe: (channel: string, handler: (event: ForgeSignInEvent) => void) => {
     if (channel !== "forge:signInChanged") return () => {};
     handlers.list.push(handler);
@@ -42,6 +45,7 @@ let root: Root;
 
 beforeEach(() => {
   handlers.list = [];
+  handlers.currentReads = 0;
   (window as unknown as { pwrgit: { platform: string } }).pwrgit = { platform: "darwin" };
   container = document.createElement("div");
   document.body.append(container);
@@ -131,5 +135,76 @@ describe("sign-in event fan-out", () => {
     // n row doors + the hosted service's door.
     expect(results.map((result) => result.subscriptions)).toEqual(sizes.map((n) => n + 1));
     expect(results.map((result) => result.commits)).toEqual([0, 0, 0]);
+  });
+});
+
+/** `n` Enterprise hosts gh is signed in to — every row offers another account. */
+function signedInWorld(n: number): { rows: ForgeHostRow[]; status: ForgeStatus } {
+  const hosts = Array.from({ length: n }, (_, index) => `ghe-${index}.acme.test`);
+  return {
+    rows: hosts.map((host) => ({
+      host,
+      kind: "github",
+      cli: "gh",
+      origin: "cli",
+      kindSource: "auto",
+      enabled: true,
+      enabledSource: "auto",
+      account: "octo-dev"
+    })),
+    status: {
+      kind: "github",
+      cli: FORGE_PRODUCTS.github.cli,
+      installed: true,
+      loggedIn: true,
+      capabilities: forgeCapabilities("github"),
+      hosts: hosts.map((host) => ({ host, enabled: true, loggedIn: true })),
+      assumedHost: { host: "github.com", enabled: true, loggedIn: true }
+    }
+  };
+}
+
+describe("another-account option fan-out", () => {
+  it("costs no subscription and no IPC read per signed-in row until it is opened", async () => {
+    const sizes = [4, 16, 64];
+    const measured: { subscriptions: number; reads: number; offers: number }[] = [];
+    for (const n of sizes) {
+      handlers.list = [];
+      handlers.currentReads = 0;
+      const { rows, status } = signedInWorld(n);
+      await act(async () => {
+        root.render(
+          <ForgeProductSection
+            kind="github"
+            hosts={rows}
+            status={status}
+            blocked={false}
+            loading={false}
+            copied={undefined}
+            names={new Map()}
+            rowError={undefined}
+            onWrite={() => {}}
+            onCopy={() => {}}
+            listed={rows.map((row) => row.host)}
+            onAdd={async () => null}
+            onSignedIn={() => {}}
+          />
+        );
+      });
+      measured.push({
+        subscriptions: handlers.list.length,
+        reads: handlers.currentReads,
+        offers: [...container.querySelectorAll("button")].filter((b) => b.textContent === "Sign in another account").length
+      });
+    }
+    // Every row offers it; none of them pays for a door until clicked.
+    expect(measured.map((entry) => entry.offers)).toEqual(sizes);
+    expect(measured.map((entry) => entry.subscriptions)).toEqual([0, 0, 0]);
+    expect(measured.map((entry) => entry.reads)).toEqual([0, 0, 0]);
+    // Opening one mounts exactly one door.
+    const first = [...container.querySelectorAll("button")].find((b) => b.textContent === "Sign in another account")!;
+    await act(async () => first.click());
+    expect(handlers.list.length).toBe(1);
+    expect(handlers.currentReads).toBe(1);
   });
 });

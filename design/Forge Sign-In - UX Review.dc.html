@@ -473,9 +473,44 @@
             <div class="dv-flag"><b>Found here: the field never came back</b>After one self-managed sign-in the door kept its chosen host and drew nothing, so a second instance needed the pane reopened. Fixed: success clears it to an empty field (pinned in ForgeHosts.test).</div>
             <div class="dv-flag"><b>Found here: a loud optional button</b>Connected through its own instances, the card still led with gitlab.com&rsquo;s orange button. Fixed: it sits below the rows, plain, whenever other hosts already work &mdash; GitHub&rsquo;s card behaves the same for an Enterprise-only setup.</div>
             <div class="dv-flag"><b>Found while fixing that: moving it remounted it</b>Main pushes Connected before an attempt&rsquo;s &ldquo;done&rdquo;, so a row that changes slot on Connected loses its own outcome. It now has one slot (the top of a signed-out card anyway) and only its emphasis changes.</div>
-            <div class="dv-flag fix"><b>Still open</b>A second <i>account</i> on a host gh already holds (gh keeps several per host; the account select exists, a &ldquo;Sign in another account&rdquo; door beside it does not).</div>
+            <div class="dv-flag fix"><b>Was open, now turn 7</b>A second <i>account</i> on a host gh already holds (gh keeps several per host; the account select existed, a door to add one did not).</div>
           </div>
         </div>
+      </div>
+      <!-- ================= TURN 7 ================= -->
+      <div class="dv-turn">
+        <div class="dv-thd">
+          <a class="dv-tid" href="#t7" id="t7">7</a>
+          <span class="dv-tname">Another account on a host that already works</span>
+        </div>
+        <p class="dv-sub">
+          <b>Operator, 2026-12-14:</b> &ldquo;adding more GitHub logins or logins for the same custom host.&rdquo; Only
+          <code>gh</code> keeps several accounts per host &mdash; it adds the new one and makes it active. <code>glab</code> and
+          <code>cafe</code> hold one per host, so a second sign-in there <i>replaces</i> the first. So a signed-in row gets one
+          quiet link, worded for what will actually happen: <b>Sign in another account</b> (GitHub, Enterprise) or <b>Sign in as
+          someone else</b> (GitLab, GitCafe, with &ldquo;Replaces o.dev&rdquo; said before anything runs). It opens the same door,
+          in <code>addAccount</code> mode.
+        </p>
+        <div class="dv-opts">
+          <div class="dv-opt" id="o7a">
+            <div class="dv-olabel"><a class="dv-oid" href="#o7a">7a</a><span>The code, worded for the trap: the browser approves as whoever is signed in there &mdash; usually the account already here, which would just add it again. The idle door says the same, and suggests a private window.</span></div>
+            <div class="dv-card"><img src="assets/forge-signin-add-code.png" alt="The github.com row signed in as octo-dev with the device-code box open: enter this code on github.com while signed in there as the account you want gh to use." width="739" style="display: block; width: 739px; height: auto;" /></div>
+          </div>
+          <div class="dv-opt" id="o7b">
+            <div class="dv-olabel"><a class="dv-oid" href="#o7b">7b</a><span>Done. gh made octo-bot active and the host followed it, so the card says so and offers the way back in one click. A pinned host&rsquo;s reads did not move, and the line says that instead.</span></div>
+            <div class="dv-card"><img src="assets/forge-signin-add-done.png" alt="The GitHub card after adding octo-bot: a success line saying gh made it the active account so PwrGit now reads github.com as octo-bot, with a Keep reading as octo-dev button; the row reads as octo-bot, 2 accounts, with an account select." width="739" style="display: block; width: 739px; height: auto;" /></div>
+          </div>
+          <div class="dv-opt" id="o7c">
+            <div class="dv-olabel"><a class="dv-oid" href="#o7c">7c</a><span>GitLab: &ldquo;Sign in as someone else&rdquo; names what it replaces before anything runs.</span></div>
+            <div class="dv-card"><img src="assets/forge-signin-add-replace.png" alt="The gitlab.com row signed in as o.dev with the door open: Replaces o.dev on gitlab.com, glab keeps one account per host; Sign in with browser, Use a token, Cancel." width="739" style="display: block; width: 739px; height: auto;" /></div>
+          </div>
+        </div>
+        <p class="dv-note">
+          <b>The rule main keeps.</b> On a signed-in host the probe says &ldquo;signed in&rdquo; whatever the CLI did, so an
+          <code>addAccount</code> attempt is <code>done</code> only when its own CLI succeeded &mdash; a cancelled or expired code
+          is a failure, not a new account. The account it names is the one the CLI did not hold before (a before/after diff),
+          falling back to the one the host reads as.
+        </p>
       </div>
     </x-dc>
   </body>
