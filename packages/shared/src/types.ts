@@ -2958,7 +2958,37 @@ export type SshHostVerification =
   | "unpublished"
   | "lookup-failed"
   | "mismatch"
-  | "existing-key";
+  | "existing-key"
+  /** A different key is saved for this endpoint, and the forge publishes the
+   *  one the server sends now: a rotation (GitHub's RSA key in 2023, a move to
+   *  a new algorithm). Replacing the saved key is offered on one click. */
+  | "changed-published"
+  /** A different key is saved, and nothing can vouch for the new one (no
+   *  published list, or it could not be reached). Replacing it waits for the
+   *  user to confirm the change with whoever runs the server. */
+  | "changed-unverified";
+
+/** A key SSH already holds for this endpoint, shown so the user can see what
+ *  a replacement removes. */
+export type SshSavedHostKey = { algorithm: string; fingerprint: string };
+
+/**
+ * The key exchange this computer's SSH negotiated with the server, read from a
+ * connection that stops before authentication.
+ *
+ * Post-quantum protection in SSH comes from the key exchange (ML-KEM or
+ * sntrup761, each in a hybrid with a classical curve), which keeps recorded
+ * traffic safe from a future quantum computer. Host keys (Ed25519, ECDSA,
+ * RSA) are all classical signatures; no host key algorithm is post-quantum.
+ */
+export type SshKeyExchange = {
+  /** `null` when the probe connected but SSH did not report a choice. */
+  algorithm: string | null;
+  postQuantum: boolean;
+  /** Whether this computer's SSH offers any post-quantum method at all, so
+   *  a classical answer can say whose side is missing it. */
+  clientSupportsPostQuantum: boolean;
+};
 
 /** A main-owned, expiring SSH trust proposal; never accepts key bytes from UI. */
 export type SshHostTrustProposal = {
@@ -2971,4 +3001,9 @@ export type SshHostTrustProposal = {
   sourceUrl: string | null;
   message: string;
   canTrust: boolean;
+  /** Saved keys that trusting this proposal removes. Empty on a first
+   *  connection, where trusting only adds. */
+  previous: SshSavedHostKey[];
+  /** `null` when the probe could not run (it is never a reason to refuse). */
+  keyExchange: SshKeyExchange | null;
 };

@@ -42,6 +42,7 @@ const IN_FLIGHT_ONLY: Record<string, string> = {
   ".bulk-sync__bar:not(.sidebar-toolbar__progress):not(.bulk-sync-toast__bar):not(.sync-run-card__bar) > .is-in-flight:not(.is-empty):not(.is-halted)::before": "expanded bulk sync dialog bar, repositories in flight",
   ".prune__spinner": "prune / reclaim panels while working",
   ".refs-tag-source__spin": "TagSourceStrip while checking",
+  ".ssh-trust__spin": "SshHostTrustCard, mounted only while the host key is being checked",
   ".removal-toast__spinner": "App, while removalProgress !== null",
   ".pr-chip--checks-running .pr-chip__dot": "PR chip while checks run",
   '[aria-busy="true"] > .refresh-glyph': "refresh controls while busy",

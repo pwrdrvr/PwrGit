@@ -92,10 +92,13 @@ it("honors the resolved port and refuses proxy routing and disabled host checkin
   config = config.replace("proxyjump bastion\n", "").replace("stricthostkeychecking ask", "stricthostkeychecking false");
   await expect(service.inspect("gitcafe", "git.cafe", 7)).rejects.toThrow("disabled");
 });
-it("bounds concurrent inspections and invalidates a prior proposal from the same window", async () => {
+it("runs overlapping inspections in turn and invalidates a prior proposal from the same window", async () => {
   const first = service.inspect("gitcafe", "git.cafe", 7);
-  await expect(service.inspect("gitcafe", "git.cafe", 8)).rejects.toThrow("in progress");
+  const second = service.inspect("gitcafe", "git.cafe", 8);
   const proposal = await first;
+  expect((await second).id).not.toBe(proposal.id);
+  // One scan at a time: the second started only after the first finished.
+  expect(run.mock.calls.filter(([binary]) => binary === "ssh-keyscan")).toHaveLength(2);
   await service.inspect("gitcafe", "git.cafe", 7);
   await expect(service.trust(proposal.id, 7)).rejects.toThrow("unavailable");
 });

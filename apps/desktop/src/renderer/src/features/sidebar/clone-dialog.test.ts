@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import fc from "fast-check";
 import type { CloneDestination, CloneRepository } from "@pwrgit/shared";
 import {
   cloneDestinationLabel,
@@ -9,6 +10,7 @@ import {
   localRepositoryPath,
   moveCloneSelection,
   rankCloneRepositories,
+  sshHostCardStance,
   sshHostVerificationCommand,
   unverifiedCloneRepository
 } from "./clone-dialog";
@@ -291,5 +293,37 @@ describe("SSH host verification recovery", () => {
   });
   it.each(["ssh://git%27%3Becho@cafe.example/repo", "git@bad;echo:repo", "https://git.cafe/repo", "ssh://git:secret@git.cafe/repo"])("refuses unsafe or non-SSH targets: %s", (remote) => {
     expect(sshHostVerificationCommand("Host key verification failed.", remote)).toBeNull();
+  });
+});
+
+// Oracle: the card is red only for a changed key; it leads with a green check
+// only where a forge publishes the key (github.com, gitlab.com, port 22);
+// everywhere else the user verifies the fingerprint themselves.
+describe("SSH host card stance", () => {
+  const PUBLISHED: Record<string, string> = { github: "github.com", gitlab: "gitlab.com" };
+  it("is red only for a changed key and green only where the forge publishes it", () => {
+    fc.assert(fc.property(
+      fc.constantFrom(
+        "Host key verification failed.",
+        "No ED25519 host key is known for HOST and you have requested strict checking.\nHost key verification failed.",
+        "@@@@@@@\n@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verification failed."
+      ),
+      fc.constantFrom("github" as const, "gitlab" as const, "gitcafe" as const, "other" as const),
+      fc.constantFrom("github.com", "gitlab.com", "GitHub.com", "ghe.example", "git.cafe"),
+      fc.constantFrom("scp", "ssh", "ssh22", "ssh2222"),
+      (error, kind, hostname, form) => {
+        const remote = {
+          scp: `git@${hostname}:o/r.git`,
+          ssh: `ssh://git@${hostname}/o/r.git`,
+          ssh22: `ssh://git@${hostname}:22/o/r.git`,
+          ssh2222: `ssh://git@${hostname}:2222/o/r.git`
+        }[form];
+        const changed = error.includes("REMOTE HOST IDENTIFICATION HAS CHANGED");
+        const published = PUBLISHED[kind] === hostname.toLowerCase() && form !== "ssh2222";
+        expect(sshHostCardStance(error, remote, kind, hostname)).toBe(
+          changed ? "changed" : published ? "check-published" : "check-yourself"
+        );
+      }
+    ), { numRuns: 300 });
   });
 });

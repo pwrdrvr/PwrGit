@@ -470,7 +470,7 @@ test("forge authentication and provider failures remain retryable", async () => 
   expect(existsSync(join(sandbox.reposDir, name, ".git"))).toBe(true);
 });
 
-test("SSH host verification offers a safe command and an explicit CLI retry", async () => {
+test("SSH host verification offers a safe command and a CLI retry", async () => {
   sandbox = createGitSandbox();
   const name = "ssh-trust-retry";
   const { fixture, source } = githubCloneFixture(sandbox, name);
@@ -487,27 +487,27 @@ test("SSH host verification offers a safe command and an explicit CLI retry", as
   await chooseCloneSource(dialog, source);
   await chooseDestination(dialog, sandbox.reposDir, "clone");
   await dialog.locator(".clone-dialog__submit").click();
-  const recovery = dialog.locator(".clone-submit-error");
-  await expect(recovery).toContainText("SSH could not verify the server’s identity");
-  // The in-app path is the one offer on show; the terminal fallback starts
-  // folded so four same-weight buttons don't share one decision.
-  await expect(recovery.getByRole("button", { name: "Inspect host key" })).toBeVisible();
-  await expect(recovery.locator(".clone-submit-error__command")).toBeHidden();
-  await recovery.locator("details").first().locator("summary").click();
-  await expect(recovery.locator(".clone-submit-error__command code")).toHaveText(
+  const recovery = dialog.locator(".ssh-trust");
+  // The card checks the key on open. This run routes SSH through a custom
+  // command, which PwrGit will not vouch for, so the check cannot answer and
+  // the footer button becomes the safe alternative.
+  await expect(recovery).toContainText("First connection to github.com");
+  await expect(recovery).toContainText("Check it in a terminal, or clone over HTTPS.");
+  await expect(dialog.locator(".clone-dialog__submit")).toHaveText("Clone over HTTPS");
+  // The other ways are on show, not folded; the terminal steps open on request.
+  await expect(recovery.locator(".ssh-trust__terminal")).toHaveCount(0);
+  await recovery.getByRole("button", { name: "Check in a terminal" }).click();
+  await expect(recovery.locator(".ssh-trust__terminal code").first()).toHaveText(
     "ssh -T -o StrictHostKeyChecking=ask -- 'git@github.com'"
   );
   await expect(recovery.getByRole("button", { name: "Copy command" })).toBeVisible();
-  await expect(recovery).toContainText("Compare the fingerprint");
-  await recovery.getByRole("button", { name: "Use GitHub CLI" }).click();
-  await expect(dialog.locator(".clone-protocol.is-active")).toContainText("GitHub CLI");
-  await expect(recovery).toBeHidden();
-  await expect(dialog).toBeVisible();
+  await expect(recovery).toContainText("Host key verification failed.");
   await handle.app.evaluate(() => {
     delete process.env.GIT_SSH_COMMAND;
     delete process.env.GIT_SSH_VARIANT;
   });
-  await dialog.locator(".clone-dialog__submit").click();
+  // Use GitHub CLI selects the CLI and retries at once.
+  await recovery.getByRole("button", { name: "Use GitHub CLI" }).click();
   await expect(dialog).toBeHidden();
   await expectIndexedAndSelected(window, name);
 });

@@ -43,7 +43,7 @@ const ENTERPRISE_SLUG_URL = `https://${ENTERPRISE_HOST}/web/next-web`;
 
 type Harness = {
   ready: Promise<void>;
-  mount: (options: { extraOrgs?: number; lateDiscovery?: boolean; holdFork?: boolean }) => void;
+  mount: (options: { extraOrgs?: number; lateDiscovery?: boolean; holdFork?: boolean; theme?: "light" | "dark"; ssh?: { gitError: string; proposal: unknown } }) => void;
   discover: () => void;
   pending: () => { name: string; request: unknown }[];
   settle: (name: string, answer: unknown) => number;
@@ -523,6 +523,130 @@ test.describe("Clone dialog layout", () => {
       request: { profileId: "demo", query: slug, host: "github", hostname: "github.com" }
     });
   });
+
+  // design/SSH First Connection - UX Review.dc.html, 2c. The card checks the
+  // key on open, and the footer button carries the answer. Real Chromium, so
+  // the green button and the card are what a person sees.
+  const SSH_CASES = [
+    {
+      name: "ssh-first-connection",
+      gitError: "Host key verification failed.\nfatal: Could not read from remote repository.",
+      proposal: { verification: "published-match", canTrust: true, previous: [] },
+      footer: "Trust & clone", green: true
+    },
+    {
+      name: "ssh-key-rotated",
+      gitError: "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed.",
+      proposal: { verification: "changed-published", canTrust: true, previous: [{ algorithm: "ssh-rsa", fingerprint: "SHA256:Zm9yIGEgcmV2aWV3IG9ubHksIG5vdCBhIHJlYWwga2V5" }] },
+      footer: "Replace key & clone", green: true
+    },
+    {
+      name: "ssh-key-not-published",
+      gitError: "Host key verification failed.",
+      proposal: { verification: "mismatch", canTrust: false, previous: [] },
+      footer: "Clone over HTTPS", green: false
+    }
+  ] as const;
+  /** Types a slug, answers the All search with one row, picks it, and
+   *  answers the exact-name check the pick starts. */
+  async function pickNextWeb(page: Page): Promise<void> {
+    await page.locator("#clone-source").fill("northwind/next-web");
+    expect(await waitForPending(page, "repo:searchCloneSources", true)).toBe(true);
+    await harness(page, (h) => h.settle("repo:searchCloneSources", [
+      h.repository("northwind/next-web", "github.com", { description: "Storefront for the Northwind web team" })
+    ]));
+    await page.locator(".clone-source-row").first().click();
+    if (await waitForPending(page, "repo:checkCloneSource")) {
+      await harness(page, (h) => h.settle("repo:checkCloneSource", { kind: "found", repository: {} }));
+    }
+  }
+
+  // PR "before" shot only: run against origin/main's dialog files to capture
+  // the shipped red card. Skipped unless asked for.
+  test("the shipped SSH card, for the PR's before shot", async () => {
+    const shots = process.env["PWRGIT_HARNESS_SHOTS"];
+    test.skip(!shots || process.env["PWRGIT_SSH_BEFORE"] !== "1");
+    for (const theme of ["light", "dark"] as const) {
+      await resize(app, page, 1360, 860);
+      await harness(page, (h, arg) => h.mount(arg as never), {
+        theme,
+        ssh: { gitError: "Host key verification failed.\nfatal: Could not read from remote repository.", proposal: null }
+      });
+      await settled(page);
+      await pickNextWeb(page);
+      await page.locator(".clone-dialog__submit").click();
+      await expect(page.locator(".clone-submit-error")).toBeVisible();
+      await page.mouse.move(0, 0);
+      await page.waitForTimeout(400);
+      mkdirSync(shots!, { recursive: true });
+      await page.locator(".clone-dialog").screenshot({ path: join(shots!, `ssh-before-${theme}.png`) });
+      await page.locator(".clone-dialog__body").evaluate((body) => { body.scrollTop = body.scrollHeight; });
+      await page.waitForTimeout(200);
+      await page.locator(".clone-dialog").screenshot({ path: join(shots!, `ssh-before-scrolled-${theme}.png`) });
+    }
+  });
+
+  for (const sshCase of SSH_CASES) {
+    for (const theme of ["light", "dark"] as const) {
+      test(`the SSH card puts its answer on the footer button: ${sshCase.name}, ${theme}`, async () => {
+        await resize(app, page, 1360, 860);
+        await harness(page, (h, arg) => h.mount(arg as never), {
+          theme,
+          ssh: {
+            gitError: sshCase.gitError,
+            proposal: {
+              id: "contrived", hostname: "github.com", port: 22, algorithm: "ssh-ed25519",
+              fingerprint: "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU",
+              sourceUrl: "https://api.github.com/meta", message: "",
+              keyExchange: { algorithm: "mlkem768x25519-sha256", postQuantum: true, clientSupportsPostQuantum: true },
+              ...sshCase.proposal
+            }
+          }
+        });
+        await settled(page);
+        await pickNextWeb(page);
+        const submit = page.locator(".clone-dialog__submit");
+        await expect(submit).toBeEnabled();
+        await submit.click();
+        const card = page.locator(".ssh-trust");
+        await expect(card).toBeVisible();
+        await expect(submit).toHaveText(sshCase.footer);
+        // The colour a person sees, not the class: a class that lost the
+        // cascade once shipped an orange "green" button.
+        const greenOf = (el: Element) => getComputedStyle(el).backgroundColor ===
+          getComputedStyle(document.documentElement).getPropertyValue("--status-ok").trim().replace(/^#(..)(..)(..)$/, (_m, r, g, b) => `rgb(${parseInt(r, 16)}, ${parseInt(g, 16)}, ${parseInt(b, 16)})`);
+        // Off the button first: the click left the pointer on it, and hover
+        // paints a deeper shade.
+        await page.mouse.move(0, 0);
+        await expect.poll(() => submit.evaluate(greenOf)).toBe(sshCase.green);
+        // The card scrolled itself into view inside the dialog body.
+        const geometry = () => page.evaluate(() => {
+          const body = document.querySelector<HTMLElement>(".clone-dialog__body")!;
+          const card = document.querySelector<HTMLElement>(".ssh-trust")!;
+          const b = body.getBoundingClientRect();
+          const c = card.getBoundingClientRect();
+          return { cardTop: Math.round(c.top), cardBottom: Math.round(c.bottom), bodyTop: Math.round(b.top), bodyBottom: Math.round(b.bottom), scrollTop: body.scrollTop, scrollHeight: body.scrollHeight, clientHeight: body.clientHeight };
+        });
+        await expect.poll(async () => {
+          const g = await geometry();
+          // The whole card, verdict and other ways included, once the
+          // answer has landed and the card has grown.
+          return g.cardTop >= g.bodyTop - 1 && g.cardBottom <= g.bodyBottom + 1;
+        }, { message: JSON.stringify(await geometry()), timeout: 3_000 }).toBe(true);
+        const shots = process.env["PWRGIT_HARNESS_SHOTS"];
+        if (shots) {
+          mkdirSync(shots, { recursive: true });
+          await page.mouse.move(0, 0);
+          await page.waitForTimeout(400);
+          await page.locator(".clone-dialog").screenshot({ path: join(shots, `${sshCase.name}-${theme}.png`) });
+          if (sshCase.name === "ssh-key-rotated" && theme === "light") {
+            await card.getByRole("button", { name: "Show key" }).click();
+            await page.locator(".clone-dialog").screenshot({ path: join(shots, `${sshCase.name}-key-${theme}.png`) });
+          }
+        }
+      });
+    }
+  }
 
   test("arrowing onto a row asks for its instance's accounts before the pick", async () => {
     await resize(app, page, 1360);

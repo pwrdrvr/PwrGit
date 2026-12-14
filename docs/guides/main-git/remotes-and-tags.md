@@ -230,13 +230,32 @@ still rewrites the message through `safePullError`.
 ## SSH host approval
 
 `ssh-host-trust.ts` keeps scanned keys in expiring, window-bound proposals.
+Design: `design/SSH First Connection - UX Review.dc.html`.
 
 - The renderer approves an opaque proposal ID. It never submits key bytes or
   a known_hosts path.
-- Inspection sends no account credentials.
-- Approval appends only the displayed key. It refuses existing trust entries,
-  published-key mismatches, and configuration or trust changes since
-  inspection.
+- Inspection sends no account credentials. Its key-exchange probe connects
+  with an empty known_hosts and strict checking, so SSH stops before
+  authentication.
+- `classifyHostKey` decides every verdict, and
+  `ssh-host-trust.model.test.ts` holds it to an oracle. A published list that
+  lacks the offered key is `mismatch`, whatever else is true. Revoked, CA or
+  unreadable entries, or a saved key the server still offers, are
+  `existing-key`. Both refuse.
+- **A saved key is replaced only when the server no longer offers it.** The
+  verdict is `changed-published` when the forge publishes the new key (one
+  click), else `changed-unverified` (the user ticks that they confirmed the
+  change). Only plain lines of `~/.ssh/known_hosts` at the lines
+  `ssh-keygen -F` reported are removed, each re-checked for the stale key.
+  The rest of the file keeps its bytes and order, the old file is kept as
+  `known_hosts.old`, and the new one lands by rename. An entry in any other
+  file goes to the terminal.
+- Approval refuses configuration or trust changes since inspection.
+- Published key lists cover only `publishesSshHostKeys` (`@pwrgit/shared`):
+  github.com and gitlab.com on port 22. Green is for those alone; trusting
+  still needs a click, and nothing trusts on its own.
+- **Post-quantum means the key exchange, never the host key.** The card
+  reports the method SSH negotiated (`SshKeyExchange`); no host key algorithm
+  (Ed25519, ECDSA P-256/P-384/P-521, RSA) is post-quantum.
 - Keep the terminal fallback for custom SSH commands, proxy routing, aliases
-  and trust files. Do not bypass those settings or replace existing keys to
-  make a clone succeed.
+  and trust files. Do not bypass those settings to make a clone succeed.
