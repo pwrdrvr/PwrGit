@@ -61,6 +61,9 @@ on stdin); `sign-in.property.test.ts` is its model.
 - **Tokens go on stdin**, never argv; pass them as `secrets` to the runner.
 - **Open only a URL on the attempt's own host** (`forgeSignInVerificationUrl`).
 - **One attempt per host**, and every spawn it makes takes its abort signal.
+- **An attempt outlives its door.** Unmounting never cancels; a remounted door
+  resumes via `forge:signInCurrent`. Only Cancel, a newer attempt, the CLI's
+  timeout or quit ends one.
 - Never test a real login against the developer's keychain; a throwaway
   `GLAB_CONFIG_DIR` does not isolate glab's keyring writes.
 

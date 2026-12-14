@@ -1706,6 +1706,14 @@ export interface Commands {
     req: { kind: ForgeKind; host: string; token: string };
     res: { account?: string };
   };
+  /**
+   * The browser sign-in still running on a host, as its latest step — what a
+   * door that remounted resumes from. Null when none is running.
+   */
+  "forge:signInCurrent": {
+    req: { host: string };
+    res: { event: ForgeSignInEvent | null };
+  };
   /** Stop a browser sign-in and the CLI it started. Unknown ids are a no-op. */
   "forge:signInCancel": {
     req: { attemptId: string };

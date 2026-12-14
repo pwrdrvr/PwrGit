@@ -28,6 +28,8 @@ import { ForgeSignInService, type SignInRecipe } from "./sign-in";
  *    the attempt's own host.
  * 5. **A token never leaves.** No event, no thrown message, carries it.
  * 6. **GitLab self-managed has no browser door.** Refused, with no process.
+ * 7. **A remounted door resumes the live attempt.** `current(host)` is the
+ *    latest step of the attempt still running there, or null.
  *
  * Simulated: the CLIs (`run` is a promise this test settles, and `onStderr`
  * output is a captured phrasing), and the probe (`readStatus` reads the
@@ -226,6 +228,16 @@ async function replay(ops: Op[], off: readonly string[] = []): Promise<void> {
 
     // Promise 1.
     for (const { host } of HOSTS) expect(live(host).length).toBeLessThanOrEqual(1);
+    // Promise 7: what a remounted door resumes from is the live attempt's
+    // latest step, never a finished or replaced one.
+    for (const { host } of HOSTS) {
+      const resumable = service.current(host);
+      if (resumable === null) continue;
+      const mine = events.filter((event) => event.attemptId === resumable.attemptId);
+      expect(mine.some((event) => ["done", "failed", "cancelled"].includes(event.phase))).toBe(false);
+      expect(resumable.phase).toBe(mine[mine.length - 1]?.phase);
+      expect(resumable.host).toBe(host);
+    }
     // `glab auth login --stdin` stores anything, so a GitLab token the
     // host refused must never reach a store.
     expect(

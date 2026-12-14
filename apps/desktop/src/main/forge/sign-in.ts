@@ -159,6 +159,9 @@ type Attempt = {
   host: string;
   controller: AbortController;
   cancelled: boolean;
+  /** The last step a browser attempt emitted, so a door that remounts (a
+   *  Setup chip switched away and back, a row re-keyed) can pick it up. */
+  last?: ForgeSignInEvent;
 };
 
 export class ForgeSignInService {
@@ -238,6 +241,24 @@ export class ForgeSignInService {
     }
   }
 
+  /**
+   * The browser sign-in still running on `host`, as its latest step, or null.
+   *
+   * An attempt outlives the door that started it: unmounting a door (Setup
+   * shows one forge's panel at a time) must not kill a CLI waiting on a code
+   * the reader is typing into a browser. A remounted door asks here and
+   * resumes; only Cancel, a newer attempt on the host, the CLI's own timeout
+   * or quitting ends it.
+   */
+  current(rawHost: unknown): ForgeSignInEvent | null {
+    const host = typeof rawHost === "string" ? canonicalForgeHostname(rawHost) : null;
+    if (host === null) return null;
+    const attempt = this.byHost.get(host);
+    const last = attempt?.last;
+    if (attempt === undefined || attempt.cancelled || last === undefined) return null;
+    return last.phase === "starting" || last.phase === "code" || last.phase === "verifying" ? last : null;
+  }
+
   /** Stop an attempt and its CLI. Unknown or finished ids are a no-op. */
   cancel(attemptId: unknown): void {
     if (typeof attemptId !== "string") return;
@@ -289,7 +310,13 @@ export class ForgeSignInService {
     const recipe = this.recipes[kind];
     const base = { attemptId: attempt.id, kind, host };
     const emit = (event: Omit<ForgeSignInEvent, "attemptId" | "kind" | "host">): void => {
-      this.deps.emit({ ...base, ...event });
+      const full: ForgeSignInEvent = { ...base, ...event };
+      // A step without the code keeps the code: `verifying` must still let a
+      // remounted door show what it is waiting on until it lands.
+      attempt.last = event.phase === "verifying" && attempt.last?.code !== undefined
+        ? { ...full, code: attempt.last.code, ...(attempt.last.url === undefined ? {} : { url: attempt.last.url }) }
+        : full;
+      this.deps.emit(full);
     };
     emit({ phase: "starting" });
     let output = "";
@@ -451,6 +478,7 @@ export function registerForgeSignInHandlers(bus: CommandBus, service: ForgeSignI
       return refusal(cause);
     }
   });
+  bus.register("forge:signInCurrent", async (req) => ok({ event: service.current(req.host) }));
   bus.register("forge:signInCancel", async (req) => {
     service.cancel(req.attemptId);
     return ok(null);

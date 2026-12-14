@@ -127,10 +127,12 @@ describe("ForgesSettings", () => {
     await render([forge()]);
 
     expect(mocks.dispatch).toHaveBeenCalledWith("forge:status", undefined);
-    // Both the cached read and the refresh go over the bus.
+    // Both the cached read and the refresh go over the bus. A sign-in door
+    // also asks main, once as it mounts, whether a sign-in is already running
+    // on its host (a map read in main, never a probe).
     expect(
       new Set(mocks.dispatch.mock.calls.map((call) => call[0]))
-    ).toEqual(new Set(["forge:hosts", "forge:status"]));
+    ).toEqual(new Set(["forge:hosts", "forge:status", "forge:signInCurrent"]));
     expect(statusCalls()).toHaveLength(2);
     expect(container.textContent).toContain("GitHub");
     expect(container.textContent).toContain("Connected");

@@ -217,8 +217,12 @@ export function ForgeProductSection(props: {
     // status are separate reads, and a row that landed first would show a
     // sign-in button under "signed in as …".
     const answered = answeredByHost.get(row.host);
+    // Never where an environment token is the credential: the CLI's own
+    // sign-in would store a token PwrGit's reads then ignore in favour of the
+    // env one, and fail for a reason the door could not name.
     const offersSignIn =
-      probed && row.enabled && answered !== undefined && answered.enabled && !answered.loggedIn;
+      probed && row.enabled && row.tokenEnv === undefined &&
+      answered !== undefined && answered.enabled && !answered.loggedIn;
     return { row, connected, needsSignIn, offersSignIn };
   });
   /**

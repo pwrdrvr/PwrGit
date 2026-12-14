@@ -78,6 +78,22 @@ export function foldSignInEvent(
   }
 }
 
+/**
+ * The view a door resumes into from main's latest step for its host
+ * (`forge:signInCurrent`), or null when there is nothing to resume.
+ */
+export function resumeSignInView(event: ForgeSignInEvent | null | undefined): ForgeSignInView | null {
+  if (event === null || event === undefined) return null;
+  if (event.phase !== "starting" && event.phase !== "code" && event.phase !== "verifying") return null;
+  return {
+    step: "browser",
+    attemptId: event.attemptId,
+    phase: event.phase,
+    ...(event.code === undefined ? {} : { code: event.code }),
+    ...(event.url === undefined ? {} : { url: event.url })
+  };
+}
+
 /** A door's state and the actions that move it. */
 function useForgeSignIn(kind: ForgeKind, host: string) {
   const [view, setView] = useState<ForgeSignInView>({ step: "idle" });
@@ -90,16 +106,23 @@ function useForgeSignIn(kind: ForgeKind, host: string) {
     const stop = subscribe("forge:signInChanged", (event) => {
       setView((current) => foldSignInEvent(current, host, event));
     });
+    // Pick up a sign-in already running on this host. Unmounting a door does
+    // NOT cancel its attempt: Setup shows one forge's panel at a time, and
+    // switching chips while a code waits in the browser used to kill the CLI
+    // the reader was about to approve. Only Cancel, a newer attempt on the
+    // host, the CLI's own timeout or quitting ends one.
+    void Promise.resolve()
+      .then(() => dispatch("forge:signInCurrent", { host }))
+      .then((result) => {
+        if (!mounted.current || result?.ok !== true) return;
+        const resumed = resumeSignInView(result.value?.event);
+        if (resumed === null) return;
+        setView((current) => (current.step === "idle" ? resumed : current));
+      })
+      .catch(() => {});
     return () => {
       mounted.current = false;
       stop();
-      // A door that goes away mid-flow (the card folded is fine — it stays
-      // mounted — but a host row removed, or the window closed) must not
-      // leave a CLI waiting fifteen minutes on a code nobody can see.
-      const current = viewRef.current;
-      if (current.step === "browser" && current.attemptId !== undefined) {
-        void dispatch("forge:signInCancel", { attemptId: current.attemptId }).catch(() => {});
-      }
     };
   }, [host]);
 
@@ -107,12 +130,22 @@ function useForgeSignIn(kind: ForgeKind, host: string) {
     setView({ step: "browser", phase: "starting" });
     void dispatch("forge:signInStart", { kind, host })
       .then((result) => {
-        if (!mounted.current) return;
+        if (!mounted.current) {
+          // Unmounted before the reply: the attempt is resumable, so leave it.
+          return;
+        }
         if (!result.ok) {
           setView({ step: "failed", via: "browser", message: result.error.message });
           return;
         }
         const attemptId = result.value.attemptId;
+        // Cancelled (or moved on) before the reply named the attempt: nothing
+        // else will ever stop it, so stop it here rather than leave a CLI
+        // polling for fifteen minutes on a code nobody sees.
+        if (viewRef.current.step !== "browser") {
+          void dispatch("forge:signInCancel", { attemptId }).catch(() => {});
+          return;
+        }
         setView((current) => {
           if (current.step !== "browser" || current.attemptId === attemptId) return current;
           // Adopted another window's attempt on this host before the reply
@@ -200,6 +233,7 @@ export function ForgeSignInDoor(props: {
   const [copied, setCopied] = useState(false);
   const returnFocus = useRef<"browser" | "token" | null>(null);
   const tokenErrorId = useId();
+  const codeId = useId();
 
   // Self-managed GitLab: the token form is the door, not a second choice.
   const startedWithToken = useRef(false);
@@ -208,7 +242,7 @@ export function ForgeSignInDoor(props: {
       startedWithToken.current = true;
       door.openToken();
     }
-  }, [props.startWithToken, methods.token, door]);
+  }, [props.startWithToken, methods.token, door.openToken]);
 
   // Keyed on `view.step` alone: a parent re-rendering with a new callback
   // must not re-announce the same success.
@@ -257,10 +291,15 @@ export function ForgeSignInDoor(props: {
           <span className="forge-door__lead">
             Enter this code on {host} to let <code>{cli}</code> sign in:
           </span>
-          <span className="forge-door__code">{viewCode}</span>
+          <span className="forge-door__code" id={codeId}>
+            {viewCode}
+          </span>
           <div className="settings-field__actions">
             <button
               ref={copyButton}
+              // Focus lands here when the code appears; the description is
+              // how a screen reader hears the code it is about to copy.
+              aria-describedby={codeId}
               className="settings-button settings-button--primary"
               type="button"
               onClick={() => {
