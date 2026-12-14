@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.77.0 - 2026-12-13
+
+- Forges - Sign in to GitHub, GitLab, and GitCafe from Settings using your browser or a token. Credentials stay with the forge CLI.
+- Git operations - Keep sanitized Git output available for failed pulls and activities that finish quickly.
+- Linux windows - Use PwrGit’s title bar in auxiliary windows, including the Agent Access consent window.
+
 ## v0.76.1 - 2026-12-12
 
 - Linux updates - Keep administrator authorization working after an in-app restart and report canceled or failed DEB installs accurately.
