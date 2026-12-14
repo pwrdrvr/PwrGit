@@ -11,7 +11,9 @@ import {
   githubHttpsToSsh,
   inspectSshPushRecovery,
   inspectSshRemoteRecovery,
+  resolveSshRecoveryEnv,
   SSH_RECOVERY_COMMAND,
+  SSH_RECOVERY_OPENSSH_OPTIONS,
   testSshRemoteRecovery
 } from "./ssh-remote-recovery";
 
@@ -37,6 +39,10 @@ function configuredGit(
     pushRemote?: string;
     /** `remote.pushDefault`. */
     pushDefault?: string;
+    /** `core.sshCommand`. */
+    coreSshCommand?: string;
+    /** `ssh.variant`. */
+    sshVariant?: string;
   } = {}
 ): GitExec {
   // `git config --get` of an unset key exits 1 with no output.
@@ -51,6 +57,16 @@ function configuredGit(
     }
     if (command === "config --get remote.pushDefault") {
       return configValue(options.pushDefault);
+    }
+    if (command === "config --null --get-regexp ^(core\\.sshcommand|ssh\\.variant)$") {
+      const records: string[] = [];
+      if (options.coreSshCommand !== undefined) {
+        records.push(`core.sshcommand\n${options.coreSshCommand}\0`);
+      }
+      if (options.sshVariant !== undefined) {
+        records.push(`ssh.variant\n${options.sshVariant}\0`);
+      }
+      return records.length === 0 ? output("", 1) : output(records.join(""));
     }
     if (command === "remote get-url origin") return output(`${recovery.httpsUrl}\n`);
     if (args[0] === "remote" && args[1] === "get-url") {
@@ -146,7 +162,7 @@ describe("GitHub SSH remote recovery", () => {
     const git = configuredGit();
 
     await expect(
-      testSshRemoteRecovery(git, "/repo", recovery)
+      testSshRemoteRecovery(git, "/repo", recovery, undefined, {})
     ).resolves.toEqual(ok(undefined));
     const testCall = vi
       .mocked(git)
@@ -157,12 +173,171 @@ describe("GitHub SSH remote recovery", () => {
       expect.objectContaining({
         signal: expect.any(AbortSignal),
         killSignal: "SIGKILL",
-        env: { GIT_SSH_COMMAND: SSH_RECOVERY_COMMAND }
+        env: {
+          SSH_ASKPASS_REQUIRE: "never",
+          GIT_SSH_COMMAND: SSH_RECOVERY_COMMAND
+        }
       })
     ]);
     expect(vi.mocked(git).mock.calls.some(([args]) => args[0] === "fetch")).toBe(
       false
     );
+  });
+
+  it("honors core.sshCommand with ssh.variant=ssh (e.g. Riser) instead of forcing bare ssh", async () => {
+    const git = configuredGit({
+      coreSshCommand: "/Users/dev/.local/bin/riser",
+      sshVariant: "ssh"
+    });
+
+    await expect(
+      testSshRemoteRecovery(git, "/repo", recovery, undefined, {})
+    ).resolves.toEqual(ok(undefined));
+    const testCall = vi
+      .mocked(git)
+      .mock.calls.find(([args]) => args[0] === "ls-remote");
+    expect(testCall?.[2]?.env).toEqual({
+      SSH_ASKPASS_REQUIRE: "never",
+      GIT_SSH_COMMAND: `/Users/dev/.local/bin/riser ${SSH_RECOVERY_OPENSSH_OPTIONS}`
+    });
+  });
+
+  it("honors GIT_SSH_COMMAND over core.sshCommand and skips git config when both env vars are set", async () => {
+    const git = configuredGit({
+      coreSshCommand: "/ignored/core-ssh",
+      sshVariant: "simple"
+    });
+
+    await expect(
+      testSshRemoteRecovery(git, "/repo", recovery, undefined, {
+        GIT_SSH_COMMAND: "/custom/riser --profile work",
+        GIT_SSH_VARIANT: "ssh"
+      })
+    ).resolves.toEqual(ok(undefined));
+    expect(
+      vi.mocked(git).mock.calls.some(
+        ([args]) => args[0] === "config" && args[1] === "--null"
+      )
+    ).toBe(false);
+    const testCall = vi
+      .mocked(git)
+      .mock.calls.find(([args]) => args[0] === "ls-remote");
+    expect(testCall?.[2]?.env).toEqual({
+      SSH_ASKPASS_REQUIRE: "never",
+      GIT_SSH_COMMAND: `/custom/riser --profile work ${SSH_RECOVERY_OPENSSH_OPTIONS}`
+    });
+  });
+
+  it("resolves OpenSSH, custom wrappers, GIT_SSH, and non-OpenSSH variants safely", () => {
+    // Homebrew OpenSSH in core.sshCommand auto-detects as OpenSSH.
+    expect(
+      resolveSshRecoveryEnv({
+        coreSshCommand: "/opt/homebrew/bin/ssh -i ~/.ssh/work"
+      })
+    ).toEqual({
+      SSH_ASKPASS_REQUIRE: "never",
+      GIT_SSH_COMMAND: `/opt/homebrew/bin/ssh -i ~/.ssh/work ${SSH_RECOVERY_OPENSSH_OPTIONS}`
+    });
+
+    // Windows OpenSSH path inside double quotes auto-detects as OpenSSH.
+    expect(
+      resolveSshRecoveryEnv({
+        coreSshCommand: '"C:\\Program Files\\OpenSSH\\ssh.exe" -i key'
+      })
+    ).toEqual({
+      SSH_ASKPASS_REQUIRE: "never",
+      GIT_SSH_COMMAND: `"C:\\Program Files\\OpenSSH\\ssh.exe" -i key ${SSH_RECOVERY_OPENSSH_OPTIONS}`
+    });
+
+    // GIT_SSH with spaces and quotes is POSIX-quoted when OpenSSH.
+    expect(
+      resolveSshRecoveryEnv({
+        env: { GIT_SSH: "/Applications/My 'Tools'/ssh" }
+      })
+    ).toEqual({
+      SSH_ASKPASS_REQUIRE: "never",
+      GIT_SSH_COMMAND: `'/Applications/My '\\''Tools'\\''/ssh' ${SSH_RECOVERY_OPENSSH_OPTIONS}`
+    });
+
+    // PuTTY/plink in GIT_SSH stays untouched (no GIT_SSH_COMMAND override).
+    expect(
+      resolveSshRecoveryEnv({
+        env: { GIT_SSH: "C:\\Program Files\\PuTTY\\plink.exe" }
+      })
+    ).toEqual({
+      SSH_ASKPASS_REQUIRE: "never"
+    });
+
+    // Non-OpenSSH variants and unsafe shell syntax leave GIT_SSH_COMMAND unset.
+    for (const config of [
+      { coreSshCommand: "/Users/dev/.local/bin/riser" },
+      { coreSshCommand: "ssh -i key", sshVariant: "simple" },
+      { coreSshCommand: "ssh -i key", sshVariant: "plink" },
+      { coreSshCommand: "ssh -i key --", sshVariant: "ssh" },
+      { coreSshCommand: "ssh -i key '--'", sshVariant: "ssh" },
+      { coreSshCommand: "ssh -i key -- 2>/dev/null", sshVariant: "ssh" },
+      { coreSshCommand: "(ssh -i key", sshVariant: "ssh" },
+      { coreSshCommand: "ssh -i $(echo foo", sshVariant: "ssh" },
+      { coreSshCommand: "ssh <<EOF", sshVariant: "ssh" },
+      { coreSshCommand: "{ ssh -i key; }", sshVariant: "ssh" },
+      { coreSshCommand: "if true; then ssh; fi", sshVariant: "ssh" },
+      { coreSshCommand: "2>/dev/null", sshVariant: "ssh" },
+      { coreSshCommand: "ssh -i `echo foo", sshVariant: "ssh" },
+      { coreSshCommand: 'ssh -i "unterminated', sshVariant: "ssh" },
+      { coreSshCommand: "ssh -i key;", sshVariant: "ssh" },
+      { coreSshCommand: "ssh\n-i key", sshVariant: "ssh" },
+      { env: { GIT_SSH_COMMAND: 'echo "Host key verification failed." >&2; exit 1 #' }, sshVariant: "ssh" },
+      { env: { GIT_SSH_COMMAND: "" } }
+    ]) {
+      expect(resolveSshRecoveryEnv(config)).toEqual({
+        SSH_ASKPASS_REQUIRE: "never"
+      });
+    }
+
+    // Quoted or escaped `=` before ssh is a command name, not an env assignment.
+    expect(resolveSshRecoveryEnv({ coreSshCommand: "F'O'O=1 ssh" })).toEqual({
+      SSH_ASKPASS_REQUIRE: "never"
+    });
+    expect(resolveSshRecoveryEnv({ coreSshCommand: "FOO\\=1 ssh" })).toEqual({
+      SSH_ASKPASS_REQUIRE: "never"
+    });
+
+    // Windows case-insensitive env lookup and duplicate-key clearing.
+    expect(
+      resolveSshRecoveryEnv({
+        env: {
+          Git_Ssh_Command: "/Users/dev/.local/bin/riser",
+          git_ssh_variant: "ssh",
+          ssh_askpass_require: "force"
+        },
+        caseInsensitiveEnv: true
+      })
+    ).toEqual({
+      SSH_ASKPASS_REQUIRE: "never",
+      ssh_askpass_require: undefined,
+      GIT_SSH_COMMAND: `/Users/dev/.local/bin/riser ${SSH_RECOVERY_OPENSSH_OPTIONS}`,
+      Git_Ssh_Command: undefined
+    });
+  });
+
+  it("does not mask a valueless local core.sshCommand with a lower-precedence value", async () => {
+    const base = configuredGit();
+    const git: GitExec = vi.fn((args, cwd, options) => {
+      if (args.join(" ") === "config --null --get-regexp ^(core\\.sshcommand|ssh\\.variant)$") {
+        return output("core.sshcommand\n/usr/bin/ssh\0ssh.variant\nssh\0core.sshcommand\0");
+      }
+      return base(args, cwd, options);
+    });
+
+    await expect(
+      testSshRemoteRecovery(git, "/repo", recovery, undefined, {})
+    ).resolves.toEqual(ok(undefined));
+    const testCall = vi
+      .mocked(git)
+      .mock.calls.find(([args]) => args[0] === "ls-remote");
+    expect(testCall?.[2]?.env).toEqual({
+      SSH_ASKPASS_REQUIRE: "never"
+    });
   });
 
   it("rejects a stale or renderer-modified candidate before network access", async () => {
@@ -196,7 +371,7 @@ describe("GitHub SSH remote recovery", () => {
       });
     });
 
-    const pending = testSshRemoteRecovery(git, "/repo", recovery, 250);
+    const pending = testSshRemoteRecovery(git, "/repo", recovery, 250, {});
     await vi.advanceTimersByTimeAsync(250);
     await expect(pending).resolves.toMatchObject({
       ok: false,

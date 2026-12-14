@@ -12,8 +12,475 @@ export const SSH_RECOVERY_TEST_TIMEOUT_MS = 15_000;
 // BatchMode prevents password, passphrase, and host-key confirmation prompts
 // from reopening the GUI process's controlling terminal. User ~/.ssh/config,
 // ssh-agent identities, ProxyJump, and host aliases still apply.
-export const SSH_RECOVERY_COMMAND =
-  "ssh -oBatchMode=yes -oNumberOfPasswordPrompts=0 -oConnectTimeout=10 -oConnectionAttempts=1";
+export const SSH_RECOVERY_OPENSSH_OPTIONS =
+  "-oBatchMode=yes -oNumberOfPasswordPrompts=0 -oConnectTimeout=10 -oConnectionAttempts=1";
+
+export const SSH_RECOVERY_COMMAND = `ssh ${SSH_RECOVERY_OPENSSH_OPTIONS}`;
+
+// Git's connect.c recognizes these explicit non-OpenSSH ssh.variant values;
+// "auto" auto-detects from the executable basename, and any other value is
+// treated as OpenSSH ("ssh").
+const NON_OPENSSH_VARIANTS = new Set([
+  "simple",
+  "plink",
+  "putty",
+  "tortoiseplink"
+]);
+
+const SHELL_COMMAND_SEPARATORS = new Set([";", ";;", "&", "&&", "|", "||", "|&", "(", ")"]);
+const SHELL_RESERVED_WORDS = new Set([
+  "{",
+  "}",
+  "!",
+  "if",
+  "then",
+  "else",
+  "elif",
+  "fi",
+  "do",
+  "done",
+  "case",
+  "esac",
+  "in",
+  "for",
+  "while",
+  "until"
+]);
+
+function posixSingleQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+function isOpenSshBinaryName(executable: string): boolean {
+  const lastSep = Math.max(executable.lastIndexOf("/"), executable.lastIndexOf("\\"));
+  const base = (lastSep >= 0 ? executable.slice(lastSep + 1) : executable).toLowerCase();
+  const withoutExe = base.endsWith(".exe") ? base.slice(0, -4) : base;
+  return withoutExe === "ssh";
+}
+
+type ShellToken = {
+  text: string;
+  kind: "word" | "operator" | "io_number";
+  hadQuotesOrEscape: boolean;
+  isEnvAssignment: boolean;
+};
+
+type ShellCommandAnalysis = {
+  canAppendOptions: boolean;
+  simpleCommandExecutable: string | null;
+};
+
+/**
+ * Inspect a `GIT_SSH_COMMAND` / `core.sshCommand` shell string (which Git runs
+ * via POSIX `sh -c`) to determine whether OpenSSH options can be safely
+ * appended at the end and, for simple commands, what executable runs.
+ */
+function analyzeShellCommand(command: string): ShellCommandAnalysis {
+  if (command.trim() === "" || /[\r\n\0]/.test(command)) {
+    return { canAppendOptions: false, simpleCommandExecutable: null };
+  }
+
+  const tokens: ShellToken[] = [];
+  let quote: "'" | '"' | null = null;
+  let escaped = false;
+  let inWord = false;
+  let hadQuotesOrEscape = false;
+  let pureDigitsUnquoted = true;
+  let envVarValid = true;
+  let envHasEquals = false;
+  let buf = "";
+  let sawComment = false;
+  let sawOperator = false;
+  let sawBacktick = false;
+  let sawHeredoc = false;
+  let parenDepth = 0;
+
+  const flushWord = (beforeRedir = false): void => {
+    if (!inWord) return;
+    const isIoNumber = beforeRedir && pureDigitsUnquoted && buf.length > 0;
+    tokens.push({
+      text: buf,
+      kind: isIoNumber ? "io_number" : "word",
+      hadQuotesOrEscape,
+      isEnvAssignment: !isIoNumber && envHasEquals && envVarValid
+    });
+    buf = "";
+    inWord = false;
+    hadQuotesOrEscape = false;
+    pureDigitsUnquoted = true;
+    envVarValid = true;
+    envHasEquals = false;
+  };
+
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]!;
+    if (quote === "'") {
+      if (ch === "'") {
+        quote = null;
+      } else {
+        buf += ch;
+      }
+      continue;
+    }
+    if (quote === '"') {
+      if (escaped) {
+        // In POSIX double quotes, `\` escapes only `"`, `\`, `$`, and `` ` ``.
+        // Any other `\x` (including Windows drive paths) keeps the backslash.
+        if (ch === '"' || ch === "\\" || ch === "$" || ch === "`") {
+          buf += ch;
+        } else {
+          buf += `\\${ch}`;
+        }
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === "`") {
+        sawBacktick = true;
+        break;
+      } else if (ch === '"') {
+        quote = null;
+      } else {
+        buf += ch;
+      }
+      continue;
+    }
+
+    if (escaped) {
+      buf += ch;
+      inWord = true;
+      hadQuotesOrEscape = true;
+      pureDigitsUnquoted = false;
+      if (!envHasEquals) envVarValid = false;
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\") {
+      escaped = true;
+      inWord = true;
+      hadQuotesOrEscape = true;
+      pureDigitsUnquoted = false;
+      if (!envHasEquals) envVarValid = false;
+      continue;
+    }
+    if (ch === "`") {
+      sawBacktick = true;
+      break;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      inWord = true;
+      hadQuotesOrEscape = true;
+      pureDigitsUnquoted = false;
+      if (!envHasEquals) envVarValid = false;
+      continue;
+    }
+    if (ch === " " || ch === "\t") {
+      flushWord();
+      continue;
+    }
+    if (ch === "#" && !inWord) {
+      sawComment = true;
+      break;
+    }
+    if (
+      ch === ";" ||
+      ch === "&" ||
+      ch === "|" ||
+      ch === "(" ||
+      ch === ")" ||
+      ch === "<" ||
+      ch === ">"
+    ) {
+      flushWord(ch === "<" || ch === ">");
+      const next = command[i + 1];
+      let op = ch;
+      if (
+        (ch === "&" && next === "&") ||
+        (ch === "|" && (next === "|" || next === "&")) ||
+        (ch === ";" && next === ";") ||
+        (ch === "<" && (next === "<" || next === "&" || next === ">")) ||
+        (ch === ">" && (next === ">" || next === "&" || next === "|"))
+      ) {
+        op = `${ch}${next}`;
+        i += 1;
+      }
+      if (op === "(") {
+        parenDepth += 1;
+      } else if (op === ")") {
+        parenDepth -= 1;
+        if (parenDepth < 0) {
+          return { canAppendOptions: false, simpleCommandExecutable: null };
+        }
+      } else if (op === "<<") {
+        sawHeredoc = true;
+        break;
+      }
+      tokens.push({
+        text: op,
+        kind: "operator",
+        hadQuotesOrEscape: false,
+        isEnvAssignment: false
+      });
+      sawOperator = true;
+      continue;
+    }
+
+    if (ch < "0" || ch > "9") {
+      pureDigitsUnquoted = false;
+    }
+    if (!envHasEquals) {
+      if (ch === "=") {
+        envHasEquals = buf.length > 0 && envVarValid;
+        if (!envHasEquals) envVarValid = false;
+      } else if (buf.length === 0) {
+        if (!/[A-Za-z_]/.test(ch)) envVarValid = false;
+      } else if (!/[A-Za-z0-9_]/.test(ch)) {
+        envVarValid = false;
+      }
+    }
+
+    buf += ch;
+    inWord = true;
+  }
+
+  if (quote !== null || escaped || sawBacktick || sawHeredoc || parenDepth !== 0) {
+    return { canAppendOptions: false, simpleCommandExecutable: null };
+  }
+  flushWord();
+
+  if (tokens.length === 0) {
+    return { canAppendOptions: false, simpleCommandExecutable: null };
+  }
+
+  const last = tokens[tokens.length - 1]!;
+  // Find the start of the trailing command segment after the last separator.
+  let segmentStart = 0;
+  for (let i = tokens.length - 1; i >= 0; i -= 1) {
+    const token = tokens[i]!;
+    if (token.kind === "operator" && SHELL_COMMAND_SEPARATORS.has(token.text)) {
+      segmentStart = i + 1;
+      break;
+    }
+  }
+
+  let segmentExecutable: ShellToken | null = null;
+  let lastCommandWord: ShellToken | null = null;
+  for (let i = segmentStart; i < tokens.length; i += 1) {
+    const token = tokens[i]!;
+    if (token.kind === "io_number") {
+      continue;
+    }
+    if (token.kind === "operator") {
+      // Skip redirection target token (`> file`, `2>&1`, etc.).
+      i += 1;
+      continue;
+    }
+    if (segmentExecutable === null && token.isEnvAssignment) {
+      continue;
+    }
+    if (segmentExecutable === null) {
+      segmentExecutable = token;
+    }
+    lastCommandWord = token;
+  }
+
+  const lastIsReservedWord =
+    !last.hadQuotesOrEscape && SHELL_RESERVED_WORDS.has(last.text);
+  const execIsReservedWord =
+    segmentExecutable !== null &&
+    !segmentExecutable.hadQuotesOrEscape &&
+    SHELL_RESERVED_WORDS.has(segmentExecutable.text);
+
+  const canAppendOptions =
+    !sawComment &&
+    last.kind === "word" &&
+    lastCommandWord !== null &&
+    lastCommandWord.text !== "--" &&
+    !lastIsReservedWord &&
+    segmentExecutable !== null &&
+    !execIsReservedWord;
+
+  return {
+    canAppendOptions,
+    simpleCommandExecutable:
+      !sawOperator && !sawComment && segmentExecutable !== null && !execIsReservedWord
+        ? segmentExecutable.text
+        : null
+  };
+}
+
+function readEnvVar(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  caseInsensitive: boolean
+): string | undefined {
+  if (!caseInsensitive) return env[name];
+  if (Object.prototype.hasOwnProperty.call(env, name)) return env[name];
+  const upper = name.toUpperCase();
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === upper) return env[key];
+  }
+  return env[name];
+}
+
+function clearDifferentlyCasedKeys(
+  env: NodeJS.ProcessEnv,
+  canonicalName: string,
+  target: Record<string, string | undefined>,
+  caseInsensitive: boolean
+): void {
+  if (!caseInsensitive) return;
+  const upper = canonicalName.toUpperCase();
+  for (const key of Object.keys(env)) {
+    if (key !== canonicalName && key.toUpperCase() === upper) {
+      target[key] = undefined;
+    }
+  }
+}
+
+export type SshRecoveryConfig = {
+  env?: NodeJS.ProcessEnv;
+  coreSshCommand?: string;
+  sshVariant?: string;
+  /** Case-insensitive env lookup/dedup (defaults to `process.platform === "win32"`). */
+  caseInsensitiveEnv?: boolean;
+};
+
+/**
+ * Resolve the environment overrides for `testSshRemoteRecovery`'s `ls-remote`
+ * probe while honoring Git's own SSH precedence (`GIT_SSH_COMMAND` ->
+ * `core.sshCommand` -> `GIT_SSH` -> `ssh`) and variant rules
+ * (`GIT_SSH_VARIANT` -> `ssh.variant` -> auto-detect).
+ *
+ * OpenSSH non-interactive/timeout options are appended only when the effective
+ * SSH client is OpenSSH-compatible and the command syntax can safely accept
+ * trailing flags. Non-OpenSSH clients (e.g. `plink`, `tortoiseplink`, `simple`)
+ * and custom wrappers without an explicit OpenSSH variant run untouched, while
+ * `SSH_ASKPASS_REQUIRE=never`, closed stdin, a detached POSIX session, and the
+ * caller's AbortSignal timeout still preserve GUI non-interactive safety.
+ */
+export function resolveSshRecoveryEnv(
+  config: SshRecoveryConfig = {}
+): Record<string, string | undefined> {
+  const env = config.env ?? {};
+  const caseInsensitive = config.caseInsensitiveEnv ?? process.platform === "win32";
+  const base: Record<string, string | undefined> = {
+    SSH_ASKPASS_REQUIRE: "never"
+  };
+  clearDifferentlyCasedKeys(env, "SSH_ASKPASS_REQUIRE", base, caseInsensitive);
+
+  const withGitSshCommand = (value: string): Record<string, string | undefined> => {
+    const next: Record<string, string | undefined> = {
+      ...base,
+      GIT_SSH_COMMAND: value
+    };
+    clearDifferentlyCasedKeys(env, "GIT_SSH_COMMAND", next, caseInsensitive);
+    return next;
+  };
+
+  const envGitSshCommand = readEnvVar(env, "GIT_SSH_COMMAND", caseInsensitive);
+  const envGitSsh = readEnvVar(env, "GIT_SSH", caseInsensitive);
+  const envGitSshVariant = readEnvVar(env, "GIT_SSH_VARIANT", caseInsensitive);
+
+  let source: "git_ssh_command" | "core_ssh_command" | "git_ssh" | "default";
+  let raw: string;
+  if (envGitSshCommand !== undefined) {
+    source = "git_ssh_command";
+    raw = envGitSshCommand;
+  } else if (config.coreSshCommand !== undefined) {
+    source = "core_ssh_command";
+    raw = config.coreSshCommand;
+  } else if (envGitSsh !== undefined) {
+    source = "git_ssh";
+    raw = envGitSsh;
+  } else {
+    source = "default";
+    raw = "ssh";
+  }
+
+  const configuredVariant = envGitSshVariant ?? config.sshVariant;
+
+  if (source === "default") {
+    const isOpenSsh =
+      configuredVariant === undefined ||
+      configuredVariant === "auto" ||
+      !NON_OPENSSH_VARIANTS.has(configuredVariant);
+    return isOpenSsh ? withGitSshCommand(SSH_RECOVERY_COMMAND) : base;
+  }
+
+  if (raw.trim() === "" || /[\r\n\0]/.test(raw)) {
+    return base;
+  }
+
+  if (source === "git_ssh") {
+    const isOpenSsh =
+      configuredVariant !== undefined && configuredVariant !== "auto"
+        ? !NON_OPENSSH_VARIANTS.has(configuredVariant)
+        : isOpenSshBinaryName(raw);
+    if (!isOpenSsh) return base;
+    return withGitSshCommand(`${posixSingleQuote(raw)} ${SSH_RECOVERY_OPENSSH_OPTIONS}`);
+  }
+
+  const analysis = analyzeShellCommand(raw);
+  if (!analysis.canAppendOptions) return base;
+  const isOpenSsh =
+    configuredVariant !== undefined && configuredVariant !== "auto"
+      ? !NON_OPENSSH_VARIANTS.has(configuredVariant)
+      : analysis.simpleCommandExecutable !== null &&
+        isOpenSshBinaryName(analysis.simpleCommandExecutable);
+  if (!isOpenSsh) return base;
+  return withGitSshCommand(`${raw} ${SSH_RECOVERY_OPENSSH_OPTIONS}`);
+}
+
+async function readGitSshConfig(
+  git: GitExec,
+  cwd: string,
+  env: NodeJS.ProcessEnv
+): Promise<Result<{ coreSshCommand?: string; sshVariant?: string }>> {
+  const caseInsensitive = process.platform === "win32";
+  if (
+    readEnvVar(env, "GIT_SSH_COMMAND", caseInsensitive) !== undefined &&
+    readEnvVar(env, "GIT_SSH_VARIANT", caseInsensitive) !== undefined
+  ) {
+    return ok({});
+  }
+  const args = [
+    "config",
+    "--null",
+    "--get-regexp",
+    "^(core\\.sshcommand|ssh\\.variant)$"
+  ];
+  const raw = await git(args, cwd);
+  if (!raw.ok) return raw;
+  if (raw.value.exitCode === 1) return ok({});
+  if (raw.value.exitCode !== 0) {
+    const checked = requireExit0(raw.value, args);
+    return checked.ok ? ok({}) : checked;
+  }
+
+  let coreSshCommand: string | undefined;
+  let sshVariant: string | undefined;
+  for (const record of raw.value.stdout.split("\0")) {
+    if (record === "") continue;
+    const sep = record.indexOf("\n");
+    if (sep < 0) {
+      // A valueless key (e.g. `[core]\n\tsshCommand` with no `=`) is a Git
+      // config error. Clear any lower-precedence value so we do not inject
+      // GIT_SSH_COMMAND and mask Git's own config diagnostic.
+      if (record === "core.sshcommand") coreSshCommand = "";
+      else if (record === "ssh.variant") sshVariant = undefined;
+      continue;
+    }
+    const key = record.slice(0, sep);
+    const value = record.slice(sep + 1);
+    if (key === "core.sshcommand") coreSshCommand = value;
+    else if (key === "ssh.variant") sshVariant = value;
+  }
+  return ok({
+    ...(coreSshCommand !== undefined ? { coreSshCommand } : {}),
+    ...(sshVariant !== undefined ? { sshVariant } : {})
+  });
+}
 
 export function githubHttpsToSsh(url: string): string | null {
   let parsed: URL;
@@ -376,10 +843,18 @@ export async function testSshRemoteRecovery(
   git: GitExec,
   cwd: string,
   reviewed: SshRemoteRecovery,
-  timeoutMs = SSH_RECOVERY_TEST_TIMEOUT_MS
+  timeoutMs = SSH_RECOVERY_TEST_TIMEOUT_MS,
+  env: NodeJS.ProcessEnv = process.env
 ): Promise<Result<void>> {
   const valid = await revalidateRecovery(git, cwd, reviewed);
   if (!valid.ok) return valid;
+
+  const sshConfig = await readGitSshConfig(git, cwd, env);
+  if (!sshConfig.ok) return sshConfig;
+  const recoveryEnv = resolveSshRecoveryEnv({
+    env,
+    ...sshConfig.value
+  });
 
   const controller = new AbortController();
   const timeoutError: PwrGitError = {
@@ -395,7 +870,7 @@ export async function testSshRemoteRecovery(
       {
         signal: controller.signal,
         killSignal: "SIGKILL",
-        env: { GIT_SSH_COMMAND: SSH_RECOVERY_COMMAND }
+        env: recoveryEnv
       }
     );
     if (!raw.ok) return raw;
