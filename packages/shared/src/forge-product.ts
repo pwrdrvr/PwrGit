@@ -323,8 +323,10 @@ export const FORGE_PRODUCTS: Readonly<Record<ForgeKind, ForgeProduct>> = freeze(
     },
     signIn: {
       saasSub: "GitHub’s hosted service",
-      selfHostedLabel: "GitHub Enterprise Server",
-      selfHostedSub: "Your organization’s own GitHub",
+      // Server and Cloud with data residency (a `name.ghe.com` tenant) both
+      // sign in here: gh's device flow and token login work on either.
+      selfHostedLabel: "GitHub Enterprise",
+      selfHostedSub: "Enterprise Server, or a GHE.com tenant",
       browserSelfHosted: true,
       // `gh auth login --help`: "The minimum required scopes for the token
       // are: repo, read:org, and gist." A classic token; gh warns that a

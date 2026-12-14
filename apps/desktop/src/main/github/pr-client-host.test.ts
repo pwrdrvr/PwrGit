@@ -1,3 +1,4 @@
+import fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   clearGitHubTokenCache,
@@ -87,5 +88,25 @@ describe("getGitHubToken", () => {
     const { getGitHubToken } = await import("./pr-client");
     expect(await getGitHubToken("github.com")).toBe("token-for-github.com");
     expect(await getGitHubToken("ghe.acme.com")).toBe("token-for-ghe.acme.com");
+  });
+});
+
+describe("githubGraphqlBaseUrl on a GHE.com tenancy", () => {
+  // GitHub Enterprise Cloud with data residency serves REST and GraphQL from
+  // the tenant's API subdomain, not from `/api` on the web host: "users should
+  // send requests to https://api.octocorp.ghe.com" (docs.github.com, "About
+  // GitHub Enterprise Cloud with data residency"). Octokit appends `/graphql`.
+  it("sends a tenant's GraphQL to api.<tenant>.ghe.com", () => {
+    fc.assert(
+      fc.property(fc.stringMatching(/^[a-z0-9](?:[a-z0-9-]{0,20}[a-z0-9])?$/), fc.boolean(), (tenant, upper) => {
+        const host = `${tenant}.ghe.com`;
+        expect(githubGraphqlBaseUrl({ host: upper ? host.toUpperCase() : host })).toBe(`https://api.${host}`);
+      })
+    );
+  });
+
+  it("leaves an Enterprise Server host whose name merely contains ghe.com alone", () => {
+    expect(githubGraphqlBaseUrl({ host: "ghe.com.acme.example" })).toBe("https://ghe.com.acme.example/api");
+    expect(githubGraphqlBaseUrl({ host: "notghe.com" })).toBe("https://notghe.com/api");
   });
 });

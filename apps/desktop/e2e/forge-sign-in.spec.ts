@@ -163,7 +163,8 @@ test("GitHub gets the same door, and Enterprise keeps its browser sign-in", asyn
   await expect(door).toContainText("github.com");
   await expect(door.getByRole("button", { name: "Sign in with browser" })).toHaveClass(/settings-button--primary/);
   await expect(door.getByRole("button", { name: "Use a token" })).toBeVisible();
-  await expect(github()).toContainText("GitHub Enterprise Server");
+  await expect(github()).toContainText("GitHub Enterprise");
+  await expect(github()).toContainText("Enterprise Server, or a GHE.com tenant");
   await expect(github().locator(".forge-door__terminal")).toContainText("gh auth login");
   await shoot("parity-github-signed-out", "section[aria-label='GitHub']");
 
@@ -176,6 +177,15 @@ test("GitHub gets the same door, and Enterprise keeps its browser sign-in", asyn
   await expect(github().getByRole("button", { name: "Use a token" }).last()).toBeVisible();
   await expect(github()).toContainText("Add without signing in");
   await shoot("parity-github-enterprise", "section[aria-label='GitHub']");
+});
+
+test("GitHub: a GHE.com tenant signs in through the same Enterprise row", async () => {
+  await mountFresh();
+  await github().locator("input[aria-label='GitHub Enterprise hostname']").fill("https://octocorp.ghe.com/");
+  await github().getByRole("button", { name: "Continue" }).click();
+  await expect(github().locator(".forge-door__chosen")).toHaveText("https://octocorp.ghe.com");
+  await expect(github().getByRole("button", { name: "Sign in with browser" }).last()).toBeVisible();
+  await expect(github().getByRole("button", { name: "Use a token" }).last()).toBeVisible();
 });
 
 test("GitLab: a second self-managed instance after signing in to the first", async () => {
