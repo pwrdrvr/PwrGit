@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script src="./support.js"></script>
+  </head>
+  <body>
+    <x-dc>
+      <helmet data-dc-atomics>
+        <meta name="design_doc_mode" content="canvas" />
+        <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&amp;family=Geist+Mono:wght@400..700&amp;display=swap" rel="stylesheet" />
+        <style>
+          :root {
+            --bg-app: #000000; --bg-panel: #0a0a0a; --bg-input: #080808;
+            --bg-elev: #101010; --bg-row-active: #1a1206;
+            --line-faint: rgba(247, 243, 235, 0.06);
+            --line: rgba(247, 243, 235, 0.1);
+            --line-def: rgba(247, 243, 235, 0.14);
+            --t1: #f7f3eb; --t2: #b8b0a5; --t3: #8c857a;
+            --tsub: rgba(247, 243, 235, 0.54);
+            --acc: #ff8a1f; --accb: #ffb35c; --accon: #160a00;
+            --asoft: rgba(255, 138, 31, 0.12); --abord: rgba(255, 138, 31, 0.42);
+            --ok: #5fa969; --okt: #9ce5b3; --oksoft: rgba(74, 148, 92, 0.18);
+            --warn: #d99a3d; --warnsoft: rgba(217, 154, 61, 0.14);
+            --bad: #b94232; --badt: #ffb0a1; --badsoft: rgba(185, 66, 50, 0.24);
+            --sans: "Geist", "SF Pro Text", "Inter", system-ui, sans-serif;
+            --mono: "Geist Mono", "SF Mono", "JetBrains Mono", Consolas, monospace;
+          }
+          * { box-sizing: border-box; }
+          html, body { background: #050505; }
+          body { margin: 0; font-family: var(--sans); color: var(--t1); }
+          x-dc { display: block; background: #050505; }
+          a { color: var(--accb); } a:hover { color: var(--acc); }
+
+          .dv-turn { padding: 40px 44px 32px; }
+          .dv-thd { display: flex; align-items: baseline; gap: 10px; margin: 0 0 6px; }
+          .dv-tid { font: 600 10px var(--mono); padding: 3px 7px; background: var(--t1); color: #050505; border-radius: 4px; text-decoration: none; }
+          .dv-tname { font: 600 13px/1.2 var(--sans); color: var(--t1); }
+          .dv-sub { margin: 0 0 22px; font: 400 11.5px/1.6 var(--sans); color: var(--t3); max-width: 820px; text-wrap: pretty; }
+          .dv-sub code, .dv-note code, .dv-olabel code, .dv-flag code, .dv-tbl code, .dv-next code { font: 500 10.5px var(--mono); color: var(--accb); }
+          .dv-sub b, .dv-note b { color: var(--t2); font-weight: 600; }
+          .dv-opts { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+          .dv-opt { flex: none; display: flex; flex-direction: column; gap: 9px; scroll-margin-top: 16px; }
+          .dv-oid { font: 600 10.5px var(--mono); padding: 3px 7px; background: rgba(247, 243, 235, 0.08); color: var(--t1); border-radius: 5px; text-decoration: none; }
+          .dv-opt:target .dv-oid { background: var(--acc); color: var(--accon); }
+          .dv-olabel { display: flex; align-items: baseline; gap: 8px; font: 400 11px/1.4 var(--sans); color: var(--tsub); max-width: 760px; }
+          .dv-pick { font: 600 9.5px/1 var(--sans); letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 6px; border-radius: 4px; background: var(--oksoft); color: var(--okt); }
+          .dv-card { background: var(--bg-app); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+          .dv-note { margin: 24px 0 0; padding: 14px 16px; border: 1px solid var(--line); border-left: 3px solid var(--acc); border-radius: 0 8px 8px 0; background: var(--bg-panel); font: 400 11.5px/1.7 var(--sans); color: var(--t2); max-width: 940px; }
+          .dv-prov { margin-top: 10px; font: 500 10px/1.6 var(--mono); color: var(--tsub); max-width: 900px; }
+          .dv-next { margin: 26px 0 0; font: 400 11.5px/1.7 var(--sans); color: var(--t3); }
+          .dv-next b { color: var(--t2); }
+          .dv-annot { display: flex; align-items: flex-start; gap: 16px; }
+          .dv-gutter { display: flex; flex-direction: column; gap: 8px; width: 280px; padding-top: 4px; }
+          .dv-flag { padding: 8px 10px; border-radius: 7px; background: var(--badsoft); border: 1px solid var(--bad); color: var(--badt); font: 500 10px/1.5 var(--sans); }
+          .dv-flag b { display: block; font: 600 10px/1.4 var(--mono); color: #ffd7cd; margin-bottom: 3px; }
+          .dv-flag.fix { background: var(--oksoft); border-color: var(--ok); color: var(--okt); }
+          .dv-flag.fix b { color: #cdf3d9; }
+          .dv-tbl { border-collapse: collapse; margin-top: 6px; font: 400 11px/1.5 var(--sans); color: var(--t2); max-width: 1180px; }
+          .dv-tbl th { text-align: left; font: 600 9.5px/1 var(--sans); letter-spacing: 0.09em; text-transform: uppercase; color: var(--t3); padding: 0 22px 8px 0; }
+          .dv-tbl td { padding: 6px 22px 6px 0; border-top: 1px solid var(--line-faint); vertical-align: top; }
+          .dv-tbl td b { color: var(--t1); font-weight: 600; }
+          .yes { color: var(--okt); font-weight: 600; }
+          .no { color: var(--badt); font-weight: 600; }
+
+          /* ---- Settings chrome, lifted from PwrGit app.css ---- */
+          .pane { padding: 22px; display: flex; flex-direction: column; gap: 14px; }
+          .card { border: 1px solid var(--line); border-radius: 10px; background: var(--bg-panel); overflow: hidden; }
+          .card-hd { display: flex; align-items: flex-start; gap: 12px; padding: 13px 16px 11px; border-bottom: 1px solid var(--line); }
+          .card-hd-main { min-width: 0; flex: 1; }
+          .card-eyebrow { margin: 0 0 2px; font: 600 10px/1 var(--sans); letter-spacing: 0.09em; text-transform: uppercase; color: var(--acc); }
+          .card-title { margin: 0; font: 600 13.5px/1.3 var(--sans); color: var(--t1); }
+          .card-desc { margin: 5px 0 0; font: 400 12px/1.5 var(--sans); color: var(--t3); max-width: 62ch; }
+          .card-desc code, .field-help code, .empty code, .quiet code { font: 500 11px var(--mono); color: var(--t2); }
+          .card-bd { padding: 6px 16px 12px; }
+          .chip { flex: none; align-self: flex-start; padding: 4px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg-elev); color: var(--t3); font: 600 10.5px/1 var(--sans); letter-spacing: 0.03em; }
+          .chip.ok { color: var(--okt); background: var(--oksoft); border-color: transparent; }
+          .chip.warn { color: var(--warn); background: var(--warnsoft); border-color: transparent; }
+          .chev { flex: none; width: 16px; height: 16px; margin-top: 1px; color: var(--t3); }
+          .field { display: flex; align-items: flex-start; gap: 18px; padding: 12px 0; }
+          .field + .field { border-top: 1px solid var(--line); }
+          .field-l { width: 210px; flex: none; display: flex; flex-direction: column; gap: 3px; font: 550 12.5px/1.35 var(--sans); color: var(--t1); }
+          .field-sub { font: 400 11.5px/1.45 var(--sans); color: var(--t3); }
+          .field-c { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 7px; }
+          .field-help { font: 400 11px/1.5 var(--sans); color: var(--tsub); max-width: 52ch; }
+          .field-help b { color: var(--t2); font-weight: 600; }
+          .empty { margin: 4px 0; font: 400 12.5px/1.5 var(--sans); color: var(--t3); }
+          .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+          .hostname { font: 600 12.5px/1.2 var(--mono); color: var(--t1); }
+          .btn { padding: 7px 12px; border: 1px solid var(--line-def); border-radius: 7px; background: var(--bg-elev); color: var(--t1); font: 550 11px/1 var(--sans); cursor: pointer; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+          .btn.primary { background: var(--acc); border-color: var(--acc); color: var(--accon); font-weight: 650; }
+          .btn.ghost { background: transparent; }
+          .btn.tiny { padding: 4px 8px; font-size: 9.5px; }
+          .btn svg { width: 12px; height: 12px; }
+          .ilink { padding: 0; border: 0; background: none; color: var(--accb); font: 550 11px/1.4 var(--sans); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+          .quiet { font: 400 11px/1.5 var(--sans); color: var(--tsub); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+          /* Old add-host field, measured off the screenshot. */
+          .old-input { width: 26ch; height: 28px; padding: 0 8px; border: 1px solid var(--line-def); border-radius: 5px; background: var(--bg-input); color: var(--tsub); font: 500 12px/28px var(--mono); }
+
+          /* New pieces. */
+          .hostbox { display: flex; align-items: stretch; width: 100%; max-width: 420px; height: 32px; border: 1px solid var(--line-def); border-radius: 7px; background: var(--bg-input); overflow: hidden; }
+          .hostbox:focus-within, .hostbox.focus { border-color: var(--abord); outline: 2px solid var(--acc); outline-offset: 1px; }
+          .hostbox-pre { display: flex; align-items: center; padding: 0 2px 0 10px; font: 500 12.5px var(--mono); color: var(--t3); }
+          .hostbox-in { flex: 1; min-width: 0; display: flex; align-items: center; padding: 0 10px 0 0; font: 500 12.5px var(--mono); color: var(--t1); }
+          .hostbox-in.ph { color: var(--t3); }
+          .tokbox { display: flex; align-items: center; width: 100%; max-width: 420px; height: 32px; padding: 0 10px; border: 1px solid var(--line-def); border-radius: 7px; background: var(--bg-input); font: 500 12.5px var(--mono); color: var(--t3); letter-spacing: 0.1em; }
+          .tokbox.bad { border-color: var(--bad); }
+          .err { font: 500 11px/1.5 var(--sans); color: var(--badt); max-width: 52ch; }
+          .scopes { display: flex; gap: 5px; flex-wrap: wrap; }
+          .scope { font: 500 10.5px/1 var(--mono); padding: 4px 6px; border-radius: 4px; background: var(--bg-elev); border: 1px solid var(--line); color: var(--t2); }
+          .device { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--abord); border-radius: 10px; background: var(--asoft); width: 100%; max-width: 460px; }
+          .device-code { font: 650 26px/1 var(--mono); letter-spacing: 0.16em; color: var(--t1); }
+          .device-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+          .wait { display: flex; align-items: center; gap: 8px; font: 400 11px/1.4 var(--sans); color: var(--t2); }
+          .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--abord); border-top-color: var(--accb); }
+          .success { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 8px; background: var(--oksoft); color: var(--okt); font: 550 11.5px/1.4 var(--sans); }
+          .rowsub-ok { color: var(--okt); }
+          .disclose { display: flex; align-items: center; gap: 6px; font: 550 11.5px/1.3 var(--sans); color: var(--t2); }
+          .disclose svg { width: 10px; height: 10px; color: var(--t3); }
+
+          /* Wizard chrome, from the Onboarding Wizard board. */
+          .wiz { width: 552px; padding: 22px; background: var(--bg-panel); }
+          .wiz-chips { display: flex; gap: 6px; margin: 12px 0; }
+          .wiz-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); font: 550 11px/1 var(--sans); color: var(--t2); }
+          .wiz-chip.on { border-color: var(--abord); background: var(--asoft); color: var(--t1); }
+          .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+          .dot.ok { background: var(--ok); }
+          .wiz-panel { padding: 14px; border: 1px solid var(--line); border-radius: 10px; display: flex; flex-direction: column; gap: 10px; }
+          .wiz-h { margin: 0; font: 650 16px/1.3 var(--sans); }
+        </style>
+      </helmet>
+
+      <svg width="0" height="0" style="position: absolute;">
+        <symbol id="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+        <symbol id="ext" viewBox="0 0 12 12"><path d="M4.5 2.5h-2v7h7v-2M7 2.5h2.5V5M9.5 2.5 5.5 6.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+        <symbol id="tri" viewBox="0 0 10 10"><path d="M3 2l4 3-4 3z" fill="currentColor" /></symbol>
+        <symbol id="tick" viewBox="0 0 12 12"><path d="M2.5 6.5l2.2 2.2 4.8-5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+      </svg>
+
+      <!-- ================= TURN 0 ================= -->
+      <div class="dv-turn">
+        <div class="dv-thd">
+          <a class="dv-tid" href="#t0" id="t0">0</a>
+          <span class="dv-tname">Brief &mdash; sign in to a forge without leaving PwrGit</span>
+        </div>
+        <p class="dv-sub">
+          <b>Operator, 2026-12-13:</b> &ldquo;I went to use GitLab, just wanted to log in to my public account, and I&rsquo;m
+          faced with <i>Add a host</i>? We don&rsquo;t even have <i>log in to gitlab.com</i> as a button? &hellip; that host
+          entry line is super small and stupid looking. Look at how Gittyup and others handle this. I want best of
+          breed.&rdquo;
+        </p>
+        <p class="dv-sub">
+          <b>Constraint that stays:</b> PwrGit reads every forge through its own CLI (<code>gh</code>, <code>glab</code>,
+          <code>cafe</code>) and stores no token of its own. So &ldquo;sign in&rdquo; here means <i>driving the CLI&rsquo;s own
+          login</i> from the app &mdash; the credential still lands in the CLI&rsquo;s keychain entry, and a terminal sign-in
+          keeps working exactly as before.
+        </p>
+        <p class="dv-sub">
+          <b>Verified against the installed CLIs</b> (gh 2.107, glab 1.124, cafe 0.5), with throwaway config dirs and no
+          TTY &mdash; the way the app spawns them. All three run a <b>device-code flow</b> headlessly, print a one-time
+          code and a URL, never open a browser themselves, and never prompt: <code>gh auth login --web</code> (stderr:
+          &ldquo;First copy your one-time code: 6FE0-0737&rdquo;), <code>glab auth login --device</code> (gitlab.com only:
+          self-managed refuses without its own OAuth <code>client_id</code>), <code>cafe auth login --no-browser</code>.
+          Tokens go in on stdin: <code>gh auth login --with-token</code> validates; <code>glab auth login --stdin</code>
+          <b>stores whatever it is given</b>, even a token gitlab.com answers 401 to &mdash; so PwrGit must check a GitLab
+          token before handing it over.
+        </p>
+      </div>
+
+      <!-- ================= TURN 1 ================= -->
+      <div class="dv-turn">
+        <div class="dv-thd">
+          <a class="dv-tid" href="#t1" id="t1">1</a>
+          <span class="dv-tname">As built &mdash; the signed-out GitLab and GitCafe cards</span>
+        </div>
+        <p class="dv-sub">
+          The operator&rsquo;s own capture, light theme. Nothing on it is wrong, exactly; it is just organised around the
+          rare case. The one thing nearly everyone came to do &mdash; sign in to the hosted service &mdash; has no control
+          at all, and the one thing almost nobody needs &mdash; hand-adding a self-managed instance &mdash; is the only
+          control on the card.
+        </p>
+        <div class="dv-opts">
+          <div class="dv-opt" id="o1a">
+            <div class="dv-olabel">
+              <a class="dv-oid" href="#o1a">1a</a>
+              <span>Settings &rsaquo; Forges, GitLab and GitCafe both signed out, CLIs installed.</span>
+            </div>
+            <div class="dv-annot">
+              <div class="dv-card">
+                <img src="assets/forge-signin-as-built.png" alt="Settings → Forges as built: the GitLab card says glab is not signed in, offers an Add a host field with the placeholder gitlab.example.com, and a What to do row telling the reader to run glab auth login in a terminal." width="980" style="display: block; width: 980px; height: auto;" />
+              </div>
+              <div class="dv-gutter">
+                <div class="dv-flag"><b>No way to sign in</b>Every product card ends in &ldquo;run <code>glab auth login</code> in a terminal&rdquo;. For the default, public host that is a context switch, a CLI prompt tree and a browser round-trip PwrGit could have started itself.</div>
+                <div class="dv-flag"><b>The rare path leads</b>&ldquo;Add a host&rdquo; is the only control. Its sub-line (&ldquo;A self-managed GitLab glab isn&rsquo;t signed in to yet&rdquo;) is about someone else.</div>
+                <div class="dv-flag"><b>26ch &times; 28px, mono, unlabelled</b>A placeholder-only box beside a 28px ghost <i>Add</i> reads as a stray filter field, not as a way in. It is the smallest text control in the pane.</div>
+                <div class="dv-flag"><b>Three sentences, one instruction</b>The empty note, the add-host sub-line and &ldquo;What to do&rdquo; each say <i>go to a terminal</i>, in three wordings.</div>
+                <div class="dv-flag"><b>&ldquo;A GitCafe host cafe isn&rsquo;t signed in to yet&rdquo;</b>The registry sentence template, with the CLI name dropped mid-noun-phrase.</div>
+                <div class="dv-flag"><b>&ldquo;then re-check&rdquo;</b>The pane already re-checks on focus. The word sends the reader looking for a button.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================= TURN 2 ================= -->
+      <div class="dv-turn">
+        <div class="dv-thd">
+          <a class="dv-tid" href="#t2" id="t2">2</a>
+          <span class="dv-tname">How the others do it</span>
+        </div>
+        <p class="dv-sub">
+          Gittyup&rsquo;s source was read (<code>src/dialogs/AccountDialog.cpp</code>, <code>src/host/GitLab.cpp</code>); the
+          others are from their current sign-in screens. The pattern is the same everywhere it is done well: <b>the hosted
+          service is one click; the self-hosted one is a hostname plus a token, prefilled where possible.</b>
+        </p>
+        <table class="dv-tbl">
+          <tr><th>Client</th><th>Hosted (github.com / gitlab.com)</th><th>Self-hosted</th><th>Code shown in-app</th><th>Token help</th><th>What we take</th></tr>
+          <tr><td><b>Gittyup</b></td><td>Dialog: host combo, username, password; URL pre-filled with <code>https://gitlab.com/api/v4</code></td><td>Same dialog, edit the URL</td><td class="no">&mdash;</td><td>Help line links to the token page</td><td>The default host is already filled in; self-hosted is an <i>edit</i> of it, not a separate screen</td></tr>
+          <tr><td><b>GitHub Desktop</b></td><td>&ldquo;Sign in to GitHub.com&rdquo; &rarr; browser</td><td>&ldquo;Sign in to GitHub Enterprise&rdquo; &rarr; server address &rarr; browser</td><td class="no">&mdash;</td><td>&mdash;</td><td>Name the host on the button. Two doors, not one form</td></tr>
+          <tr><td><b>VS Code</b></td><td>Accounts &rarr; Sign in with GitHub</td><td>Setting for the GHES URL</td><td class="yes">Copy &amp; Continue to GitHub</td><td>&mdash;</td><td>Show the device code big, one button copies it <i>and</i> opens the page</td></tr>
+          <tr><td><b>GitKraken</b></td><td>&ldquo;Connect to GitLab&rdquo; &rarr; OAuth</td><td>&ldquo;GitLab Self-Managed&rdquo;: URL + PAT</td><td class="no">&mdash;</td><td>&ldquo;Generate a token on GitLab&rdquo; opens the form prefilled</td><td>A token button that opens the right form with scopes ticked</td></tr>
+          <tr><td><b>Tower</b></td><td>Accounts &rarr; + &rarr; GitLab.com &rarr; Browser or PAT</td><td>GitLab Self-Managed &rarr; server + PAT</td><td class="no">&mdash;</td><td>Lists required scopes</td><td>Browser first, token as the explicit second choice</td></tr>
+          <tr><td><b>Fork</b></td><td>Accounts &rarr; + &rarr; GitHub/GitLab &rarr; Sign in</td><td>Server field on the same sheet</td><td class="no">&mdash;</td><td>Token page link</td><td>&mdash;</td></tr>
+        </table>
+        <p class="dv-note">
+          <b>Where PwrGit can beat all of them:</b> it does not own a credential, so it never has to ask for a password,
+          never stores a token, and a sign-in done here is visible to every terminal and editor on the machine &mdash;
+          and vice versa. Every card above invents its own account store; ours is the one the developer already uses.
+        </p>
+      </div>
+
+      <!-- ================= TURN 3 ================= -->
+      <div class="dv-turn">
+        <div class="dv-thd">
+          <a class="dv-tid" href="#t3" id="t3">3</a>
+          <span class="dv-tname">The signed-out card &mdash; three shapes</span>
+        </div>
+        <p class="dv-sub">Same product (GitLab, <code>glab</code> installed, signed out), same 760px card.</p>
+        <div class="dv-opts">
+          <div class="dv-opt" id="o3a">
+            <div class="dv-olabel"><a class="dv-oid" href="#o3a">3a</a><span class="dv-pick">Pick</span><span>Two doors. The hosted service is a primary button that names it; self-managed is a labelled field that sizes like one. The terminal stays as a quiet last line.</span></div>
+            <div class="dv-card" style="width: 760px;">
+              <div class="card">
+                <div class="card-hd">
+                  <svg class="chev"><use href="#chev" /></svg>
+                  <div class="card-hd-main">
+                    <p class="card-eyebrow">Integrations</p>
+                    <h2 class="card-title">GitLab</h2>
+                    <p class="card-desc">Sign in to read merge requests.</p>
+                  </div>
+                  <span class="chip warn">Signed out</span>
+                </div>
+                <div class="card-bd">
+                  <div class="field">
+                    <div class="field-l"><span class="hostname">gitlab.com</span><span class="field-sub">GitLab&rsquo;s hosted service</span></div>
+                    <div class="field-c">
+                      <div class="actions">
+                        <button class="btn primary">Sign in with browser</button>
+                        <button class="btn">Use a token</button>
+                      </div>
+                      <span class="field-help"><code>glab</code> keeps the credential in your keychain. PwrGit never sees a password and stores no token.</span>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <div class="field-l"><span>Self-managed GitLab</span><span class="field-sub">Your organisation&rsquo;s own instance</span></div>
+                    <div class="field-c">
+                      <div class="actions" style="width: 100%;">
+                        <div class="hostbox" style="max-width: 300px;"><span class="hostbox-pre">https://</span><span class="hostbox-in ph">gitlab.example.com</span></div>
+                        <button class="btn">Continue</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <div class="quiet">Prefer a terminal? <code>glab auth login</code> <button class="btn tiny">Copy</button> &mdash; this card updates when you come back.</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="dv-opt" id="o3b">
+            <div class="dv-olabel"><a class="dv-oid" href="#o3b">3b</a><span>Tower/Fork-style: an Accounts list and an &ldquo;Add account&rdquo; sheet with a product picker.</span></div>
+            <div class="dv-card" style="width: 520px;">
+              <div class="card">
+                <div class="card-hd"><div class="card-hd-main"><p class="card-eyebrow">Integrations</p><h2 class="card-title">Accounts</h2><p class="card-desc">No accounts yet.</p></div><button class="btn primary">Add account&hellip;</button></div>
+                <div class="card-bd"><p class="empty">GitHub, GitLab and GitCafe accounts you add appear here.</p></div>
+              </div>
+            </div>
+            <div class="dv-gutter" style="width: 520px;">
+              <div class="dv-flag"><b>Fights the model</b>An accounts list implies PwrGit owns accounts. It does not: the CLIs do, and a terminal sign-in would appear in the list unannounced.</div>
+              <div class="dv-flag"><b>Two clicks to the common case</b>Add account &rarr; pick GitLab &rarr; pick GitLab.com &rarr; sign in. 3a is one.</div>
+            </div>
+          </div>
+          <div class="dv-opt" id="o3c">
+            <div class="dv-olabel"><a class="dv-oid" href="#o3c">3c</a><span>Minimal: keep the terminal as the only path, but lead with a big command well and tidy the field.</span></div>
+            <div class="dv-card" style="width: 520px;">
+              <div class="card">
+                <div class="card-hd"><div class="card-hd-main"><p class="card-eyebrow">Integrations</p><h2 class="card-title">GitLab</h2><p class="card-desc">Sign in from a terminal.</p></div><span class="chip warn">Signed out</span></div>
+                <div class="card-bd"><div class="field"><div class="field-c"><div class="hostbox" style="max-width: 480px;"><span class="hostbox-in">&nbsp;&nbsp;glab auth login</span></div><button class="btn">Copy command</button></div></div></div>
+              </div>
+            </div>
+            <div class="dv-gutter" style="width: 520px;">
+              <div class="dv-flag"><b>Still not a button</b>Exactly the complaint. Ships the defect with better padding.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================= TURN 4 ================= -->
+      <div class="dv-turn">
+        <div class="dv-thd">
+          <a class="dv-tid" href="#t4" id="t4">4</a>
+          <span class="dv-tname">3a, every state it passes through</span>
+        </div>
+        <p class="dv-sub">
+          The sign-in row swaps its control in place &mdash; nothing opens over the card, and the rows above it do not move
+          (the code box is taller than the buttons, so the rows below step down once and back). Focus follows the reader&rsquo;s own action only: <i>Sign in</i> &rarr; the code&rsquo;s copy button;
+          <i>Use a token</i> &rarr; the token field; Cancel &rarr; back to the button it came from.
+        </p>
+        <div class="dv-opts">
+          <div class="dv-opt" id="o4a">
+            <div class="dv-olabel"><a class="dv-oid" href="#o4a">4a</a><span>Waiting on the browser. The code is the hero; one button copies it and opens the host&rsquo;s device page (VS Code&rsquo;s &ldquo;Copy &amp; Continue&rdquo;).</span></div>
+            <div class="dv-card" style="width: 760px;"><div class="card"><div class="card-bd">
+              <div class="field">
+                <div class="field-l"><span class="hostname">gitlab.com</span><span class="field-sub">GitLab&rsquo;s hosted service</span></div>
+                <div class="field-c">
+                  <div class="device">
+                    <span class="field-help" style="color: var(--t2);">Enter this code on gitlab.com to let <code>glab</code> sign in:</span>
+                    <span class="device-code">SLUTMU5U</span>
+                    <div class="device-row">
+                      <button class="btn primary">Copy code and open gitlab.com <svg><use href="#ext" /></svg></button>
+                      <button class="btn ghost">Cancel</button>
+                    </div>
+                    <span class="wait"><span class="spin"></span>Waiting for you to approve in the browser&hellip;</span>
+                  </div>
+                </div>
+              </div>
+            </div></div></div>
+          </div>
+          <div class="dv-opt" id="o4b">
+            <div class="dv-olabel"><a class="dv-oid" href="#o4b">4b</a><span>Use a token. The link opens the host&rsquo;s token form with the name and scopes already ticked; the token is checked against the host before <code>glab</code> stores it.</span></div>
+            <div class="dv-card" style="width: 760px;"><div class="card"><div class="card-bd">
+              <div class="field">
+                <div class="field-l"><span class="hostname">gitlab.com</span><span class="field-sub">GitLab&rsquo;s hosted service</span></div>
+                <div class="field-c">
+                  <div class="actions" style="width: 100%;">
+                    <div class="tokbox bad" style="max-width: 320px;">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</div>
+                    <button class="btn primary">Sign in</button>
+                    <button class="btn ghost">Cancel</button>
+                  </div>
+                  <span class="err">gitlab.com turned that token down (401). Check it was copied whole and has not expired.</span>
+                  <span class="field-help">Needs <span class="scopes" style="display: inline-flex;"><span class="scope">api</span><span class="scope">write_repository</span></span>. <button class="ilink">Create one on gitlab.com</button> opens the form with these ticked.</span>
+                </div>
+              </div>
+            </div></div></div>
+          </div>
+          <div class="dv-opt" id="o4c">
+            <div class="dv-olabel"><a class="dv-oid" href="#o4c">4c</a><span>Self-managed, after Continue. GitLab&rsquo;s browser sign-in needs an OAuth app on the instance, so a self-managed GitLab goes straight to a token; GitHub Enterprise and GitCafe offer the browser here as well.</span></div>
+            <div class="dv-card" style="width: 760px;"><div class="card"><div class="card-bd">
+              <div class="field">
+                <div class="field-l"><span>Self-managed GitLab</span><span class="field-sub">Your organisation&rsquo;s own instance</span></div>
+                <div class="field-c">
+                  <div class="actions" style="width: 100%;">
+                    <div class="hostbox" style="max-width: 300px;"><span class="hostbox-pre">https://</span><span class="hostbox-in">gitlab.acme.dev</span></div>
+                  </div>
+                  <div class="actions" style="width: 100%;">
+                    <div class="tokbox" style="max-width: 300px;">glpat-&hellip;</div>
+                    <button class="btn primary">Sign in</button>
+                    <button class="btn ghost">Cancel</button>
+                  </div>
+                  <span class="field-help">Needs <span class="scopes" style="display: inline-flex;"><span class="scope">api</span><span class="scope">write_repository</span></span>. <button class="ilink">Create one on gitlab.acme.dev</button>. <button class="ilink">Add without signing in</button> keeps the old behaviour: the host is listed, and a terminal sign-in lights it up.</span>
+                </div>
+              </div>
+            </div></div></div>
+          </div>
+          <div class="dv-opt" id="o4d">
+            <div class="dv-olabel"><a class="dv-oid" href="#o4d">4d</a><span>Done. Success is judged by the probe, not the CLI&rsquo;s exit code: the card re-reads its hosts and only says &ldquo;signed in&rdquo; once the host reads as signed in.</span></div>
+            <div class="dv-card" style="width: 760px;"><div class="card">
+              <div class="card-hd"><svg class="chev"><use href="#chev" /></svg><div class="card-hd-main"><p class="card-eyebrow">Integrations</p><h2 class="card-title">GitLab</h2><p class="card-desc">Reading merge requests from gitlab.com through <code>glab</code>.</p></div><span class="chip ok">Connected</span></div>
+              <div class="card-bd">
+                <div class="field"><div class="field-c"><span class="success"><svg width="12" height="12"><use href="#tick" /></svg>Signed in to gitlab.com as octo-dev.</span></div></div>
+                <div class="field"><div class="field-l"><span class="hostname">gitlab.com</span><span class="field-sub">signed in as octo-dev</span></div><div class="field-c"><span class="field-help">Short name, switch &mdash; unchanged.</span></div></div>
+              </div>
+            </div></div>
+          </div>
+          <div class="dv-opt" id="o4e">
+            <div class="dv-olabel"><a class="dv-oid" href="#o4e">4e</a><span>Setup &rsaquo; Forges gets the same button. The command well stays, demoted to &ldquo;or run&rdquo;.</span></div>
+            <div class="dv-card"><div class="wiz">
+              <p class="wiz-h">Where PwrGit reads pull and merge requests from.</p>
+              <div class="wiz-chips"><span class="wiz-chip"><span class="dot ok"></span>GitHub</span><span class="wiz-chip on"><span class="dot"></span>GitLab &middot; Signed out</span><span class="wiz-chip"><span class="dot"></span>GitCafe</span></div>
+              <div class="wiz-panel">
+                <span class="field-help" style="color: var(--t2); max-width: none;"><code>glab</code> is installed. Sign in and it keeps the credential.</span>
+                <div class="actions"><button class="btn primary">Sign in to gitlab.com</button><button class="btn">Use a token</button></div>
+                <span class="quiet">or run <code>glab auth login</code> <button class="btn tiny">Copy</button></span>
+              </div>
+            </div></div>
+          </div>
+        </div>
+        <p class="dv-note">
+          <b>Safety rules the build must keep.</b> The URL PwrGit opens is the one the CLI printed, and only if its host is
+          the host being signed in to &mdash; a CLI&rsquo;s output never gets to open an arbitrary page. Tokens travel on
+          stdin, never argv. One sign-in per host at a time; starting another cancels the first and kills its process
+          group. A token is never logged, echoed back, or kept in renderer state after it is sent.
+        </p>
+        <p class="dv-next">
+          <b>Next:</b> account switching for a host <code>gh</code> holds two accounts for (the select exists; a
+          &ldquo;Sign in another account&rdquo; door beside it is the gap) &middot; sign out from the row &middot; the clone
+          dialog&rsquo;s &ldquo;signed out: run &hellip;&rdquo; hint could carry the same button.
+        </p>
+      </div>
+      <!-- ================= TURN 5 ================= -->
+      <div class="dv-turn">
+        <div class="dv-thd">
+          <a class="dv-tid" href="#t5" id="t5">5</a>
+          <span class="dv-tname">As shipped &mdash; harness renders of the real components</span>
+        </div>
+        <p class="dv-sub">
+          Built from the branch with <code>e2e/forge-sign-in.spec.ts</code>: the real Settings window and Setup wizard,
+          the shipping stylesheet and fonts, against a fake bridge that plays main&rsquo;s half of a sign-in. Every host,
+          account, code and token is contrived. The spec also measures what the operator complained about: the hostname
+          box is 32px tall and at least 280px wide, the code&rsquo;s copy button takes focus, and the Setup step still
+          fits its 552px dialog at a 600px window with a code on screen.
+        </p>
+        <div class="dv-opts">
+          <div class="dv-opt" id="o5a">
+            <div class="dv-olabel"><a class="dv-oid" href="#o5a">5a</a><span>Signed out, light. Compare 1a.</span></div>
+            <div class="dv-card"><img src="assets/forge-signin-shipped-signed-out.png" alt="The shipped GitLab card signed out: gitlab.com with Sign in with browser and Use a token, a Self-managed GitLab row with an https:// hostname box and Continue, and the terminal command as the last line." width="739" style="display: block; width: 739px; height: auto;" /></div>
+          </div>
+          <div class="dv-opt" id="o5b">
+            <div class="dv-olabel"><a class="dv-oid" href="#o5b">5b</a><span>The device code, dark.</span></div>
+            <div class="dv-card"><img src="assets/forge-signin-shipped-device-code.png" alt="The shipped device-code state: the code WDJBMJHT in large mono type, Copy code and open gitlab.com, Cancel, and a waiting line." width="739" style="display: block; width: 739px; height: auto;" /></div>
+          </div>
+          <div class="dv-opt" id="o5c">
+            <div class="dv-olabel"><a class="dv-oid" href="#o5c">5c</a><span>Self-managed GitLab after Continue: a pasted address-bar URL became its host; the token form is the way in.</span></div>
+            <div class="dv-card"><img src="assets/forge-signin-shipped-self-managed.png" alt="The shipped self-managed state: https://gitlab.acme.dev, a focused token field with Sign in and Cancel, the required scopes, a link to create a token, and Add without signing in." width="739" style="display: block; width: 739px; height: auto;" /></div>
+          </div>
+          <div class="dv-opt" id="o5d">
+            <div class="dv-olabel"><a class="dv-oid" href="#o5d">5d</a><span>Setup &rsaquo; Forges at the smallest window, code on screen.</span></div>
+            <div class="dv-card"><img src="assets/forge-signin-shipped-wizard.png" alt="The shipped Setup wizard Forges step with the GitLab device code shown inside the panel, still inside the dialog." width="712" style="display: block; width: 712px; height: auto;" /></div>
+          </div>
+        </div>
+      </div>
+      <!-- ================= TURN 6 ================= -->
+      <div class="dv-turn">
+        <div class="dv-thd">
+          <a class="dv-tid" href="#t6" id="t6">6</a>
+          <span class="dv-tname">Parity with GitHub, and more than one instance</span>
+        </div>
+        <p class="dv-sub">
+          <b>Operator, after the PR:</b> &ldquo;And we allow adding more than 1 custom GitLab host? &hellip; make sure the
+          workflow we built is similar to what we did with GitHub.&rdquo; There was no in-app GitHub sign-in on main to copy &mdash;
+          Contributions&rsquo; &ldquo;Connect GitHub&hellip;&rdquo; opens this same pane &mdash; so &ldquo;what we did with
+          GitHub&rdquo; is the <b>signed-in GitHub card</b>: a row per host with its account, short name and switch. Turns 3&ndash;5
+          only ever rendered GitHub already signed in. This turn renders it signed out, and checks the rest against it.
+        </p>
+        <div class="dv-opts">
+          <div class="dv-opt" id="o6a">
+            <div class="dv-olabel"><a class="dv-oid" href="#o6a">6a</a><span>GitHub signed out: the same shape as GitLab&rsquo;s 5a, from the same component. gh takes a token, so both ways in are offered.</span></div>
+            <div class="dv-card"><img src="assets/forge-signin-parity-github.png" alt="The GitHub card signed out: github.com with Sign in with browser and Use a token, a GitHub Enterprise Server row with an https:// hostname box, and the gh terminal line." width="739" style="display: block; width: 739px; height: auto;" /></div>
+          </div>
+          <div class="dv-opt" id="o6b">
+            <div class="dv-olabel"><a class="dv-oid" href="#o6b">6b</a><span>GitHub Enterprise after Continue. The one deliberate difference from 5c: gh&rsquo;s device flow works on Enterprise Server, so the browser stays; glab&rsquo;s needs an OAuth app per instance, so self-managed GitLab goes straight to a token.</span></div>
+            <div class="dv-card"><img src="assets/forge-signin-parity-enterprise.png" alt="GitHub Enterprise Server after Continue: https://ghe.acme.test with Sign in with browser, Use a token, Change host, and Add without signing in." width="739" style="display: block; width: 739px; height: auto;" /></div>
+          </div>
+          <div class="dv-opt" id="o6c">
+            <div class="dv-olabel"><a class="dv-oid" href="#o6c">6c</a><span>Two self-managed GitLab instances, each signed in with a token. Each lands as a row identical to GitHub&rsquo;s; the field is empty again for a third; gitlab.com, now an optional extra, sits below the rows as a plain button.</span></div>
+            <div class="dv-card"><img src="assets/forge-signin-parity-two-instances.png" alt="The GitLab card Connected through gitlab.one.example and gitlab.two.example, each a row with signed in as o.dev, short name and switch; gitlab.com below them with plain buttons; an empty self-managed field." width="739" style="display: block; width: 739px; height: auto;" /></div>
+          </div>
+        </div>
+        <div class="dv-annot" style="margin-top: 18px;">
+          <div class="dv-gutter" style="width: 940px;">
+            <div class="dv-flag"><b>Found here: the field never came back</b>After one self-managed sign-in the door kept its chosen host and drew nothing, so a second instance needed the pane reopened. Fixed: success clears it to an empty field (pinned in ForgeHosts.test).</div>
+            <div class="dv-flag"><b>Found here: a loud optional button</b>Connected through its own instances, the card still led with gitlab.com&rsquo;s orange button. Fixed: it sits below the rows, plain, whenever other hosts already work &mdash; GitHub&rsquo;s card behaves the same for an Enterprise-only setup.</div>
+            <div class="dv-flag"><b>Found while fixing that: moving it remounted it</b>Main pushes Connected before an attempt&rsquo;s &ldquo;done&rdquo;, so a row that changes slot on Connected loses its own outcome. It now has one slot (the top of a signed-out card anyway) and only its emphasis changes.</div>
+            <div class="dv-flag fix"><b>Still open</b>A second <i>account</i> on a host gh already holds (gh keeps several per host; the account select exists, a &ldquo;Sign in another account&rdquo; door beside it does not).</div>
+          </div>
+        </div>
+      </div>
+    </x-dc>
+  </body>
+</html>

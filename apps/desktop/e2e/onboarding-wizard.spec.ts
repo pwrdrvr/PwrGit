@@ -193,7 +193,12 @@ test("Forges hands a missing CLI its install commands, then notices the install"
     "GitLab: Signed out"
   );
   await expect(chip("gitlab")).toHaveAttribute("aria-selected", "true");
-  await expect(panelCommands).toHaveText("glab auth login");
+  // Signed out leads with a sign-in button for the hosted service; the
+  // command is the one-line alternative beneath it.
+  await expect(
+    window.getByRole("tabpanel").getByRole("button", { name: "Sign in to gitlab.com" })
+  ).toBeVisible();
+  await expect(window.getByRole("tabpanel")).toContainText("or run glab auth login");
   await expect(chipState("github")).toHaveText("Not installed");
 
   // And without leaving the step: signed in from the terminal, then Re-check.

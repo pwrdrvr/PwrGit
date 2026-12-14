@@ -17,7 +17,8 @@ const mocks = vi.hoisted(() => ({
   copyText: vi.fn()
 }));
 
-vi.mock("../../lib/pwrgit", () => ({ dispatch: mocks.dispatch }));
+// `subscribe`: the signed-out panel's sign-in door listens for its attempts.
+vi.mock("../../lib/pwrgit", () => ({ dispatch: mocks.dispatch, subscribe: () => () => {} }));
 vi.mock("../../lib/copyText", () => ({ copyText: mocks.copyText }));
 
 import { ForgesStep, arrivalOrder, initialSelection } from "./ForgesStep";
@@ -318,7 +319,11 @@ describe("ForgesStep", () => {
       status("gitcafe")
     ]);
     expect(selectedTab()).toBe("GitHub");
-    expect(commands()).toEqual(["gh auth login"]);
+    // The door leads (Forge Sign-In - UX Review, 4e); the command is the
+    // one-line "or run" beneath it, not a well of its own.
+    expect(button("Sign in to github.com")).toBeDefined();
+    expect(commands()).toEqual([]);
+    expect(panelText()).toContain("or run gh auth login");
 
     await act(async () => {
       button("Copy gh auth login").click();

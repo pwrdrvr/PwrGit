@@ -47,7 +47,8 @@ const IN_FLIGHT_ONLY: Record<string, string> = {
   '[aria-busy="true"] > .refresh-glyph': "refresh controls while busy",
   ".wt-btn__spinner": "sync/pull/push buttons while in flight",
   ".app-toast__track--indeterminate > span": "update toast, indeterminate download",
-  ".cr-view__src.is-busy .cr-view__src-dot": "change-request source while loading"
+  ".cr-view__src.is-busy .cr-view__src-dot": "change-request source while loading",
+  ".forge-door__spinner": "ForgeSignInDoor while a sign-in runs: starting, verifying, or a CLI waiting on the browser"
 };
 
 const endless = rules.filter(({ body }) =>

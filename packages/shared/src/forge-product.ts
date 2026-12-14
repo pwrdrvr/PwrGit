@@ -112,16 +112,41 @@ export type ForgeProduct = {
    * so a single "Add host" field would have to guess or ask afterwards.
    */
   readonly addHost: {
-    /** The field's accessible name, and the Add button's after "Add". */
+    /** The self-hosted hostname field's accessible name. */
     readonly field: string;
-    /**
-     * The line under "Add a host". Per-product because the self-hosted thing
-     * has a different name on each: GitHub calls it Enterprise Server, GitLab
-     * calls it self-managed.
-     */
-    readonly sub: string;
     /** An example hostname, shown in the field. */
     readonly placeholder: string;
+  };
+  /**
+   * Signing in from inside PwrGit (`forge-sign-in.ts`). The CLI still holds
+   * the credential; these are the words and facts the sign-in door needs.
+   */
+  readonly signIn: {
+    /** The line under the hosted service's hostname: "GitHub’s hosted service". */
+    readonly saasSub: string;
+    /** What the self-hosted kind is called, as a row label. */
+    readonly selfHostedLabel: string;
+    /** The line under it. */
+    readonly selfHostedSub: string;
+    /**
+     * The CLI's device flow works against a self-hosted instance too. `gh`'s
+     * does (GitHub Enterprise Server ships its OAuth app) and `cafe`'s does;
+     * `glab`'s needs an OAuth app registered on each instance, and refuses
+     * without one.
+     */
+    readonly browserSelfHosted: boolean;
+    /**
+     * Token sign-in, when the CLI takes a token on stdin. `scopes` are the
+     * CLI's own documented minimum; `createPath` + `createQuery` open the
+     * host's new-token form with them ticked (`{name}`, `{scopes}`).
+     */
+    readonly token?: {
+      readonly scopes: readonly string[];
+      readonly createPath: string;
+      readonly createQuery: string;
+      /** The token's visible prefix, as a placeholder. */
+      readonly placeholder: string;
+    };
   };
   /**
    * Creating a fork returns before the fork is usable.
@@ -239,7 +264,13 @@ export const FORGE_PRODUCTS: Readonly<Record<ForgeKind, ForgeProduct>> = freeze(
     organizationNoun: "organization",
     maxPathSegments: 2,
     hostAllowlistEnv: "PWRGIT_GITCAFE_HOSTS",
-    addHost: { field: "GitCafe hostname", sub: "A GitCafe host cafe isn't signed in to yet.", placeholder: "git.cafe" },
+    addHost: { field: "GitCafe hostname", placeholder: "git.example.com" },
+    signIn: {
+      saasSub: "GitCafe’s hosted service",
+      selfHostedLabel: "Another GitCafe host",
+      selfHostedSub: "A GitCafe server other than git.cafe",
+      browserSelfHosted: true
+    },
     forkCompletesAsynchronously: true,
     accountChoice: false,
     cliCloneTakesGitOptions: false,
@@ -288,8 +319,22 @@ export const FORGE_PRODUCTS: Readonly<Record<ForgeKind, ForgeProduct>> = freeze(
     hostAllowlistEnv: "PWRGIT_GITHUB_HOSTS",
     addHost: {
       field: "GitHub Enterprise hostname",
-      sub: "A GitHub Enterprise Server gh isn't signed in to yet.",
       placeholder: "github.acme-inc.com"
+    },
+    signIn: {
+      saasSub: "GitHub’s hosted service",
+      selfHostedLabel: "GitHub Enterprise Server",
+      selfHostedSub: "Your organization’s own GitHub",
+      browserSelfHosted: true,
+      // `gh auth login --help`: "The minimum required scopes for the token
+      // are: repo, read:org, and gist." A classic token; gh warns that a
+      // fine-grained one behaves confusingly through --with-token.
+      token: {
+        scopes: ["repo", "read:org", "gist"],
+        createPath: "/settings/tokens/new",
+        createQuery: "description={name}&scopes={scopes}",
+        placeholder: "ghp_…"
+      }
     },
     forkCompletesAsynchronously: false,
     accountChoice: true,
@@ -341,8 +386,21 @@ export const FORGE_PRODUCTS: Readonly<Record<ForgeKind, ForgeProduct>> = freeze(
     hostAllowlistEnv: "PWRGIT_GITLAB_HOSTS",
     addHost: {
       field: "GitLab hostname",
-      sub: "A self-managed GitLab glab isn't signed in to yet.",
       placeholder: "gitlab.example.com"
+    },
+    signIn: {
+      saasSub: "GitLab’s hosted service",
+      selfHostedLabel: "Self-managed GitLab",
+      selfHostedSub: "Your organization’s own GitLab",
+      browserSelfHosted: false,
+      // glab's documented minimum. `/-/user_settings/personal_access_tokens`
+      // takes `name` and `scopes` to pre-fill the form (GitLab 16+).
+      token: {
+        scopes: ["api", "write_repository"],
+        createPath: "/-/user_settings/personal_access_tokens",
+        createQuery: "name={name}&scopes={scopes}",
+        placeholder: "glpat-…"
+      }
     },
     // The fork API returns before the project is ready to clone.
     forkCompletesAsynchronously: true,
@@ -376,6 +434,11 @@ function freeze(
     Object.freeze(product.capabilities);
     Object.freeze(product.addHost);
     Object.freeze(product.signInHost);
+    if (product.signIn.token !== undefined) {
+      Object.freeze(product.signIn.token.scopes);
+      Object.freeze(product.signIn.token);
+    }
+    Object.freeze(product.signIn);
     for (const steps of Object.values(product.install.platforms)) {
       Object.freeze(steps.steps);
       Object.freeze(steps);

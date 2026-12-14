@@ -51,6 +51,22 @@ before changing host enumeration, `ForgeHosts`, `forge:hosts`,
   summarizes per-host state. A disabled host is never probed. Clone and fork
   ask `forgeBlockAt(status, hostname)`.
 
+## Signing in from the app
+
+`sign-in.ts` drives `gh` / `glab` / `cafe auth login` (device code or a token
+on stdin); `sign-in.property.test.ts` is its model.
+
+- **Success is the probe's answer**, never the CLI's exit code.
+- **Validate a GitLab token first:** `glab auth login --stdin` stores anything.
+- **Tokens go on stdin**, never argv; pass them as `secrets` to the runner.
+- **Open only a URL on the attempt's own host** (`forgeSignInVerificationUrl`).
+- **One attempt per host**, and every spawn it makes takes its abort signal.
+- **An attempt outlives its door.** Unmounting never cancels; a remounted door
+  resumes via `forge:signInCurrent`. Only Cancel, a newer attempt, the CLI's
+  timeout or quit ends one.
+- Never test a real login against the developer's keychain; a throwaway
+  `GLAB_CONFIG_DIR` does not isolate glab's keyring writes.
+
 ## Adding a forge
 
 Read [the adding-a-forge

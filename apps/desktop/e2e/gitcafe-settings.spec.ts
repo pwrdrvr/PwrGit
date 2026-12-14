@@ -71,7 +71,11 @@ test("GitCafe appears alongside GitHub and GitLab and saves its host switch", as
     }
     const field = page.getByRole("textbox", { name: "GitCafe hostname", exact: true });
     await field.fill("git.cafe");
-    await page.getByRole("button", { name: "Add GitCafe hostname", exact: true }).click();
+    // cafe is connected through its own default host, so git.cafe has no row
+    // yet: Continue offers the sign-in door, and the add is the step after.
+    const cafe = page.locator("section[aria-label='GitCafe']");
+    await cafe.getByRole("button", { name: "Continue", exact: true }).click();
+    await cafe.getByRole("button", { name: "Add without signing in", exact: true }).click();
     await expect(field).toHaveValue("");
     const hostSwitch = page.getByRole("switch", {
       name: "Read GitCafe status from git.cafe"

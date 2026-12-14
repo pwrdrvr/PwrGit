@@ -97,7 +97,10 @@ test("Settings → Forges, on a contrived estate", async () => {
   // a Remove button. Added through the real field, so it is a real write.
   const gitlabHost = forgeProduct("gitlab").addHost.field;
   await settings.getByRole("textbox", { name: gitlabHost, exact: true }).fill("gitlab.contoso-labs.test");
-  await settings.getByRole("button", { name: `Add ${gitlabHost}`, exact: true }).click();
+  // Continue offers the sign-in door; listing the host is the step after it.
+  const gitlab = settings.locator("section[aria-label='GitLab']");
+  await gitlab.getByRole("button", { name: "Continue", exact: true }).click();
+  await gitlab.getByRole("button", { name: "Add without signing in", exact: true }).click();
   await settings.waitForSelector("text=gitlab.contoso-labs.test");
 
   // One host deliberately switched off, so the neutral "Off" state is on screen

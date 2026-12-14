@@ -130,6 +130,7 @@ import {
 } from "./github/avatar-thumbnail-cache";
 import { GitHubCommitAuthorIdentityService } from "./github/commit-author-identity";
 import { registerGitHubHandlers } from "./github/github-handlers";
+import { ForgeSignInService, registerForgeSignInHandlers } from "./forge/sign-in";
 import { ContributionService } from "./forge/contribution-service";
 import { registerContributionHandlers } from "./forge/contribution-handlers";
 import { createGonePrRefresh } from "./github/gone-pr-refresh";
@@ -1589,6 +1590,23 @@ if (!gotSingleInstanceLock) {
     // A branch whose upstream is gone almost always had its PR merged; ask
     // again now rather than leave an open chip beside "gone" until the repo
     // sweep's TTL comes round (see gone-pr-refresh.ts).
+    // Signing in from Settings › Forges and Setup › Forges: drives the CLI's
+    // own login and judges success by the same refresh the pane's Re-check
+    // runs. Off under the E2E fixture, which must never reach a real account.
+    const forgeSignIn = new ForgeSignInService({
+      refresh: () => forgeHostsView.refresh(),
+      readStatus: () => forgeStatus.list(),
+      accountFor: (host) => forgeHostsView.rows().find((row) => row.host === host)?.account,
+      hostSwitch: (host) =>
+        forgeHosts.kindFor(host).kind === null
+          ? "unknown"
+          : forgeHosts.isEnabled(host).enabled
+            ? "on"
+            : "off",
+      emit: (event) => emitEvent("forge:signInChanged", event),
+      enabled: fixtureServices === null
+    });
+    registerForgeSignInHandlers(bus, forgeSignIn);
     const gonePrRefresh = createGonePrRefresh(githubHandlers.refreshBranches);
     stateService.onUpstreamGone(({ repoId, branch, firstSeen }) => {
       if (prService.cachedBranchPr(repoId, branch)?.state !== "open") return;
@@ -1818,6 +1836,7 @@ if (!gotSingleInstanceLock) {
       remoteTipChecker.stop();
       gonePrRefresh.stop();
       githubHandlers.stop();
+      forgeSignIn.dispose();
       contributionService.stop();
       appearance.dispose();
     });

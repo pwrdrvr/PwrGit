@@ -90,7 +90,14 @@ Three fixed bugs that must not regress (`ForgeHosts.test.tsx` pins them):
 - **An add writes `{kind, enabled: true}`.** Main merges, so a stale
   `enabled:false` would survive and the new host would arrive switched off.
 
-Per-product wording (label, CLI name, add-host field and helper line, SaaS host)
+Sign-in doors (`ForgeSignIn.tsx`) drive the CLI's own login through
+`forge:signInStart` / `forge:signInToken` (main's `forge/sign-in.ts`); PwrGit
+still stores no token. A door adopts only its own attempt's events
+(`foldSignInEvent`, pinned by its property test), and says "signed in" only
+after main's probe does. "Add without signing in" is the old add-host path and
+keeps all three rules above. Design: Forge Sign-In - UX Review.
+
+Per-product wording (label, CLI name, add-host field, sign-in labels, SaaS host)
 comes from `FORGE_PRODUCTS` (`packages/shared/src/forge-product.ts`). Never
 write a local table here; two existed before the registry.
 `pnpm lint:forge-kinds` fails any `kind === "github"` in non-test source.

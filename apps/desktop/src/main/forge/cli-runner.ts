@@ -1,4 +1,5 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess, type ChildProcessByStdio } from "node:child_process";
+import type { Readable, Writable } from "node:stream";
 import { delimiter, win32 } from "node:path";
 
 /**
@@ -60,6 +61,19 @@ export type CliRunOptions = {
   env?: Record<string, string | undefined>;
   /** Abort the CLI and its detached process group. */
   signal?: AbortSignal;
+  /**
+   * Written to the CLI's stdin, which is then closed. Without it stdin is
+   * `ignore`, as every read-only call wants. A token sign-in hands its token
+   * over this way — never in argv, which any process can list.
+   */
+  input?: string;
+  /** Receive sanitized stdout, a complete line at a time, while it runs. */
+  onStdout?: (chunk: string) => void;
+  /**
+   * Literal values that must never reach a diagnostic or a stream callback,
+   * beyond the spec's `sensitiveEnvNames` — `input` when it is a credential.
+   */
+  secrets?: readonly string[];
 };
 
 export type CliErrorCode =
@@ -121,9 +135,15 @@ export function createCliClient(spec: CliSpec): CliClient {
     return env;
   };
 
+  // Per-run extra secrets, keyed by the run's own env object, so every helper
+  // that already redacts "the secrets of this env" redacts these as well
+  // without threading a second parameter through each of them.
+  const extraSecrets = new WeakMap<NodeJS.ProcessEnv, readonly string[]>();
   const secretValues = (env: NodeJS.ProcessEnv): string[] =>
-    spec.sensitiveEnvNames
-      .map((name) => env[name]?.trim())
+    [
+      ...spec.sensitiveEnvNames.map((name) => env[name]?.trim()),
+      ...(extraSecrets.get(env) ?? []).map((value) => value.trim())
+    ]
       .filter((value): value is string => value !== undefined && value.length >= 4)
       .sort((a, b) => b.length - a.length);
 
@@ -277,17 +297,29 @@ export function createCliClient(spec: CliSpec): CliClient {
     }
     return new Promise((resolve, reject) => {
       const env = environmentWith(options.env);
+      if (options.secrets !== undefined && options.secrets.length > 0) {
+        extraSecrets.set(env, options.secrets);
+      }
       const invocation = spec.invocation?.(env) ?? { binary: spec.binary, prefix: [] };
+      // Cast because a computed stdin mode defeats Node's tuple overloads;
+      // stdout and stderr are always pipes, stdin only when there is input.
       const child = spawn(invocation.binary, [...invocation.prefix, ...args], {
         env,
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
         // On POSIX this starts a new session without the GUI's inherited
         // controlling terminal. It covers Git/SSH askpass behavior without
         // replacing the user's SSH command or configuration.
         detached: process.platform !== "win32",
         windowsHide: true
-      });
+      }) as ChildProcessByStdio<Writable | null, Readable, Readable>;
+      if (options.input !== undefined && child.stdin !== null) {
+        // A CLI that exits before reading stdin closes the pipe under us;
+        // its exit code is the answer, not an EPIPE.
+        child.stdin.on("error", () => undefined);
+        child.stdin.end(options.input);
+      }
       let stdoutTail = "";
+      let pendingStreamStdout = "";
       let stderrTail = "";
       let pendingStreamStderr = "";
       let redactPendingStreamStderr = false;
@@ -300,8 +332,9 @@ export function createCliClient(spec: CliSpec): CliClient {
       let forceKillTimeout: ReturnType<typeof setTimeout> | undefined;
       let stdoutBytes = 0;
       let stderrBytes = 0;
-      const streamLimit =
-        options.onStderr === undefined ? MAX_BUFFER_BYTES : MAX_STREAM_TAIL_CHARS;
+      const streaming =
+        options.onStderr !== undefined || options.onStdout !== undefined;
+      const streamLimit = streaming ? MAX_STREAM_TAIL_CHARS : MAX_BUFFER_BYTES;
       const timeoutMs = options.timeoutMs ?? 10_000;
       const timeout = setTimeout(
         () => beginTermination({ kind: "timed_out" }),
@@ -345,12 +378,35 @@ export function createCliClient(spec: CliSpec): CliClient {
         terminateChild(child, "SIGTERM");
         forceKillTimeout = setTimeout(() => {
           terminateChild(child, "SIGKILL");
+          flushStreamingStdout();
           flushStreamingStderr();
           rejectOnce(terminationFailure());
         }, FORCE_KILL_DELAY_MS);
       };
       const onAbort = (): void => beginTermination({ kind: "aborted" });
       options.signal?.addEventListener("abort", onAbort, { once: true });
+
+      /** Stdout lines for `onStdout`. Line-bounded so a secret is never split
+       *  across two sanitize calls; the remainder is bounded like stderr's. */
+      const flushStreamingStdout = (complete = true): void => {
+        if (options.onStdout === undefined || pendingStreamStdout === "") return;
+        let emitLength = complete
+          ? pendingStreamStdout.length
+          : Math.max(
+              pendingStreamStdout.lastIndexOf("\n"),
+              pendingStreamStdout.lastIndexOf("\r")
+            ) + 1;
+        if (emitLength === 0 && pendingStreamStdout.length > MAX_PENDING_STREAM_STDERR_CHARS) {
+          // One endless line: drop it whole rather than emit half a secret.
+          pendingStreamStdout = "";
+          options.onStdout("[REDACTED]");
+          return;
+        }
+        if (emitLength === 0) return;
+        const diagnostic = pendingStreamStdout.slice(0, emitLength);
+        pendingStreamStdout = pendingStreamStdout.slice(emitLength);
+        options.onStdout(sanitize(diagnostic, env));
+      };
 
       const flushStreamingStderr = (complete = true): void => {
         if (options.onStderr === undefined || pendingStreamStderr === "") return;
@@ -422,7 +478,11 @@ export function createCliClient(spec: CliSpec): CliClient {
         // intentionally returns a credential to the in-process token client.
         // It is sanitized only if the command fails and becomes diagnostic data.
         const text = chunk.toString();
-        if (options.onStderr === undefined) {
+        if (options.onStdout !== undefined) {
+          pendingStreamStdout += text;
+          flushStreamingStdout(false);
+        }
+        if (!streaming) {
           stdoutBytes += Buffer.byteLength(text);
           stdoutTail = appendWithinByteLimit(stdoutTail, text, streamLimit);
           if (stdoutBytes > streamLimit) {
@@ -434,7 +494,7 @@ export function createCliClient(spec: CliSpec): CliClient {
       });
       child.stderr.on("data", (chunk: Buffer | string) => {
         const text = chunk.toString();
-        if (options.onStderr === undefined) {
+        if (!streaming) {
           stderrBytes += Buffer.byteLength(text);
           stderrTail = appendWithinByteLimit(stderrTail, text, streamLimit);
           if (stderrBytes > streamLimit) {
@@ -442,11 +502,14 @@ export function createCliClient(spec: CliSpec): CliClient {
           }
         } else {
           stderrTail = appendTail(stderrTail, text, streamLimit);
-          pendingStreamStderr += text;
-          flushStreamingStderr(false);
+          if (options.onStderr !== undefined) {
+            pendingStreamStderr += text;
+            flushStreamingStderr(false);
+          }
         }
       });
       child.once("error", (error) => {
+        flushStreamingStdout();
         flushStreamingStderr();
         rejectOnce(
           terminationReason === undefined
@@ -456,6 +519,7 @@ export function createCliClient(spec: CliSpec): CliClient {
       });
       child.once("close", (exitCode, signal) => {
         if (settled) return;
+        flushStreamingStdout();
         flushStreamingStderr();
         settled = true;
         clearTimeout(timeout);
