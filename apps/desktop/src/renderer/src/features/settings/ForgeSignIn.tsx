@@ -451,6 +451,10 @@ export function ForgeSelfHostedDoor(props: {
   unavailable: boolean;
   /** Hosts that already read as signed in, for an honest refusal. */
   signedIn: readonly string[];
+  /** The hosted service has its own door above this one. Only then is typing
+   *  it here a mistake; with the CLI connected through its default host there
+   *  is no row above, and adding it is how it gets a switch of its own. */
+  saasDoorAbove: boolean;
   onAdd: (host: string) => Promise<string | null>;
   onSignedIn?: (host: string, account: string | undefined) => void;
 }) {
@@ -481,7 +485,7 @@ export function ForgeSelfHostedDoor(props: {
       reject(`${host} is already on the list.`);
       return;
     }
-    if (host === product.saasHost) {
+    if (host === product.saasHost && props.saasDoorAbove) {
       reject(`${host} has its own row above.`);
       return;
     }

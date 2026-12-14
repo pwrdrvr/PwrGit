@@ -108,7 +108,11 @@ test("Settings › Forges never contradicts itself about a GitLab host", async (
     await expect(github).not.toContainText("Checking…");
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(github.getByRole("textbox", { name: "GitHub Enterprise hostname" })).toBeVisible();
-    await expect(github).toContainText("Not signed in. Run gh auth login --hostname github.northwind-labs.net");
+    // Signed out, so the row carries its own way in, with the terminal
+    // command beneath it as the alternative.
+    const enterpriseRow = github.locator(".settings-field", { hasText: "github.northwind-labs.net" }).first();
+    await expect(enterpriseRow.getByRole("button", { name: "Sign in with browser" })).toBeVisible();
+    await expect(github).toContainText("Or run gh auth login --hostname github.northwind-labs.net in a terminal.");
     const shortName = github.getByRole("textbox", { name: "Short name for github.northwind-labs.net" });
     await expect(shortName).toHaveAttribute("placeholder", "northwind-labs");
     const clipped = await shortName.evaluate((input: HTMLInputElement) => {
@@ -137,7 +141,8 @@ test("Settings › Forges never contradicts itself about a GitLab host", async (
     });
     await expect(github).toContainText("signed in as northwind-dev · added by you");
     await expect(github).toContainText("Reading pull requests from github.com, github.northwind-labs.net");
-    await expect(github).not.toContainText("Not signed in.");
+    await expect(github).not.toContainText("Or run gh auth login --hostname github.northwind-labs.net");
+    await expect(github.getByRole("button", { name: "Sign in with browser" })).toHaveCount(0);
     if (shots) await github.screenshot({ path: join(shots, "enterprise-return.png") });
   } finally {
     await app.close();

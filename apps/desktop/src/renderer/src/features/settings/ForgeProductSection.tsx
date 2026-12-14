@@ -462,6 +462,7 @@ export function ForgeProductSection(props: {
               // routing that instance at the wrong CLI.
               unavailable={props.loading}
               signedIn={[...signedIn]}
+              saasDoorAbove={saasDoor}
               onAdd={props.onAdd}
               onSignedIn={signedInHere}
             />

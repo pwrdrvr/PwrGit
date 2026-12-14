@@ -448,6 +448,35 @@ describe("Settings → Forges — adding a host by hand", () => {
     expect(alertIn(section("GitHub"))).toContain("github.com is already on the list.");
   });
 
+  it("refuses the hosted service only while its own door is shown above", async () => {
+    // Signed out with no rows: github.com has its own sign-in row above, so
+    // typing it into the Enterprise field is a mistake worth naming.
+    forges = () => statuses(false).map((status) => ({
+      ...status,
+      assumedHost: { host: forgeProduct(status.kind).saasHost, enabled: true, loggedIn: false }
+    }));
+    await render([]);
+    await add("github", "github.com");
+    expect(writes).toEqual([]);
+    expect(alertIn(section("GitHub"))).toContain("github.com has its own row above.");
+  });
+
+  it("adds the hosted service by hand when the CLI reads it through its default host", async () => {
+    // Connected through gh's own default host: github.com has no row and no
+    // door, and adding it is how it gets a switch and a short name. Refusing
+    // it with "has its own row above" pointed at nothing (gitcafe-settings
+    // e2e, CI on #771).
+    forges = () => statuses(true).map((status) => ({
+      ...status,
+      assumedHost: { host: forgeProduct(status.kind).saasHost, enabled: true, loggedIn: true }
+    }));
+    await render([]);
+    await add("github", "github.com");
+    expect(writes).toEqual([
+      { forgeHosts: { "github.com": { kind: "github", enabled: true } } }
+    ]);
+  });
+
   it("keeps what was typed and says why when the write fails", async () => {
     await render();
     writeResult = WRITE_FAILED;
