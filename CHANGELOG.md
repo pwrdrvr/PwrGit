@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.77.1 - 2026-12-14
+
+- Forges - Add another GitHub account or switch the signed-in account on GitLab and GitCafe without signing out first.
+- Clone - Review an unfamiliar SSH host key before cloning and trust it from the Clone dialog. If a trusted key changes, the dialog warns you and offers HTTPS where available.
+
 ## v0.77.0 - 2026-12-13
 
 - Forges - Sign in to GitHub, GitLab, and GitCafe from Settings using your browser or a token. Credentials stay with the forge CLI.
