@@ -91,6 +91,16 @@ const safeResult: BulkSyncRepoResult = {
   ]
 };
 
+function detachedSkips(count: number): BulkSyncRepoResult["worktrees"] {
+  return Array.from({ length: count }, (_, i) => ({
+    worktreeId: `detached-${i}`,
+    branch: "(detached)",
+    path: `/repos/detached-${i}`,
+    outcome: "skipped",
+    reason: "detached_head"
+  }));
+}
+
 const partialResult: BulkSyncRepoResult = {
   repoId: "repo-partial",
   name: "partial",
@@ -336,6 +346,32 @@ describe("BulkSyncDialog", () => {
     ).toHaveLength(0);
   });
 
+  it.each([4, 8, 16])("keeps the same actionable details with %i detached HEAD skips", async (count) => {
+    const run = summary([safeResult, {
+      ...partialResult,
+      worktrees: [...detachedSkips(count), ...partialResult.worktrees]
+    }]);
+    run.counts.worktrees.nothingToPull = count;
+    dispatch.mockResolvedValue({ ok: true, value: run });
+    await act(async () => {
+      root.render(
+        <BulkSyncDialog
+          profileId="profile-1"
+          repos={repos}
+          mode="soft-pull"
+          platform="darwin"
+          onClose={vi.fn()}
+        />
+      );
+    });
+
+    const card = container.querySelector(".bulk-sync__repo.is-partial");
+    expect(card?.querySelectorAll(".bulk-sync__details li")).toHaveLength(1);
+    expect(card?.textContent).toContain("feature/local-work");
+    expect(card?.textContent).toContain("· 1 skipped");
+    expect(container.textContent).toContain(`${count} with nothing to pull`);
+  });
+
   it("streams per-repository progress and explains conservative skips", async () => {
     vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
     const bulk = deferred<{ ok: true; value: BulkSyncSummary }>();
@@ -425,13 +461,18 @@ describe("BulkSyncDialog", () => {
       // Duplicate deliveries do not inflate the count, and another window's
       // operation must not replace this repository's current step.
       progressHandler?.({ ...update, worktreeResult: safeResult.worktrees[0]! });
+      for (const worktreeResult of detachedSkips(3)) {
+        progressHandler?.({ ...update, worktreeResult });
+      }
       progressHandler?.({ ...update, operationId: "elsewhere", detail: "Wrong operation" });
       vi.advanceTimersToNextFrame();
     });
     const runningRepo = container.querySelector(".bulk-sync__repo.is-running");
     expect(runningRepo?.textContent).toContain(update.detail);
     expect(runningRepo?.textContent).toContain("/repos/safe-next");
-    expect(runningRepo?.textContent).toContain("1 of 40 worktrees checked");
+    expect(runningRepo?.textContent).toContain("4 of 40 worktrees checked");
+    expect(runningRepo?.textContent).not.toContain("(detached)");
+    expect(runningRepo?.querySelector(".bulk-sync__recent")?.textContent).toContain("main: fast-forwarded");
     expect(runningRepo?.textContent).toContain("Completed tasks (2)");
     expect(runningRepo?.textContent).toContain("origin: fetched");
     expect(runningRepo?.textContent).toContain("main: fast-forwarded");

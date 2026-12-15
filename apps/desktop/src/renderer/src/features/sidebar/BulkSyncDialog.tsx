@@ -884,7 +884,12 @@ const BulkSyncRepoCard = memo(function BulkSyncRepoCard({
   tip: TooltipHandle;
 }) {
   const pathLabel = displayPath(repoPath, platform);
-  const result = state?.phase === "complete" ? state.result : null;
+  // Detached HEADs count toward progress and the run's "nothing to pull"
+  // total, but shouldn't displace actionable work in the recent list.
+  const worktrees = (state?.phase === "complete" ? state.result : state)?.worktrees.filter(
+    (worktree) => worktree.outcome !== "skipped" || worktree.reason !== "detached_head"
+  ) ?? [];
+  const result = state?.phase === "complete" ? { ...state.result, worktrees } : null;
   const status = repoStatus(state, mode);
   const stateClass =
     state?.phase === "running"
@@ -920,20 +925,20 @@ const BulkSyncRepoCard = memo(function BulkSyncRepoCard({
                 checked
               </p>
             )}
-            {(state.remotes.length > 0 || state.worktrees.length > 0) && (
+            {(state.remotes.length > 0 || worktrees.length > 0) && (
               <details className="bulk-sync__completed">
                 <summary>
-                  Completed tasks ({state.remotes.length + state.worktrees.length})
+                  Completed tasks ({state.remotes.length + worktrees.length})
                 </summary>
-                <RepoResultDetails result={state} includeAll />
+                <RepoResultDetails result={{ remotes: state.remotes, worktrees }} includeAll />
               </details>
             )}
             <div className="bulk-sync__recent">
               <RepoResultDetails
                 result={{
                   remotes:
-                    state.worktrees.length === 0 ? state.remotes.slice(-3) : [],
-                  worktrees: state.worktrees.slice(-3)
+                    worktrees.length === 0 ? state.remotes.slice(-3) : [],
+                  worktrees: worktrees.slice(-3)
                 }}
                 includeAll
               />
