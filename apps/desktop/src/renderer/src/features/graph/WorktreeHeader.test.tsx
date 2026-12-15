@@ -2209,6 +2209,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
     menuRows().find(
       (el) => el.querySelector(".pull-menu__title")?.textContent === title
     );
+  const chooseSync = () => window.localStorage.setItem("pwrgit.pullChoice.repo-1", "sync");
   const openMenu = async (): Promise<void> => {
     await act(async () => caret()?.click());
   };
@@ -2292,6 +2293,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
   });
 
   it("reads the chip against the source, where the tracked branch says nothing", async () => {
+    chooseSync();
     answer(behindSource());
     await remount();
     // origin/main is level, which is the "up to date" this replaced.
@@ -2348,6 +2350,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
     };
 
     it("paints the stored count and the arrow at once", async () => {
+      chooseSync();
       answerLater();
       await remount(stored);
       expect(statusChip()).toBe("↓25 behind upstream");
@@ -2369,6 +2372,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
     });
 
     it("holds a seeded Pull for the read, then runs the sync, not a plain pull", async () => {
+      chooseSync();
       answerLater();
       await remount(stored);
       await act(async () => pull()?.click());
@@ -2498,8 +2502,26 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
     expect(statusChip()).toBe("up to date");
   });
 
-  it("syncs from Pull by default, and the receipt names the push", async () => {
+  it.each([0, 10])("defaults Pull to the tracked branch with %i incoming source commits", async (behind) => {
+    answer(behindSource({ behind }));
+    await remount();
+    expect(pull()?.classList.contains("is-behind")).toBe(false);
+    await act(async () => pull()?.click());
+    expect(bridge.dispatch).toHaveBeenCalledWith("remote:pull", { worktreeId: "worktree-1" });
+    expect(bridge.dispatch).not.toHaveBeenCalledWith("remote:syncFork", expect.anything());
+  });
+
+  it("runs a saved sync from Pull, and the receipt names the push", async () => {
     answer(behindSource(), { "remote:syncFork": ok(synced) });
+    await remount();
+    await openMenu();
+    expect(row("Pull origin/main only")?.getAttribute("aria-checked")).toBe("true");
+    await act(async () => {
+      row("Sync with upstream/main")?.click();
+      await settle();
+    });
+    expect(window.localStorage.getItem("pwrgit.pullChoice.repo-1")).toBe("sync");
+    bridge.dispatch.mockClear();
     await remount();
     await act(async () => {
       pull()?.click();
@@ -2518,6 +2540,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
   });
 
   it("keeps the receipt up when the fork could not be pushed", async () => {
+    chooseSync();
     answer(behindSource(), {
       "remote:syncFork": ok({
         ...synced,
@@ -2540,6 +2563,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
   });
 
   it("runs a row from the arrow once, and keeps it for this repository", async () => {
+    chooseSync();
     answer(behindSource(), {
       "remote:syncFork": ok({
         ...synced,
@@ -2642,6 +2666,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
   });
 
   it("compares a sync the branch outgrew with the source, and rebases then pushes", async () => {
+    chooseSync();
     const divergence = {
       branch: "main",
       head: "1".repeat(40),
@@ -2736,6 +2761,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
   // origin/main, but the tick stayed on Sync — on something Pull was not
   // going to do.
   it("ticks what Pull will run, and names the kept choice in words", async () => {
+    chooseSync();
     answer(behindSource({ behind: 0 }), {});
     // origin/main has 3 for main; upstream/main has nothing new.
     await remount(worktree, { ...level, behind: 3 });
@@ -2841,6 +2867,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
   });
 
   it("keeps the receipt up when the fork's branch has commits the source lacks", async () => {
+    chooseSync();
     answer(behindSource(), {
       "remote:syncFork": ok({
         ...synced,
@@ -2874,6 +2901,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
     });
 
   it("reports a sync that brought nothing as up to date, not as a push held back", async () => {
+    chooseSync();
     answer(behindSource(), {
       "remote:syncFork": ok({
         ...synced,
@@ -2894,6 +2922,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
   });
 
   it.each([0, 10])("reports retained recovery work when fork sync brings %i commits", async (arrived) => {
+    chooseSync();
     answer(behindSource(), {
       "remote:syncFork": ok({
         ...synced, arrived, stashed: true, recoveryStash: "a".repeat(40),
@@ -3138,6 +3167,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
   });
 
   it("offers SSH when the sync had no HTTPS credential", async () => {
+    chooseSync();
     const recovery: SshRemoteRecovery = {
       remote: "origin",
       httpsUrl: "https://github.com/me/sparkline.git",
@@ -3340,6 +3370,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
   });
 
   it("highlights Pull and reports a behind sibling fork when local main is already up to date", async () => {
+    chooseSync();
     const siblingBehindOnly: ForkStatus = {
       ...behindSource(),
       source: {
@@ -3382,6 +3413,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
   });
 
   it("formats multi-remote fork sync receipts for all-pushed and partial-diverged outcomes", async () => {
+    chooseSync();
     answer(behindSource(), {
       "remote:syncFork": ok({
         ...synced,

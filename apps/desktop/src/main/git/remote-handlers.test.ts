@@ -8,6 +8,7 @@ import {
   type SshRemoteRecovery
 } from "@pwrgit/shared";
 import { CommandBus } from "../command-bus";
+import { tagAutoChecksFor } from "./tag-auto-check";
 import { emitEvent } from "../ipc";
 import { logMain } from "../logs";
 import type { DB } from "../persistence/db";
@@ -1104,9 +1105,7 @@ describe("remote handlers", () => {
   });
 
   it("repaints the graph after a pull even when the worktree's own state held still", async () => {
-    // The refresher repaints only when this branch's counters moved. A pull
-    // that found main already current, or that moved only other branches'
-    // remote refs, moves none — and a graph drawn mid-pull stayed dashed.
+    // The refresher repaints only when this branch's counters moved.
     const db = {
       prepare: vi.fn(() => ({
         get: vi.fn(() => ({ path: "/repos/project", repoId: "repo-1" }))
@@ -1120,11 +1119,13 @@ describe("remote handlers", () => {
       ok({ fastForwarded: false, stashed: false, reappliedWithConflicts: false })
     );
     const bus = new CommandBus();
+    const tagCheck = vi.spyOn(tagAutoChecksFor(db), "afterSync");
     registerRemoteHandlers(bus, db, refresher, new WorktreeOperationQueue());
 
     await expect(
       bus.dispatch("remote:pull", { worktreeId: "worktree-1" })
     ).resolves.toMatchObject({ ok: true });
+    expect(tagCheck).not.toHaveBeenCalled();
     expect(emitEvent).toHaveBeenCalledWith("graph:changed", { repoId: "repo-1" });
   });
 

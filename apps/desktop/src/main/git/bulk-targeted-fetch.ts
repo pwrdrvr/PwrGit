@@ -118,34 +118,37 @@ export function planTargetedRemoteRefs(
   const absentByRemote = new Map<string, Set<string>>();
   const knownAbsentRefs = options?.knownAbsentRefs;
 
-  // Remotes that already have at least one non-symbolic local tracking ref.
-  // An active checkout whose upstream tracking ref is absent on such a remote
-  // is a previously-pruned `[gone]` branch — requesting it in an atomic
-  // targeted fetch would fail with `couldn't find remote ref` and force an
-  // extra `ls-remote` + retry `fetch` on every scheduled cycle.
+  // Only an absent upstream can need the scheduled [gone] shortcut.
+  // Build its collision index once, on demand. A remote name can contain
+  // slashes, so check path prefixes instead of comparing every ref to every remote.
   const remoteHasTrackingRefs = new Set<string>();
   const localRemoteSpellings = new Map<string, string | null>();
-  for (const ref of snapshot.refs.values()) {
-    if (!ref.name.startsWith(REMOTES)) continue;
-    for (const prefix of refPrefixes(ref.name)) {
-      const folded = foldRefName(prefix);
-      const existing = localRemoteSpellings.get(folded);
-      if (existing === undefined) localRemoteSpellings.set(folded, prefix);
-      else if (existing !== prefix) localRemoteSpellings.set(folded, null);
-    }
-    if (ref.symbolic !== "") continue;
-    for (const remote of eligible) {
-      if (ref.name.startsWith(trackingPrefix(remote.name))) {
-        remoteHasTrackingRefs.add(remote.name);
+  let indexed = false;
+  const canSkipAbsent = (remote: string, source: string, destination: string): boolean => {
+    const confirmed = knownAbsentRefs?.get(remote)?.has(source) === true;
+    if (!confirmed && !options?.skipGoneUpstreams) return false;
+    if (!indexed) {
+      for (const { name, symbolic } of snapshot.refs.values()) {
+        if (!name.startsWith(REMOTES)) continue;
+        for (const prefix of refPrefixes(name)) {
+          const folded = foldRefName(prefix);
+          const existing = localRemoteSpellings.get(folded);
+          if (existing === undefined) localRemoteSpellings.set(folded, prefix);
+          else if (existing !== prefix) localRemoteSpellings.set(folded, null);
+          if (symbolic === "" && prefix !== name && prefix.length > REMOTES.length) {
+            const candidate = prefix.slice(REMOTES.length);
+            if (eligibleByName.has(candidate)) remoteHasTrackingRefs.add(candidate);
+          }
+        }
       }
+      indexed = true;
     }
-  }
-  const hasLocalCaseCollision = (destination: string): boolean => {
+    if (!confirmed && !remoteHasTrackingRefs.has(remote)) return false;
     for (const prefix of refPrefixes(destination)) {
       const existing = localRemoteSpellings.get(foldRefName(prefix));
-      if (existing !== undefined && existing !== prefix) return true;
+      if (existing !== undefined && existing !== prefix) return false;
     }
-    return false;
+    return true;
   };
   const markAbsent = (remoteName: string, destination: string): void => {
     let set = absentByRemote.get(remoteName);
@@ -174,7 +177,7 @@ export function planTargetedRemoteRefs(
 
   // 1. Active worktree upstreams.
   const trackedUpstreams: Array<{ remote: string; branch: string }> = [];
-  const trackedRemotesInOrder: string[] = [];
+  let firstTrackedRemote: string | undefined;
   for (const [checkoutPath, ref] of snapshot.checkouts) {
     const override = options?.worktreeOverrides?.get(checkoutPath);
     const remote = override?.remote ?? ref.remote;
@@ -183,7 +186,7 @@ export function planTargetedRemoteRefs(
     if (remote === "" || remote === ".") continue;
     const remoteInfo = eligibleByName.get(remote);
     if (remoteInfo === undefined) continue;
-    if (!trackedRemotesInOrder.includes(remote)) trackedRemotesInOrder.push(remote);
+    firstTrackedRemote ??= remote;
     if (ordinary.has(remote)) continue;
     if (!remoteRef.startsWith(HEADS) || !isSafeHeadRef(remoteRef)) {
       if (remoteRef !== "") ordinary.add(remote);
@@ -197,13 +200,7 @@ export function planTargetedRemoteRefs(
     }
     // Skip already-gone (on scheduled runs) or confirmed-absent upstreams unless
     // a local case-folding collision exists (which reviewed fetch must report).
-    const trackingExists = snapshot.refs.has(expectedUpstream);
-    const skipAsGone = options?.skipGoneUpstreams === true && remoteHasTrackingRefs.has(remote);
-    if (
-      !trackingExists &&
-      !hasLocalCaseCollision(expectedUpstream) &&
-      (skipAsGone || knownAbsentRefs?.get(remote)?.has(remoteRef) === true)
-    ) {
+    if (!snapshot.refs.has(expectedUpstream) && canSkipAbsent(remote, remoteRef, expectedUpstream)) {
       markAbsent(remote, expectedUpstream);
       continue;
     }
@@ -309,7 +306,7 @@ export function planTargetedRemoteRefs(
     ? "origin"
     : eligible.length === 1
       ? eligible[0]!.name
-      : trackedRemotesInOrder[0];
+      : firstTrackedRemote;
   if (primaryRemote !== undefined) {
     const primaryDefault = knownDefaultBranchForRemote(snapshot, primaryRemote);
     if (primaryDefault !== null) {

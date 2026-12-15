@@ -688,6 +688,115 @@ describe("remote ops (bare-remote fixture)", () => {
     expect(existsSync(join(cloneA, "g.txt"))).toBe(true);
   });
 
+  it.each(["standard", "pattern", "exact"])("tracked Pull moves only Git's upstream (%s mapping)", async (mapping) => {
+    const { local, remote } = makeDivergedFixture();
+    const custom = mapping !== "standard";
+    const source = custom ? "release/live" : "main";
+    if (custom) {
+      git(local, ["remote", "rename", "origin", "team"]);
+      git(local, ["config", "branch.main.merge", `refs/heads/${source}`]);
+      if (mapping === "exact") {
+        git(local, ["config", "remote.team.fetch", "refs/heads/release/live:refs/remotes/mirror/build-prod"]);
+        git(local, ["config", "--add", "remote.team.fetch", "+refs/heads/release/other:refs/remotes/mirror/build-other"]);
+      } else {
+        git(local, ["config", "remote.team.fetch", "+refs/heads/release/*:refs/remotes/mirror/build-*"]);
+      }
+    }
+    git(local, ["remote", "add", custom ? "origin" : "upstream", "../never-contact.git"]);
+    git(local, ["config", "fetch.prune", "true"]);
+    git(local, ["config", "fetch.pruneTags", "true"]);
+    git(local, ["tag", "private"]);
+    const prefix = custom ? "refs/remotes/mirror/build-" : "refs/remotes/origin/";
+    git(local, ["update-ref", prefix + "gone", "HEAD"]);
+    const refs = () => gitOut(local, [
+      "for-each-ref", "--format=%(refname) %(if)%(symref)%(then)%(symref)%(else)%(objectname)%(end)",
+      "refs/remotes", "refs/tags"
+    ]).split("\n");
+    const before = refs();
+    const config = readFileSync(join(local, ".git/config"));
+    commit(remote, "incoming", "tracked tip");
+    const tip = gitOut(remote, ["rev-parse", "HEAD"]);
+    git(remote, ["push", "origin", `HEAD:refs/heads/${source}`]);
+    commit(remote, "unrelated", "other tip");
+    const other = gitOut(remote, ["rev-parse", "HEAD"]);
+    git(remote, ["push", "origin", custom ? "HEAD:refs/heads/release/other" : "HEAD:refs/heads/other"]);
+    const trace = join(local, ".git", "transport.log");
+    const result = await pullFastForward(createSystemGit({ env: { ...process.env, GIT_TRACE: trace } }), local);
+    expect(result.ok).toBe(true);
+    const transport = readFileSync(trace, "utf8");
+    expect(transport).toContain("upload-pack");
+    expect(transport).not.toContain("never-contact.git");
+    expect(gitOut(local, ["rev-parse", "HEAD", "@{u}"])).toBe(`${tip}\n${tip}`);
+    const upstream = gitOut(local, ["rev-parse", "--symbolic-full-name", "@{u}"]);
+    const unrelated = (line: string) => !line.startsWith(upstream + " ");
+    expect(refs().filter(unrelated)).toEqual(before.filter(unrelated));
+    expect(() => git(local, ["cat-file", "-e", other])).toThrow();
+    expect(readFileSync(join(local, ".git/config"))).toEqual(config);
+  });
+
+  it("tracked Pull from a local upstream fast-forwards without any remote", async () => {
+    const { local } = makeDivergedFixture();
+    git(local, ["checkout", "-b", "trunk"]);
+    commit(local, "new", "local upstream");
+    git(local, ["checkout", "main"]);
+    git(local, ["branch", "--set-upstream-to=trunk"]);
+    const result = await pullFastForward((args, cwd, options) => {
+      expect(["fetch", "ls-remote"]).not.toContain(args[0]);
+      return systemGit(args, cwd, options);
+    }, local);
+    expect(result.ok).toBe(true);
+    expect(gitOut(local, ["rev-parse", "HEAD"])).toBe(gitOut(local, ["rev-parse", "trunk"]));
+  });
+
+  it.each(["missing", "multiple", "excluded", "detached", "wildcard", "ambiguous mapping", "unknown remote"])(
+    "tracked Pull refuses unsafe upstream configuration (%s) before any fetch or integration", async (kind) => {
+      const { local } = makeDivergedFixture();
+      if (kind === "missing") git(local, ["branch", "--unset-upstream"]);
+      if (kind === "multiple") git(local, ["config", "--add", "branch.main.merge", "refs/heads/topic"]);
+      if (kind === "excluded") git(local, ["config", "--add", "remote.origin.fetch", "^refs/heads/main"]);
+      if (kind === "detached") git(local, ["checkout", "--detach"]);
+      if (kind === "wildcard") git(local, ["config", "branch.main.merge", "refs/heads/*"]);
+      if (kind === "ambiguous mapping") git(local, ["config", "--add", "remote.origin.fetch", "refs/heads/main:refs/remotes/other/main"]);
+      if (kind === "unknown remote") git(local, ["config", "branch.main.remote", "missing"]);
+      const commands: string[] = [];
+      const result = await pullFastForward((args, cwd, options) => {
+        commands.push(args[0]!);
+        return systemGit(args, cwd, options);
+      }, local);
+      expect(commands.filter((cmd) => ["fetch", "ls-remote", "merge", "stash"].includes(cmd))).toEqual([]);
+      expect(result.ok).toBe(false);
+    }
+  );
+
+  it("tracked Pull stops before integrating a different branch after a checkout during fetch", async () => {
+    const { local, remote } = makeDivergedFixture();
+    const base = gitOut(local, ["rev-parse", "HEAD"]);
+    git(local, ["branch", "--track", "other", "origin/main"]);
+    commit(remote, "incoming", "new main");
+    git(remote, ["push", "origin", "main"]);
+    const result = await pullFastForward(async (args, cwd, options) => {
+      const result = await systemGit(args, cwd, options);
+      if (args[0] === "fetch") git(local, ["checkout", "other"]);
+      return result;
+    }, local);
+    expect(result).toMatchObject({ ok: false, error: { code: "pull_stale" } });
+    expect(gitOut(local, ["rev-parse", "main", "other"])).toBe(`${base}\n${base}`);
+  });
+
+  it("tracked Pull never integrates a stale tracking tip when the remote branch is gone", async () => {
+    const { local, remote } = makeDivergedFixture();
+    const base = gitOut(local, ["rev-parse", "HEAD"]);
+    commit(remote, "incoming", "temporary tip");
+    git(remote, ["push", "origin", "HEAD:refs/heads/temp"]);
+    git(local, ["fetch", "origin"]);
+    git(local, ["branch", "--set-upstream-to=origin/temp"]);
+    git(remote, ["push", "origin", "--delete", "temp"]);
+    const result = await pullFastForward(systemGit, local);
+    expect(result.ok).toBe(false);
+    expect(gitOut(local, ["rev-parse", "HEAD"])).toBe(base);
+    expect(gitOut(local, ["rev-parse", "@{u}"])).toBe(gitOut(remote, ["rev-parse", "HEAD"]));
+  });
+
   it("pulls a tracked unborn branch", async () => {
     const { local, upstreamHead } = makeUnbornTrackedFixture();
     expect(() =>

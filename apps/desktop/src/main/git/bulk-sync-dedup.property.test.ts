@@ -285,6 +285,40 @@ describe("auto-fetch deduplication invariants (real Git oracle)", () => {
     expect(callsByUrl.get(f.originBare) ?? []).toHaveLength(1);
   });
 
+  it("never substitutes another remote's tip when only a secondary URL matches", async () => {
+    const f = createRepoFixture({ goneBranches: 0, advanceMain: true, duplicateRemoteUrl: true });
+    const other = join(f.dir, "other.git");
+    git(f.dir, "clone", "--bare", f.originBare, other);
+    const otherHead = seedBareCommit(other, "main", "mirror only", f.expectedMain);
+    git(f.local, "remote", "set-url", "mirror", other);
+    git(f.local, "remote", "set-url", "--add", "mirror", f.originBare);
+    expect(git(f.local, "remote", "get-url", "mirror")).toBe(other);
+    const { observed, callsByUrl } = countNetworkCalls();
+    await bulkSyncRepositories(observed, f.repos, { operationId: "different-first", mode: "soft-pull" });
+    expect(git(f.local, "rev-parse", "refs/remotes/mirror/main")).toBe(otherHead);
+    expect(git(f.local, "rev-parse", "mirror-track")).toBe(otherHead);
+    expect(git(f.local, "rev-parse", "main")).toBe(f.expectedMain);
+    expect(callsByUrl.get(other)).toHaveLength(1);
+  });
+
+  it("does not roll back a newer mirror fetch between review and the local mirror update", async () => {
+    const f = createRepoFixture({ goneBranches: 0, advanceMain: true, duplicateRemoteUrl: true });
+    const newer = git(f.originBare, "commit-tree", "main^{tree}", "-p", "main", "-m", "concurrent advance");
+    let raced = false;
+    const interleave: GitExec = (args, cwd, options) => {
+      if (!raced && args[0] === "update-ref" && String(options?.input).includes("refs/remotes/mirror/main")) {
+        raced = true;
+        git(f.originBare, "update-ref", "refs/heads/main", newer);
+        git(f.local, "fetch", "mirror");
+      }
+      return systemGit(args, cwd, options);
+    };
+    await bulkSyncRepositories(interleave, f.repos, { operationId: "mirror-race", mode: "soft-pull" });
+    expect(raced).toBe(true);
+    expect(git(f.local, "rev-parse", "refs/remotes/mirror/main")).toBe(newer);
+    expect(git(f.local, "rev-parse", "mirror-track")).toBe(newer);
+  });
+
   it("coalesces multiple standard remotes sharing the exact same fetch URL into 1 network call", async () => {
     const f = createRepoFixture({
       goneBranches: 0,

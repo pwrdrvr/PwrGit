@@ -204,7 +204,9 @@ test("a pull that gets no answer says so, shows Git's command, and cancels", asy
     /Fetching updates/,
     { timeout: 20_000 }
   );
-  await expect(card).toContainText("git fetch --prune --progress");
+  await expect(card.locator(".remote-activity__command")).toHaveText(
+    "git fetch --progress --no-prune --no-prune-tags --no-tags --no-write-fetch-head --refmap= -- origin +refs/heads/main:refs/remotes/origin/main"
+  );
   await expect(await gitOutput(card)).toContainText(
     "Git has produced no output yet."
   );

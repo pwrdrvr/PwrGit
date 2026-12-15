@@ -1992,7 +1992,7 @@ export function WorktreeHeader({
         (runs === "sync" && siblingBehind.length > 0);
   const pullTrigger = buttonTriggers(
     "pull",
-    forkChoice === null && seed !== null && split
+    runs !== "tracked" && forkChoice === null && seed !== null && split
       ? `Pull · checking ${seed.label}…`
       : pullTitle(runs, forkChoice)
   );
@@ -2081,6 +2081,10 @@ export function WorktreeHeader({
       if (fork !== undefined && pointGhBox.current?.checked === true) void pointGhAt(fork.tracked.remote);
       if (fork !== undefined) void answerSourceTags(fork.source.remote, stopTagsBox.current?.checked !== false);
     } else {
+      if (pullChoice === "tracked") {
+        setPullChoice("sync");
+        writePullChoice(repo.id, "sync");
+      }
       noteSourceTags("sync", forkChoice?.source.remote);
     }
     status.dismiss();

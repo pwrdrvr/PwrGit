@@ -83,7 +83,8 @@ import {
   type DeleteTreeProgress
 } from "../util/delete-tree";
 import { delay } from "../util/timing";
-import { parseGitBoolean } from "./checkout-config-variance";
+import { mappedTrackingRefs } from "./tracking-refspec";
+import { parseGitBoolean, readScopedConfigurationResult } from "./checkout-config-variance";
 import { NO_OPTIONAL_LOCKS, requireExit0, type GitExec } from "./dugite";
 import { readReviewedFetch } from "./bulk-fetch-freshness";
 import { parseHookTrace } from "./hook-trace";
@@ -3562,6 +3563,95 @@ async function applyPullStash(
   });
 }
 
+type PullTracking = { branch: string; remote: string; source: string; destination: string };
+
+const noPullUpstream = () => err<PwrGitError>({
+  kind: "remote",
+  code: "no_upstream",
+  message: "Pull needs one configured upstream branch and an unambiguous tracking ref."
+});
+
+/** Read in this checkout, including worktree config and conditional includes.
+ * Neither an unborn branch nor a never-fetched upstream has a ref to look up. */
+async function pullTracking(git: GitExec, cwd: string): Promise<Result<PullTracking>> {
+  const symbolic = await git(["symbolic-ref", "--quiet", "HEAD"], cwd);
+  if (!symbolic.ok) return symbolic;
+  const branch = symbolic.value.stdout.trim();
+  if (symbolic.value.exitCode !== 0 || !branch.startsWith("refs/heads/")) {
+    return err({ kind: "remote", code: "detached_head", message: "Check out a branch before pulling." });
+  }
+  const config = await readScopedConfigurationResult(git, cwd);
+  if (!config.ok) return config;
+  if (config.value === null) return noPullUpstream();
+  const { values } = config.value;
+  const key = `branch.${branch.slice("refs/heads/".length)}`;
+  const remote = values.get(`${key}.remote`)?.at(-1);
+  const merges = values.get(`${key}.merge`);
+  const source = merges?.[0];
+  if (!remote || merges?.length !== 1 || !source?.startsWith("refs/heads/")) return noPullUpstream();
+  if (remote === ".") return ok({ branch, remote, source, destination: source });
+  if (!values.get(`remote.${remote}.url`)?.[0]) return noPullUpstream();
+  const mappings = values.get(`remote.${remote}.fetch`) ?? [];
+  const destinations = mappedTrackingRefs(source, mappings.filter((spec) => spec !== null));
+  const destination = destinations[0];
+  if (!destination || destinations.length !== 1) return noPullUpstream();
+  return ok({ branch, remote, source, destination });
+}
+
+async function fetchPullUpstream(
+  git: GitExec,
+  cwd: string,
+  originalHead: string | undefined
+): Promise<Result<UpstreamRef>> {
+  const plan = await pullTracking(git, cwd);
+  if (!plan.ok) return plan;
+  const { branch, remote, source, destination } = plan.value;
+  const valid = await git(["check-ref-format", source], cwd);
+  if (!valid.ok) return valid;
+  if (valid.value.exitCode !== 0) return noPullUpstream();
+  if (remote !== ".") {
+    // Never write through a symbolic tracking ref to another branch.
+    const symbolic = await git(["symbolic-ref", "--quiet", destination], cwd);
+    if (!symbolic.ok) return symbolic;
+    if (symbolic.value.exitCode !== 1) return noPullUpstream();
+    // An explicit source:destination plus an empty refmap confines writes
+    // even with configured pruning, extra mappings or a custom tracking name.
+    const fetched = await fetchWithRefRaceRetry(git, cwd, [
+      "fetch", "--progress", "--no-prune", "--no-prune-tags", "--no-tags",
+      "--no-write-fetch-head", "--refmap=", "--", remote, `+${source}:${destination}`
+    ]);
+    if (!fetched.ok) return fetched;
+  }
+
+  // Another client can switch branches or change tracking during the transfer.
+  // Stop before stashing or merging if the checkout or route changed.
+  const current = await pullTracking(git, cwd);
+  if (!current.ok) return current;
+  const head = await git(["rev-parse", "--verify", "HEAD"], cwd);
+  if (!head.ok) return head;
+  if (
+    current.value.branch !== branch ||
+    current.value.remote !== remote ||
+    current.value.source !== source ||
+    current.value.destination !== destination ||
+    (head.value.exitCode === 0 ? head.value.stdout.trim() : undefined) !== originalHead
+  ) {
+    return err({
+      kind: "remote",
+      code: "pull_stale",
+      message: "The branch or its upstream changed during Pull. Retry from the current branch."
+    });
+  }
+  const upstream = await git(["rev-parse", "--symbolic-full-name", "@{u}"], cwd);
+  if (!upstream.ok) return upstream;
+  if (upstream.value.exitCode !== 0 || upstream.value.stdout.trim() !== destination) return noPullUpstream();
+  const tip = await git(["rev-parse", "--verify", `${destination}^{commit}`], cwd);
+  if (!tip.ok) return tip;
+  const oid = tip.value.stdout.trim();
+  if (tip.value.exitCode !== 0 || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(oid)) return noPullUpstream();
+  return ok({ name: destination, head: oid });
+}
+
 /**
  * Fetch and fast-forward, saving dirty tracked/untracked work first. Restore
  * only the verified recovery commit and retain it in Stashes; never consume a
@@ -3601,13 +3691,12 @@ export async function pullFastForward(
   onProgress("fetch");
   // Force progress even though PwrGit captures stderr instead of attaching a
   // terminal. The watchdog treats those records as proof the transfer is alive.
-  const fetched = await (target.kind === "upstream"
-    ? fetchRemote(pullGit, cwd, true)
-    : fetchNamedRemotes(pullGit, cwd, target.remotes, true));
-  if (!fetched.ok) return fetched;
-
+  if (target.kind === "ref") {
+    const fetched = await fetchNamedRemotes(pullGit, cwd, target.remotes, true);
+    if (!fetched.ok) return fetched;
+  }
   const upstream = await (target.kind === "upstream"
-    ? resolveUpstream(pullGit, cwd)
+    ? fetchPullUpstream(pullGit, cwd, originalHeadOid)
     : resolveFetchedRef(pullGit, cwd, target));
   if (!upstream.ok) return upstream;
   if (target.kind === "ref") {

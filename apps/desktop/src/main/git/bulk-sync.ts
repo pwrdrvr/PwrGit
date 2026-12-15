@@ -419,11 +419,33 @@ async function readCaseFoldingTrackingRefs(
   }
 }
 
-function snapshotTrackingRefsFor(snapshot: BulkSyncSnapshot, remoteName: string): LocalTrackingRef[] {
-  const prefix = `refs/remotes/${remoteName}/`;
+async function readTargetTrackingRefs(
+  git: GitExec,
+  snapshot: BulkSyncSnapshot,
+  targets: readonly TargetedRemoteRef[],
+  foldingStore: { commonDir: string; gitDir: string } | null,
+  namespace: string
+): Promise<Result<LocalTrackingRef[]>> {
+  if (foldingStore !== null) {
+    return readCaseFoldingTrackingRefs(git, snapshot.path, foldingStore, namespace);
+  }
+
+  // Case-sensitive stores need only exact destinations, not one scan of
+  // the whole snapshot per remote. Git omits dangling symbolic refs from
+  // for-each-ref, so check only missing destinations before writing to them.
   const refs: LocalTrackingRef[] = [];
-  for (const ref of snapshot.refs.values()) {
-    if (!ref.name.startsWith(prefix)) continue;
+  for (const { destination } of targets) {
+    const ref = snapshot.refs.get(destination);
+    if (ref === undefined) {
+      const alias = await git(["symbolic-ref", "--quiet", "--no-recurse", destination], snapshot.path, NO_OPTIONAL_LOCKS);
+      if (!alias.ok) return alias;
+      if (alias.value.exitCode === 1) continue;
+      if (alias.value.exitCode !== 0) {
+        return err({ kind: "remote", code: "fetch_failed", message: "Git could not verify a tracking ref before fetching." });
+      }
+      refs.push({ name: destination, oid: "", symbolic: true });
+      continue;
+    }
     refs.push({
       name: ref.name,
       oid: ref.oid,
@@ -431,7 +453,7 @@ function snapshotTrackingRefsFor(snapshot: BulkSyncSnapshot, remoteName: string)
       ...(ref.symbolic === "" ? {} : { target: ref.symbolic })
     });
   }
-  return refs;
+  return ok(refs);
 }
 
 function mergeAbsentRefs(
@@ -508,74 +530,39 @@ async function fetchTargetedRemote(
   };
 
   const leaseOids = new Map<string, string>();
-  let reviewed: TargetedReviewedFetch | null = null;
-  let needsAdvertisement = false;
-
-  if (foldingStore !== null) {
-    const initial = await readCaseFoldingTrackingRefs(git, repo.path, foldingStore, namespace);
-    if (isAborted(signal)) return cancelledRemote(remote.name);
-    if (!initial.ok) {
-      return {
-        remote: remote.name,
-        outcome: "failed",
-        reason: "fetch_failed",
-        message: initial.error.message || "Could not verify local tracking refs before fetching."
-      };
-    }
-    for (const ref of initial.value) {
-      if (!ref.symbolic && ref.oid !== "") leaseOids.set(ref.name, ref.oid);
-    }
-    if (hasInternalCaseCollision(targets)) {
-      needsAdvertisement = true;
-    } else {
-      reviewed = planTargetedReviewedFetch(targets, initial.value);
-    }
-  } else {
-    for (const ref of snapshotTrackingRefsFor(snapshot, remote.name)) {
-      if (!ref.symbolic && ref.oid !== "") leaseOids.set(ref.name, ref.oid);
-    }
+  const initial = await readTargetTrackingRefs(git, snapshot, targets, foldingStore, namespace);
+  if (isAborted(signal)) return cancelledRemote(remote.name);
+  if (!initial.ok) {
+    return { remote: remote.name, outcome: "failed", reason: "fetch_failed", message: initial.error.message };
+  }
+  const local = initial.value;
+  for (const ref of local) {
+    if (!ref.symbolic && ref.oid !== "") leaseOids.set(ref.name, ref.oid);
   }
 
-  if (!needsAdvertisement) {
+  if (foldingStore === null || !hasInternalCaseCollision(targets)) {
+    // A symbolic destination can redirect fetch to an unrelated branch even
+    // on a case-sensitive store. Review it before sending any refspecs.
+    const reviewed = planTargetedReviewedFetch(targets, local, undefined, undefined, {
+      caseFolding: foldingStore !== null
+    });
     const heldBack = heldBackDetail(reviewed);
-    if (reviewed !== null && reviewed.refspecs.length === 0 && heldBack !== undefined) {
-      const mergedAbsent = mergeAbsentRefs(reviewed.absentRefs, planAbsentRefs);
-      reviewedFetches.set(remote.name, {
-        ...reviewed,
-        ...(mergedAbsent === undefined ? {} : { absentRefs: mergedAbsent })
-      });
+    const completed = planAbsentRefs === undefined ? reviewed : { ...reviewed, absentRefs: planAbsentRefs };
+    if (reviewed.refspecs.length === 0 && heldBack !== undefined) {
+      reviewedFetches.set(remote.name, completed);
       return { remote: remote.name, outcome: "skipped", ...heldBack };
     }
     if (isAborted(signal)) return cancelledRemote(remote.name);
     report({ detail: `Fetching ${remote.name}…` });
-    const refspecs = reviewed !== null
-      ? reviewed.refspecs
-      : targets.map(({ source, destination }) => `+${source}:${destination}`);
-    const raw = await runFetch(refspecs);
+    const raw = await runFetch(reviewed.refspecs);
     if (isAborted(signal)) return cancelledRemote(remote.name);
     if (raw.ok && raw.value.exitCode === 0) {
-      const mergedAbsent = mergeAbsentRefs(reviewed?.absentRefs, planAbsentRefs);
-      const completed: ReviewedRemoteFetch = reviewed !== null
-        ? {
-            ...reviewed,
-            ...(mergedAbsent === undefined ? {} : { absentRefs: mergedAbsent })
-          }
-        : {
-            fetchedRefs: new Map(targets.map(({ source, destination }) => [destination, source])),
-            heldBackRefs: new Set(),
-            heldBackBranches: [],
-            refspecs,
-            prune: [],
-            targeted: true,
-            ...(mergedAbsent === undefined ? {} : { absentRefs: mergedAbsent })
-          };
       reviewedFetches.set(remote.name, completed);
       return { remote: remote.name, outcome: "fetched", ...heldBack };
     }
     const missingRef = raw.ok && raw.value.exitCode === 128 &&
       isMissingRemoteRefError(raw.value.stderr) && !authFailure(raw.value.stderr);
     if (!missingRef) return failedRemoteResult(repo.path, remote.name, raw, heldBack);
-    needsAdvertisement = true;
   }
 
   // Fallback for deleted target refs or internal target-vs-target case
@@ -584,7 +571,11 @@ async function fetchTargetedRemote(
   // leased-prune only confirmed-deleted targets.
   if (isAborted(signal)) return cancelledRemote(remote.name);
   report({ detail: `Checking ${remote.name} branch tips…` });
-  const listedHeads = await git(["ls-remote", "--heads", "--refs", ...remoteArg], repo.path);
+  // Keep the retry bounded to the batch. As in automatic tip checks, fall
+  // back to a single unrestricted listing for names too long for Windows.
+  const sources = targets.map((target) => target.source);
+  const patterns = sources.reduce((length, ref) => length + ref.length + 1, 0) < 8_000 ? sources : [];
+  const listedHeads = await git(["ls-remote", "--heads", "--refs", ...remoteArg, ...patterns], repo.path);
   if (isAborted(signal)) return cancelledRemote(remote.name);
   if (!listedHeads.ok || listedHeads.value.exitCode !== 0) {
     return failedRemoteResult(repo.path, remote.name, listedHeads);
@@ -611,7 +602,7 @@ async function fetchTargetedRemote(
     }
     liveLocal = reread.value;
   } else {
-    liveLocal = snapshotTrackingRefsFor(snapshot, remote.name);
+    liveLocal = local;
   }
 
   const resolved = planTargetedReviewedFetch(
@@ -712,15 +703,10 @@ async function syncTargetedMirrorFromPrior(
   if (!allCovered) return null;
 
   const namespace = remote.name.split("/", 1)[0]!;
-  let liveLocal: LocalTrackingRef[];
-  if (foldingStore !== null) {
-    const reread = await readCaseFoldingTrackingRefs(git, repo.path, foldingStore, namespace);
-    if (isAborted(signal)) return cancelledRemote(remote.name);
-    if (!reread.ok) return null;
-    liveLocal = reread.value;
-  } else {
-    liveLocal = snapshotTrackingRefsFor(snapshot, remote.name);
-  }
+  const reread = await readTargetTrackingRefs(git, snapshot, targets, foldingStore, namespace);
+  if (isAborted(signal)) return cancelledRemote(remote.name);
+  if (!reread.ok) return null;
+  const liveLocal = reread.value;
 
   const leaseOids = new Map<string, string>();
   for (const ref of liveLocal) {
@@ -749,7 +735,12 @@ async function syncTargetedMirrorFromPrior(
     if (nextOid === undefined) continue;
     const prevOid = leaseOids.get(target.destination);
     if (prevOid === nextOid) continue;
-    updates.push(`update ${target.destination} ${nextOid}`);
+    // Copying an earlier fetch is only safe while the mirror is unchanged.
+    // On a lost lease the caller fetches the mirror itself for a fresh tip.
+    if (prevOid !== snapshot.refs.get(target.destination)?.oid) return null;
+    updates.push(prevOid === undefined
+      ? `create ${target.destination} ${nextOid}`
+      : `update ${target.destination} ${nextOid} ${prevOid}`);
   }
   const txLines = [...updates, ...finalizedResolved.prune];
   if (txLines.length > 0) {
