@@ -50,6 +50,7 @@ import {
 import type { WorktreeRefresher } from "./worktree-handlers";
 import type { RepoIndexer } from "./repo-indexer";
 import { WorktreeOperationQueue } from "./worktree-operation-queue";
+import { AutoFetchCoordinator } from "./auto-fetch-coordinator";
 import { checkRemoteTips, ensureForkParentRemote } from "./auto-remote-check";
 import { execGit } from "./dugite";
 import { inspectForkTracking, repairForkTracking } from "./fork-tracking";
@@ -551,6 +552,72 @@ describe("remote handlers", () => {
       checker.report(1, ["w1"]);
       await vi.advanceTimersByTimeAsync(500);
       expect(vi.mocked(checkSelectedRemoteTips).mock.calls.map(([, path]) => path)).toEqual(["/repos/w1"]);
+    } finally {
+      checker.stop();
+    }
+  });
+
+  it("skips CPU-paused repos before queueing in reconcile without starving siblings, uses 1 worktree lookup per visible row, and bumps ref generation on tip fetch", async () => {
+    vi.useFakeTimers();
+    let worktreeSelects = 0;
+    const db = {
+      prepare: (sql: string) => ({
+        get: (id: string) => {
+          if (sql.includes("automatic_sync_pauses")) {
+            return id === "repo-paused" ? { paused: 1 } : undefined;
+          }
+          if (sql.includes("FROM worktrees")) {
+            worktreeSelects += 1;
+            return { path: `/repos/${id}`, repoId: `repo-${id}`, branch: "main" };
+          }
+          return { path: `/repos/${id.replace(/^repo-/, "")}`, name: id, profileId: "profile-a" };
+        }
+      })
+    } as unknown as DB;
+    vi.mocked(checkSelectedRemoteTips).mockImplementation(async (_git, _path, _branch, _parent, _exclusive, onFetched) => {
+      onFetched();
+      return ok("checked");
+    });
+    const coordinator = new AutoFetchCoordinator();
+    const bus = new CommandBus();
+    const checker = registerRemoteHandlers(
+      bus,
+      db,
+      { refreshWorktree: vi.fn(async () => undefined), refreshRepoWorktrees: vi.fn() },
+      new WorktreeOperationQueue(),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      () => true,
+      undefined,
+      coordinator
+    );
+    try {
+      checker.noteUserInteraction("repo-h1");
+      await vi.advanceTimersByTimeAsync(10);
+      checker.noteUserInteraction("repo-h2");
+      await vi.advanceTimersByTimeAsync(10);
+      checker.noteUserInteraction("repo-h3");
+      await vi.advanceTimersByTimeAsync(10);
+      checker.noteUserInteraction("repo-paused");
+
+      worktreeSelects = 0;
+      checker.report(1, ["paused", "h1", "h2", "h3"]);
+      // describeWorktree reads worktrees once per visible row during reconcile (not 2x-3x).
+      expect(worktreeSelects).toBe(4);
+
+      await vi.advanceTimersByTimeAsync(500);
+      // All 3 healthy siblings ran (paused repo neither stole budget nor burned a token).
+      expect(vi.mocked(checkSelectedRemoteTips).mock.calls.map(([, path]) => path)).toEqual([
+        "/repos/h3",
+        "/repos/h2",
+        "/repos/h1"
+      ]);
+      // Tip fetch bumped ref generation so sibling profiles sharing the canonical repo refresh.
+      expect(coordinator.needsRepoRefresh("/repos/h3", "repo-h3-sibling")).toBe(true);
+      expect(coordinator.needsRepoRefresh("/repos/h3", "repo-h3")).toBe(false);
     } finally {
       checker.stop();
     }

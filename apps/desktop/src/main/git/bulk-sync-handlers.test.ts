@@ -531,4 +531,68 @@ describe("bulk sync fork wiring and post-sync refreshes", () => {
       expect.stringContaining("sqlite closed")
     );
   });
+
+  it("records worktree freshness on RemoteTipChecker when untargeted or skip_fetch_all remotes sit alongside clean remotes, without marking full", async () => {
+    const noteRepositoryChecked = vi.fn();
+    const db = {
+      prepare: (sql: string) => ({
+        get: () => ({ id: "profile-1" }),
+        all: () =>
+          sql.includes("JOIN worktrees")
+            ? [{ id: "wt-main", repoId: "repo-multi", branch: "main", path: "/repos/multi" }]
+            : [{ id: "repo-multi", name: "multi", path: "/repos/multi", pullPending: 0 }]
+      })
+    } as unknown as DB;
+
+    bulkSyncOverride = async (_git, repos, options) => {
+      const repo = repos[0]!;
+      await options.onRepoCompleted?.(
+        repo,
+        {
+          repoId: repo.id,
+          name: repo.name,
+          path: repo.path,
+          outcome: "success",
+          refsChanged: false,
+          remotes: [
+            { remote: "origin", outcome: "fetched" },
+            { remote: "backup", outcome: "skipped", reason: "not_targeted" },
+            { remote: "mirror", outcome: "skipped", reason: "skip_fetch_all" }
+          ],
+          worktrees: []
+        },
+        { canonicalKey: "/repos/multi/.git", coalesced: false }
+      );
+      return emptySummary(options.operationId, options.mode);
+    };
+
+    const bus = new CommandBus();
+    registerBulkSyncHandlers(
+      bus,
+      db,
+      { refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn() },
+      new WorktreeOperationQueue(),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { noteRepositoryChecked }
+    );
+
+    const res = await bus.dispatch("remote:bulkSync", {
+      operationId: "op-multi-remote",
+      profileId: "profile-1",
+      mode: "fetch",
+      automatic: false
+    });
+    expect(res.ok).toBe(true);
+    expect(noteRepositoryChecked).toHaveBeenCalledExactlyOnceWith("repo-multi", {
+      full: false,
+      changed: false,
+      userAction: false,
+      coalesced: false,
+      worktreeKeys: ["wt-main\0main"]
+    });
+  });
 });

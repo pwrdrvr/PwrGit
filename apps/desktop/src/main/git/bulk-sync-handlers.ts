@@ -409,17 +409,22 @@ export function registerBulkSyncHandlers(
           }
           const remoteChecked =
             fetched || result.remotes.some((remote) => remote.reason === "unchanged");
-          const allRemotesClean =
+          const attemptedRemotes = result.remotes.filter(
+            (remote) => remote.reason !== "not_targeted" && remote.reason !== "skip_fetch_all"
+          );
+          const allAttemptedClean =
             result.outcome !== "cancelled" &&
-            result.remotes.length > 0 &&
-            result.remotes.every(isCleanRemoteFetch);
-          if (allRemotesClean) {
-            // Record full/worktree freshness only when every remote succeeded
-            // cleanly, and mark coalesced/cooldown siblings so they register
-            // their worktreeKeys without double-advancing canonical backoff or
-            // invalidating cached answers.
+            attemptedRemotes.length > 0 &&
+            attemptedRemotes.every(isCleanRemoteFetch);
+          if (allAttemptedClean) {
+            const allRemotesFetched = attemptedRemotes.length === result.remotes.length;
+            // Record worktree freshness when every attempted remote succeeded
+            // cleanly (ignoring intentionally untargeted or skipFetchAll
+            // remotes), and mark `full` only when every remote in the repo was
+            // fetched. Coalesced/cooldown siblings register worktreeKeys
+            // without double-advancing canonical backoff or clearing answers.
             tipChecker?.noteRepositoryChecked(repo.id, {
-              full: req.mode === "fetch" && !automatic,
+              full: req.mode === "fetch" && !automatic && allRemotesFetched,
               changed: shouldRefreshRemoteState,
               userAction: false,
               coalesced: meta?.coalesced === true,

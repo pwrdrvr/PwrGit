@@ -591,14 +591,24 @@ export function registerRemoteHandlers(
   const AUTO_CHECK_PAUSED = "paused by automatic sync CPU protection";
   const autoCheckAborts = new Map<string, Set<AbortController>>();
   const canonicalRepoByPath = new Map<string, string>();
+  const repoIdsByCanonical = new Map<string, Set<string>>();
   const canonicalRepoKey = (repoId: string): string => {
     const repo = repoOf(repoId);
-    if (repo === null) return repoId;
-    let key = canonicalRepoByPath.get(repo.path);
-    if (key === undefined) {
-      key = resolveCanonicalRepoKey(repo.path);
-      canonicalRepoByPath.set(repo.path, key);
+    const key = (() => {
+      if (repo === null) return repoId;
+      let resolved = canonicalRepoByPath.get(repo.path);
+      if (resolved === undefined) {
+        resolved = resolveCanonicalRepoKey(repo.path);
+        canonicalRepoByPath.set(repo.path, resolved);
+      }
+      return resolved;
+    })();
+    let members = repoIdsByCanonical.get(key);
+    if (members === undefined) {
+      members = new Set();
+      repoIdsByCanonical.set(key, members);
     }
+    members.add(repoId);
     return key;
   };
   const abortAutoChecks = (canonicalKey: string): void => {
@@ -621,20 +631,30 @@ export function registerRemoteHandlers(
     isFocused,
     resolveRepository: canonicalRepoKey,
     isExternalSyncActive: (canonical) => fetchCoordinator?.isFetchInFlight(canonical) ?? false,
+    isAmbientPaused: (canonical) => {
+      const members = repoIdsByCanonical.get(canonical);
+      if (members === undefined) return false;
+      for (const repoId of members) {
+        if (automaticSyncPauses.isPaused(repoId)) return true;
+      }
+      return false;
+    },
     onLockForRemoval: (canonical) => {
       abortAutoChecks(canonical);
+      repoIdsByCanonical.delete(canonical);
       for (const [path, mapped] of canonicalRepoByPath) {
         if (mapped === canonical) canonicalRepoByPath.delete(path);
       }
     },
-    keyFor: (id) => {
+    // Combined single-query lookup avoids duplicate `worktreeOf` SQLite reads
+    // per visible row during reconcile/request/run.
+    describeWorktree: (id) => {
       const row = worktreeOf(id);
-      return `${id}\0${row.ok ? row.value.branch ?? "" : ""}`;
-    },
-    // `resolveRepository` canonicalizes each repoId to its physical `.git` common dir.
-    repositoryFor: (id) => {
-      const row = worktreeOf(id);
-      return row.ok ? row.value.repoId : null;
+      if (!row.ok) return null;
+      return {
+        key: `${id}\0${row.value.branch ?? ""}`,
+        repository: row.value.repoId
+      };
     },
     check: async (ids, request) => {
       const answers = new Map<string, RemoteCheckAnswer>();
@@ -697,7 +717,11 @@ export function registerRemoteHandlers(
       };
       let fetched = false;
       try {
-        const identity = readIdentity?.(first.repoId);
+        const identity =
+          distinctRepoIds
+            .map((repoId) => readIdentity?.(repoId))
+            .find((id) => id?.parent !== undefined) ??
+          readIdentity?.(first.repoId);
         if (identity?.parent !== undefined) {
           const ensured = await exclusive(() => ensureForkParentRemote(
             git, first.path,
@@ -708,7 +732,11 @@ export function registerRemoteHandlers(
           if (controller.signal.aborted) return superseded();
           if (!ensured.ok) { unavailable(ensured.error.message); return finishAll("unavailable"); }
         }
-        const result = await checkRemoteTips(git, worktrees, forkParentOf(first.repoId), exclusive, () => { fetched = true; });
+        const forkParent =
+          distinctRepoIds
+            .map((repoId) => forkParentOf(repoId))
+            .find((parent) => parent !== null) ?? null;
+        const result = await checkRemoteTips(git, worktrees, forkParent, exclusive, () => { fetched = true; });
         if (controller.signal.aborted) return superseded();
         for (const w of worktrees) {
           const answer = result.get(w.id);
@@ -727,6 +755,7 @@ export function registerRemoteHandlers(
         aborts.delete(controller);
         if (aborts.size === 0) autoCheckAborts.delete(canonical);
         if (fetched) {
+          const bumpedGen = fetchCoordinator?.bumpRefGeneration(canonical);
           const byRepoId = new Map<string, typeof worktrees>();
           for (const w of worktrees) {
             const list = byRepoId.get(w.repoId) ?? [];
@@ -744,6 +773,9 @@ export function registerRemoteHandlers(
               // Keep each queue slot to one Git-producing probe at a time.
               for (const w of repoWorktrees) await refresher.refreshWorktree(w.id);
               emitEvent("graph:changed", { repoId });
+            }
+            if (bumpedGen !== undefined) {
+              fetchCoordinator?.markRepoRefreshed(canonical, repoId, bumpedGen);
             }
           }
         }

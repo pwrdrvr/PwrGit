@@ -9,6 +9,7 @@ import {
   REMOTE_CHECK_BACKOFF_STEPS_MS,
   REMOTE_SELECTED_FRESH_MS,
   REMOTE_VISIBLE_DEBOUNCE_MS,
+  type RemoteCheckAnswer,
   type RemoteCheckReason,
   type RemoteCheckRequest
 } from "./remote-tip-checker";
@@ -670,6 +671,432 @@ describe("RemoteTipChecker ambient budget, MRU cap, and adaptive backoff invaria
     } finally {
       releaseRunning?.();
       checker.stop();
+    }
+  });
+
+  it("property: stateful model preserves MRU cap, untouched silence, serialization, external-sync yield, and token ceiling", async () => {
+    const REPOS = ["r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7"] as const;
+    const canonicalOf = (repo: string): string =>
+      repo === "r0" || repo === "r1" ? "canon-shared" : repo;
+
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(
+          fc.oneof(
+            fc.record({ kind: fc.constant("interact" as const), repoIdx: fc.integer({ min: 0, max: 7 }) }),
+            fc.record({ kind: fc.constant("select" as const), repoIdx: fc.integer({ min: 0, max: 7 }), wt: fc.integer({ min: 0, max: 1 }) }),
+            fc.record({ kind: fc.constant("hover" as const), repoIdx: fc.integer({ min: 0, max: 7 }), wt: fc.integer({ min: 0, max: 1 }) }),
+            fc.record({ kind: fc.constant("periodic" as const), repoIdx: fc.integer({ min: 0, max: 7 }), wt: fc.integer({ min: 0, max: 1 }) }),
+            fc.record({
+              kind: fc.constant("report" as const),
+              win: fc.integer({ min: 1, max: 2 }),
+              items: fc.uniqueArray(fc.integer({ min: 0, max: 15 }), { minLength: 0, maxLength: 8 })
+            }),
+            fc.record({ kind: fc.constant("focus" as const) }),
+            fc.record({ kind: fc.constant("setFocused" as const), focused: fc.boolean() }),
+            fc.record({ kind: fc.constant("tick" as const) }),
+            fc.record({
+              kind: fc.constant("advance" as const),
+              ms: fc.constantFrom(50, 200, 500, 30_000, 60_000, 2 * MINUTE, 5 * MINUTE, 15 * MINUTE)
+            }),
+            fc.record({
+              kind: fc.constant("switchBranch" as const),
+              repoIdx: fc.integer({ min: 0, max: 7 }),
+              wt: fc.integer({ min: 0, max: 1 }),
+              branch: fc.constantFrom("main", "feat", "dev")
+            }),
+            fc.record({ kind: fc.constant("invalidate" as const), repoIdx: fc.integer({ min: 0, max: 7 }) }),
+            fc.record({ kind: fc.constant("syncStart" as const), repoIdx: fc.integer({ min: 0, max: 7 }) }),
+            fc.record({
+              kind: fc.constant("repoChecked" as const),
+              repoIdx: fc.integer({ min: 0, max: 7 }),
+              full: fc.boolean(),
+              changed: fc.boolean(),
+              userAction: fc.boolean(),
+              coalesced: fc.boolean()
+            }),
+            fc.record({ kind: fc.constant("toggleExternal" as const), repoIdx: fc.integer({ min: 0, max: 7 }), active: fc.boolean() }),
+            fc.record({ kind: fc.constant("remove" as const), repoIdx: fc.integer({ min: 0, max: 7 }) })
+          ),
+          { minLength: 8, maxLength: 35 }
+        ),
+        async (ops) => {
+          vi.setSystemTime(new Date("2026-12-15T00:00:00.000Z"));
+          let focused = true;
+          const branches = new Map<string, string>();
+          const externalSync = new Set<string>();
+          const inFlightByCanon = new Map<string, number>();
+
+          const interactedAt = new Map<string, { at: number; seq: number }>();
+          let oracleSeq = 0;
+          const recordOracleInteraction = (canon: string): void => {
+            interactedAt.set(canon, { at: Date.now(), seq: ++oracleSeq });
+          };
+          const oracleTop5 = (): Set<string> => {
+            const entries = [...interactedAt.entries()].sort((a, b) =>
+              b[1].at !== a[1].at ? b[1].at - a[1].at : b[1].seq - a[1].seq
+            );
+            return new Set(entries.slice(0, REMOTE_AMBIENT_REPO_CAP).map(([c]) => c));
+          };
+
+          const wtIdOf = (repoIdx: number, wt: number): string => `r${repoIdx}-wt${wt}`;
+          const repoOfWt = (id: string): string => id.split("-")[0]!;
+          const branchOf = (id: string): string => branches.get(id) ?? "main";
+          const ambientCheckTimes: number[] = [];
+          const pendingPromises: Promise<unknown>[] = [];
+
+          const checker = new RemoteTipChecker({
+            isFocused: () => focused,
+            keyFor: (id) => `${id}\0${branchOf(id)}`,
+            repositoryFor: (id) => repoOfWt(id),
+            resolveRepository: canonicalOf,
+            isExternalSyncActive: (canon) => externalSync.has(canon),
+            check: async (ids, request) => {
+              const canon = canonicalOf(repoOfWt(ids[0]!));
+              expect(inFlightByCanon.get(canon) ?? 0).toBe(0);
+              inFlightByCanon.set(canon, 1);
+              expect(request.reason).not.toBe("hover");
+
+              if (request.reason !== "selected") {
+                expect(focused).toBe(true);
+                expect(externalSync.has(canon)).toBe(false);
+                expect(interactedAt.has(canon)).toBe(true);
+                expect(oracleTop5().has(canon)).toBe(true);
+                ambientCheckTimes.push(Date.now());
+              }
+              await Promise.resolve();
+              inFlightByCanon.set(canon, 0);
+              return new Map(ids.map((id) => [id, ok({ status: "checked" as const })]));
+            }
+          });
+
+          const startTime = Date.now();
+          try {
+            for (const op of ops) {
+              switch (op.kind) {
+                case "interact": {
+                  const repo = REPOS[op.repoIdx]!;
+                  checker.noteUserInteraction(repo);
+                  recordOracleInteraction(canonicalOf(repo));
+                  break;
+                }
+                case "select": {
+                  const id = wtIdOf(op.repoIdx, op.wt);
+                  recordOracleInteraction(canonicalOf(REPOS[op.repoIdx]!));
+                  pendingPromises.push(checker.request(id, "selected").result);
+                  break;
+                }
+                case "hover": {
+                  const id = wtIdOf(op.repoIdx, op.wt);
+                  const before = ambientCheckTimes.length;
+                  const res = await checker.request(id, "hover").result;
+                  expect(res.ok).toBe(true);
+                  expect(ambientCheckTimes.length).toBe(before);
+                  break;
+                }
+                case "periodic":
+                  pendingPromises.push(checker.request(wtIdOf(op.repoIdx, op.wt), "periodic").result);
+                  break;
+                case "report":
+                  checker.report(op.win, op.items.map((n) => wtIdOf(Math.floor(n / 2), n % 2)));
+                  break;
+                case "focus":
+                  checker.focus();
+                  break;
+                case "setFocused":
+                  focused = op.focused;
+                  break;
+                case "tick":
+                  checker.tick();
+                  break;
+                case "advance":
+                  await vi.advanceTimersByTimeAsync(op.ms);
+                  break;
+                case "switchBranch":
+                  branches.set(wtIdOf(op.repoIdx, op.wt), op.branch);
+                  break;
+                case "invalidate":
+                  checker.invalidateRepository(REPOS[op.repoIdx]!);
+                  break;
+                case "syncStart":
+                  checker.noteSyncStarted(REPOS[op.repoIdx]!);
+                  break;
+                case "repoChecked": {
+                  const repo = REPOS[op.repoIdx]!;
+                  if (op.userAction && !op.coalesced) recordOracleInteraction(canonicalOf(repo));
+                  checker.noteRepositoryChecked(repo, {
+                    full: op.full,
+                    changed: op.changed,
+                    userAction: op.userAction,
+                    coalesced: op.coalesced,
+                    worktreeKeys: [`${wtIdOf(op.repoIdx, 0)}\0${branchOf(wtIdOf(op.repoIdx, 0))}`]
+                  });
+                  break;
+                }
+                case "toggleExternal": {
+                  const canon = canonicalOf(REPOS[op.repoIdx]!);
+                  if (op.active) externalSync.add(canon);
+                  else externalSync.delete(canon);
+                  break;
+                }
+                case "remove": {
+                  const repo = REPOS[op.repoIdx]!;
+                  const release = await checker.lockForRemoval(repo);
+                  interactedAt.delete(canonicalOf(repo));
+                  release();
+                  break;
+                }
+              }
+            }
+            await vi.advanceTimersByTimeAsync(REMOTE_VISIBLE_DEBOUNCE_MS);
+            await Promise.all(pendingPromises);
+
+            const elapsed = Date.now() - startTime;
+            const maxAllowed =
+              REMOTE_AMBIENT_BUCKET_CAPACITY +
+              Math.floor(elapsed / REMOTE_AMBIENT_BUCKET_REFILL_MS);
+            expect(ambientCheckTimes.length).toBeLessThanOrEqual(maxAllowed);
+          } finally {
+            checker.stop();
+          }
+        }
+      ),
+      { numRuns: 35 }
+    );
+  });
+
+  it("property: async interleavings settle every handle without overlapping per-repo checks", async () => {
+    vi.useRealTimers();
+    await fc.assert(
+      fc.asyncProperty(
+        fc.scheduler(),
+        fc.array(
+          fc.constantFrom("select", "visible", "periodic", "invalidate", "syncStart", "remove"),
+          { minLength: 4, maxLength: 12 }
+        ),
+        async (s, actions) => {
+          let activeChecks = 0;
+          const checker = new RemoteTipChecker({
+            isFocused: () => true,
+            now: () => 1_000_000,
+            repositoryFor: () => "repo-a",
+            check: async (ids) => {
+              expect(activeChecks).toBe(0);
+              activeChecks += 1;
+              try {
+                await s.schedule(Promise.resolve(), `check(${ids.join(",")})`);
+                return new Map(ids.map((id) => [id, ok({ status: "checked" as const })]));
+              } finally {
+                activeChecks -= 1;
+              }
+            }
+          });
+          checker.noteUserInteraction("repo-a");
+          const handles: Promise<unknown>[] = [];
+          try {
+            for (let i = 0; i < actions.length; i += 1) {
+              const act = actions[i]!;
+              if (act === "select") handles.push(checker.request(`wt-${i % 2}`, "selected").result);
+              else if (act === "visible") handles.push(checker.request(`wt-${i % 2}`, "visible").result);
+              else if (act === "periodic") handles.push(checker.request(`wt-${i % 2}`, "periodic").result);
+              else if (act === "invalidate") checker.invalidateRepository("repo-a");
+              else if (act === "syncStart") checker.noteSyncStarted("repo-a");
+              else handles.push(checker.lockForRemoval("repo-a").then((release) => release()));
+            }
+            await s.waitAll();
+            checker.stop();
+            await Promise.all(handles);
+            expect(activeChecks).toBe(0);
+          } finally {
+            checker.stop();
+          }
+        }
+      ),
+      { numRuns: 25 }
+    );
+  });
+
+  it("CPU-paused repositories refund ambient tokens and do not starve healthy sibling repositories", async () => {
+    const calls: Array<{ repo: string; paused: boolean }> = [];
+    const checker = new RemoteTipChecker({
+      isFocused: () => true,
+      repositoryFor: (id) => `repo-${id}`,
+      check: async (ids, request) => {
+        const repo = `repo-${ids[0]}`;
+        const paused = repo === "repo-paused" && request.reason !== "selected";
+        calls.push({ repo, paused });
+        return new Map<string, RemoteCheckAnswer>(
+          ids.map((id) => [id, paused ? "paused" : ok({ status: "checked" as const })])
+        );
+      }
+    });
+    try {
+      checker.noteUserInteraction("repo-h1");
+      await vi.advanceTimersByTimeAsync(10);
+      checker.noteUserInteraction("repo-h2");
+      await vi.advanceTimersByTimeAsync(10);
+      checker.noteUserInteraction("repo-h3");
+      await vi.advanceTimersByTimeAsync(10);
+      checker.noteUserInteraction("repo-paused");
+
+      // Repeated ambient attempts on the paused repo must not drain the 3-token bucket.
+      checker.report(1, ["paused"]);
+      await vi.advanceTimersByTimeAsync(REMOTE_VISIBLE_DEBOUNCE_MS);
+      checker.focus();
+      await vi.advanceTimersByTimeAsync(REMOTE_VISIBLE_DEBOUNCE_MS);
+      checker.tick();
+      await vi.advanceTimersByTimeAsync(REMOTE_VISIBLE_DEBOUNCE_MS);
+
+      checker.report(1, ["paused", "h1", "h2", "h3"]);
+      await vi.advanceTimersByTimeAsync(REMOTE_VISIBLE_DEBOUNCE_MS);
+      expect(calls.filter((c) => !c.paused).map((c) => c.repo)).toEqual([
+        "repo-h3",
+        "repo-h2",
+        "repo-h1"
+      ]);
+    } finally {
+      checker.stop();
+    }
+  });
+
+  it("canceling an unstarted ambient batch clears its timer/reason and visible joining periodic preserves userAction", async () => {
+    const calls: Array<{ at: number; ids: string[]; reason: RemoteCheckReason; userAction: boolean }> = [];
+    const checker = new RemoteTipChecker({
+      isFocused: () => true,
+      repositoryFor: (id) => (id.startsWith("b-") ? "repo-b" : "repo-a"),
+      check: async (ids, request) => {
+        calls.push({ at: Date.now(), ids: [...ids], reason: request.reason, userAction: request.userAction });
+        return new Map(ids.map((id) => [id, ok({ status: "checked" as const })]));
+      }
+    });
+    try {
+      checker.noteUserInteraction("repo-a");
+      checker.noteUserInteraction("repo-b");
+      const t0 = Date.now();
+
+      // Queue periodic at T=0, cancel at T=400ms, then report visible at T=400ms.
+      const periodic = checker.request("a-1", "periodic");
+      await vi.advanceTimersByTimeAsync(400);
+      periodic.cancel();
+      expect(await periodic.result).toEqual(ok({ status: "superseded" }));
+
+      checker.report(1, ["a-1"]);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(calls).toHaveLength(0); // Must wait full 500ms debounce, not stale timer at T=500ms.
+      await vi.advanceTimersByTimeAsync(400);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatchObject({ at: t0 + 900, ids: ["a-1"], reason: "visible", userAction: true });
+
+      // Live visible check joining an unstarted periodic batch upgrades userAction to true.
+      const periodicB = checker.request("b-1", "periodic");
+      checker.report(2, ["b-2"]);
+      await vi.advanceTimersByTimeAsync(REMOTE_VISIBLE_DEBOUNCE_MS);
+      await periodicB.result;
+      expect(calls).toHaveLength(2);
+      expect(calls[1]).toMatchObject({ ids: ["b-1", "b-2"], reason: "visible", userAction: true });
+    } finally {
+      checker.stop();
+    }
+  });
+
+  it("reconcile() continues past budget-exhausted repos to batch newly visible siblings into an already-queued repo", async () => {
+    const batches: string[][] = [];
+    const checker = new RemoteTipChecker({
+      isFocused: () => true,
+      repositoryFor: (id) => (id.startsWith("low-") ? "repo-low" : `repo-${id}`),
+      check: async (ids) => {
+        batches.push([...ids]);
+        return new Map(ids.map((id) => [id, ok({ status: "checked" as const })]));
+      }
+    });
+    try {
+      // Interact with repo-low first, then r1, r2, r3 (higher MRU).
+      checker.noteUserInteraction("repo-low");
+      await vi.advanceTimersByTimeAsync(10);
+      checker.noteUserInteraction("repo-r1");
+      await vi.advanceTimersByTimeAsync(10);
+      checker.noteUserInteraction("repo-r2");
+      await vi.advanceTimersByTimeAsync(10);
+      checker.noteUserInteraction("repo-r3");
+
+      // Drain 2 of 3 tokens via direct selections on r1 and r2, leaving 1 token.
+      await checker.request("r1", "selected").result;
+      await checker.request("r2", "selected").result;
+      batches.length = 0;
+
+      // Queue repo-low (consumes the 1 pending budget slot), then bring higher-MRU r3 AND
+      // a second worktree of repo-low into view before debounce fires.
+      checker.report(1, ["low-1"]);
+      checker.report(1, ["r3", "low-1", "low-2"]);
+      await vi.advanceTimersByTimeAsync(REMOTE_VISIBLE_DEBOUNCE_MS);
+      expect(batches).toEqual([["low-1", "low-2"]]);
+    } finally {
+      checker.stop();
+    }
+  });
+
+  it("scaling: reconcile resolves each visible worktree at most once and bounds syncedKeys under long-session branch churn", async () => {
+    // 1. reconcile() lookup bound: at most 1 repositoryFor/resolveRepository call per visible row.
+    for (const W of [25, 50, 100]) {
+      let repoForCalls = 0;
+      let resolveCalls = 0;
+      const checker = new RemoteTipChecker({
+        isFocused: () => true,
+        repositoryFor: (id) => {
+          repoForCalls += 1;
+          return `repo-${Number(id.slice(2)) % 5}`;
+        },
+        keyFor: (id) => `${id}\0main`,
+        resolveRepository: (repo) => {
+          resolveCalls += 1;
+          return `/canon/${repo}`;
+        },
+        check: async (ids) => new Map(ids.map((id) => [id, ok({ status: "checked" as const })]))
+      });
+      try {
+        for (let r = 0; r < 100; r += 1) {
+          checker.noteRepositoryChecked(`repo-${r}`, { full: false, userAction: false });
+        }
+        for (let r = 0; r < 5; r += 1) checker.noteUserInteraction(`repo-${r}`);
+        await vi.advanceTimersByTimeAsync(5 * MINUTE);
+        repoForCalls = 0;
+        resolveCalls = 0;
+        checker.report(1, Array.from({ length: W }, (_, i) => `wt${i}`));
+        expect(repoForCalls).toBe(W);
+        expect(resolveCalls).toBe(W);
+      } finally {
+        checker.stop();
+      }
+    }
+
+    // 2. Long-session branch churn does not leak expired syncedKeys entries.
+    const churnChecker = new RemoteTipChecker({
+      isFocused: () => true,
+      repositoryFor: (id) => `repo-${id.split("-")[0]}`,
+      check: async (ids) => new Map(ids.map((id) => [id, ok({ status: "checked" as const })]))
+    });
+    try {
+      for (let cycle = 0; cycle < 50; cycle += 1) {
+        await vi.advanceTimersByTimeAsync(15 * MINUTE);
+        for (let r = 0; r < 20; r += 1) {
+          churnChecker.noteRepositoryChecked(`repo-r${r}`, {
+            full: false,
+            changed: false,
+            userAction: false,
+            worktreeKeys: [`r${r}-wt\0branch-${cycle}`]
+          });
+        }
+      }
+      const internal = churnChecker as unknown as {
+        syncedKeys?: Map<unknown, unknown>;
+        syncedKeysByRepo?: Map<string, Map<unknown, unknown>>;
+      };
+      const retained = internal.syncedKeys !== undefined
+        ? internal.syncedKeys.size
+        : [...(internal.syncedKeysByRepo?.values() ?? [])].reduce((sum, m) => sum + m.size, 0);
+      expect(retained).toBe(20);
+    } finally {
+      churnChecker.stop();
     }
   });
 });
