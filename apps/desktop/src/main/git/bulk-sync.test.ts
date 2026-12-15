@@ -557,6 +557,35 @@ describe("bulk repository synchronization", () => {
     );
   });
 
+  it("recovers a GitLab fork after SSH failure and pulls only the tracked remote", async () => {
+    const repo = trackedRepo("fork");
+    const cwd = repo.input.path;
+    const parent = join(root, "parent.git");
+    git(root, "clone", "--bare", repo.remote, parent);
+    const originTip = peerAdvance(repo.remote, "main", "fork.txt");
+    const parentTip = peerAdvance(parent, "main", "parent.txt");
+    // Exercise GitLab remote configuration with local bare repositories for transport.
+    for (const [name, path] of [["origin", repo.remote], ["upstream", parent]] as const) {
+      const url = `git@gitlab.com:${name}/example.git`;
+      git(cwd, "config", `url.${path}.insteadOf`, url);
+      git(cwd, "remote", name === "origin" ? "set-url" : "add", name, url);
+    }
+    const offline: GitExec = (args, path, options) => args[0] === "fetch"
+      ? Promise.resolve(ok({ exitCode: 128, stdout: "", stderr: "riser: invalid SSH identification" }))
+      : systemGit(args, path, options);
+    const failed = await bulkSyncRepositories(offline, [repo.input], { operationId: "offline", mode: "soft-pull" });
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(repo.base);
+    expect(failed.results[0]?.remotes).toEqual(["origin", "upstream"].map(remote =>
+      expect.objectContaining({ remote, outcome: "failed", message: expect.stringContaining("Riser") })
+    ));
+
+    const retry = await bulkSyncRepositories(systemGit, [repo.input], { operationId: "retry", mode: "soft-pull" });
+    expect(retry.results[0]?.outcome).toBe("success");
+    expect(git(cwd, "rev-parse", "refs/remotes/upstream/main")).toBe(parentTip);
+    expect(git(cwd, "rev-parse", "refs/remotes/origin/main")).toBe(originTip);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(originTip);
+  });
+
   it("isolates remote failures, identifies auth, and keeps fetching other remotes", async () => {
     const partial = trackedRepo("partial");
     leaveMainBehind(partial);

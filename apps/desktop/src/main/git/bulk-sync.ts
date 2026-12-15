@@ -354,7 +354,21 @@ function cancelledRemote(remote: string): BulkSyncRemoteResult {
   };
 }
 
+// Only expose known diagnostics. Git and SSH stderr can include credentials.
+function sshFetchFailure(stderr: string): string | undefined {
+  if (/^riser: invalid SSH identification[ \t]*$/im.test(stderr)) {
+    return "Riser rejected the server’s SSH identification. Check the configured Git SSH client.";
+  }
+  if (/^host key verification failed/im.test(stderr)) return "SSH host key verification failed.";
+  if (/^ssh: could not resolve hostname /im.test(stderr)) return "SSH could not resolve the server hostname.";
+  if (/^(?:kex_exchange_identification:|invalid SSH identification$)/im.test(stderr)) {
+    return "SSH identification failed before authentication. Check the SSH client and server connection.";
+  }
+  return undefined;
+}
+
 function failedRemoteResult(
+  repoPath: string,
   remote: string,
   raw: Result<GitOutput>,
   heldBack?: { heldBackBranches: string[]; message: string }
@@ -362,17 +376,17 @@ function failedRemoteResult(
   const detail = raw.ok ? `${raw.value.stderr}\n${raw.value.stdout}` : raw.error.message;
   const timeoutMessage = !raw.ok && ["pull_stalled", "pull_timed_out"].includes(raw.error.code) ? raw.error.message : null;
   const authentication = timeoutMessage === null && authFailure(detail);
+  const message = timeoutMessage ?? (authentication
+    ? "Authentication is required; PwrGit did not open an interactive prompt."
+    : sshFetchFailure(raw.ok ? raw.value.stderr : raw.error.message) ?? "Git could not fetch this remote. See Logs for details.");
+  const status = raw.ok ? `exit ${raw.value.exitCode}` : raw.error.code;
+  logMain("warn", "remote", sanitizeGitLogDetail(`bulk fetch failed for ${remote} (${repoPath}), ${status}: ${message}`));
   return {
     remote,
     outcome: "failed",
     reason: authentication ? "authentication" : "fetch_failed",
     ...heldBack,
-    message: [
-      timeoutMessage ?? (authentication
-        ? "Authentication is required; PwrGit did not open an interactive prompt."
-        : "Git could not fetch this remote. See Logs for details."),
-      heldBack?.message
-    ].filter(Boolean).join(" ")
+    message: [message, heldBack?.message].filter(Boolean).join(" ")
   };
 }
 
@@ -560,7 +574,7 @@ async function fetchTargetedRemote(
     }
     const missingRef = raw.ok && raw.value.exitCode === 128 &&
       isMissingRemoteRefError(raw.value.stderr) && !authFailure(raw.value.stderr);
-    if (!missingRef) return failedRemoteResult(remote.name, raw, heldBack);
+    if (!missingRef) return failedRemoteResult(repo.path, remote.name, raw, heldBack);
     needsAdvertisement = true;
   }
 
@@ -573,12 +587,12 @@ async function fetchTargetedRemote(
   const listedHeads = await git(["ls-remote", "--heads", "--refs", ...remoteArg], repo.path);
   if (isAborted(signal)) return cancelledRemote(remote.name);
   if (!listedHeads.ok || listedHeads.value.exitCode !== 0) {
-    return failedRemoteResult(remote.name, listedHeads);
+    return failedRemoteResult(repo.path, remote.name, listedHeads);
   }
   const advertisement = parseRemoteBranchTips(listedHeads.value.stdout);
   if (advertisement === null) {
     return failedRemoteResult(
-      remote.name,
+      repo.path, remote.name,
       err({ kind: "remote", code: "invalid_advertisement", message: "Git could not read the advertised branch names." })
     );
   }
@@ -633,7 +647,7 @@ async function fetchTargetedRemote(
     const retry = await runFetch(staleRefspecs);
     if (isAborted(signal)) return cancelledRemote(remote.name);
     if (!retry.ok || retry.value.exitCode !== 0) {
-      return failedRemoteResult(remote.name, retry, heldBack);
+      return failedRemoteResult(repo.path, remote.name, retry, heldBack);
     }
   }
   if (finalizedResolved.prune.length > 0) {
@@ -975,21 +989,7 @@ async function fetchConfiguredRemotes(
       continue;
     }
     if (!raw.ok || raw.value.exitCode !== 0) {
-      const detail = raw.ok ? `${raw.value.stderr}\n${raw.value.stdout}` : raw.error.message;
-      const timeoutMessage = !raw.ok && ["pull_stalled", "pull_timed_out"].includes(raw.error.code) ? raw.error.message : null;
-      const authentication = timeoutMessage === null && authFailure(detail);
-      complete({
-        remote: remote.name,
-        outcome: "failed",
-        reason: authentication ? "authentication" : "fetch_failed",
-        ...heldBack,
-        message: [
-          timeoutMessage ?? (authentication
-            ? "Authentication is required; PwrGit did not open an interactive prompt."
-            : "Git could not fetch this remote. See Logs for details."),
-          heldBack?.message
-        ].filter(Boolean).join(" ")
-      });
+      complete(failedRemoteResult(repo.path, remote.name, raw, heldBack));
       continue;
     }
     previousFetch = true;
