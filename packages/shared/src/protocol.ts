@@ -1959,8 +1959,8 @@ export interface Commands {
   };
   /** Explicit PwrGit sync preferences, independent of Git branch upstreams. */
   "repo:trackedBranches": {
-    req: { repoId: string; query?: string };
-    res: Array<{ remote: string; branch: string }>;
+    req: { repoId: string; query?: string; includeTrackingRefs?: boolean };
+    res: Array<{ remote: string; branch: string; trackingRef?: string | null }>;
   };
   "repo:setBranchTracking": {
     req: { repoId: string; remote: string; branch: string; tracked: boolean };

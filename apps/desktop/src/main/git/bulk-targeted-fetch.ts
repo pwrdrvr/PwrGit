@@ -125,7 +125,7 @@ export function planTargetedRemoteRefs(
   const absentByRemote = new Map<string, Set<string>>();
   const knownAbsentRefs = options?.knownAbsentRefs;
 
-  // Only an absent upstream can need the scheduled [gone] shortcut.
+  // Only a potentially absent upstream needs the collision check.
   // Build its collision index once, on demand. A remote name can contain
   // slashes, so check path prefixes instead of comparing every ref to every remote.
   const remoteHasTrackingRefs = new Set<string>();
@@ -133,7 +133,11 @@ export function planTargetedRemoteRefs(
   let indexed = false;
   const canSkipAbsent = (remote: string, source: string, destination: string): boolean => {
     const confirmed = knownAbsentRefs?.get(remote)?.has(source) === true;
-    if (!confirmed && !options?.skipGoneUpstreams) return false;
+    // Only a confirmed deletion with an unchanged lease can suppress a
+    // retained tip. The scheduled [gone] heuristic requires a missing ref.
+    if (snapshot.refs.has(destination)) {
+      if (!selection || !confirmed) return false;
+    } else if (!confirmed && !options?.skipGoneUpstreams) return false;
     if (!indexed) {
       for (const { name, symbolic } of snapshot.refs.values()) {
         if (!name.startsWith(REMOTES)) continue;
@@ -210,8 +214,8 @@ export function planTargetedRemoteRefs(
   const trackedUpstreams: Array<{ remote: string; branch: string }> = [];
   let firstTrackedRemote: string | undefined;
   for (const [checkoutPath, ref] of ranked) {
-    if (selection && snapshot.ambiguousUpstreams?.has(ref.name)) continue;
     const override = options?.worktreeOverrides?.get(checkoutPath);
+    if (selection && !override && snapshot.ambiguousUpstreams?.has(ref.name)) continue;
     const remote = override?.remote ?? ref.remote;
     const upstream = override?.upstream ?? ref.upstream;
     const remoteRef = override?.remoteRef ?? ref.remoteRef;
@@ -242,7 +246,7 @@ export function planTargetedRemoteRefs(
     if (!active && !watches.has(`${remote}\0${branch}`)) continue;
     // Skip already-gone (on scheduled runs) or confirmed-absent upstreams unless
     // a local case-folding collision exists (which reviewed fetch must report).
-    if (!included && !focused && !snapshot.refs.has(expectedUpstream) && canSkipAbsent(remote, remoteRef, expectedUpstream)) {
+    if (!included && !focused && canSkipAbsent(remote, remoteRef, expectedUpstream)) {
       markAbsent(remote, expectedUpstream);
       continue;
     }

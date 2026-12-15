@@ -97,6 +97,7 @@ const refs: RepoRefs = {
     // Same name as a watched branch, but it tracks another remote.
     local("hotfix", { upstream: "upstream/hotfix" }),
     // No upstream at all: nothing to watch from its menu.
+    local("mapped", { upstream: "origin/stable", watchSource: { remote: "origin", branch: "release/tip" } }),
     local("scratch", { tracking: "unpublished" })
   ],
   previewTags: [],
@@ -110,7 +111,7 @@ const remoteRow = (name: string, on = "origin") => ({
   head: "b".repeat(40)
 });
 
-let watched: Array<{ remote: string; branch: string }>;
+let watched: Array<{ remote: string; branch: string; trackingRef?: string | null }>;
 let setTracking: (request: { tracked: boolean }) => Promise<unknown>;
 let container: HTMLDivElement;
 let root: Root;
@@ -134,7 +135,8 @@ beforeEach(() => {
       if (channel === "repo:trackedBranches") return Promise.resolve(ok(watched.map((w) => ({ ...w }))));
       if (channel === "repo:setBranchTracking") return setTracking(request as { tracked: boolean });
       if (channel === "repo:remoteBranches") {
-        return Promise.resolve(ok({ rows: [remoteRow("feature/x"), remoteRow("spike")], total: 2 }));
+        return Promise.resolve(ok({ rows: [remoteRow("feature/x"), remoteRow("spike"),
+          { ...remoteRow("stable"), watchSource: { remote: "origin", branch: "release/tip" } }], total: 3 }));
       }
       return Promise.resolve(ok({ rows: [], total: 0 }));
     }
@@ -281,6 +283,17 @@ describe("Watch on remote rows", () => {
 });
 
 describe("Watch on local rows", () => {
+  it("uses the source head on both sides of a renamed fetch mapping", async () => {
+    await show("branches");
+    const items = await openMenu("Actions for mapped");
+    expect(items).toContain("Watch origin/release/tipIts upstream stays as it is");
+    await choose("Watch origin/release/tip");
+    expect(trackingCalls()).toEqual([
+      { repoId: "repo-1", remote: "origin", branch: "release/tip", tracked: true }
+    ]);
+    expect(labelled("Watch origin/release/tip")).not.toBeNull();
+  });
+
   it("watches a local branch's upstream from its menu and leaves the upstream alone", async () => {
     await show("branches");
     const items = await openMenu("Actions for main");
@@ -329,6 +342,20 @@ describe("Watched tab", () => {
     await act(async () => create.click());
     expect(onCreateWorktree).toHaveBeenCalledWith("docs", true, "refs/remotes/upstream/docs");
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("creates from the actual destination and omits actions on an unmapped watch", async () => {
+    watched = [
+      { remote: "origin", branch: "topic", trackingRef: "refs/remotes/origin/cache/topic" },
+      { remote: "origin", branch: "gone", trackingRef: null }
+    ];
+    await show("watched");
+    const create = [...rowFor("origin/topic").querySelectorAll("button")].find(
+      button => button.textContent === "New worktree"
+    )!;
+    expect(buttonsIn(rowFor("origin/gone"))).toEqual(["Actions for origin/gone"]);
+    await act(async () => create.click());
+    expect(onCreateWorktree).toHaveBeenCalledWith("topic", true, "refs/remotes/origin/cache/topic");
   });
 
   it("filters by remote/branch and says how many it shows", async () => {

@@ -36,7 +36,8 @@ import { addForkParentRemote } from "./fork-remotes";
 import { deepenHistory, readShallowBoundaries } from "./shallow-history";
 import { checkRemoteTips, ensureForkParentRemote } from "./auto-remote-check";
 import { fetchButtonBranches, type ButtonFetch } from "./bulk-sync";
-import { buttonSelection } from "./sync-selection";
+import { classifyAuthFailure } from "./auth-failure";
+import { buttonSelection, reconcileRemoteWatches, watchWrites } from "./sync-selection";
 import { AutomaticSyncPauses } from "./automatic-sync-pauses";
 import {
   addRemote,
@@ -235,50 +236,6 @@ function safePullError(
         detail
       };
   }
-}
-
-/**
- * Codes that already say more than "Git had no usable credential", whatever
- * their text mentions:
- * - `canceled` is the user's own decision, never a failure to remedy.
- * - `push_denied` means the forge accepted the credential and refused the
- *   account. Its remedy is the fork prompt; an SSH key signs in as the same
- *   account and would be refused the same way.
- * - `pull_stalled` / `pull_timed_out` are the watchdog's sentences, which
- *   name credentials as something to check, not as evidence.
- */
-const NOT_AN_AUTH_FAILURE = new Set([
-  "canceled",
-  "push_denied",
-  "pull_stalled",
-  "pull_timed_out"
-]);
-
-/**
- * Read a failed fetch, pull or push as `authentication_required` when Git
- * could not get a credential it is not allowed to prompt for — the failure
- * the renderer answers by offering to switch an HTTPS remote to SSH.
- *
- * Both halves of the error are read: a push's `message` is PwrGit's headline
- * and Git's own stderr rides in `detail`. Both are kept, so the card still
- * quotes only what Git wrote.
- */
-function classifyAuthFailure(error: PwrGitError): PwrGitError {
-  if (NOT_AN_AUTH_FAILURE.has(error.code)) return error;
-  if (
-    /authentication failed|authentication required|terminal prompts disabled|could not read (?:username|password)|username for ['"]|password for ['"]|permission denied \(publickey|credential[^\r\n]*(?:failed|unavailable)|git credentials for [^\r\n]+ not found/i.test(
-      `${error.message}\n${error.detail ?? ""}`
-    )
-  ) {
-    return {
-      kind: "remote",
-      code: "authentication_required",
-      message: error.message,
-      ...(error.detail === undefined ? {} : { detail: error.detail }),
-      cause: error
-    };
-  }
-  return error;
 }
 
 async function waitForRefresh(
@@ -927,7 +884,7 @@ export function registerRemoteHandlers(
           unavailable = batch.value.unavailable;
           asked = batch.value.remotes;
           selected = batch.value.selected;
-          fetched = ok(undefined);
+          fetched = batch.value.failure ? err(batch.value.failure) : ok(undefined);
         } else {
           const remotes = req.remotes ?? await forkFetchRemotes(
             execGit, worktree.path, forkParentOf(worktree.repoId), readIdentity?.(worktree.repoId),
@@ -938,7 +895,7 @@ export function registerRemoteHandlers(
             ? fetchRemote(git, worktree.path, true)
             : fetchNamedRemotes(git, worktree.path, remotes, true));
         }
-        if (fetched.ok) {
+        if (fetched.ok || (bounded && asked.length)) {
           // Off the network phase before the branch index is rebuilt. Silence
           // is only evidence while `--progress` obliges Git to speak; leaving
           // the phase at `fetch` makes a long re-index report the successful
@@ -952,8 +909,8 @@ export function registerRemoteHandlers(
         return fetched;
       }
     );
-    if (!result.ok) return err(sanitizeRemoteError(classifyAuthFailure(result.error)));
-    logMain(
+    if (!result.ok && !(bounded && asked.length)) return err(sanitizeRemoteError(classifyAuthFailure(result.error)));
+    if (result.ok) logMain(
       "info",
       "remote",
       req.remotes === undefined
@@ -963,7 +920,7 @@ export function registerRemoteHandlers(
     refreshIdentity?.(worktree.repoId);
     if (selected.length && refresher.refreshWorktrees) void refresher.refreshWorktrees(worktree.repoId, selected);
     else refresher.refreshWorktree(req.worktreeId);
-    tipChecker.noteRepositoryChecked(worktree.repoId, {
+    if (result.ok) tipChecker.noteRepositoryChecked(worktree.repoId, {
       full: false,
       userAction: true,
       worktreeKeys: [`${req.worktreeId}\0${worktree.branch ?? ""}`]
@@ -974,6 +931,7 @@ export function registerRemoteHandlers(
       clearKnownAbsent: true
     });
     tagChecks.afterSync(worktree.repoId);
+    if (!result.ok) return err(sanitizeRemoteError(classifyAuthFailure(result.error)));
     return ok({ remotes: asked, ...(unavailable.length ? { trackingWarning: trackingWarning(unavailable) } : {}) });
   });
 
@@ -1088,11 +1046,14 @@ export function registerRemoteHandlers(
   bus.register("remote:add", async (req) => {
     const repo = repoOf(req.repoId);
     if (repo === null) return err({ ...notFound, message: "repo not found" });
-    const result = await operations.runRepository(req.repoId, async () => {
+    const result = await operations.runRepository(req.repoId, () => watchWrites.runRepository(req.repoId, async () => {
       const added = await addRemote(execGit, repo.path, req);
-      if (added.ok) await refreshRemoteBranches(req.repoId, "add remote");
+      if (added.ok) {
+        reconcileRemoteWatches(db, req.repoId, repo.profileId, req.name.trim());
+        await refreshRemoteBranches(req.repoId, "add remote");
+      }
       return added;
-    });
+    }));
     if (!result.ok) return result;
     logMain("info", "remote", `added remote ${req.name} to ${repo.path}`);
     // Forced: the remote set is part of the stored identity, and it just
@@ -1125,7 +1086,7 @@ export function registerRemoteHandlers(
     const repo = repoOf(req.repoId);
     if (repo === null) return err({ ...notFound, message: "repo not found" });
     const hosts = hostsForRemotes?.() ?? {};
-    const result = await operations.runRepository(req.repoId, async () => {
+    const result = await operations.runRepository(req.repoId, () => watchWrites.runRepository(req.repoId, async () => {
       const before = await listRemoteEndpoints(execGit, repo.path);
       const updated = await updateRemote(execGit, repo.path, req);
       if (updated.ok) {
@@ -1141,6 +1102,8 @@ export function registerRemoteHandlers(
           prevForge.hostname === nextForge.hostname &&
           prevForge.nameWithOwner.toLowerCase() ===
             nextForge.nameWithOwner.toLowerCase();
+        reconcileRemoteWatches(db, req.repoId, repo.profileId, req.originalName.trim(), req.name.trim(),
+          sameRepo || prev?.fetchUrl === req.fetchUrl.trim());
         if (sameRepo) {
           renameForkSyncRemotePref(db, req.repoId, req.originalName, req.name);
           // The Tags setting follows the name too: Git moves its tagOpt.
@@ -1162,7 +1125,7 @@ export function registerRemoteHandlers(
         await refreshRemoteBranches(req.repoId, "update remote");
       }
       return updated;
-    });
+    }));
     if (!result.ok) return result;
     logMain(
       "info",
@@ -1257,11 +1220,14 @@ export function registerRemoteHandlers(
   bus.register("remote:remove", async (req) => {
     const repo = repoOf(req.repoId);
     if (repo === null) return err({ ...notFound, message: "repo not found" });
-    const result = await operations.runRepository(req.repoId, async () => {
+    const result = await operations.runRepository(req.repoId, () => watchWrites.runRepository(req.repoId, async () => {
       const removed = await removeRemote(execGit, repo.path, req.remote);
-      if (removed.ok) await refreshRemoteBranches(req.repoId, "remove remote");
+      if (removed.ok) {
+        reconcileRemoteWatches(db, req.repoId, repo.profileId, req.remote.trim());
+        await refreshRemoteBranches(req.repoId, "remove remote");
+      }
       return removed;
-    });
+    }));
     if (!result.ok) return result;
     logMain("info", "remote", `removed remote ${req.remote} from ${repo.path}`);
     // Its published tags, Keep-local decisions, publisher choice and fork sync

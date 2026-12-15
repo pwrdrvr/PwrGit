@@ -62,7 +62,7 @@ export function useWatchedBranches({
       try {
         do {
           pass.again = false;
-          const result = await dispatch("repo:trackedBranches", { repoId });
+          const result = await dispatch("repo:trackedBranches", { repoId, includeTrackingRefs: true });
           if (active.current !== pass) return;
           if (pass.again) continue;
           setLoaded(true);
@@ -116,7 +116,8 @@ export function useWatchedBranches({
   const setWatched = useCallback(
     async (watched: WatchedBranch, on: boolean): Promise<void> => {
       const key = watchKey(watched.remote, watched.branch);
-      const intent = { watched, on };
+      // A newly added watch has no verified checkout destination until the read returns.
+      const intent = { watched: { ...watched, trackingRef: null }, on };
       setOverrides((current) => new Map(current).set(key, intent));
       const result = await dispatch("repo:setBranchTracking", {
         repoId,

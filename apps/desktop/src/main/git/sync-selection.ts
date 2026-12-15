@@ -5,6 +5,8 @@ import type { CommandBus } from "../command-bus";
 import { emitEvent } from "../ipc";
 import type { DB } from "../persistence/db";
 import type { BulkSyncRepoInput } from "./bulk-sync";
+import { execGit } from "./dugite";
+import { readWatchMappings } from "./tracking-refspec";
 import { isSafeHeadRef } from "./bulk-targeted-fetch";
 
 export type TrackedBranch = { remote: string; branch: string };
@@ -16,19 +18,45 @@ export type BranchSelection = {
   allWorktrees?: boolean;
 };
 
+// Keep validation and persistence ordered with edits to the remote name.
+export const watchWrites = new WorktreeOperationQueue();
+
+export function reconcileRemoteWatches(
+  db: DB, repoId: string, profileId: string, previous: string, next = previous, sameRepository = false
+): void {
+  if (sameRepository && previous === next) return;
+  const changed = db.transaction(() => {
+    // An unused name may still have watches after an external remote removal.
+    const removed = db.prepare("DELETE FROM tracked_branches WHERE repo_id = ? AND remote = ?").run(repoId, next).changes;
+    if (previous === next) return removed;
+    const moved = sameRepository
+      ? db.prepare("UPDATE tracked_branches SET remote = ? WHERE repo_id = ? AND remote = ?").run(next, repoId, previous)
+      : db.prepare("DELETE FROM tracked_branches WHERE repo_id = ? AND remote = ?").run(repoId, previous);
+    return removed + moved.changes;
+  })();
+  if (!changed) return;
+  emitEvent("repo:trackedBranchesChanged", { repoId, profileId });
+  if (!db.prepare("SELECT 1 FROM tracked_branches WHERE repo_id = ? LIMIT 1").get(repoId)) {
+    emitEvent("repo:changed", { repoIds: [repoId], profileId });
+  }
+}
+
 export function registerBranchTracking(bus: CommandBus, db: DB): void {
-  bus.register("repo:trackedBranches", ({ repoId, query }) => {
+  bus.register("repo:trackedBranches", async ({ repoId, query, includeTrackingRefs }) => {
     const rows = db.prepare(
       "SELECT remote, branch FROM tracked_branches WHERE repo_id = ? ORDER BY remote, branch"
     ).all(repoId) as TrackedBranch[];
     const needle = query?.trim().toLowerCase();
-    return ok(needle ? rows.filter(row => `${row.remote}/${row.branch}`.toLowerCase().includes(needle)) : rows);
+    const filtered = needle ? rows.filter(row => `${row.remote}/${row.branch}`.toLowerCase().includes(needle)) : rows;
+    if (!includeTrackingRefs || !filtered.length) return ok(filtered);
+    const repo = db.prepare("SELECT path FROM repos WHERE id = ?").get(repoId) as { path: string };
+    const mappings = await readWatchMappings(execGit, repo.path);
+    return ok(filtered.map(row => ({ ...row, trackingRef: mappings.destination(row) })));
   });
   // Preserve click order while an add awaits remote validation. Keep
   // preference writes independent of long-running Git operations.
-  const writes = new WorktreeOperationQueue();
   bus.register("repo:setBranchTracking", ({ repoId, remote, branch, tracked }) =>
-    writes.runRepository(repoId, async () => {
+    watchWrites.runRepository(repoId, async () => {
       if (typeof tracked !== "boolean" || typeof remote !== "string" || typeof branch !== "string" ||
           !isSafeHeadRef(`refs/heads/${remote}`) || !isSafeHeadRef(`refs/heads/${branch}`) ||
           branch === "HEAD" || branch.startsWith("refs/heads/")) {

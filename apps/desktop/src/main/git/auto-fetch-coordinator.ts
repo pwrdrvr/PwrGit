@@ -2,7 +2,9 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { BulkSyncRemoteResult } from "@pwrgit/shared";
 import type { ReviewedRemoteFetch } from "./bulk-fetch-collisions";
-import type { TargetedRemotePlan } from "./bulk-targeted-fetch";
+import { mappedTrackingRefs } from "./tracking-refspec";
+import type { BulkSyncSnapshot } from "./bulk-sync-preflight";
+import type { TargetedRemotePlan, TargetedRemoteRef } from "./bulk-targeted-fetch";
 
 /** Minimum quiet period between automatic fetches of the same physical Git
  *  repository/remote. Safely under the shortest 1-minute auto-sync interval so
@@ -110,7 +112,7 @@ function awaitWithSignal<T>(
   });
 }
 
-type AbsentEntry = { at: number; fetchUrl: string };
+type AbsentEntry = { at: number; fetchUrl: string; destination: string; oid: string | undefined };
 type FullRepoFreshEntry = { at: number; remoteNames: string[]; full: boolean };
 
 /** True when a remote completed cleanly without failures, held-back case
@@ -477,13 +479,13 @@ export class AutoFetchCoordinator {
 
   knownAbsentFor(
     canonicalKey: string,
-    remotes: ReadonlyArray<{ name: string; fetchUrl?: string }>
+    snapshot: BulkSyncSnapshot
   ): Map<string, Set<string>> {
     const byRemote = this.knownAbsent.get(canonicalKey);
     if (byRemote === undefined) return new Map();
     const now = this.now();
     const result = new Map<string, Set<string>>();
-    for (const remote of remotes) {
+    for (const remote of snapshot.remotes) {
       const entries = byRemote.get(remote.name);
       if (entries === undefined) continue;
       const valid = new Set<string>();
@@ -493,7 +495,10 @@ export class AutoFetchCoordinator {
           remote.fetchUrl !== undefined &&
           remote.fetchUrl !== "" &&
           entry.fetchUrl === remote.fetchUrl;
-        if (elapsed >= 0 && elapsed < this.absentTtlMs && urlMatches) {
+        const live = snapshot.refs.get(entry.destination);
+        const mapped = mappedTrackingRefs(source, remote.fetchSpecs ?? []);
+        if (elapsed >= 0 && elapsed < this.absentTtlMs && urlMatches &&
+            mapped.length === 1 && mapped[0] === entry.destination && !live?.symbolic && live?.oid === entry.oid) {
           valid.add(source);
         } else {
           entries.delete(source);
@@ -510,9 +515,10 @@ export class AutoFetchCoordinator {
     canonicalKey: string,
     remoteName: string,
     fetchUrl: string | undefined,
-    sources: readonly string[]
+    missing: readonly TargetedRemoteRef[],
+    retained?: ReadonlyMap<string, string>
   ): void {
-    if (fetchUrl === undefined || fetchUrl === "" || sources.length === 0) return;
+    if (fetchUrl === undefined || fetchUrl === "" || missing.length === 0) return;
     let byRemote = this.knownAbsent.get(canonicalKey);
     if (byRemote === undefined) {
       byRemote = new Map();
@@ -524,8 +530,8 @@ export class AutoFetchCoordinator {
       byRemote.set(remoteName, entries);
     }
     const at = this.now();
-    for (const source of sources) {
-      entries.set(source, { at, fetchUrl });
+    for (const { source, destination } of missing) {
+      entries.set(source, { at, fetchUrl, destination, oid: retained?.get(destination) });
     }
   }
 }

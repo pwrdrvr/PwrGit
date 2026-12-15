@@ -256,6 +256,8 @@ export type BranchTrackingStatus =
 
 /** A local `refs/heads/*` branch in the repository-wide branch browser. */
 export type LocalBranchSummary = {
+  /** Configured source head. Null when no unique fetch mapping exists. */
+  watchSource?: { remote: string; branch: string } | null;
   name: string;
   fullName: string;
   head: string;
@@ -277,6 +279,8 @@ export type LocalBranchSummary = {
 
 /** A fetched snapshot of one branch on a named remote. */
 export type RemoteBranchSummary = {
+  /** Configured source head. Null when no unique fetch mapping exists. */
+  watchSource?: { remote: string; branch: string } | null;
   /** Branch name relative to its remote, e.g. `main`, not `origin/main`. */
   name: string;
   /** Display-qualified name, e.g. `origin/main`. */

@@ -14,6 +14,7 @@ import {
 } from "@pwrgit/shared";
 import { access } from "node:fs/promises";
 import { resolve } from "node:path";
+import { classifyAuthFailure } from "./auth-failure";
 import { mapLimit } from "../util/map-limit";
 import { logMain } from "../logs";
 import { nestedWorktreePathspec } from "@pwrgit/mcp-server/nested-worktrees";
@@ -28,7 +29,7 @@ import {
 import { formatPullDuration, PullWatchdog } from "./pull-watchdog";
 import {
   BULK_OPERATION_STATE_PATHS, HEAD_REVISIONS, readBulkSyncSnapshot, readBulkSyncRefs, readFetchRefs,
-  readLinkedCheckoutTracking, bulkSyncRefsChanged, remoteTipsUnchanged, inspectReadOnlyWorktree,
+  readLinkedCheckoutTracking, plannedCheckout, matchesCheckoutRoute, bulkSyncRefsChanged, remoteTipsUnchanged, inspectReadOnlyWorktree,
   inspectScheduledWorktree, type BulkSyncSnapshot, type BulkSyncRef
 } from "./bulk-sync-preflight";
 import {
@@ -264,9 +265,7 @@ type WorktreeInspection =
   | { kind: "result"; value: BulkSyncWorktreeResult };
 
 const authFailure = (message: string): boolean =>
-  /authentication failed|terminal prompts disabled|could not read (?:username|password)|username for ['"]|password for ['"]|permission denied \(publickey|credential[^\r\n]*(?:failed|unavailable)|http basic: access denied/i.test(
-    message
-  );
+  classifyAuthFailure({ kind: "remote", code: "fetch_failed", message }).code === "authentication_required";
 
 const isAborted = (signal: AbortSignal | undefined): boolean =>
   signal?.aborted ?? false;
@@ -376,7 +375,7 @@ function failedRemoteResult(
 ): BulkSyncRemoteResult {
   const detail = raw.ok ? `${raw.value.stderr}\n${raw.value.stdout}` : raw.error.message;
   const timeoutMessage = !raw.ok && ["pull_stalled", "pull_timed_out"].includes(raw.error.code) ? raw.error.message : null;
-  const authentication = timeoutMessage === null && authFailure(detail);
+  const authentication = raw.ok ? authFailure(detail) : classifyAuthFailure(raw.error).code === "authentication_required";
   const message = timeoutMessage ?? (authentication
     ? "Authentication is required; PwrGit did not open an interactive prompt."
     : sshFetchFailure(raw.ok ? raw.value.stderr : raw.error.message) ?? "Git could not fetch this remote. See Logs for details.");
@@ -510,7 +509,7 @@ async function fetchTargetedRemote(
   reviewedFetches: Map<string, ReviewedRemoteFetch>,
   lastMaintenance: Map<string, number> | undefined,
   planAbsentRefs?: ReadonlySet<string>,
-  onConfirmedAbsent?: (remote: ConfiguredRemote, missingSources: readonly string[]) => void
+  onConfirmedAbsent?: (remote: ConfiguredRemote, missing: readonly TargetedRemoteRef[], retained?: ReadonlyMap<string, string>) => void
 ): Promise<BulkSyncRemoteResult> {
   const namespace = remote.name.split("/", 1)[0]!;
   const remoteArg = remote.name.startsWith("-") ? ["--", remote.name] : [remote.name];
@@ -622,7 +621,7 @@ async function fetchTargetedRemote(
     { caseFolding: foldingStore !== null }
   );
   if (resolved.missingTargets.length > 0) {
-    onConfirmedAbsent?.(remote, resolved.missingTargets.map((target) => target.source));
+    onConfirmedAbsent?.(remote, resolved.missingTargets, repo.selection ? leaseOids : undefined);
   }
   const mergedAbsent = mergeAbsentRefs(resolved.absentRefs, planAbsentRefs);
   const finalizedResolved: TargetedReviewedFetch = mergedAbsent === undefined
@@ -774,7 +773,7 @@ async function fetchConfiguredRemotes(
   targetedPlans: ReadonlyMap<string, TargetedRemotePlan> | null,
   reviewedFetches: Map<string, ReviewedRemoteFetch>,
   lastMaintenance: Map<string, number> | undefined,
-  onConfirmedAbsent?: (remote: ConfiguredRemote, missingSources: readonly string[]) => void
+  onConfirmedAbsent?: (remote: ConfiguredRemote, missing: readonly TargetedRemoteRef[], retained?: ReadonlyMap<string, string>) => void
 ): Promise<BulkSyncRemoteResult[]> {
   const willFetchAny = remotes.some((remote) => {
     if (remote.configError || remote.skipFetchAll) return false;
@@ -1203,7 +1202,8 @@ async function inspectWorktree(
     const row = tracking.value.stdout.split("\n").find((line) => line.startsWith(`${branchRef}\0`));
     if (row === undefined) return unsafeProbe(worktree, "Git could not verify the checked-out branch.");
     const [, remote = "", upstream = "", source = ""] = row.split("\0");
-    if (planned && (planned.remote !== remote || planned.upstream !== upstream || planned.remoteRef !== source)) {
+    if (planned && (planned.remote !== remote || planned.upstream !== upstream || planned.remoteRef !== source ||
+        !await matchesCheckoutRoute(git, worktree.path, planned))) {
       return changedSinceSelection();
     }
     const partial = reviewedFetches.get(remote);
@@ -1691,11 +1691,11 @@ async function syncRepo(
   let targetedPlans: Map<string, TargetedRemotePlan> | null = null;
   if (targeted && snapshot !== null) {
     const worktreeOverrides = snapshot.checkoutDependent
-      ? await readLinkedCheckoutTracking(git, snapshot)
+      ? await readLinkedCheckoutTracking(git, snapshot, repo.selection)
       : undefined;
     const knownAbsentRefs =
       internal?.canonicalKey !== undefined && options.fetchCoordinator !== undefined
-        ? options.fetchCoordinator.knownAbsentFor(internal.canonicalKey, snapshot.remotes)
+        ? options.fetchCoordinator.knownAbsentFor(internal.canonicalKey, snapshot)
         : undefined;
     targetedPlans = planTargetedRemoteRefs(snapshot, {
       ...(repo.selection ? { selection: repo.selection, selectedPaths, watchOnlyPaths } : {}),
@@ -1710,7 +1710,7 @@ async function syncRepo(
       // may already describe a replacement branch using the same upstream.
       for (const path of selectedPaths) {
         const ref = snapshot.checkouts.get(path)!;
-        plannedCheckouts.set(path, { ...ref, ...worktreeOverrides?.get(path) });
+        plannedCheckouts.set(path, plannedCheckout(snapshot, ref, worktreeOverrides?.get(path)));
       }
     }
   }
@@ -1813,12 +1813,12 @@ async function syncRepo(
           reviewedFetches,
           automatic ? options.lastScheduledMaintenance : undefined,
           internal?.canonicalKey !== undefined && options.fetchCoordinator !== undefined
-            ? (remote, missingSources) =>
+            ? (remote, missing, retained) =>
                 options.fetchCoordinator!.recordAbsent(
                   internal.canonicalKey!,
                   remote.name,
                   remote.fetchUrl,
-                  missingSources
+                  missing, retained
                 )
             : undefined
         );
@@ -2243,6 +2243,8 @@ export async function bulkSyncRepositories(
 }
 
 export type ButtonFetch = {
+  /** Some refs changed, but a header Fetch must still report the failed remote. */
+  failure?: PwrGitError;
   unavailable: string[];
   remotes: string[];
   selected: BulkSyncRepoInput["worktrees"];
@@ -2258,9 +2260,15 @@ export async function fetchButtonBranches(
   signal: AbortSignal,
   required?: PullTracking
 ): Promise<Result<ButtonFetch>> {
+  const stopped = () => {
+    const reason = signal.reason;
+    return err<PwrGitError>(reason?.code === "pull_stalled" || reason?.code === "pull_timed_out"
+      ? reason : { kind: "remote", code: "canceled", message: "Stopped at your request." });
+  };
   const selection = repo.selection!;
   const snapshot = await readBulkSyncSnapshot(git, repo.path);
   const failed = (message: string) => err<PwrGitError>({ kind: "remote", code: "fetch_failed", message });
+  if (signal.aborted) return stopped();
   if (!snapshot) return failed("Cannot determine which branches to fetch.");
   // skipFetchAll governs collective refreshes, not an explicit Pull of
   // the current upstream.
@@ -2268,7 +2276,8 @@ export async function fetchButtonBranches(
     const remote = snapshot.remotes.find(row => row.name === required.remote);
     if (remote) remote.skipFetchAll = false;
   }
-  const overrides = await readLinkedCheckoutTracking(git, snapshot);
+  const overrides = await readLinkedCheckoutTracking(git, snapshot, selection);
+  if (signal.aborted) return stopped();
   const paths = new Set<string>();
   // The active branch can be unborn or have no local tracking ref yet.
   const plans = planTargetedRemoteRefs(snapshot, {
@@ -2284,10 +2293,13 @@ export async function fetchButtonBranches(
   const reviewed = new Map<string, ReviewedRemoteFetch>();
   const results = await fetchConfiguredRemotes(git, repo, snapshot.remotes, signal, () => {},
     snapshot, plans, reviewed, undefined);
-  if (signal.aborted) return err({ kind: "remote", code: "canceled", message: "Stopped at your request." });
-  const failure = results.find(row => row.outcome === "failed" && (!required || row.remote === required.remote));
-  if (failure) return err({ kind: "remote", code: failure.reason === "authentication" ? "authentication_required" : "fetch_failed",
-    message: failure.message ?? "Could not fetch selected branches." });
+  if (signal.aborted) return stopped();
+  const failedRow = results.find(row => row.outcome === "failed" && (!required || row.remote === required.remote));
+  const failure: PwrGitError | undefined = failedRow && {
+    kind: "remote", code: failedRow.reason === "authentication" ? "authentication_required" : "fetch_failed",
+    message: failedRow.message ?? "Could not fetch selected branches."
+  };
+  if (failure && (required || !results.some(row => row.outcome === "fetched"))) return err(failure);
   if (required && reviewed.get(required.remote)?.fetchedRefs.get(required.destination) !== required.source) {
     return failed("The current upstream was missing or could not be fetched safely.");
   }
@@ -2318,11 +2330,11 @@ export async function fetchButtonBranches(
       const only = { ...review, fetchedRefs: new Map([[route.upstream, route.remoteRef]]) };
       updates.push(await lock(w.id, () => softPullWorktree(
         watchedGit(exec, signal), exec, w, new Map([[route.remote, fetched]]),
-        new Map([[route.remote, only]]), signal, () => {}, { ...ref, ...route }
+        new Map([[route.remote, only]]), signal, () => {}, plannedCheckout(snapshot, ref, route)
       )));
     }
     return updates;
   };
-  return ok({ remotes, selected, pullTracked,
+  return ok({ remotes, selected, pullTracked, ...(failure ? { failure } : {}),
     unavailable: [...unavailable].map(key => key.replace("\0refs/heads/", "/")) });
 }

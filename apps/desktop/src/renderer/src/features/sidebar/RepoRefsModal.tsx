@@ -96,7 +96,7 @@ import { EyeGlyph } from "../../lib/EyeGlyph";
 import type { TooltipHandle } from "../../lib/useViewportTooltip";
 import {
   indexWatchedLocals,
-  parseUpstream,
+  localBranchWatch,
   remoteBranchWatch,
   watchedMatches,
   watchedRefName,
@@ -591,7 +591,7 @@ function RemoteBranchList({
               {target !== null && (
                 <WatchToggle
                   watched={watch.isWatched(target.remote, target.branch)}
-                  refName={branch.qualifiedName}
+                  refName={watchedRefName(target)}
                   tip={tip}
                   onToggle={() => watch.toggle(target)}
                 />
@@ -767,9 +767,10 @@ function WatchedTable({
         const holder = local === undefined ? undefined : holderOf(local);
         const holderId = holder?.id ?? heldIds[0];
         // A name-only switch could land on a different remote's branch.
+        const defaultRef = `refs/remotes/${watched.remote}/${watched.branch}`;
+        const fullRef = watched.trackingRef === undefined ? defaultRef : watched.trackingRef;
         const canSwitch = !clash && (local !== undefined ||
-          (remoteNames.length === 1 && remoteNames[0] === watched.remote));
-        const fullRef = `refs/remotes/${watched.remote}/${watched.branch}`;
+          (fullRef === defaultRef && remoteNames.length === 1 && remoteNames[0] === watched.remote));
         return (
           <div
             className="refs-table__row refs-watched-table__row"
@@ -847,13 +848,13 @@ function WatchedTable({
                 )
               }
               secondary={
-                holderId !== undefined || clash ? undefined : (
+                holderId !== undefined || clash || (!local && !fullRef) ? undefined : (
                   <button
                     className="refs-row-action refs-row-action--quiet"
                     onClick={() =>
                       local !== undefined
                         ? onCreateWorktree(local.name, false)
-                        : onCreateWorktree(watched.branch, true, fullRef)
+                        : onCreateWorktree(watched.branch, true, fullRef!)
                     }
                   >
                     New worktree
@@ -1862,7 +1863,7 @@ export function RepoRefsModal({
                             ? undefined
                             : {
                                 watched: watch.isWatched(target.remote, target.branch),
-                                refName: branch.qualifiedName,
+                                refName: watchedRefName(target),
                                 onToggle: () => watch.toggle(target)
                               };
                         })()}
@@ -1915,10 +1916,7 @@ export function RepoRefsModal({
                 const checkedOut = holderId !== null;
                 const holder =
                   holderId === null ? undefined : worktreesById.get(holderId);
-                const upstreamTarget =
-                  branch.upstream === undefined
-                    ? null
-                    : parseUpstream(branch.upstream, remoteNames);
+                const upstreamTarget = localBranchWatch(branch, remoteNames);
                 const upstreamWatched =
                   upstreamTarget !== null &&
                   watch.isWatched(upstreamTarget.remote, upstreamTarget.branch);

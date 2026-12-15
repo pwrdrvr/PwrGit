@@ -10,7 +10,7 @@ import type { LocalBranchSummary, RemoteBranchSummary } from "@pwrgit/shared";
  */
 
 /** One watched remote branch, as main lists it: short names, no `refs/`. */
-export type WatchedBranch = { remote: string; branch: string };
+export type WatchedBranch = { remote: string; branch: string; trackingRef?: string | null };
 
 /** A map key for a remote branch. `:` cannot appear in a ref name or a remote
  *  name, so two different pairs never share a key. */
@@ -44,11 +44,17 @@ export function parseUpstream(
     : { remote: best, branch: upstream.slice(best.length + 1) };
 }
 
+export function localBranchWatch(local: LocalBranchSummary, remoteNames: readonly string[]): WatchedBranch | null {
+  if (local.watchSource !== undefined) return local.watchSource;
+  return local.upstream ? parseUpstream(local.upstream, remoteNames) : null;
+}
+
 /** The remote a remote-tracking summary belongs to: `qualifiedName` is
  *  `remote/name`, and `name` is the branch's name on that remote. */
 export function remoteBranchWatch(
   branch: RemoteBranchSummary
 ): WatchedBranch | null {
+  if (branch.watchSource !== undefined) return branch.watchSource;
   const suffix = `/${branch.name}`;
   if (branch.name === "" || !branch.qualifiedName.endsWith(suffix)) return null;
   const remote = branch.qualifiedName.slice(0, -suffix.length);
@@ -69,7 +75,7 @@ export function indexWatchedLocals(
   for (const local of locals) {
     byName.set(local.name, local);
     if (!local.upstream) continue;
-    const parsed = parseUpstream(local.upstream, remoteNames);
+    const parsed = localBranchWatch(local, remoteNames);
     if (!parsed) continue;
     const key = watchKey(parsed.remote, parsed.branch);
     const previous = byUpstream.get(key);
