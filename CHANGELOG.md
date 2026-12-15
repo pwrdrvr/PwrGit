@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.79.0 - 2026-12-15
+
+- Forks - New GitHub forks copy only the default branch by default. You can still choose to copy all branches.
+- Pull - Fetch only the current branch’s configured upstream and reduce planning work when pulling across many repositories.
+- Sync - Reduce background remote checks in large profiles and avoid starting SSH checks when hovering.
+- Bulk sync - Show SSH failure details in Fetch and Pull results. Pull results omit worktrees with a detached HEAD from the skipped count.
+
 ## v0.78.0 - 2026-12-14
 
 - Sync - Avoid redundant background fetches when profiles share a repository or a tracked branch no longer exists on the remote.
