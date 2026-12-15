@@ -16,8 +16,11 @@ test.afterEach(async () => {
   sandbox = null;
 });
 
-for (const operation of ["Fetch", "Pull"]) {
-  test(`${operation} leaves a re-cut tag alone, flags it, and Take origin's moves it and its chip`, async () => {
+for (const pullFirst of [false, true]) {
+  const scenario = pullFirst
+    ? "Pull leaves a re-cut tag alone until Fetch flags it"
+    : "Fetch flags a re-cut tag without moving it";
+  test(`${scenario}, and Take origin's moves it and its chip`, async () => {
     test.setTimeout(90_000);
     sandbox = createGitSandbox();
     const box = sandbox;
@@ -37,6 +40,7 @@ for (const operation of ["Fetch", "Pull"]) {
     box.git(publisher, "tag", "-a", "-m", "Reissued release 1.2.3", "v1.2.3");
     box.git(publisher, "push", "origin", "refs/tags/v1.2.3");
     const oldObject = box.git(repo.path, "rev-parse", "v1.2.3");
+    if (pullFirst) box.git(repo.path, "reset", "--hard", oldHead);
 
     handle = await launchApp({ worktreeRoot: box.worktreeRoot, theme: "light" });
     const { window } = handle;
@@ -53,10 +57,17 @@ for (const operation of ["Fetch", "Pull"]) {
     const newRow = window.locator(`.graph-row[data-hash="${newHead}"]`);
     await expect(oldRow.locator(".commit-tag--tag .commit-tag__name")).toHaveText("v1.2.3");
 
-    await window.getByRole("button", { name: operation, exact: true }).click();
-    // The first successful sync lists origin's tags in the background. The
-    // fetch itself never rewrites an existing tag.
     const attention = window.locator(".ref-tag-attention");
+    if (pullFirst) {
+      // Wait for a real fast-forward before checking the tag and requesting Fetch.
+      await window.getByRole("button", { name: /^Pull/ }).click();
+      await expect.poll(() => box.git(repo.path, "rev-parse", "HEAD"), { timeout: 20_000 }).toBe(newHead);
+      expect(box.git(repo.path, "rev-parse", "v1.2.3")).toBe(oldObject);
+      await expect(attention).toHaveCount(0);
+    }
+
+    // Explicit Fetch checks origin's tags in the background. Tracked Pull skips that check.
+    await window.getByRole("button", { name: "Fetch", exact: true }).click();
     await expect(attention).toHaveText(/1 tag differs from origin/, { timeout: 20_000 });
     expect(box.git(repo.path, "rev-parse", "v1.2.3")).toBe(oldObject);
     await expect(tag).toContainText(oldHead.slice(0, 7));
