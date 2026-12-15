@@ -50,7 +50,7 @@ import {
 import type { WorktreeRefresher } from "./worktree-handlers";
 import type { RepoIndexer } from "./repo-indexer";
 import { WorktreeOperationQueue } from "./worktree-operation-queue";
-import { AutoFetchCoordinator } from "./auto-fetch-coordinator";
+import { AutoFetchCoordinator, resolveCanonicalRepoKey } from "./auto-fetch-coordinator";
 import { checkRemoteTips, ensureForkParentRemote } from "./auto-remote-check";
 import { execGit } from "./dugite";
 import { inspectForkTracking, repairForkTracking } from "./fork-tracking";
@@ -616,8 +616,9 @@ describe("remote handlers", () => {
         "/repos/h1"
       ]);
       // Tip fetch bumped ref generation so sibling profiles sharing the canonical repo refresh.
-      expect(coordinator.needsRepoRefresh("/repos/h3", "repo-h3-sibling")).toBe(true);
-      expect(coordinator.needsRepoRefresh("/repos/h3", "repo-h3")).toBe(false);
+      const h3Canonical = resolveCanonicalRepoKey("/repos/h3");
+      expect(coordinator.needsRepoRefresh(h3Canonical, "repo-h3-sibling")).toBe(true);
+      expect(coordinator.needsRepoRefresh(h3Canonical, "repo-h3")).toBe(false);
     } finally {
       checker.stop();
     }
