@@ -45,13 +45,44 @@ type RepoProgress =
       worktreePath?: string | undefined;
       totalWorktrees?: number | undefined;
       remotes: BulkSyncRemoteResult[];
+      checked: number;
       worktrees: BulkSyncWorktreeResult[];
     }
   | { phase: "complete"; result: BulkSyncRepoResult };
 
+function showWorktree(result: BulkSyncWorktreeResult): boolean {
+  return result.outcome !== "skipped" || result.reason !== "detached_head";
+}
+
+// Keep the mutable index private to the event stream. A burst of completions
+// should build at most one array of visible results per repository read.
+class WorktreeProgress {
+  private readonly checked = new Set<string>();
+  private readonly visible = new Map<string, BulkSyncWorktreeResult>();
+  private snapshot: BulkSyncWorktreeResult[] | undefined;
+
+  record(result: BulkSyncWorktreeResult) {
+    const id = result.worktreeId;
+    this.checked.add(id);
+    // Replacing a result also moves it to the end of the recent list.
+    if (this.visible.delete(id)) this.snapshot = undefined;
+    if (showWorktree(result)) {
+      this.visible.set(id, result);
+      this.snapshot = undefined;
+    }
+  }
+
+  read() {
+    return {
+      checked: this.checked.size,
+      worktrees: this.snapshot ??= Array.from(this.visible.values())
+    };
+  }
+}
+
 function applyRepoProgress(previous: RepoProgress | undefined, event: BulkSyncProgress): RepoProgress | undefined {
   if (event.phase === "repo_started") {
-    return { phase: "running", remotes: [], worktrees: [] };
+    return { phase: "running", remotes: [], checked: 0, worktrees: [] };
   }
   if (event.phase === "repo_completed" && event.result !== undefined) {
     return { phase: "complete", result: event.result };
@@ -60,8 +91,8 @@ function applyRepoProgress(previous: RepoProgress | undefined, event: BulkSyncPr
 
   const state = previous?.phase === "running"
     ? previous
-    : { phase: "running" as const, remotes: [], worktrees: [] };
-  const { detail, worktreePath, remoteResult, worktreeResult } = event;
+    : { phase: "running" as const, remotes: [], checked: 0, worktrees: [] };
+  const { detail, worktreePath, remoteResult } = event;
   return {
     ...state,
     ...(detail === undefined ? {} : { detail, worktreePath }),
@@ -69,10 +100,6 @@ function applyRepoProgress(previous: RepoProgress | undefined, event: BulkSyncPr
     remotes: remoteResult === undefined ? state.remotes : [
       ...state.remotes.filter((remote) => remote.remote !== remoteResult.remote),
       remoteResult
-    ],
-    worktrees: worktreeResult === undefined ? state.worktrees : [
-      ...state.worktrees.filter((worktree) => worktree.worktreeId !== worktreeResult.worktreeId),
-      worktreeResult
     ]
   };
 }
@@ -81,6 +108,7 @@ function applyRepoProgress(previous: RepoProgress | undefined, event: BulkSyncPr
  * subscribe to changes in repository state, counts, and the active path. */
 function createLiveProgress(initialTotal: number) {
   const byRepo = new Map<string, RepoProgress>();
+  const pending = new Map<string, WorktreeProgress>();
   const summaryListeners = new Set<() => void>();
   const detailListeners = new Set<() => void>();
   let detailFrame: number | null = null;
@@ -90,7 +118,16 @@ function createLiveProgress(initialTotal: number) {
   let total = initialTotal;
   let newestStarted: string | null = null;
   return {
-    repo: (id: string) => byRepo.get(id),
+    repo(id: string) {
+      const state = byRepo.get(id);
+      const index = pending.get(id);
+      if (state?.phase !== "running" || !index) return state;
+      const { checked, worktrees } = index.read();
+      if (state.checked === checked && state.worktrees === worktrees) return state;
+      const snapshot = { ...state, checked, worktrees };
+      byRepo.set(id, snapshot);
+      return snapshot;
+    },
     get completed() { return completed; },
     get total() { return total; },
     get newestStarted() { return newestStarted; },
@@ -124,6 +161,13 @@ function createLiveProgress(initialTotal: number) {
         const previous = byRepo.get(repoId);
         const next = applyRepoProgress(previous, event);
         if (next !== previous && next !== undefined) {
+          if (next.phase === "complete" || event.phase === "repo_started") {
+            pending.delete(repoId);
+          } else if (event.worktreeResult !== undefined) {
+            const index = pending.get(repoId) ?? new WorktreeProgress();
+            index.record(event.worktreeResult);
+            pending.set(repoId, index);
+          }
           byRepo.set(repoId, next);
           detailChanged = true;
           summaryChanged ||= previous?.phase !== next.phase ||
@@ -884,7 +928,9 @@ const BulkSyncRepoCard = memo(function BulkSyncRepoCard({
   tip: TooltipHandle;
 }) {
   const pathLabel = displayPath(repoPath, platform);
-  const result = state?.phase === "complete" ? state.result : null;
+  const result = state?.phase === "complete"
+    ? { ...state.result, worktrees: state.result.worktrees.filter(showWorktree) }
+    : null;
   const status = repoStatus(state, mode);
   const stateClass =
     state?.phase === "running"
@@ -916,7 +962,7 @@ const BulkSyncRepoCard = memo(function BulkSyncRepoCard({
             )}
             {mode === "soft-pull" && state.totalWorktrees !== undefined && (
               <p>
-                {state.worktrees.length} of {state.totalWorktrees} worktrees
+                {state.checked} of {state.totalWorktrees} worktrees
                 checked
               </p>
             )}

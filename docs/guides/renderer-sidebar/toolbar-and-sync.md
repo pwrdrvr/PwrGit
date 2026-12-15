@@ -146,9 +146,12 @@ match the face. Verb, scope, interval and view live in
   ellipsizing the last count (usually failed).
 - **Skipped means held back from something to pull.** A worktree with
   nothing to pull (detached, no upstream or one deleted on the remote,
-  ahead, or dirty but already current) keeps its reason in the details but
+  ahead, or dirty but already current)
   does not make its repository `skipped` or `partial` (`repoOutcome` in
   `main/git/bulk-sync.ts`). In 0.45.0 agent worktrees turned most
   repositories partial and dirty-but-current checkouts skipped.
+  The dialog counts detached HEAD skips toward progress and the overall
+  “nothing to pull” total, but omits them from task lists and per-repo skip
+  counts. Other reasons stay visible in the details.
 
 Design: `design/Fetch Toast and Scope - UX Review.dc.html`.
