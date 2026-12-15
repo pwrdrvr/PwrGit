@@ -73,11 +73,12 @@ it.each(cases)("clones and forks a private $kind project on $hostname through MC
     }
     return "";
   };
+  let defaultOnly = true;
   const gh = async (args: string[], options?: { env?: Record<string, string | undefined> }) => {
     if (args[0] === "repo") {
       expect(options?.env?.GH_HOST).toBe(hostname);
       if (args[1] === "clone") return cliClone(args);
-      expect(args).toEqual(["repo", "fork", repository, "--clone=false", "--org", target, "--fork-name", "my-atlas"]);
+      expect(args).toEqual(["repo", "fork", repository, "--clone=false", "--org", target, "--fork-name", "my-atlas", ...(defaultOnly ? ["--default-branch-only"] : [])]);
       writes++;
       return "";
     }
@@ -218,7 +219,9 @@ it.each(cases)("clones and forks a private $kind project on $hostname through MC
     const targetArgs = { targetOwner: target, targetName: "my-atlas", parentPath: recoveryParent };
     const syntheticDiagnostic = "private diagnostic sentinel";
     vi.spyOn(clones, "runClone").mockResolvedValueOnce(err({ kind: "git", code: "exit_128", message: syntheticDiagnostic }));
-    const failed = await call("pwrgit_app_fork", targetArgs);
+    defaultOnly = false;
+    const failed = await call("pwrgit_app_fork", { ...targetArgs, defaultBranchOnly: false });
+    defaultOnly = true;
     expect(JSON.stringify(failed.content)).toContain("exit_128: The remote fork exists");
     expect(JSON.stringify(failed.content)).not.toContain(syntheticDiagnostic);
     expect(existsSync(join(recoveryParent, "my-atlas"))).toBe(false);

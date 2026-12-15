@@ -1458,6 +1458,7 @@ export interface Commands {
       targetOwner: string;
       targetOwnerKind: "user" | "organization";
       targetName: string;
+      defaultBranchOnly?: boolean;
       /** `owner/name` the original is kept under, or null to add no remote. */
       upstream: string | null;
     };

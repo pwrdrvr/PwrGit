@@ -1,3 +1,5 @@
+import { forgeCapabilities } from "@pwrgit/shared";
+import { ForkBranchOption } from "./ForkBranchOption";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   ForgeOwner,
@@ -64,6 +66,7 @@ export function ForkCheckoutDialog({
   // before it re-runs rather than firing on every keystroke.
   const [debouncedForkName, setDebouncedForkName] = useState("");
   const [addUpstream, setAddUpstream] = useState(true);
+  const [defaultBranchOnly, setDefaultBranchOnly] = useState(true);
   const [upstream, setUpstream] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [canceling, setCanceling] = useState(false);
@@ -171,6 +174,8 @@ export function ForkCheckoutDialog({
 
   // The accounts a fork can land in, from the instance the source lives on.
   const sourceHost = preflight?.fork.source.host;
+  const offerScope = sourceHost !== undefined && sourceHost !== "other" &&
+    forgeCapabilities(sourceHost).forkDefaultBranchOnly && !preflight?.fork.existing;
   const sourceHostname = preflight?.fork.source.hostname;
   useEffect(() => {
     if (sourceHost === undefined || sourceHost === "other") return undefined;
@@ -234,6 +239,7 @@ export function ForkCheckoutDialog({
       targetOwner: targetOwner.login,
       targetOwnerKind: targetOwner.kind,
       targetName: forkName.trim(),
+      defaultBranchOnly: offerScope && defaultBranchOnly,
       upstream: chosenUpstream
     });
     activeForkIdRef.current = null;
@@ -380,6 +386,7 @@ export function ForkCheckoutDialog({
             <section className="clone-section">
               <div className="clone-label">Keep the original</div>
               <div className="fork-options">
+                {offerScope && <ForkBranchOption checked={defaultBranchOnly} disabled={busy} onChange={setDefaultBranchOnly} />}
                 <label className={`fork-option${addUpstream ? " is-on" : ""}`}>
                   <input
                     type="checkbox"

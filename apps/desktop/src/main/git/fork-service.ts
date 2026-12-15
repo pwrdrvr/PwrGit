@@ -27,7 +27,7 @@ import type { CommandContext } from "../command-bus";
 import type { ForgeRepoRegistry } from "../forge/repo-provider";
 import type { ForgeStatusService } from "../forge/status";
 import { ForkDialogReads, type ForkDialogDefaults } from "./fork-dialog-reads";
-import type { GitExec } from "./dugite";
+import { requireExit0, type GitExec } from "./dugite";
 import {
   CloneService,
   normalizeRepositoryPath,
@@ -66,6 +66,7 @@ export type ForkCheckoutRequest = {
   targetOwner: string;
   targetOwnerKind: "user" | "organization";
   targetName: string;
+  defaultBranchOnly?: boolean;
   /** `owner/name` of the repository the original should be kept under, or null
    *  to add no remote for it. Must be one of the preflight's choices. */
   upstream: string | null;
@@ -414,6 +415,14 @@ export class ForkService {
 
     if (operationWasCanceled(signal)) return this.canceled(signal);
 
+    const defaultBranchOnly = forgeCapabilities(provider.host).forkDefaultBranchOnly &&
+      (input.defaultBranchOnly ?? true);
+    if (defaultBranchOnly) {
+      const safe = await this.checkForkTracking(repo.path, signal);
+      if (!safe.ok) return safe;
+      if (operationWasCanceled(signal)) return this.canceled(signal);
+    }
+
     onProgress({ phase: "starting", percent: null });
     let remoteCreated = false;
     let fork: CloneRepository;
@@ -423,11 +432,7 @@ export class ForkService {
         targetOwner: input.targetOwner,
         targetOwnerKind: input.targetOwnerKind,
         targetName: input.targetName,
-        // Deliberately never set here. A partial copy is a clone-size saving,
-        // and this path clones nothing — what it would buy instead is a set of
-        // `origin/*` refs for branches the fork does not have, which the next
-        // pruning fetch deletes out from under any local branch tracking them.
-        defaultBranchOnly: false,
+        defaultBranchOnly,
         onPhase: (phase) => {
           if (phase === "awaiting_fork") remoteCreated = true;
           onProgress({ phase, percent: null });
@@ -582,6 +587,38 @@ export class ForkService {
       nameWithOwner: parsed.nameWithOwner,
       protocol: remoteProtocol(origin.url)
     });
+  }
+
+  /** Repointing origin preserves branch configuration. A pruning fetch can
+   *  still remove its target if the new fork omitted that branch. Check the
+   *  remote's live HEAD, since origin/HEAD can be stale or missing. */
+  private async checkForkTracking(cwd: string, signal?: AbortSignal): Promise<Result<void>> {
+    const options = signal === undefined ? undefined : { signal };
+    const args = ["for-each-ref", "--format=%(upstream:remotename) %(upstream:remoteref)", "refs/heads"];
+    const refs = await this.git(args, cwd, options);
+    if (!refs.ok) return refs;
+    const checked = requireExit0(refs.value, args);
+    if (!checked.ok) return checked;
+    const tracked = checked.value.stdout.split(/\r?\n/)
+      .filter(line => line.startsWith("origin "))
+      .map(line => line.slice("origin ".length));
+    if (!tracked.length) return ok(undefined);
+
+    const query = ["ls-remote", "--symref", "origin", "HEAD"];
+    const head = await this.git(query, cwd, options);
+    if (!head.ok) return head;
+    const answer = requireExit0(head.value, query);
+    if (!answer.ok) return answer;
+    const branch = /^ref: (refs\/heads\/[^\s]+)\tHEAD$/m.exec(answer.value.stdout)?.[1];
+    const missing = tracked.find(ref => ref !== branch);
+    if (missing !== undefined) {
+      return err({
+        kind: "validation",
+        code: "fork_tracking_at_risk",
+        message: `A local branch tracks origin/${missing.replace(/^refs\/heads\//, "")}. Uncheck “Copy the default branch only” to keep its tracking branch, or change its upstream first.`
+      });
+    }
+    return ok(undefined);
   }
 
   /** Refresh one remote's refs. Never fails the operation it follows. */

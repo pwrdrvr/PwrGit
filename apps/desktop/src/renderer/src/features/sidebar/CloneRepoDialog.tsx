@@ -3,6 +3,7 @@ import { SUGGESTED_ROOTS, type NewRootChoice } from "@pwrgit/shared";
 import { tildeFor, useSuggestedRoots } from "../onboarding/NewRootPicker";
 import { NoFolderDestination, useNoFolderDestination } from "./NoFolderDestination";
 import {
+  forgeCapabilities,
   forgeLabel,
   searchableForgeInstances,
   isForgeKind,
@@ -214,6 +215,8 @@ function CloneFromSection({
   forkTarget,
   forkTargetList,
   forkUpstream,
+  defaultBranchOnly,
+  setDefaultBranchOnly,
   onSelectTarget,
   onSelectFrom
 }: {
@@ -227,6 +230,8 @@ function CloneFromSection({
   forkTarget: ForgeOwner | null;
   forkTargetList: ForgeOwner[] | null;
   forkUpstream: string | null;
+  defaultBranchOnly: boolean | undefined;
+  setDefaultBranchOnly: (checked: boolean) => void;
   onSelectTarget: (owner: ForgeOwner) => void;
   onSelectFrom: (choice: CloneFrom) => void;
 }) {
@@ -236,7 +241,16 @@ function CloneFromSection({
       <div className="clone-label clone-from__label">
         <span id="clone-from-label">Clone from</span>
         <span className="clone-label__hint" id="clone-from-hint">
-          origin is the one you pick
+          {forking && forkPreflight && !forkPreflight.existing && defaultBranchOnly !== undefined ? (
+            <label>
+              <input
+                type="checkbox"
+                checked={defaultBranchOnly}
+                disabled={busy}
+                onChange={(event) => setDefaultBranchOnly(event.target.checked)}
+              /> Copy the default branch only
+            </label>
+          ) : "origin is the one you pick"}
         </span>
         {/* Only where there is a choice to make, and only once it is
             the fork being cloned. Renaming stays in Fork…, where the
@@ -340,6 +354,57 @@ function CloneFromSection({
         </button>
       </div>
     </section>
+  );
+}
+
+function KeepUpstreamOption({
+  keepUpstream, setKeepUpstream, upstreamPending, upstreamChoices, busy
+}: {
+  keepUpstream: boolean;
+  setKeepUpstream: (checked: boolean) => void;
+  upstreamPending: boolean;
+  upstreamChoices: { nameWithOwner: string }[];
+  busy: boolean;
+}) {
+  return (
+    <label className={`fork-option${keepUpstream ? " is-on" : ""}`}>
+      <input
+        type="checkbox"
+        checked={keepUpstream}
+        disabled={busy}
+        onChange={(event) => setKeepUpstream(event.target.checked)}
+      />
+      <span>
+        <strong>
+          Add <code>upstream</code>
+          {upstreamPending ? (
+            <>
+              {" → "}
+              {/* Same element and line box as the slug it
+                  stands in for, so the answer changes words,
+                  not the row's height. */}
+              <code className="fork-option__target is-pending">
+                checking…
+              </code>
+            </>
+          ) : upstreamChoices.length === 1 && (
+            <>
+              {" → "}
+              <code className="fork-option__target">
+                {upstreamChoices[0]!.nameWithOwner}
+              </code>
+            </>
+          )}
+        </strong>
+        <small>
+          {upstreamPending || upstreamChoices.length === 1
+            ? "The repository this one was forked from. "
+            : ""}
+          Fetch and rebase on it without leaving PwrGit.{" "}
+          <code>origin</code> stays your fork.
+        </small>
+      </span>
+    </label>
   );
 }
 
@@ -756,6 +821,9 @@ export function CloneRepoDialog({
       (forkCard.kind === "unavailable"
         ? "original"
         : cloneFromDefault(originalCanPush, forkCard)));
+  const [defaultBranchOnly, setDefaultBranchOnly] = useState(true);
+  const offerScope = selectedRepository !== null && isForgeKind(selectedRepository.host) &&
+    forgeCapabilities(selectedRepository.host).forkDefaultBranchOnly;
   const forking = cloneFrom === "fork";
   const history = cloneHistoryChoice(historyState, {
     forking,
@@ -1285,7 +1353,7 @@ export function CloneRepoDialog({
             targetName: forkPreflight.target.name,
             protocol,
             parentPath: destination.path,
-            defaultBranchOnly: false,
+            defaultBranchOnly: offerScope && !forkPreflight.existing && defaultBranchOnly,
             upstream: forkUpstream,
             ...(noFolder ? { newRoot } : {})
           })
@@ -1683,6 +1751,8 @@ export function CloneRepoDialog({
               forkTarget={forkTarget}
               forkTargetList={forkTargetList}
               forkUpstream={forkUpstream}
+              defaultBranchOnly={offerScope ? defaultBranchOnly : undefined}
+              setDefaultBranchOnly={setDefaultBranchOnly}
               onSelectTarget={setForkTargetPick}
               onSelectFrom={(choice) => {
                 setCloneFromPick(choice);
@@ -1694,44 +1764,13 @@ export function CloneRepoDialog({
           {((upstreamChoices.length > 0 && lineageSource !== null) || upstreamPending) && (
             <section className="clone-section">
               <div className="fork-options">
-                <label className={`fork-option${keepUpstream ? " is-on" : ""}`}>
-                  <input
-                    type="checkbox"
-                    checked={keepUpstream}
-                    disabled={busy}
-                    onChange={(event) => setKeepUpstream(event.target.checked)}
-                  />
-                  <span>
-                    <strong>
-                      Add <code>upstream</code>
-                      {upstreamPending ? (
-                        <>
-                          {" → "}
-                          {/* Same element and line box as the slug it
-                              stands in for, so the answer changes words,
-                              not the row's height. */}
-                          <code className="fork-option__target is-pending">
-                            checking…
-                          </code>
-                        </>
-                      ) : upstreamChoices.length === 1 && (
-                        <>
-                          {" → "}
-                          <code className="fork-option__target">
-                            {upstreamChoices[0]!.nameWithOwner}
-                          </code>
-                        </>
-                      )}
-                    </strong>
-                    <small>
-                      {upstreamPending || upstreamChoices.length === 1
-                        ? "The repository this one was forked from. "
-                        : ""}
-                      Fetch and rebase on it without leaving PwrGit.{" "}
-                      <code>origin</code> stays your fork.
-                    </small>
-                  </span>
-                </label>
+                <KeepUpstreamOption
+                  keepUpstream={keepUpstream}
+                  setKeepUpstream={setKeepUpstream}
+                  upstreamPending={upstreamPending}
+                  upstreamChoices={upstreamChoices}
+                  busy={busy}
+                />
                 {keepUpstream && upstreamChoices.length > 1 && (
                   <div className="fork-upstream">
                     <div className="fork-upstream__lead">

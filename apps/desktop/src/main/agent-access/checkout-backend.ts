@@ -110,6 +110,7 @@ export function createCheckoutBackend(
       signal.throwIfAborted();
       return checkoutResult(await bus.dispatch("repo:fork", {
         ...destination, host, operationId: randomUUID(), source, upstream: source,
+        defaultBranchOnly: destination.defaultBranchOnly ?? forgeCapabilities(host).forkDefaultBranchOnly,
         targetName: preflight.value.target.name,
         targetOwner: owner.login, targetOwnerKind: owner.kind
       }, { ...context, authorizeFork: async () => {
