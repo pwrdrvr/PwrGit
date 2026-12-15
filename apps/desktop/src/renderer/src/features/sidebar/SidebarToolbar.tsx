@@ -122,10 +122,12 @@ export function syncFace(input: {
   const lines = [
     input.verb === "pull"
       ? `Fetch ${where}, then fast-forward only clean, safely tracked branches.`
-      : `Fetch and prune stale remote-tracking references in ${where}. Local branches are kept.`
+      : recent
+        ? `Fetch watched and active branches in ${where}.`
+        : `Fetch and prune stale remote-tracking references in ${where}. Local branches are kept.`
   ];
   if (recent) {
-    lines.push(`Includes the current repository and any you opened or committed to in the last ${RECENT_DAYS} days.`);
+    lines.push(`Includes repositories with watched branches, the current repository and any you opened or committed to in the last ${RECENT_DAYS} days.`);
   }
   const every = fetchIntervalPhrase(input.interval);
   if (every !== null) {

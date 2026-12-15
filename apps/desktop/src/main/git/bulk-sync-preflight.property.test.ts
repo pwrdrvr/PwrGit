@@ -148,6 +148,7 @@ describe("scheduled bulk sync, with real Git", () => {
       const bus = new CommandBus();
       const profileId = new ProfileService(db).create({ name: "mine", email: "mine@example.test", roots: [] }).id;
       db.prepare("INSERT INTO repos (id, profile_id, path, name) VALUES (?, ?, ?, 'local')").run(f.input.id, profileId, f.path);
+      db.prepare("INSERT INTO tracked_branches VALUES (?, 'origin', 'main')").run(f.input.id);
       tagAutoChecksFor(db).afterSyncWhen(() => false);
       let trace: string;
       vi.mocked(execGit).mockImplementation((args, cwd, options) =>
@@ -654,7 +655,7 @@ describe("bulk pull remote preflight, with Git as the oracle", () => {
     const automatic = scenario.startsWith("scheduled-");
     const mode = scenario.endsWith("fetch") || automatic ? "fetch" : "soft-pull";
     const uncertain = scenario === "scheduled-uncertain";
-    const expectedChange = ["scheduled-chain", "scheduled-custom"].includes(scenario);
+    const expectedChange = false; // Neither custom side mappings nor symbolic aliases are targets.
     const fetchedChanges = expectedChange || uncertain || scenario === "manual-fetch";
     if (pending) {
       f.advance();
@@ -679,7 +680,7 @@ describe("bulk pull remote preflight, with Git as the oracle", () => {
       git(f.path, "config", "remote.origin.followRemoteHEAD", "always");
       git(f.path, "symbolic-ref", "refs/remotes/origin/alias", "refs/remotes/origin/main");
       git(f.path, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/alias");
-      // Keep the alias out of pruning while Git retargets origin/HEAD.
+      // A second mapping must not turn a scheduled sync into a full fetch.
       git(f.path, "config", "--add", "remote.origin.fetch", "^refs/heads/alias");
     }
     if (scenario === "scheduled-custom") {
@@ -694,6 +695,7 @@ describe("bulk pull remote preflight, with Git as the oracle", () => {
         db.prepare("INSERT INTO repos (id, profile_id, path, name) VALUES (?, ?, ?, 'local')").run(id, profile, path);
         db.prepare("INSERT INTO worktrees (id, repo_id, path, branch, is_primary) VALUES (?, ?, ?, 'main', 1)").run(`${id}-main`, id, path);
       }
+      db.prepare("INSERT INTO tracked_branches VALUES (?, 'origin', 'main')").run(f.input.id);
       tagAutoChecksFor(db).afterSyncWhen(() => false);
       f.calls.length = 0;
       vi.mocked(execGit).mockImplementation(async (args, cwd, options) => {
@@ -723,14 +725,14 @@ describe("bulk pull remote preflight, with Git as the oracle", () => {
       expect(refresher.refreshWorktree).not.toHaveBeenCalled();
       if (scenario === "scheduled-chain") {
         expect(git(f.path, "symbolic-ref", "--no-recurse", "refs/remotes/origin/HEAD"))
-          .toBe("refs/remotes/origin/main");
+          .toBe("refs/remotes/origin/alias");
       }
       if (scenario === "scheduled-symbolic") {
         // Targeted scheduled fetch defers remote HEAD retargeting to manual Fetch.
         expect(git(f.path, "symbolic-ref", "--no-recurse", "refs/remotes/origin/HEAD"))
           .toBe("refs/remotes/origin/main");
       }
-      if (scenario === "scheduled-custom") expect(git(f.path, "rev-parse", "refs/audit/custom")).toBe(git(f.path, "rev-parse", "HEAD"));
+      if (scenario === "scheduled-custom") expect(git(f.path, "for-each-ref", "refs/audit/custom")).toBe("");
       if (scenario === "scheduled-prune") {
         // Targeted scheduled fetch leaves unrelated branch pruning to manual Fetch.
         expect(git(f.path, "for-each-ref", "refs/remotes/origin/other")).not.toBe("");

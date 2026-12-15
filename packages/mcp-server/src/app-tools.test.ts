@@ -25,7 +25,10 @@ it("uses app history, filters scope, dispatches app actions and enforces OAuth g
     { ...baseWorktree, id: "detached", branch: "detached@abc1234", pinned: true, isPrimary: false },
     { ...baseWorktree, id: "out-of-scope", path: outside, branch: "private", pinned: true, isPrimary: false }
   );
-  const backend: AppBackend = { catalog: () => ({ activeProfileId: "profile", profiles: [{ id: "profile", name: "Personal", roots: [inside, outside] }],
+  const tracking = vi.fn(async () => ({ changed: true }));
+  const backend: AppBackend = {
+    trackedBranches: async (_repo, query) => [{ remote: "origin", branch: query ?? "main" }],
+    setBranchTracking: tracking, catalog: () => ({ activeProfileId: "profile", profiles: [{ id: "profile", name: "Personal", roots: [inside, outside] }],
     repositories: [repo("older", inside, "2026-09-01T00:00:00.000Z"), recentRepo, repo("hidden", outside, "2026-09-09T00:00:00.000Z"), repo("never", inside, null)] }), open: vi.fn(), refresh: vi.fn() };
   const server = await createPwrGitMcpServer({ appBackend: backend, authorizer: new PolicyFileAuthorizer(policy.filePath, session.token) });
   const client = new Client({ name: "app-test", version: "1" });
@@ -64,7 +67,21 @@ it("uses app history, filters scope, dispatches app actions and enforces OAuth g
     expect((await client.callTool({ name: "pwrgit_app_open", arguments: { repoId: "hidden" } })).isError).toBe(true);
     expect((await client.callTool({ name: "pwrgit_app_refresh", arguments: { repoId: "recent" } })).isError).not.toBe(true);
     expect(backend.refresh).toHaveBeenCalledTimes(1);
+    const update = { repoId: "recent", remote: "origin", branch: "release/1" };
+    for (const action of ["add", "remove"]) {
+      const name = `pwrgit_app_tracking_${action}`;
+      expect((await client.callTool({ name, arguments: { ...update, repoId: "hidden" } })).isError).toBe(true);
+      expect((await client.callTool({ name, arguments: update })).structuredContent).toMatchObject({ changed: true });
+      expect(tracking).toHaveBeenLastCalledWith(expect.objectContaining({ id: "recent" }), "origin", "release/1", action === "add");
+    }
     policy.updateRole(role.id, { permissions: ["repository.metadata.read"] });
+    expect((await client.callTool({ name: "pwrgit_app_tracking_add", arguments: update })).isError).toBe(true);
+    expect(tracking).toHaveBeenCalledTimes(2);
+    for (const action of ["list", "search"]) {
+      const reply = await client.callTool({ name: `pwrgit_app_tracking_${action}`,
+        arguments: { repoId: "recent", ...(action === "search" ? { query: "release" } : {}) } });
+      expect(reply.structuredContent).toMatchObject({ branches: [{ branch: action === "search" ? "release" : "main" }] });
+    }
     expect((await client.callTool({ name: "pwrgit_app_open", arguments: { repoId: "recent" } })).isError).toBe(true);
     expect(backend.open).toHaveBeenCalledTimes(1);
     policy.revokeSession(session.session.id);

@@ -1701,6 +1701,7 @@ export async function removeRemote(
 }
 
 export type PullOutcome = {
+  trackingWarning?: string;
   fastForwarded: boolean;
   /** Commit used as the merge target for a pull to an explicit ref. */
   sourceHead?: string;
@@ -1743,6 +1744,9 @@ export type GitControl = {
 };
 
 export type PullExecutionControl = GitControl & {
+  /** An absent route permits only explicit watches, never a guessed upstream.
+   * Returning null leaves the single-branch transfer to the caller. */
+  fetchSelection?: (git: GitExec, tracking?: PullTracking) => Promise<Result<void> | null>;
   startRecovery?: () => PullRecoveryControl;
 };
 
@@ -3563,7 +3567,7 @@ async function applyPullStash(
   });
 }
 
-type PullTracking = { branch: string; remote: string; source: string; destination: string };
+export type PullTracking = { branch: string; remote: string; source: string; destination: string };
 
 const noPullUpstream = () => err<PwrGitError>({
   kind: "remote",
@@ -3601,22 +3605,31 @@ async function pullTracking(git: GitExec, cwd: string): Promise<Result<PullTrack
 async function fetchPullUpstream(
   git: GitExec,
   cwd: string,
-  originalHead: string | undefined
+  originalHead: string | undefined,
+  fetchSelection: PullExecutionControl["fetchSelection"]
 ): Promise<Result<UpstreamRef>> {
   const plan = await pullTracking(git, cwd);
-  if (!plan.ok) return plan;
+  if (!plan.ok) {
+    if (plan.error.code === "no_upstream" || plan.error.code === "detached_head") {
+      await fetchSelection?.(git);
+    }
+    return plan;
+  }
   const { branch, remote, source, destination } = plan.value;
   const valid = await git(["check-ref-format", source], cwd);
   if (!valid.ok) return valid;
   if (valid.value.exitCode !== 0) return noPullUpstream();
-  if (remote !== ".") {
+  if (remote === ".") {
+    const watched = await fetchSelection?.(git);
+    if (watched && !watched.ok) return watched;
+  } else {
     // Never write through a symbolic tracking ref to another branch.
     const symbolic = await git(["symbolic-ref", "--quiet", destination], cwd);
     if (!symbolic.ok) return symbolic;
     if (symbolic.value.exitCode !== 1) return noPullUpstream();
     // An explicit source:destination plus an empty refmap confines writes
     // even with configured pruning, extra mappings or a custom tracking name.
-    const fetched = await fetchWithRefRaceRetry(git, cwd, [
+    const fetched = await fetchSelection?.(git, plan.value) ?? await fetchWithRefRaceRetry(git, cwd, [
       "fetch", "--progress", "--no-prune", "--no-prune-tags", "--no-tags",
       "--no-write-fetch-head", "--refmap=", "--", remote, `+${source}:${destination}`
     ]);
@@ -3696,7 +3709,7 @@ export async function pullFastForward(
     if (!fetched.ok) return fetched;
   }
   const upstream = await (target.kind === "upstream"
-    ? fetchPullUpstream(pullGit, cwd, originalHeadOid)
+    ? fetchPullUpstream(pullGit, cwd, originalHeadOid, control.fetchSelection)
     : resolveFetchedRef(pullGit, cwd, target));
   if (!upstream.ok) return upstream;
   if (target.kind === "ref") {

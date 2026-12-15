@@ -36,7 +36,8 @@ export const MCP_AGENT_CAPABILITIES = [
   "status.subscribe",
   "app.navigate",
   "repository.clone",
-  "forge.fork"
+  "forge.fork",
+  "repository.tracking.write"
 ] as const;
 
 export type McpAgentCapability = (typeof MCP_AGENT_CAPABILITIES)[number];
@@ -49,6 +50,11 @@ export const MCP_AGENT_CAPABILITY_DETAILS: Record<
   "repository.clone": {
     label: "Clone repositories",
     detail: "Create and index checkouts inside authorized repository folders.",
+    danger: "sensitive"
+  },
+  "repository.tracking.write": {
+    label: "Manage watched branches",
+    detail: "Choose remote branches for future fetches and safe worktree updates during Pull.",
     danger: "sensitive"
   },
   "forge.fork": {

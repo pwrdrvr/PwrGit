@@ -16,6 +16,9 @@ import type {
   CheckoutTrackingOverride
 } from "./bulk-sync-preflight";
 
+import type { BranchSelection } from "./sync-selection";
+import { mappedTrackingRefs } from "./tracking-refspec";
+
 const HEADS = "refs/heads/";
 const REMOTES = "refs/remotes/";
 const trackingPrefix = (remote: string): string => `${REMOTES}${remote}/`;
@@ -36,7 +39,7 @@ export type TargetedRemotePlan =
   /** Standard remote with a bounded, deduplicated set of active branch refs. */
   | { kind: "targeted"; refs: TargetedRemoteRef[]; absentRefs?: ReadonlySet<string> };
 
-function isSafeHeadRef(ref: string): boolean {
+export function isSafeHeadRef(ref: string): boolean {
   if (!ref.startsWith(HEADS) || ref.length <= HEADS.length) return false;
   const branch = ref.slice(HEADS.length);
   if (
@@ -44,7 +47,7 @@ function isSafeHeadRef(ref: string): boolean {
     branch.startsWith("/") ||
     branch.endsWith("/") ||
     branch.endsWith(".") ||
-    branch.endsWith(".lock") ||
+    branch.split("/").some(part => part.startsWith(".") || part.endsWith(".lock")) ||
     branch.includes("//") ||
     branch.includes("..") ||
     branch.includes("@{") ||
@@ -89,13 +92,16 @@ function knownDefaultBranchForRemote(
  *      ahead/behind-default and merged-into-default indicators stay fresh even
  *      when every worktree is on a feature branch.
  *
- * Non-standard `remote.<name>.fetch` mappings stay on Git's ordinary fetch path
- * so custom namespaces, renamed tracking refs, and negative refspecs are never
- * bypassed. Unreferenced standard remotes are skipped with zero network I/O.
+ * A bounded selection honors configured mappings for each head. Explicit
+ * all-worktree callers retain Git's configured fetch for custom mappings.
  */
 export function planTargetedRemoteRefs(
   snapshot: BulkSyncSnapshot,
   options?: {
+    selection?: BranchSelection;
+    selectedPaths?: Set<string>;
+    watchOnlyPaths?: Set<string>;
+    required?: { remote: string; source: string };
     worktreeOverrides?: ReadonlyMap<string, CheckoutTrackingOverride>;
     forkSync?: BulkSyncForkConfig;
     /** Confirmed-absent remote source refs (`refs/heads/...`) per remote name. */
@@ -111,8 +117,9 @@ export function planTargetedRemoteRefs(
     (remote) => !remote.skipFetchAll && !remote.configError
   );
   const eligibleByName = new Map(eligible.map((remote) => [remote.name, remote]));
+  const selection = options?.selection;
   const ordinary = new Set<string>(
-    eligible.filter((remote) => !remote.standardMapping).map((remote) => remote.name)
+    selection ? [] : eligible.filter((remote) => !remote.standardMapping).map((remote) => remote.name)
   );
   const targetsByRemote = new Map<string, Map<string, TargetedRemoteRef>>();
   const absentByRemote = new Map<string, Set<string>>();
@@ -159,12 +166,19 @@ export function planTargetedRemoteRefs(
     set.add(destination);
   };
 
+  const destinationFor = (remote: BulkSyncRemote, source: string): string | undefined => {
+    if (remote.standardMapping) return trackingPrefix(remote.name) + source.slice(HEADS.length);
+    const mapped = mappedTrackingRefs(source, remote.fetchSpecs ?? []);
+    const name = mapped[0]?.slice(REMOTES.length);
+    return mapped.length === 1 && name && isSafeHeadRef(HEADS + name) ? mapped[0] : undefined;
+  };
   const addBranch = (remoteName: string, branch: string): void => {
     const remote = eligibleByName.get(remoteName);
     if (remote === undefined || ordinary.has(remoteName)) return;
     const source = `${HEADS}${branch}`;
     if (!isSafeHeadRef(source)) return;
-    const destination = `${trackingPrefix(remoteName)}${branch}`;
+    const destination = destinationFor(remote, source);
+    if (!destination) return;
     let map = targetsByRemote.get(remoteName);
     if (map === undefined) {
       map = new Map();
@@ -175,44 +189,77 @@ export function planTargetedRemoteRefs(
     }
   };
 
+  // Explicit choices bypass the activity budget and the negative cache.
+  for (const { remote, branch } of selection?.tracked ?? []) addBranch(remote, branch);
+  const watches = new Set(selection?.tracked.map(row => `${row.remote}\0${row.branch}`));
+  const ranked = [...snapshot.checkouts];
+  if (selection) {
+    const score = (path: string) => path === selection.focusedPath
+      ? Infinity : selection.activity.get(path)?.at ?? 0;
+    ranked.sort(([a], [b]) => score(b) - score(a) || a.localeCompare(b));
+  }
+  let slots = 20;
+  const required = options?.required;
+  if (required && !targetsByRemote.get(required.remote)?.has(required.source)) {
+    // A forced Pull route counts as the first active branch, unless the user
+    // already selected it independently of their checkout.
+    addBranch(required.remote, required.source.slice(HEADS.length));
+    slots--;
+  }
   // 1. Active worktree upstreams.
   const trackedUpstreams: Array<{ remote: string; branch: string }> = [];
   let firstTrackedRemote: string | undefined;
-  for (const [checkoutPath, ref] of snapshot.checkouts) {
+  for (const [checkoutPath, ref] of ranked) {
+    if (selection && snapshot.ambiguousUpstreams?.has(ref.name)) continue;
     const override = options?.worktreeOverrides?.get(checkoutPath);
     const remote = override?.remote ?? ref.remote;
     const upstream = override?.upstream ?? ref.upstream;
     const remoteRef = override?.remoteRef ?? ref.remoteRef;
     if (remote === "" || remote === ".") continue;
+    if (required && checkoutPath === selection?.focusedPath &&
+        (remote !== required.remote || remoteRef !== required.source)) continue;
     const remoteInfo = eligibleByName.get(remote);
     if (remoteInfo === undefined) continue;
     firstTrackedRemote ??= remote;
     if (ordinary.has(remote)) continue;
     if (!remoteRef.startsWith(HEADS) || !isSafeHeadRef(remoteRef)) {
-      if (remoteRef !== "") ordinary.add(remote);
+      if (!selection && remoteRef !== "") ordinary.add(remote);
       continue;
     }
     const branch = remoteRef.slice(HEADS.length);
-    const expectedUpstream = `${trackingPrefix(remote)}${branch}`;
-    if (upstream !== "" && upstream !== expectedUpstream) {
-      ordinary.add(remote);
+    const expectedUpstream = destinationFor(remoteInfo, remoteRef);
+    if (!expectedUpstream || (upstream !== "" && upstream !== expectedUpstream)) {
+      if (!selection) ordinary.add(remote);
       continue;
     }
+    const included = targetsByRemote.get(remote)?.has(remoteRef);
+    const focused = selection?.focusedPath === checkoutPath;
+    const activity = selection?.activity.get(checkoutPath);
+    // A shared upstream does not make a second, idle checkout active.
+    // A reused branch name must not inherit the previous PR's merge.
+    const active = !selection || selection.allWorktrees || focused ||
+      (activity && activity.mergedHead !== ref.oid && (included || slots > 0));
+    if (!active && !watches.has(`${remote}\0${branch}`)) continue;
     // Skip already-gone (on scheduled runs) or confirmed-absent upstreams unless
     // a local case-folding collision exists (which reviewed fetch must report).
-    if (!snapshot.refs.has(expectedUpstream) && canSkipAbsent(remote, remoteRef, expectedUpstream)) {
+    if (!included && !focused && !snapshot.refs.has(expectedUpstream) && canSkipAbsent(remote, remoteRef, expectedUpstream)) {
       markAbsent(remote, expectedUpstream);
       continue;
     }
+    options?.selectedPaths?.add(checkoutPath);
+    if (selection && !included) slots--;
     addBranch(remote, branch);
-    trackedUpstreams.push({ remote, branch });
+    // Watching an idle checkout permits a clean fast-forward from its
+    // own remote. It must not opt that checkout into a fork push.
+    if (active) trackedUpstreams.push({ remote, branch });
+    else options?.watchOnlyPaths?.add(checkoutPath);
   }
 
   // 2. Fork source remotes and enabled writable sibling forks.
   const forkSync = options?.forkSync;
   const endpoints = remoteEndpointsOf(snapshot.remotes);
   const forkSources = new Set<string>();
-  if (eligibleByName.has("upstream")) {
+  if ((!selection || forkSync) && eligibleByName.has("upstream")) {
     forkSources.add("upstream");
   }
   if (forkSync?.parent !== null && forkSync?.parent !== undefined) {
@@ -288,7 +335,7 @@ export function planTargetedRemoteRefs(
     }
   }
 
-  for (const sourceRemote of forkSources) {
+  for (const sourceRemote of selection ? [] : forkSources) {
     const sourceDefault = knownDefaultBranchForRemote(snapshot, sourceRemote);
     if (sourceDefault !== null) {
       const defaultTracking = `${trackingPrefix(sourceRemote)}${sourceDefault}`;
@@ -307,7 +354,7 @@ export function planTargetedRemoteRefs(
     : eligible.length === 1
       ? eligible[0]!.name
       : firstTrackedRemote;
-  if (primaryRemote !== undefined) {
+  if (!selection && primaryRemote !== undefined) {
     const primaryDefault = knownDefaultBranchForRemote(snapshot, primaryRemote);
     if (primaryDefault !== null) {
       const defaultTracking = `${trackingPrefix(primaryRemote)}${primaryDefault}`;
@@ -320,6 +367,18 @@ export function planTargetedRemoteRefs(
     }
   }
 
+  // Never let two sources (including two custom remotes) race to own
+  // the same destination, or let the last writer win in a later batch.
+  const destinations = new Set<string>();
+  const ambiguous = new Set<string>();
+  if (selection) {
+    for (const targets of targetsByRemote.values()) {
+      for (const { destination } of targets.values()) {
+        if (destinations.has(destination)) ambiguous.add(destination);
+        destinations.add(destination);
+      }
+    }
+  }
   // 4. Finalize deterministic per-remote plans.
   const plans = new Map<string, TargetedRemotePlan>();
   for (const remote of eligible) {
@@ -329,6 +388,9 @@ export function planTargetedRemoteRefs(
     }
     const absentRefs = absentByRemote.get(remote.name);
     const map = targetsByRemote.get(remote.name);
+    if (ambiguous.size && map) {
+      for (const [source, ref] of map) if (ambiguous.has(ref.destination)) map.delete(source);
+    }
     if (map === undefined || map.size === 0) {
       plans.set(
         remote.name,

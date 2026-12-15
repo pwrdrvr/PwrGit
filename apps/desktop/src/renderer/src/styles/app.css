@@ -8512,6 +8512,33 @@ a.forge-chip:focus-visible {
     minmax(185px, 1.4fr) minmax(130px, 0.85fr) minmax(190px, 1.35fr)
     var(--refs-actions-w);
 }
+/* Watched: the branch, where it lands here, its remote, the three slots.
+     full     190+120+90+252 + 3×12 + 18 = 706
+     compact  160+110+252    + 2×12 + 18 = 564 (drops Remote)
+   Below compact the actions take a second line, as the other tables do. */
+.refs-watched-table__row {
+  grid-template-columns:
+    minmax(190px, 1.6fr) minmax(120px, 1fr) 90px var(--refs-actions-w);
+}
+@container refs-body (width < 706px) {
+  .refs-watched-table__row {
+    grid-template-columns: minmax(160px, 1fr) minmax(110px, 0.8fr) var(--refs-actions-w);
+  }
+  .refs-watched-table__row > :nth-child(3) {
+    display: none;
+  }
+}
+@container refs-body (width < 564px) {
+  .refs-watched-table__row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 110px);
+  }
+  .refs-table__row.refs-watched-table__row > :last-child {
+    grid-column: 1 / -1;
+  }
+  .refs-table__header.refs-watched-table__row > :last-child {
+    display: none;
+  }
+}
 .refs-tag-object,
 .refs-tag-annotation {
   min-width: 0;
@@ -9124,6 +9151,62 @@ a.forge-chip:focus-visible {
 .refs-table__row.is-pinned .refs-copyable-name > strong {
   color: var(--accent);
 }
+/* The Watch eye: `.pin`'s 24px target pulled back to a 16px footprint, in the
+   same slot, so a remote row's eye sits where a local row's star does. It has
+   no `data-refs-pin` — Space on a row stays pin-only (lib/refsRowKeys.ts). */
+.refs-watch {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  margin: -4px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  background: transparent;
+  cursor: pointer;
+  color: var(--text-subtle);
+}
+.refs-watch:hover {
+  color: var(--accent-bright);
+  background: var(--accent-soft);
+}
+.refs-watch.is-watched {
+  color: var(--accent-bright);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+.refs-watch:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+/* A local branch whose upstream is watched: a mark beside the upstream, not a
+   second control — the menu's entry is where it changes. */
+.refs-upstream-watch {
+  display: inline-flex;
+  flex: 0 0 auto;
+  margin-left: 4px;
+  color: var(--accent);
+}
+.refs-watch-banner {
+  margin-bottom: 0;
+}
+.refs-watched-here {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+}
+.refs-watch-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.refs-watch-empty strong {
+  color: var(--text-primary);
+}
 /* A row is a focus stop (↑/↓ walks them, Space pins, Enter runs the primary
    action — lib/refsRowKeys.ts), on the tables and on each remote card's list
    alike. Inset, because the body scrolls and clips an outline drawn outside
@@ -9452,7 +9535,7 @@ a.forge-chip:focus-visible {
    verb sat in the same place twice down a card. */
 .refs-remote-branch {
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) 80px var(--refs-actions-w);
+  grid-template-columns: 16px 18px minmax(0, 1fr) 80px var(--refs-actions-w);
   min-height: 45px;
   padding: 6px 13px;
   border-top: 1px solid var(--border-subtle);
@@ -9465,23 +9548,25 @@ a.forge-chip:focus-visible {
    the age, stacked moves the actions to a line of their own at the right
    edge, where the slots may wrap.
 
-     full     18+120+80+252 + 3×8 + 28 = 522
-     compact  18+120+252    + 2×8 + 28 = 434
+     full     16+18+120+80+252 + 4×8 + 28 = 546
+     compact  16+18+120+252    + 3×8 + 28 = 458
+
+   The 16px track is the Watch eye's slot (`.refs-pin-slot`).
 
    `refs-body` cannot see the card's own list scroller: once a page outgrows
    its 280px, the house 9px scrollbar (`::-webkit-scrollbar`, which takes
    layout width on every platform) comes out of the name too, leaving 111px. */
-@container refs-body (width < 522px) {
+@container refs-body (width < 546px) {
   .refs-remote-branch {
-    grid-template-columns: 18px minmax(0, 1fr) var(--refs-actions-w);
+    grid-template-columns: 16px 18px minmax(0, 1fr) var(--refs-actions-w);
   }
-  .refs-remote-branch > :nth-child(3) {
+  .refs-remote-branch > :nth-child(4) {
     display: none;
   }
 }
-@container refs-body (width < 434px) {
+@container refs-body (width < 458px) {
   .refs-remote-branch {
-    grid-template-columns: 18px minmax(0, 1fr);
+    grid-template-columns: 16px 18px minmax(0, 1fr);
   }
   .refs-remote-branch > :last-child {
     grid-column: 1 / -1;
@@ -9651,10 +9736,10 @@ a.forge-chip:focus-visible {
   container: refs-body / inline-size;
 }
 @container refs-body (width < 790px) {
-  :is(.refs-table__header, .refs-table__row):not(.refs-tag-table__row, .refs-pr-table__row) {
+  :is(.refs-table__header, .refs-table__row):not(.refs-tag-table__row, .refs-pr-table__row, .refs-watched-table__row) {
     grid-template-columns: minmax(160px, 1fr) 105px var(--refs-actions-w);
   }
-  :is(.refs-table__header, .refs-table__row):not(.refs-tag-table__row, .refs-pr-table__row)
+  :is(.refs-table__header, .refs-table__row):not(.refs-tag-table__row, .refs-pr-table__row, .refs-watched-table__row)
     > :is(:nth-child(2), :nth-child(4)) {
     display: none;
   }
@@ -9676,7 +9761,7 @@ a.forge-chip:focus-visible {
   }
 }
 @container refs-body (width < 560px) {
-  :is(.refs-table__header, .refs-table__row):not(.refs-tag-table__row, .refs-pr-table__row) {
+  :is(.refs-table__header, .refs-table__row):not(.refs-tag-table__row, .refs-pr-table__row, .refs-watched-table__row) {
     grid-template-columns: minmax(0, 1fr) 105px;
   }
 }
@@ -9693,10 +9778,10 @@ a.forge-chip:focus-visible {
 /* Stacked, shared: the actions take the row's second line. The header's
    actions cell names nothing a stacked row lines up under. */
 @container refs-body (width < 560px) {
-  .refs-table__row:not(.refs-tag-table__row, .refs-pr-table__row) > :last-child {
+  .refs-table__row:not(.refs-tag-table__row, .refs-pr-table__row, .refs-watched-table__row) > :last-child {
     grid-column: 1 / -1;
   }
-  .refs-table__header:not(.refs-tag-table__row, .refs-pr-table__row) > :last-child {
+  .refs-table__header:not(.refs-tag-table__row, .refs-pr-table__row, .refs-watched-table__row) > :last-child {
     display: none;
   }
 }

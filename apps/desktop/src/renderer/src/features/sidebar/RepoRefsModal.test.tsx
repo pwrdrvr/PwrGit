@@ -500,7 +500,11 @@ describe("the row menu says what each entry acts on", () => {
     // The remote page is debounced (SEARCH_DEBOUNCE_MS).
     await act(async () => new Promise((resolve) => setTimeout(resolve, 260)));
     const items = await openMenu("Actions for origin/codex/console-rebuild-plan");
-    expect(items).toEqual(["Copy branch name", "Copy origin/codex/console-rebuild-plan"]);
+    expect(items).toEqual([
+      "Watch branch",
+      "Copy branch name",
+      "Copy origin/codex/console-rebuild-plan"
+    ]);
     await choose("Copy branch name");
     expect(copyTextMock).toHaveBeenLastCalledWith("codex/console-rebuild-plan");
     await openMenu("Actions for origin/codex/console-rebuild-plan");
@@ -842,7 +846,7 @@ describe("parity with the sidebar's rows", () => {
     const kebab = labelled("Actions for origin/feature/x")!;
     await act(async () => kebab.click());
     const items = [...document.querySelectorAll('[role="menuitem"]')].map((i) => i.textContent);
-    expect(items).toEqual(["Copy branch name", "Copy origin/feature/x"]);
+    expect(items).toEqual(["Watch branch", "Copy branch name", "Copy origin/feature/x"]);
   });
 
   it("labels writable and read-only sibling forks on the Remotes tab and toggles fork sync opt-out", async () => {

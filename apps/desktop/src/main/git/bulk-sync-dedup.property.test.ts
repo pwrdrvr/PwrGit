@@ -422,6 +422,10 @@ describe("multi-window and staggered-timer deduplication model (remote:bulkSync)
     vi.clearAllMocks();
   });
 
+  const mockConfig = (args: readonly string[]) => ok({ exitCode: 0, stdout: args.includes("--show-scope")
+    ? "local\0file:config\0remote.origin.url\n/server\0local\0file:config\0remote.origin.fetch\n+refs/heads/*:refs/remotes/origin/*\0"
+    : "false\n", stderr: "" });
+
   function setupTwoProfileFixture() {
     const db = openDatabase(":memory:");
     dbs.push(db);
@@ -432,6 +436,7 @@ describe("multi-window and staggered-timer deduplication model (remote:bulkSync)
       .run("r1", p1, "PwrGit", "/repos/PwrGit");
     db.prepare("INSERT INTO repos (id, profile_id, name, path) VALUES (?, ?, ?, ?)")
       .run("r2", p2, "PwrGit-alt", "/repos/PwrGit-alt");
+    db.exec("INSERT INTO tracked_branches VALUES ('r1', 'origin', 'main')");
     return { db, p1, p2 };
   }
 
@@ -441,7 +446,8 @@ describe("multi-window and staggered-timer deduplication model (remote:bulkSync)
     vi.mocked(execGit).mockImplementation(async (args) => {
       if (args.includes("--show-ref-format")) return ok({ exitCode: 128, stdout: "", stderr: "" });
       if (args[0] === "remote") return ok({ exitCode: 0, stdout: "origin\n", stderr: "" });
-      if (args[0] === "config") return ok({ exitCode: 0, stdout: "false\n", stderr: "" });
+      if (args[0] === "symbolic-ref") return ok({ exitCode: 1, stdout: "", stderr: "" });
+      if (args[0] === "config") return mockConfig(args);
       if (args[0] === "for-each-ref") return ok({ exitCode: 0, stdout: "", stderr: "" });
       if (args[0] === "fetch") {
         fetchCount += 1;
@@ -515,7 +521,8 @@ describe("multi-window and staggered-timer deduplication model (remote:bulkSync)
         vi.mocked(execGit).mockImplementation(async (args) => {
           if (args.includes("--show-ref-format")) return ok({ exitCode: 128, stdout: "", stderr: "" });
           if (args[0] === "remote") return ok({ exitCode: 0, stdout: "origin\n", stderr: "" });
-          if (args[0] === "config") return ok({ exitCode: 0, stdout: "false\n", stderr: "" });
+          if (args[0] === "symbolic-ref") return ok({ exitCode: 1, stdout: "", stderr: "" });
+          if (args[0] === "config") return mockConfig(args);
           if (args[0] === "for-each-ref") return ok({ exitCode: 0, stdout: "", stderr: "" });
           if (args[0] === "fetch") {
             fetchCount += 1;
@@ -572,7 +579,7 @@ describe("multi-window and staggered-timer deduplication model (remote:bulkSync)
       git(pub, "commit", "-m", "init");
       git(pub, "push", "-u", "origin", "main");
       git(tempRoot, "clone", bare, primary);
-      git(primary, "worktree", "add", "-b", "side", linked);
+      git(primary, "worktree", "add", "--track", "-b", "side", linked, "origin/main");
 
       const db = openDatabase(":memory:");
       dbs.push(db);
@@ -587,6 +594,7 @@ describe("multi-window and staggered-timer deduplication model (remote:bulkSync)
         .run("wt-p1", "r-p1", "main", primary);
       db.prepare("INSERT INTO worktrees (id, repo_id, branch, path, is_primary) VALUES (?, ?, ?, ?, 1)")
         .run("wt-p2", "r-p2", "side", linked);
+      db.exec("INSERT INTO tracked_branches VALUES ('r-p1', 'origin', 'main'), ('r-p2', 'origin', 'main')");
 
       let now = 1_000_000;
       const coordinator = new AutoFetchCoordinator({ now: () => now });
@@ -805,7 +813,7 @@ describe("multi-window and staggered-timer deduplication model (remote:bulkSync)
       git(pub, "commit", "-m", "init");
       git(pub, "push", "-u", "origin", "main");
       git(tempRoot, "clone", bare, primary);
-      git(primary, "worktree", "add", "-b", "side", linked);
+      git(primary, "worktree", "add", "--track", "-b", "side", linked, "origin/main");
 
       // Push a new commit to origin so the leader observes refsChanged === true.
       writeFileSync(join(pub, "a.txt"), "2\n");
@@ -826,6 +834,7 @@ describe("multi-window and staggered-timer deduplication model (remote:bulkSync)
         .run("wt-p1", "r-p1", "main", primary);
       db.prepare("INSERT INTO worktrees (id, repo_id, branch, path, is_primary) VALUES (?, ?, ?, ?, 1)")
         .run("wt-p2", "r-p2", "side", linked);
+      db.exec("INSERT INTO tracked_branches VALUES ('r-p1', 'origin', 'main'), ('r-p2', 'origin', 'main')");
 
       let now = 1_000_000;
       const coordinator = new AutoFetchCoordinator({ now: () => now });
@@ -955,6 +964,7 @@ describe("multi-window and staggered-timer deduplication model (remote:bulkSync)
         .run("r-main", profileId, "Local", local);
       db.prepare("INSERT INTO worktrees (id, repo_id, branch, path, is_primary) VALUES (?, ?, ?, ?, 1)")
         .run("wt-main", "r-main", "main", local);
+      db.exec("INSERT INTO tracked_branches VALUES ('r-main', 'origin', 'main'), ('r-main', 'upstream', 'main')");
 
       let now = 1_000_000;
       const canonical = resolveCanonicalRepoKey(local);
@@ -1277,6 +1287,7 @@ describe("multi-window and staggered-timer deduplication model (remote:bulkSync)
       const p1 = profiles.create({ name: "Resume", email: "r@example.test", roots: [] }).id;
       db.prepare("INSERT INTO repos (id, profile_id, name, path) VALUES ('r-res', ?, 'local', ?)")
         .run(p1, local);
+      db.exec("INSERT INTO tracked_branches VALUES ('r-res', 'origin', 'main')");
       let busFetches = 0;
       vi.mocked(execGit).mockImplementation(async (args, cwd, options) => {
         if (args[0] === "fetch") busFetches += 1;

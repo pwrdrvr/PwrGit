@@ -1957,6 +1957,15 @@ export interface Commands {
     };
     res: null;
   };
+  /** Explicit PwrGit sync preferences, independent of Git branch upstreams. */
+  "repo:trackedBranches": {
+    req: { repoId: string; query?: string };
+    res: Array<{ remote: string; branch: string }>;
+  };
+  "repo:setBranchTracking": {
+    req: { repoId: string; remote: string; branch: string; tracked: boolean };
+    res: { changed: boolean };
+  };
   /** Repository-wide local branches and configured remote-tracking refs. */
   "repo:refs": { req: { repoId: string }; res: RepoRefs };
   /**
@@ -2125,15 +2134,15 @@ export interface Commands {
     res: { canceled: boolean };
   };
   /**
-   * Fetch the checked-out branch's remote — or, with `remotes`, exactly those.
+   * Header Fetch requests watched and active branches. Explicit `remotes` take precedence.
    * The reset dialog passes every remote a target card came from, since a bare
    * fetch leaves a fork's source untouched.
    */
   "remote:fetch": {
-    req: { worktreeId: string; remotes?: string[] };
+    req: { worktreeId: string; remotes?: string[]; activeBranches?: boolean };
     /** The remotes the fetch asked, so the receipt can name them; empty when
      *  a bare fetch let Git choose. */
-    res: { remotes: string[] };
+    res: { remotes: string[]; trackingWarning?: string };
   };
   /** Fetch one named remote, or every non-skipped remote when omitted. */
   "remote:fetchRepo": {
@@ -2377,6 +2386,7 @@ export interface Commands {
     req: { worktreeId: string };
     res: {
       fastForwarded: boolean;
+      trackingWarning?: string;
       /** Local work was auto-stashed to let the fast-forward through. */
       stashed: boolean;
       /** Reapplying the stashed work after the pull hit conflicts. */
@@ -2970,6 +2980,7 @@ export interface Events {
    * a listener re-reads just them. Without it, re-read the whole list (a
    * scan, clone, removal, hide, pin or reorder).
    */
+  "repo:trackedBranchesChanged": { profileId: ProfileId; repoId: RepoId };
   "repo:changed": { profileId: ProfileId; repoIds?: RepoId[]; visibilityChanged?: true };
   /** Tag rows or listing metadata changed. Only open tag surfaces re-read.
    *  A successful listing also refreshes the local Tags preview and summary.

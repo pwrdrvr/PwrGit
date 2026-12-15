@@ -91,6 +91,16 @@ export function createAppBackend(
         })
       };
     },
+    async trackedBranches(repo, query) {
+      const result = await bus.dispatch("repo:trackedBranches", { repoId: repo.id, ...(query ? { query } : {}) });
+      if (!result.ok) throw new Error(result.error.message);
+      return result.value;
+    },
+    async setBranchTracking(repo, remote, branch, tracked) {
+      const result = await bus.dispatch("repo:setBranchTracking", { repoId: repo.id, remote, branch, tracked });
+      if (!result.ok) throw new Error(result.error.message);
+      return result.value;
+    },
     async stackList(repo) {
       const result = await bus.dispatch("stack:list", { repoId: repo.id, profileId: repo.profileId });
       if (!result.ok) throw new Error(result.error.message);

@@ -27,6 +27,8 @@ export type AppBackend = {
   catalog(): AppCatalog | Promise<AppCatalog>;
   open(repo: AppRepository, worktreeId?: string): Promise<void>;
   refresh(repo: AppRepository): Promise<void>;
+  trackedBranches?(repo: AppRepository, query?: string): Promise<Array<{ remote: string; branch: string }>>;
+  setBranchTracking?(repo: AppRepository, remote: string, branch: string, tracked: boolean): Promise<{ changed: boolean }>;
   stackList?(repo: AppRepository): Promise<{
     schemaVersion: number; readOnly: boolean; stacks: { id: string }[]; busy?: string;
   }>;
@@ -62,6 +64,36 @@ export function registerAppTools(mcp: McpServer, backend: AppBackend, authorizer
   };
   const result = (value: Record<string, unknown>) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }], structuredContent: value });
   const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+  if (backend.trackedBranches && backend.setBranchTracking) {
+    const { trackedBranches, setBranchTracking } = backend;
+    for (const action of ["list", "search", "add", "remove"] as const) {
+      const mutation = action === "add" || action === "remove";
+      mcp.registerTool(`pwrgit_app_tracking_${action}`, {
+        description: mutation
+          ? `${action === "add" ? "Add" : "Remove"} a remote branch in PwrGit's sync preferences. Supply repoId, remote and short branch name. Tracking includes the branch in future syncs even without a checkout. Does not edit Git configuration. Requires repository.metadata.read and repository.tracking.write.`
+          : `${action === "list" ? "List" : "Search by substring within"} the branches explicitly tracked for PwrGit sync in one repository. Requires repository.metadata.read.`,
+        inputSchema: {
+          repoId: z.string().min(1),
+          ...(mutation ? { remote: z.string().min(1), branch: z.string().min(1) } : {}),
+          ...(action === "search" ? { query: z.string().min(1) } : {})
+        },
+        annotations: { ...readOnly, readOnlyHint: !mutation }
+      }, async input => {
+        const state = await catalog();
+        const repo = state.repositories.find(row => row.id === input.repoId);
+        if (!repo) throw new Error("Repository unavailable or outside the Session's scope.");
+        await authorizer.authorize({
+          capabilities: mutation ? ["repository.metadata.read", "repository.tracking.write"] : ["repository.metadata.read"],
+          repositoryPaths: [repo.path]
+        });
+        if (mutation) {
+          const update = await setBranchTracking(repo, input.remote!, input.branch!, action === "add");
+          return result({ repoId: repo.id, remote: input.remote, branch: input.branch, ...update });
+        }
+        return result({ repoId: repo.id, branches: await trackedBranches(repo, input.query) });
+      });
+    }
+  }
   mcp.registerTool("pwrgit_app_profiles", {
     description: "Read PwrGit's profiles, configured repository roots, active profile and indexed repository counts. Uses the running app, not a filesystem scan. Requires repository.metadata.read.",
     inputSchema: {}, annotations: readOnly

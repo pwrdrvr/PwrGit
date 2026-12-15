@@ -64,10 +64,12 @@ missing names. A tag re-cut on origin therefore stays at its old object here.
 
 With no saved choice, `WorktreeHeader` dispatches `remote:pull` even on a
 fork. The handler runs `pullFastForward` under the repository and checkout
-locks. Its fetch asks only the checkout's configured remote for the single
-`branch.<name>.merge` head. The source and the remote-tracking destination
+locks. Its required target is the checkout's configured remote and single
+`branch.<name>.merge` head. With no other active or watched branches this
+is the entire fetch. The source and the remote-tracking destination
 can both differ from the local branch name. A local upstream (`remote = .`)
-requires no transfer. An absent or ambiguous mapping stops Pull.
+requires no transfer of its own. An absent or ambiguous mapping stops
+integration. Independently watched tips can still be fetched.
 
 The command uses an explicit refspec and an empty command-line refmap. It
 leaves fetch configuration, unrelated refs, tags and `FETCH_HEAD` alone.
@@ -84,8 +86,14 @@ activity. Older versions removed the preference for the then-default Sync.
 The separate “Keep syncing” answer survives, but an absent preference alone
 cannot distinguish a past Sync pick from an untouched default.
 
-Header Fetch (`remote:fetch`) still prunes and can include a fork's source.
-Repository Fetch all (`remote:fetchRepo`) still uses `--all --prune`.
+Header Fetch (`remote:fetch` with `activeBranches`) and ordinary Pull use
+the branch selection below. Fetch only updates remote-tracking refs. Pull
+integrates the focused checkout as above. It can also fast-forward clean
+attached worktrees following a watched branch, after rechecking each route
+under its own worktree lock. An unoccupied local branch stays where it was.
+Its watched remote tip and reachable objects are available offline after a
+successful fetch. An explicit remote selection, Reset to Remote and repository
+Fetch all (`remote:fetchRepo`) retain their separate scopes.
 Sidebar Pull recent uses `remote:bulkSync` in `soft-pull` mode for the
 selected repositories. It keeps the separate “Sync forks with upstream”
 setting and per-repository choices. Its scope is described below.
@@ -114,19 +122,33 @@ reported 30 seconds without output came from fetch scope.
 
 ## Bulk sync fetch scope and case-folding ref stores
 
-Manual bulk **Fetch** runs a full remote refresh over every eligible configured
-remote: all configured branch heads, tag auto-following (honoring
-`remote.<name>.tagOpt=--no-tags`), remote-HEAD following, and pruning.
+Manual bulk **Fetch all** runs a full refresh over eligible configured
+remotes, including pruning, tag auto-following and remote HEAD updates.
 
-Manual **Try Pull** (`soft-pull`) and **scheduled sync** (`automatic: true`,
-both `fetch` and `soft-pull`) default to targeted active-ref fetches
-(`bulk-targeted-fetch.ts`) on standard `+refs/heads/*:refs/remotes/<r>/*`
-remotes:
+**Watched branches** are stored in SQLite by repository, remote and short
+remote branch name. The eye in Branches or Remotes and the Watched tab
+manage this set independently of pins and Git upstreams. App MCP exposes
+`pwrgit_app_tracking_list`, `pwrgit_app_tracking_search` (substring within the
+watched set), `pwrgit_app_tracking_add` and `pwrgit_app_tracking_remove`.
+All require repository metadata read access. Changes also require an explicit
+`repository.tracking.write` grant. No role gains it automatically.
 
-- Targets are the repository's active worktree upstreams (including
-  `extensions.worktreeConfig` and `includeIf.*` overrides), the primary
-  repository default branch (`origin/HEAD` or `main`/`master`), and fork
-  source / enabled writable sibling fork branches.
+The worktree buttons, Fetch/Pull recent and scheduled runs share a selection
+per repository. A watch keeps the repository in Recent even after visits expire.
+
+- Include watched branches even without a checkout. Add up to 20 distinct
+  other worktree upstreams. The button's focused checkout comes first, then
+  the most recent visit or user-authored commit in the last seven days.
+  The currently selected worktree counts as active. Background fetches
+  cannot extend recency by moving HEAD.
+- Skip idle worktrees and cached merged PRs whose head still matches the
+  checkout, including squash merges. Reused branch names with different
+  tips remain eligible. Explicit watches and the button's focused checkout
+  take precedence. Manual Try pull all includes all attached worktrees.
+- Scheduled and recent pulls apply clean-only fast-forward checks to the
+  selected worktrees. The separate fork sync option can add source and
+  writable sibling refs. An unrelated default branch is not included just
+  because it is the default.
 - Git receives the deduplicated branch list in one fetch per targeted remote.
   For example, 20 linked worktrees following 20 branches on origin normally
   use one transfer. Each checkout still needs its own local safety check.
@@ -138,13 +160,14 @@ remotes:
   the requested branches and skips tag following (published tags stay on
   `tag-auto-check.ts`'s hourly cadence and manual Fetch).
 - Standard remotes with no active targets are skipped (`reason: "not_targeted"`)
-  without network I/O. Remotes with custom or multi-line `remote.<r>.fetch`
-  refspecs stay on Git's ordinary configured fetch path.
+  without network I/O. Honor exact, wildcard and negative fetch mappings
+  and worktree-specific upstream overrides. Skip unsafe or ambiguous
+  destinations without falling back to a wildcard fetch.
 - If a requested branch was deleted on the remote (`couldn't find remote ref`),
   that remote falls back to `ls-remote --heads --refs` with the requested
   names. For a list too long for the Windows command line, it lists all
-  heads once. It fetches changed survivors by OID and leased-prunes only
-  confirmed-deleted targets. Broad pruning stays on manual Fetch.
+  heads once. It fetches changed survivors by OID. Bounded branch selections
+  leave stale refs intact. Use Fetch all to prune them.
 - Planning uses direct lookups for present upstreams. Only the absent-branch
   shortcut needs an index of local spellings, built once from ref prefixes.
   On case-sensitive stores, targeted transfers check the exact destinations.
@@ -181,6 +204,16 @@ the advertised target was safely fetched, and a completed full reviewed fetch
 records freshness for Reset to Remote while preserving `FETCH_HEAD`.
 
 ### Worktree batching checks
+
+A disposable packed-ref repository with 10, 20 and 40 active checkouts,
+one watched remote-only branch and one unreachable unrelated remote took
+one fetch of 11, 21 and 21 tips respectively on each of the two buttons,
+scheduled pull and Pull recent. The old unrestricted worktree planner used
+10, 20 and 40 tips and omitted the watch. For unchanged checkouts the old
+manual pull used 16, 26 and 46 Git invocations. Pull recent used 16, 26
+and 26. This measures Git calls in the handlers with real Git and SQLite,
+stubbed refresh services and tag checks off. It excludes rendering, tag
+checks, network latency and subsequent background work.
 
 In disposable repositories with 5, 10 and 20 checked-out branches tracking
 one remote, manual `remote:bulkSync` in `soft-pull` mode issued one fetch

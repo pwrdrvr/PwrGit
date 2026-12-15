@@ -62,6 +62,7 @@ export type BulkSyncRemote = {
   skipFetchAll: boolean;
   configError: boolean;
   standardMapping: boolean;
+  fetchSpecs?: string[];
   noTags: boolean;
   fetchUrl: string;
   pushUrls: string[];
@@ -73,6 +74,7 @@ export type BulkSyncSnapshot = {
   remotes: BulkSyncRemote[];
   checkoutDependent: boolean;
   configuration: string;
+  ambiguousUpstreams?: Set<string>;
 };
 
 type Configuration = Map<string, Array<string | null>>;
@@ -112,6 +114,7 @@ export async function readBulkSyncSnapshot(git: GitExec, cwd: string): Promise<B
     const pushUrls = (config.get(`remote.${name}.pushurl`) ?? []).filter((value): value is string => value !== null && value !== "");
     remotes.push({
       name, skipFetchAll, configError: false,
+      fetchSpecs: mappings.filter((value): value is string => value !== null),
       standardMapping: mappings.length === 1 && mappings[0] === standardFetchMapping(name),
       noTags: config.get(`remote.${name}.tagopt`)?.at(-1) === "--no-tags" &&
         !config.has("fetch.prunetags") && !config.has(`remote.${name}.prunetags`),
@@ -128,6 +131,9 @@ export async function readBulkSyncSnapshot(git: GitExec, cwd: string): Promise<B
   return refs === null ? null : {
     ...refs, remotes, path: resolve(cwd),
     checkoutDependent,
+    ambiguousUpstreams: new Set([...config].flatMap(([key, values]) =>
+      key.startsWith("branch.") && key.endsWith(".merge") && values.length !== 1
+        ? ["refs/heads/" + key.slice(7, -6)] : [])),
     configuration: trackingConfiguration(config)
   };
 }

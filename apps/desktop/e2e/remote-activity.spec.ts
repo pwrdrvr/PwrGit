@@ -282,7 +282,9 @@ test("a wedged fetch opens its card from the click that started it", async () =>
   const card = window.locator(".remote-activity-popover");
   await expect(card).toBeVisible({ timeout: 10_000 });
   await expect(card).toContainText("Fetch · svc · main");
-  await expect(card).toContainText("git fetch --prune --progress");
+  await expect(card.locator(".remote-activity__command")).toHaveText(
+    "git fetch --atomic --no-prune --no-prune-tags --no-write-fetch-head --no-tags --refmap= --stdin --progress origin"
+  );
   await expect(await gitOutput(card)).toContainText(
     "Git has produced no output yet."
   );

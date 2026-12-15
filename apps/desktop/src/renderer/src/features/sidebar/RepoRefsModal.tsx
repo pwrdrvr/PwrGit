@@ -92,6 +92,18 @@ import {
 import { forkMenuLabel } from "../shell/worktree-menu-items";
 import { CloseGlyph } from "../../lib/CloseGlyph";
 import { SearchGlyph } from "../../lib/SearchGlyph";
+import { EyeGlyph } from "../../lib/EyeGlyph";
+import type { TooltipHandle } from "../../lib/useViewportTooltip";
+import {
+  indexWatchedLocals,
+  parseUpstream,
+  remoteBranchWatch,
+  watchedMatches,
+  watchedRefName,
+  WATCH_COPY,
+  type WatchedBranch
+} from "./watched-branches";
+import { useWatchedBranches } from "./useWatchedBranches";
 
 export function trackingLabel(branch: LocalBranchSummary): string {
   switch (branch.tracking) {
@@ -162,6 +174,7 @@ export type RefsTab =
   | "branches"
   | "tags"
   | "remotes"
+  | "watched"
   | "changeRequests";
 
 /**
@@ -202,7 +215,8 @@ function BranchIdentity({
   pr,
   matchedText,
   query,
-  pin
+  pin,
+  watch
 }: {
   name: string;
   hint: string;
@@ -214,6 +228,9 @@ function BranchIdentity({
   /** The star. Local branches only: a remote-tracking ref has no name of its
    *  own to pin, and its row keeps the empty slot so names stay aligned. */
   pin?: { pinned: boolean; onToggle: () => void };
+  /** The eye, in the same slot: a remote-tracking row has no pin, but it can
+   *  be watched. It carries no `data-refs-pin`, so Space stays pin-only. */
+  watch?: { watched: boolean; refName: string; onToggle: () => void } | undefined;
 }) {
   const tip = useViewportTooltip();
   const viaPr = matchedViaChangeRequest(matchedText, pr, query);
@@ -233,6 +250,14 @@ function BranchIdentity({
           >
             <PinIcon filled={pin.pinned} size={11} />
           </button>
+        )}
+        {pin === undefined && watch !== undefined && (
+          <WatchToggle
+            watched={watch.watched}
+            refName={watch.refName}
+            tip={tip}
+            onToggle={watch.onToggle}
+          />
         )}
       </span>
       <span className="refs-branch-icon">
@@ -263,6 +288,45 @@ function BranchIdentity({
     </div>
   );
 }
+
+/**
+ * The Watch eye. Its name stays "Watch origin/x" and `aria-pressed` carries
+ * the state, so a screen reader hears one toggle rather than a label that
+ * swaps under it; the hover card spells out what watching does.
+ */
+function WatchToggle({
+  watched,
+  refName,
+  tip,
+  onToggle
+}: {
+  watched: boolean;
+  refName: string;
+  tip: TooltipHandle;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={`refs-watch${watched ? " is-watched" : ""}`}
+      aria-label={WATCH_COPY.watchLabel(refName)}
+      aria-pressed={watched}
+      {...hoverTooltip(
+        tip,
+        watched ? WATCH_COPY.unwatchTooltip(refName) : WATCH_COPY.watchTooltip
+      )}
+      onClick={onToggle}
+    >
+      <EyeGlyph filled={watched} size={12} />
+    </button>
+  );
+}
+
+/** What a row needs to draw and flip its eye. */
+type WatchControl = {
+  isWatched: (remote: string, branch: string) => boolean;
+  toggle: (watched: WatchedBranch) => void;
+};
 
 /** Why Rename and Delete are greyed on a branch a worktree holds. */
 const RENAME_DELETE_HOLD =
@@ -432,11 +496,32 @@ function GoneBanner({
  * A remote branch's `⋮`, the same on the Branches tab and on its remote's
  * card, so the one branch never offers two different sets of verbs.
  */
-function RemoteBranchMenu({ branch }: { branch: RemoteBranchSummary }) {
+function RemoteBranchMenu({
+  branch,
+  watch
+}: {
+  branch: RemoteBranchSummary;
+  watch?: WatchControl | undefined;
+}) {
+  const target = remoteBranchWatch(branch);
+  const watched =
+    target !== null && watch !== undefined
+      ? watch.isWatched(target.remote, target.branch)
+      : false;
   return (
     <RefRowMenu
       label={`Actions for ${branch.qualifiedName}`}
       items={[
+        ...(target !== null && watch !== undefined
+          ? [
+              {
+                type: "item" as const,
+                label: watched ? WATCH_COPY.menuUnwatch : WATCH_COPY.menuWatch,
+                onSelect: () => watch.toggle(target)
+              },
+              { type: "sep" as const }
+            ]
+          : []),
         // The short name, as a click on the name copies; the full ref is its
         // own entry (Post-ship 3c).
         {
@@ -467,7 +552,8 @@ function RemoteBranchList({
   holderOf,
   onSwitch,
   onPick,
-  onReveal
+  onReveal,
+  watch
 }: {
   repoId: string;
   repoName: string;
@@ -483,6 +569,7 @@ function RemoteBranchList({
   onSwitch: (rowKey: string, branch: string) => void;
   onPick: (branch: RemoteBranchSummary) => void;
   onReveal: (worktreeId: string) => void;
+  watch: WatchControl;
 }) {
   const search = useRemoteBranchSearch({ repoId, remote, query });
   const tip = useViewportTooltip();
@@ -492,6 +579,7 @@ function RemoteBranchList({
         const local = localBranchForRemote(refs, branch);
         const checkedOut = (local?.checkedOutWorktreeIds.length ?? 0) > 0;
         const holder = local === undefined ? undefined : holderOf(local);
+        const target = remoteBranchWatch(branch);
         return (
           <div
             className="refs-remote-branch"
@@ -499,6 +587,16 @@ function RemoteBranchList({
             data-refs-row=""
             tabIndex={-1}
           >
+            <span className="refs-pin-slot">
+              {target !== null && (
+                <WatchToggle
+                  watched={watch.isWatched(target.remote, target.branch)}
+                  refName={branch.qualifiedName}
+                  tip={tip}
+                  onToggle={() => watch.toggle(target)}
+                />
+              )}
+            </span>
             <span className="refs-branch-icon">
               <BranchGlyph />
             </span>
@@ -568,7 +666,7 @@ function RemoteBranchList({
                   </button>
                 )
               }
-              menu={<RemoteBranchMenu branch={branch} />}
+              menu={<RemoteBranchMenu branch={branch} watch={watch} />}
             />
           </div>
         );
@@ -583,6 +681,218 @@ function RemoteBranchList({
         total={search.total}
         search={search}
       />
+      {tip.tooltipNode}
+    </div>
+  );
+}
+
+/**
+ * The Watched tab: PwrGit's own list of remote branches it keeps fetched,
+ * including ones nothing here has checked out. Each row says where the branch
+ * lands locally (a worktree, a local branch, or nowhere) and offers the same
+ * verbs the Branches tab does for that state.
+ */
+function WatchedTable({
+  rows,
+  total,
+  loaded,
+  error,
+  refs,
+  remoteNames,
+  repoName,
+  focusedWorktree,
+  switching,
+  holderOf,
+  watch,
+  onSwitch,
+  onReveal,
+  onCreateWorktree,
+  onBrowse
+}: {
+  /** The rows the filter leaves. */
+  rows: WatchedBranch[];
+  /** Every watched branch, filter or not. */
+  total: number;
+  loaded: boolean;
+  error: string | null;
+  refs: RepoRefs;
+  remoteNames: readonly string[];
+  repoName: string;
+  focusedWorktree: Worktree | null;
+  switching: string | null;
+  holderOf: (branch: LocalBranchSummary) => Worktree | undefined;
+  watch: WatchControl;
+  onSwitch: (rowKey: string, branch: string) => void;
+  onReveal: (worktreeId: string) => void;
+  onCreateWorktree: (name: string, fromRemote: boolean, ref?: string) => void;
+  onBrowse: () => void;
+}) {
+  const tip = useViewportTooltip();
+  const lookup = useMemo(() => indexWatchedLocals(refs.branches, remoteNames), [refs.branches, remoteNames]);
+  if (error !== null && total === 0) {
+    return (
+      <div className="refs-page-footer is-error" role="alert">
+        {WATCH_COPY.loadFailed}: {error}
+      </div>
+    );
+  }
+  if (!loaded) {
+    return <div className="refs-page-footer">Loading watched branches…</div>;
+  }
+  if (total === 0) {
+    return (
+      <div className="refs-browser__empty refs-watch-empty">
+        <strong>{WATCH_COPY.emptyTitle}</strong>
+        <span>{WATCH_COPY.emptyLead}</span>
+        <span>{WATCH_COPY.emptyBody}</span>
+        <button className="refs-action" onClick={onBrowse}>
+          {WATCH_COPY.emptyAction}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="refs-table refs-watched-table">
+      <div className="refs-table__header refs-watched-table__row">
+        <span>Remote branch</span>
+        <span>Here</span>
+        <span>Remote</span>
+        <span />
+      </div>
+      {rows.map((watched) => {
+        const refName = watchedRefName(watched);
+        const rowKey = `watched:${refName}`;
+        const { local, clash } = lookup(watched);
+        const heldIds = local?.checkedOutWorktreeIds ?? [];
+        const holder = local === undefined ? undefined : holderOf(local);
+        const holderId = holder?.id ?? heldIds[0];
+        // A name-only switch could land on a different remote's branch.
+        const canSwitch = !clash && (local !== undefined ||
+          (remoteNames.length === 1 && remoteNames[0] === watched.remote));
+        const fullRef = `refs/remotes/${watched.remote}/${watched.branch}`;
+        return (
+          <div
+            className="refs-table__row refs-watched-table__row"
+            key={rowKey}
+            data-refs-row=""
+            tabIndex={-1}
+          >
+            <div className="refs-table__identity">
+              <span className="refs-pin-slot">
+                <WatchToggle
+                  watched
+                  refName={refName}
+                  tip={tip}
+                  onToggle={() => watch.toggle(watched)}
+                />
+              </span>
+              <span className="refs-branch-icon">
+                <BranchGlyph />
+              </span>
+              <div>
+                <span className="refs-branch-name-line">
+                  <CopyTarget
+                    value={watched.branch}
+                    label={`Copy branch name ${watched.branch}`}
+                    hint={`${refName}\nClick to copy branch name`}
+                    className="refs-copyable-name copyable"
+                    deferForDoubleClick
+                  >
+                    <strong>{watched.branch}</strong>
+                  </CopyTarget>
+                </span>
+                <small>{refName}</small>
+              </div>
+            </div>
+            <span className="refs-watched-here">
+              {holder !== undefined ? (
+                <WorktreeHolderChip
+                  holder={holder}
+                  here={holder.id === focusedWorktree?.id}
+                  subject={local?.name ?? watched.branch}
+                  repoName={repoName}
+                  alwaysNameFolder
+                  tip={tip}
+                  onReveal={onReveal}
+                />
+              ) : (
+                <span className="refs-table__muted">
+                  {local !== undefined
+                    ? WATCH_COPY.localNoWorktree(
+                        local.name === watched.branch ? null : local.name
+                      )
+                    : WATCH_COPY.notCheckedOut}
+                </span>
+              )}
+            </span>
+            <span className="refs-table__muted">{watched.remote}</span>
+            <RefRowActions
+              primary={
+                holderId !== undefined ? (
+                  <ShowWorktreeButton
+                    holder={holder}
+                    tip={tip}
+                    onClick={() => onReveal(holderId)}
+                  />
+                ) : !canSwitch ? undefined : (
+                  <SwitchHereButton
+                    branch={local?.name ?? watched.branch}
+                    worktree={focusedWorktree}
+                    rowKey={rowKey}
+                    inFlight={switching}
+                    onSwitch={() =>
+                      onSwitch(rowKey, local?.name ?? watched.branch)
+                    }
+                  />
+                )
+              }
+              secondary={
+                holderId !== undefined || clash ? undefined : (
+                  <button
+                    className="refs-row-action refs-row-action--quiet"
+                    onClick={() =>
+                      local !== undefined
+                        ? onCreateWorktree(local.name, false)
+                        : onCreateWorktree(watched.branch, true, fullRef)
+                    }
+                  >
+                    New worktree
+                  </button>
+                )
+              }
+              menu={
+                <RefRowMenu
+                  label={`Actions for ${refName}`}
+                  items={[
+                    {
+                      type: "item",
+                      label: WATCH_COPY.menuUnwatch,
+                      onSelect: () => watch.toggle(watched)
+                    },
+                    { type: "sep" },
+                    {
+                      type: "item",
+                      label: "Copy branch name",
+                      onSelect: () => void copyText(watched.branch)
+                    },
+                    {
+                      type: "item",
+                      label: `Copy ${refName}`,
+                      onSelect: () => void copyText(refName)
+                    }
+                  ]}
+                />
+              }
+            />
+          </div>
+        );
+      })}
+      {rows.length === 0 && (
+        <div className="refs-browser__empty">{WATCH_COPY.noMatches}</div>
+      )}
+      <div className="refs-page-footer">
+        <span>{WATCH_COPY.footer(rows.length, total)}</span>
+      </div>
       {tip.tooltipNode}
     </div>
   );
@@ -782,6 +1092,23 @@ export function RepoRefsModal({
       }
     });
   }, [counting, repo.id, repo.profileId, tab]);
+  // Read once per open: it answers the Watched tab and every row's eye.
+  const watchedBranches = useWatchedBranches({
+    repoId: repo.id,
+    profileId: repo.profileId
+  });
+  const watch: WatchControl = {
+    isWatched: watchedBranches.isWatched,
+    toggle: (target) =>
+      void watchedBranches.setWatched(
+        target,
+        !watchedBranches.isWatched(target.remote, target.branch)
+      )
+  };
+  const watchedRows = useMemo(
+    () => watchedBranches.rows.filter((row) => watchedMatches(row, query)),
+    [query, watchedBranches.rows]
+  );
   const allWorktrees = useMemo(() => browserWorktrees(repo), [repo]);
   const worktreeCounts = useMemo(
     () => worktreeStatusCounts(allWorktrees, now),
@@ -848,6 +1175,7 @@ export function RepoRefsModal({
           localMatches.length + (statusFiltered ? 0 : remoteSearch.total),
         tags: tagSearch.total,
         remotes: remoteSearch.total,
+        watched: watchedRows.length,
         changeRequests: changeRequestMatches.length + lookupHit
       }
     : {
@@ -855,6 +1183,7 @@ export function RepoRefsModal({
         branches: statusFiltered ? localMatches.length : branchTabCount,
         tags: refs.tagCount,
         remotes: refs.remotes.length,
+        watched: watchedBranches.rows.length,
         changeRequests: changeRequests.list?.entries.length ?? 0
       };
   // Under a query the counts are hit counts: a tab with hits takes the
@@ -865,6 +1194,7 @@ export function RepoRefsModal({
     branches: !statusFiltered && remoteSearch.loading,
     tags: tagSearch.loading,
     remotes: remoteSearch.loading,
+    watched: !watchedBranches.loaded,
     changeRequests: changeRequests.list === null || lookup.state === "loading"
   };
   const tabClass = (value: RefsTab): string =>
@@ -1369,6 +1699,12 @@ export function RepoRefsModal({
             >
               Remotes <span>{tabCounts.remotes}</span>
             </button>
+            <button
+              className={tabClass("watched")}
+              onClick={() => setTab("watched")}
+            >
+              {WATCH_COPY.tab} <span>{tabCounts.watched}</span>
+            </button>
             {/* The forge's own noun, and no tab at all where origin has no
                 forge: there is no list to show. */}
             {forge !== null && (
@@ -1396,11 +1732,15 @@ export function RepoRefsModal({
                   ? "Filter by number, title, branch, author…"
                   : shownTab === "worktrees"
                     ? "Filter by branch, folder, PR…"
-                    : `Filter ${shownTab}…`
+                    : shownTab === "watched"
+                      ? WATCH_COPY.searchPlaceholder
+                      : `Filter ${shownTab}…`
               }
             />
           </label>
-          {shownTab !== "tags" && shownTab !== "worktrees" && (
+          {shownTab !== "tags" &&
+            shownTab !== "worktrees" &&
+            shownTab !== "watched" && (
             <button className="refs-action" onClick={() => setPushOpen(true)}>
               Push to remotes…
             </button>
@@ -1467,6 +1807,15 @@ export function RepoRefsModal({
           />
         )}
 
+        {shownTab === "watched" && watchedBranches.rows.length > 0 && (
+          <div className="refs-gone-banner refs-watch-banner">
+            <div>
+              <strong>{WATCH_COPY.bannerTitle}</strong>
+              <small>{WATCH_COPY.bannerBody}</small>
+            </div>
+          </div>
+        )}
+
         <div
           className="refs-browser__body"
           ref={bodyRef}
@@ -1507,6 +1856,16 @@ export function RepoRefsModal({
                         pr={branch.pr}
                         matchedText={`${branch.qualifiedName} ${branch.subject ?? ""}`}
                         query={query}
+                        watch={(() => {
+                          const target = remoteBranchWatch(branch);
+                          return target === null
+                            ? undefined
+                            : {
+                                watched: watch.isWatched(target.remote, target.branch),
+                                refName: branch.qualifiedName,
+                                onToggle: () => watch.toggle(target)
+                              };
+                        })()}
                       />
                       <CopyTarget
                         value={branch.qualifiedName}
@@ -1545,7 +1904,7 @@ export function RepoRefsModal({
                             New worktree
                           </button>
                         }
-                        menu={<RemoteBranchMenu branch={branch} />}
+                        menu={<RemoteBranchMenu branch={branch} watch={watch} />}
                       />
                     </div>
                   );
@@ -1556,6 +1915,13 @@ export function RepoRefsModal({
                 const checkedOut = holderId !== null;
                 const holder =
                   holderId === null ? undefined : worktreesById.get(holderId);
+                const upstreamTarget =
+                  branch.upstream === undefined
+                    ? null
+                    : parseUpstream(branch.upstream, remoteNames);
+                const upstreamWatched =
+                  upstreamTarget !== null &&
+                  watch.isWatched(upstreamTarget.remote, upstreamTarget.branch);
                 return (
                   <div
                     className={`refs-table__row${isPinned(branch) ? " is-pinned" : ""}`}
@@ -1580,8 +1946,14 @@ export function RepoRefsModal({
                     ) : (
                       <CopyTarget
                         value={branch.upstream}
-                        label={`Copy upstream branch ${branch.upstream}`}
-                        hint={`${branch.upstream}\nClick to copy upstream branch`}
+                        label={`Copy upstream branch ${branch.upstream}${
+                          upstreamWatched ? ", watched" : ""
+                        }`}
+                        hint={`${branch.upstream}${
+                          upstreamWatched
+                            ? `\n${WATCH_COPY.upstreamMarker(branch.upstream)}`
+                            : ""
+                        }\nClick to copy upstream branch`}
                         className="refs-table__muted refs-copyable-upstream copyable"
                         deferForDoubleClick
                       >
@@ -1590,6 +1962,11 @@ export function RepoRefsModal({
                         <span className="refs-copyable-upstream__text">
                           {upstreamShorthand(branch.upstream, branch.name, remoteNames)}
                         </span>
+                        {upstreamWatched && (
+                          <span className="refs-upstream-watch" aria-hidden="true">
+                            <EyeGlyph filled size={10} />
+                          </span>
+                        )}
                       </CopyTarget>
                     )}
                     <span className={`refs-status refs-status--${branch.tracking}`}>
@@ -1667,6 +2044,21 @@ export function RepoRefsModal({
                                 : {}),
                               onSelect: () => void toggleBranchPin(branch)
                             },
+                            // What a local branch watches is its upstream, so
+                            // the entry names it; a branch without one has
+                            // nothing to watch and offers nothing.
+                            ...(upstreamTarget !== null
+                              ? [
+                                  {
+                                    type: "item" as const,
+                                    label: upstreamWatched
+                                      ? WATCH_COPY.unwatchLabel(watchedRefName(upstreamTarget))
+                                      : WATCH_COPY.watchLabel(watchedRefName(upstreamTarget)),
+                                    hint: WATCH_COPY.localMenuHint,
+                                    onSelect: () => watch.toggle(upstreamTarget)
+                                  }
+                                ]
+                              : []),
                             {
                               type: "item",
                               label: "Copy branch name",
@@ -1752,6 +2144,30 @@ export function RepoRefsModal({
                 />
               )}
             </div>
+          )}
+
+          {shownTab === "watched" && (
+            <WatchedTable
+              rows={watchedRows}
+              total={watchedBranches.rows.length}
+              loaded={watchedBranches.loaded}
+              error={watchedBranches.error}
+              refs={refs}
+              remoteNames={remoteNames}
+              repoName={repo.name}
+              focusedWorktree={focusedWorktree}
+              switching={switching}
+              holderOf={holderOf}
+              watch={watch}
+              onSwitch={(rowKey, name) => void switchHere(rowKey, name)}
+              onReveal={reveal}
+              onCreateWorktree={(name, fromRemote, ref) => {
+                if (fromRemote) onCreateWorktree(name, true, ref);
+                else onCreateWorktree(name, false);
+                onClose();
+              }}
+              onBrowse={() => setTab("branches")}
+            />
           )}
 
           {shownTab === "worktrees" && (
@@ -1987,6 +2403,7 @@ export function RepoRefsModal({
                     onSwitch={(rowKey, branch) => void switchHere(rowKey, branch)}
                     onPick={createRemoteWorktree}
                     onReveal={reveal}
+                    watch={watch}
                   />
                 </section>
               ))}

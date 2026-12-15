@@ -1559,6 +1559,8 @@ export type Repo = {
    *  list them. A pinned branch a worktree holds is that worktree, pinned.
    *  Absent means none. */
   pinnedBranches?: string[];
+  /** Include in recent sync even without a recent checkout visit. */
+  hasTrackedBranches?: boolean;
   /** Forge identity for the repo's `origin`, when one has been read. Absent
    *  means "not looked up yet", which the marks render distinctly from
    *  `visibility: "unknown"` ("looked up, forge would not say"). */

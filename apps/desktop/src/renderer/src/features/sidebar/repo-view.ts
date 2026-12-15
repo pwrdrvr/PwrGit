@@ -191,6 +191,12 @@ export function focusedAndRecentRepos(
     focused.push(item.repo);
     if (item.recent) recent.push(item.repo);
   }
+  // Explicit tracking keeps a repository in scheduled and manual Recent
+  // even after its last checkout visit expires. Do not change the Focused lens.
+  const included = new Set(recent.map(repo => repo.id));
+  for (const repo of repos) {
+    if (repo.hasTrackedBranches && !included.has(repo.id)) recent.push(repo);
+  }
   return { focused, recent };
 }
 

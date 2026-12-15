@@ -5,6 +5,7 @@ import {
   filterReposByLens,
   FOCUS_REPO_LIMIT,
   focusedRepoPage,
+  focusedAndRecentRepos,
   focusedRepos,
   focusReasonForRepo,
   focusReasonForWorktree,
@@ -61,6 +62,14 @@ function repo(partial: Partial<Repo> & { id: string }): Repo {
     ...partial
   };
 }
+
+it("keeps tracked repositories in Recent once without inventing a visit or a pin", () => {
+  const watched = repo({ id: "saved", hasTrackedBranches: true });
+  const both = repo({ id: "active", hasTrackedBranches: true, worktrees: [wt({ id: "wt", branch: "main" })] });
+  expect(focusedAndRecentRepos([watched, both, repo({ id: "idle" })], {
+    visits: {}, selectedWorktreeId: "wt"
+  })).toEqual({ focused: [both], recent: [both, watched] });
+});
 
 describe("lensCounts / filterReposByLens", () => {
   const repos: Repo[] = [
