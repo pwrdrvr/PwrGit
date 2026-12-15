@@ -61,9 +61,9 @@ export function ForkCheckoutDialog({
   const [checkError, setCheckError] = useState<string | null>(null);
   const [owners, setOwners] = useState<ForgeOwner[]>([]);
   const [targetOwner, setTargetOwner] = useState<ForgeOwner | null>(null);
-  const [forkName, setForkName] = useState("");
-  // Preflight costs forge round trips, so the name it is keyed on settles
-  // before it re-runs rather than firing on every keystroke.
+  // The seeded name is already confirmed. Only user edits start a debounce.
+  const [editedName, setEditedName] = useState<string | null>(null);
+  const forkName = editedName ?? preflight?.fork.target.name ?? "";
   const [debouncedForkName, setDebouncedForkName] = useState("");
   const [addUpstream, setAddUpstream] = useState(true);
   const [defaultBranchOnly, setDefaultBranchOnly] = useState(true);
@@ -72,13 +72,7 @@ export function ForkCheckoutDialog({
   const [canceling, setCanceling] = useState(false);
   const [progress, setProgress] = useState<ForkProgress | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  /** Whether the user has named the fork themselves. Until they have, the
-   *  request carries no `targetName` at all and main's own default (the
-   *  source's name) is the right guess — the same rule `ForkRepoDialog`
-   *  follows, and the reason opening this dialog is one round of forge calls
-   *  rather than two: seeding the field from the answer would otherwise settle
-   *  into `debouncedForkName` and re-ask the question main just answered. */
-  const [forkNameTouched, setForkNameTouched] = useState(false);
+  const answeredKey = useRef<string | null>(null);
   const activeForkIdRef = useRef<string | null>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
@@ -96,9 +90,10 @@ export function ForkCheckoutDialog({
   );
 
   useEffect(() => {
-    const timeout = window.setTimeout(() => setDebouncedForkName(forkName), 300);
+    if (editedName === null) return undefined;
+    const timeout = window.setTimeout(() => setDebouncedForkName(editedName.trim()), 300);
     return () => window.clearTimeout(timeout);
-  }, [forkName]);
+  }, [editedName]);
 
   /**
    * The upstream worth asking main about — which is none of them, until the
@@ -124,6 +119,12 @@ export function ForkCheckoutDialog({
   // about settles. `busy` is in the guard as well as the deps: a preflight
   // landing mid-fork would repaint the panel the user is watching progress in.
   useEffect(() => {
+    // Main picks an account before the picker loads. Selecting that same
+    // account must not repeat the Git and forge reads it just answered.
+    const keyFor = (owner: string | undefined) =>
+      JSON.stringify([profileId, repoId, owner, debouncedForkName, upstreamQuery]);
+    if (!busy && answeredKey.current === keyFor(targetOwner?.login)) return undefined;
+    answeredKey.current = null;
     if (busy) return undefined;
     let active = true;
     setChecking(true);
@@ -131,9 +132,7 @@ export function ForkCheckoutDialog({
       profileId,
       repoId,
       ...(targetOwner === null ? {} : { targetOwner: targetOwner.login }),
-      ...(!forkNameTouched || debouncedForkName.trim() === ""
-        ? {}
-        : { targetName: debouncedForkName.trim() }),
+      ...(debouncedForkName === "" ? {} : { targetName: debouncedForkName }),
       ...(upstreamQuery === null ? {} : { upstream: upstreamQuery })
     }).then((result) => {
       if (!active) return;
@@ -149,12 +148,7 @@ export function ForkCheckoutDialog({
       }
       setCheckError(null);
       setPreflight(result.value);
-      if (!forkNameTouched) {
-        // Both, so the debounce does not fire a second preflight for a name
-        // main already assumed.
-        setForkName(result.value.fork.target.name);
-        setDebouncedForkName(result.value.fork.target.name);
-      }
+      answeredKey.current = keyFor(result.value.fork.target.owner);
       setUpstream((current) =>
         current === null ? defaultUpstream(result.value.fork) : current
       );
@@ -166,7 +160,6 @@ export function ForkCheckoutDialog({
     profileId,
     repoId,
     targetOwner,
-    forkNameTouched,
     debouncedForkName,
     upstreamQuery,
     busy
@@ -215,6 +208,8 @@ export function ForkCheckoutDialog({
   });
 
   const action = forkCheckoutAction(preflight);
+  // A collision is resolved here by editing the name or choosing another owner.
+  const nameCollision = preflight?.fork.blocked?.code === "forking_disabled";
   const nameProblem = forkNameProblem(forkName, preflight?.fork ?? null);
   const chosenUpstream = addUpstream ? upstream : null;
 
@@ -310,7 +305,7 @@ export function ForkCheckoutDialog({
           {checkError !== null && (
             <div className="clone-note clone-note--error">{checkError}</div>
           )}
-          {action.kind === "blocked" && (
+          {action.kind === "blocked" && !nameCollision && (
             <div className="clone-submit-error">{action.message}</div>
           )}
           {action.kind === "adopt" && (
@@ -327,7 +322,7 @@ export function ForkCheckoutDialog({
           )}
 
           {/* ── Fork into ──────────────────────────────────────── */}
-          {action.kind !== "blocked" && (
+          {(action.kind !== "blocked" || nameCollision) && (
             <section className="clone-section">
               <label className="clone-label" htmlFor="fork-checkout-name">
                 Fork into
@@ -369,10 +364,7 @@ export function ForkCheckoutDialog({
                   disabled={busy}
                   autoComplete="off"
                   spellCheck={false}
-                  onChange={(event) => {
-                    setForkNameTouched(true);
-                    setForkName(event.target.value);
-                  }}
+                  onChange={(event) => setEditedName(event.target.value)}
                 />
                 {checking && (
                   <span className="clone-input-status">checking…</span>

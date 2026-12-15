@@ -386,3 +386,30 @@ it("completes a cold prepare in two forge round trips and a prewarmed click in z
     vi.useRealTimers();
   }
 });
+
+it("finds only matching fork paths without materializing unrelated repositories or worktrees", async () => {
+  const { forks, repos, indexer } = fixture();
+  repos.set("me/widget", forkOfSource("Me/Widget"));
+  const lists = vi.spyOn(indexer, "listRepos");
+  db.exec("SAVEPOINT fork_paths");
+  try {
+    for (const [id, host, hostname, name] of [
+      ["prefix", "github", "github.com", "widget-tools"],
+      ["enterprise", "github", "git.example.com", "widget"],
+      ["other", "gitlab", "github.com", "widget"],
+      ["pinned", "github", "github.com", "widget"]
+    ] as const) {
+      db.prepare("INSERT INTO repos (id, profile_id, name, path, pinned) VALUES (?, ?, ?, ?, ?)")
+        .run(id, mine, name, "/checkouts/" + id, Number(id === "pinned"));
+      db.prepare("INSERT INTO repo_identity (repo_id, host, hostname, owner, name, visibility) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(id, host, hostname, "me", name, "public");
+    }
+    const paths = async (profileId: string) =>
+      value(await forks.preflight({ ...preflight, profileId, targetOwner: "me" })).existing?.localPaths;
+    expect(await paths(mine)).toEqual(["/checkouts/pinned", "/checkouts/mine"]);
+    expect(await paths(theirs)).toEqual(["/checkouts/theirs"]);
+    expect(lists).not.toHaveBeenCalled();
+  } finally {
+    db.exec("ROLLBACK TO fork_paths; RELEASE fork_paths");
+  }
+});

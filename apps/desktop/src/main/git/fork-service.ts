@@ -309,7 +309,10 @@ export class ForkService {
       : viewTarget(target.nameWithOwner));
     if (existing !== null) {
       if (isForkOf(existing, repository)) {
-        preflight.existing = { ...existing, localPaths: this.checkoutsFor(input.profileId, existing) };
+        preflight.existing = {
+          ...existing,
+          localPaths: this.indexer.checkoutPathsForIdentity(input.profileId, existing)
+        };
       } else {
         preflight.blocked = {
           code: "forking_disabled",
@@ -1026,31 +1029,6 @@ export class ForkService {
         : `Forked to ${targetSlug}, but the local checkout was canceled.`,
       "remote_created"
     );
-  }
-
-  private checkoutsFor(
-    profileId: string,
-    repository: CloneRepository
-  ): string[] {
-    // Read from the identities already joined onto `repo:list`, not by asking
-    // Git. The version this replaced spawned `git remote get-url origin` in
-    // every indexed repository — 52 subprocesses on this author's profile —
-    // and preflight runs it again every time the fork name settles.
-    //
-    // Compared, not substring-matched: `huntharo/react` is a substring of
-    // `huntharo/react-native`, and of a gitlab.com URL carrying the same slug.
-    // Either false positive points "Reveal checkout" at the wrong folder.
-    return this.indexer
-      .listRepos(profileId, { includeHidden: true })
-      .filter(
-        (repo) =>
-          repo.identity !== undefined &&
-          repo.identity.host === repository.host &&
-          repo.identity.hostname === repository.hostname &&
-          repo.identity.nameWithOwner.toLowerCase() ===
-            repository.nameWithOwner.toLowerCase()
-      )
-      .map((repo) => repo.path);
   }
 
   private blocked(
