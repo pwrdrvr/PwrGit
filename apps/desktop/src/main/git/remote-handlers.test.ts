@@ -368,7 +368,7 @@ describe("remote handlers", () => {
       return ok("checked");
     });
     const bus = new CommandBus();
-    const checker = registerRemoteHandlers(bus, db, refresher, new WorktreeOperationQueue(), indexer);
+    const { tipChecker: checker } = registerRemoteHandlers(bus, db, refresher, new WorktreeOperationQueue(), indexer);
     try {
       checker.noteUserInteraction("repo-visible");
       checker.report(1, ["wt-visible"]);
@@ -400,7 +400,7 @@ describe("remote handlers", () => {
     } }) } as unknown as DB;
     vi.mocked(checkSelectedRemoteTips).mockResolvedValue(ok("checked"));
     const bus = new CommandBus();
-    const checker = registerRemoteHandlers(bus, db, {
+    const { tipChecker: checker } = registerRemoteHandlers(bus, db, {
       refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn()
     }, new WorktreeOperationQueue());
     try {
@@ -443,7 +443,7 @@ describe("remote handlers", () => {
       })
     );
     const bus = new CommandBus();
-    const checker = registerRemoteHandlers(bus, db, {
+    const { tipChecker: checker } = registerRemoteHandlers(bus, db, {
       refreshWorktree: vi.fn(),
       refreshRepoWorktrees: vi.fn()
     }, operations);
@@ -493,7 +493,7 @@ describe("remote handlers", () => {
     } as unknown as DB;
     vi.mocked(checkSelectedRemoteTips).mockResolvedValue(ok("checked"));
     const bus = new CommandBus();
-    const checker = registerRemoteHandlers(bus, db, {
+    const { tipChecker: checker } = registerRemoteHandlers(bus, db, {
       refreshWorktree: vi.fn(async () => undefined),
       refreshRepoWorktrees: vi.fn()
     }, new WorktreeOperationQueue());
@@ -534,7 +534,7 @@ describe("remote handlers", () => {
     } as unknown as DB;
     vi.mocked(checkSelectedRemoteTips).mockResolvedValue(ok("checked"));
     const bus = new CommandBus();
-    const checker = registerRemoteHandlers(bus, db, {
+    const { tipChecker: checker } = registerRemoteHandlers(bus, db, {
       refreshWorktree: vi.fn(),
       refreshRepoWorktrees: vi.fn()
     }, new WorktreeOperationQueue());
@@ -581,7 +581,7 @@ describe("remote handlers", () => {
     });
     const coordinator = new AutoFetchCoordinator();
     const bus = new CommandBus();
-    const checker = registerRemoteHandlers(
+    const { tipChecker: checker } = registerRemoteHandlers(
       bus,
       db,
       { refreshWorktree: vi.fn(async () => undefined), refreshRepoWorktrees: vi.fn() },
@@ -639,7 +639,7 @@ describe("remote handlers", () => {
     const fetch = vi.fn(async () => ok("checked" as const));
     vi.mocked(checkSelectedRemoteTips).mockImplementation(async (_git, _path, _branch, _parent, exclusive) => exclusive(fetch));
     const bus = new CommandBus();
-    const checker = registerRemoteHandlers(bus, db, {
+    const { tipChecker: checker } = registerRemoteHandlers(bus, db, {
       refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn()
     }, operations);
     try {
@@ -719,7 +719,7 @@ describe("remote handlers", () => {
       get: (id: string) => sql.includes("FROM worktrees") ? rows.get(id)
         : { path: "/repo", name: "repo", profileId: "profile-a" }
     }) } as unknown as DB;
-    const checker = registerRemoteHandlers(new CommandBus(), db, {
+    const { tipChecker: checker } = registerRemoteHandlers(new CommandBus(), db, {
       refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn()
     }, new WorktreeOperationQueue());
     try {
@@ -805,7 +805,7 @@ describe("remote handlers", () => {
         : { path: `/${id}`, name: id, profileId: id === "repo-a" ? "profile-a" : "profile-b" }
     }) } as unknown as DB;
     const bus = new CommandBus();
-    const checker = registerRemoteHandlers(bus, db, {
+    const { tipChecker: checker } = registerRemoteHandlers(bus, db, {
       refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn()
     }, new WorktreeOperationQueue());
     try {
@@ -854,7 +854,7 @@ describe("remote handlers", () => {
       err({ kind: "remote", code: "fetch_failed", message: "Could not resolve host: example.test" })
     );
     const bus = new CommandBus();
-    const checker = registerRemoteHandlers(bus, db, {
+    const { tipChecker: checker } = registerRemoteHandlers(bus, db, {
       refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn()
     }, new WorktreeOperationQueue());
     try {
@@ -897,7 +897,7 @@ describe("remote handlers", () => {
       err({ kind: "remote", code: "fetch_failed", message: "Remote tip check failed." })
     );
     const bus = new CommandBus();
-    const checker = registerRemoteHandlers(bus, db, {
+    const { tipChecker: checker } = registerRemoteHandlers(bus, db, {
       refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn()
     }, new WorktreeOperationQueue());
     try {
@@ -1161,6 +1161,35 @@ describe("remote handlers", () => {
 
     releaseIndex();
     await expect(fetch).resolves.toMatchObject({ ok: true });
+  });
+
+  it.each(["fork", "activity"])("tracks origin HEAD until cancellation from %s reaches Git", async (from) => {
+    const bus = new CommandBus();
+    const db = { prepare: () => ({ get: () => ({ path: "/repos/project" }) }) } as unknown as DB;
+    const { readOriginHead } = registerRemoteHandlers(bus, db, {
+      refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn()
+    }, new WorktreeOperationQueue());
+    const controller = new AbortController();
+    let started!: () => void;
+    const running = new Promise<void>((resolve) => { started = resolve; });
+    vi.mocked(execGit).mockImplementationOnce(async (_args, _cwd, options) => {
+      started();
+      const signal = options!.signal!;
+      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
+      return err(signal.reason as PwrGitError);
+    });
+    const lookup = readOriginHead({
+      id: "repo-1", name: "project", path: "/repos/project", profileId: "p", pinned: false, worktrees: []
+    }, controller.signal);
+    await running;
+    const [live] = liveActivities(vi.mocked(emitEvent));
+    expect(live).toMatchObject({ kind: "fetch", phase: "fetch", repoId: "repo-1" });
+    expect(execGit).toHaveBeenCalledWith(["ls-remote", "--symref", "origin", "HEAD"],
+      "/repos/project", expect.objectContaining({ onActivity: expect.any(Function) }));
+    if (from === "fork") controller.abort({ kind: "remote", code: "canceled" });
+    else await bus.dispatch("remote:cancelActivity", { operationId: live!.id });
+    await expect(lookup).resolves.toMatchObject({ ok: false, error: { code: "canceled" } });
+    expect(liveActivities(vi.mocked(emitEvent))).toEqual([]);
   });
 
   it("stops a running pull when its live activity is canceled", async () => {

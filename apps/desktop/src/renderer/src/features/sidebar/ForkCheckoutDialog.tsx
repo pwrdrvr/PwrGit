@@ -220,7 +220,10 @@ export function ForkCheckoutDialog({
 
   const submitDisabled =
     busy ||
+    checking ||
     preflight === null ||
+    preflight.fork.target.owner !== targetOwner?.login ||
+    preflight.fork.target.name !== forkName.trim() ||
     action.kind === "blocked" ||
     nameProblem !== null ||
     targetOwner === null;

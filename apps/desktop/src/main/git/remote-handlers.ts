@@ -16,6 +16,7 @@ import {
   type ForkTrackingOffer,
   type ForgeHostMap,
   type RemoteTagVisibility,
+  type Repo,
   type RepoIdentity,
   type Result,
   type SiblingForkCandidate
@@ -330,7 +331,7 @@ export function registerRemoteHandlers(
   /** Shared canonical fetch coordinator so explicit Fetch/Pull/Push updates
    *  automatic sync cooldown and clears confirmed-absent ref entries. */
   fetchCoordinator?: AutoFetchCoordinator
-): RemoteTipChecker {
+) {
   // Every long-running remote command reports through one registry: the live
   // status surfaces read it, and the cancel button acts on it.
   const activities = new RemoteActivityRegistry({
@@ -502,7 +503,8 @@ export function registerRemoteHandlers(
   const tracked = async <T>(
     input: RemoteActivityInput,
     phase: RemoteActivityPhase,
-    run: (git: GitExec, activity: RemoteActivityHandle) => Promise<T>
+    run: (git: GitExec, activity: RemoteActivityHandle) => Promise<T>,
+    signal?: AbortSignal
   ): Promise<T> => {
     // Something the user asked for outranks a background check: stop it
     // rather than queue this behind it.
@@ -511,7 +513,10 @@ export function registerRemoteHandlers(
     try {
       const result = await operations.runRepository(input.repoId, async () => {
         activity.setPhase(phase);
-        return run(activityGit(activity, activity.signal), activity);
+        const combined = signal === undefined
+          ? activity.signal
+          : AbortSignal.any([activity.signal, signal]);
+        return run(activityGit(activity, combined), activity);
       });
       if (typeof result === "object" && result !== null && "ok" in result && result.ok === true) {
         remoteOperationSucceeded();
@@ -2340,5 +2345,22 @@ export function registerRemoteHandlers(
           }
     });
   });
-  return tipChecker;
+  const readOriginHead = (repo: Repo, signal?: AbortSignal) =>
+    tracked(
+      {
+        kind: "fetch",
+        profileId: repo.profileId,
+        repoId: repo.id,
+        repoName: repo.name,
+        branch: "origin HEAD"
+      },
+      "fetch",
+      async (git) => {
+        const args = ["ls-remote", "--symref", "origin", "HEAD"];
+        const result = await git(args, repo.path);
+        return result.ok ? requireExit0(result.value, args) : result;
+      },
+      signal
+    );
+  return { tipChecker, readOriginHead };
 }

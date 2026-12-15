@@ -163,7 +163,8 @@ export class ForkService {
      *  forking an Enterprise checkout would report "unsupported host" about a
      *  host PwrGit talks to all day. Defaulted so existing callers and specs
      *  that only fork-and-clone need not supply it. */
-    private readonly hosts: () => ForgeHostMap = () => ({})
+    private readonly hosts: () => ForgeHostMap = () => ({}),
+    private readonly readOriginHead?: (repo: Repo, signal?: AbortSignal) => ReturnType<GitExec>
   ) {
     this.statusRevision = forgeStatus.readRevision;
   }
@@ -417,13 +418,15 @@ export class ForkService {
 
     const defaultBranchOnly = forgeCapabilities(provider.host).forkDefaultBranchOnly &&
       (input.defaultBranchOnly ?? true);
+    onProgress({ phase: "starting", percent: null });
+    let defaultRef: string | undefined;
     if (defaultBranchOnly) {
-      const safe = await this.checkForkTracking(repo.path, signal);
-      if (!safe.ok) return safe;
+      const safe = await this.checkForkTracking(repo, signal);
       if (operationWasCanceled(signal)) return this.canceled(signal);
+      if (!safe.ok) return safe;
+      defaultRef = safe.value;
     }
 
-    onProgress({ phase: "starting", percent: null });
     let remoteCreated = false;
     let fork: CloneRepository;
     try {
@@ -496,6 +499,16 @@ export class ForkService {
               origin.value.url
             )
           };
+    // Other worktrees can change tracking while the forge prepares the fork.
+    // Re-read all branches before the first write, reusing the live HEAD.
+    if (defaultBranchOnly) {
+      const safe = await this.checkForkTracking(repo, signal, { defaultRef });
+      const unchanged = `Forked to ${fork.nameWithOwner}, but this checkout's remotes were not changed.`;
+      if (operationWasCanceled(signal)) return this.canceled(signal, unchanged);
+      if (!safe.ok) {
+        return err({ ...safe.error, message: `${unchanged} ${safe.error.message}` });
+      }
+    }
     if (upstream !== null && !upstream.existing) {
       onProgress({ phase: "adding_upstream", percent: null });
     }
@@ -589,36 +602,57 @@ export class ForkService {
     });
   }
 
-  /** Repointing origin preserves branch configuration. A pruning fetch can
-   *  still remove its target if the new fork omitted that branch. Check the
-   *  remote's live HEAD, since origin/HEAD can be stale or missing. */
-  private async checkForkTracking(cwd: string, signal?: AbortSignal): Promise<Result<void>> {
+  private async originTracking(repo: Repo, signal?: AbortSignal): Promise<Result<string[]>> {
     const options = signal === undefined ? undefined : { signal };
     const args = ["for-each-ref", "--format=%(upstream:remotename) %(upstream:remoteref)", "refs/heads"];
-    const refs = await this.git(args, cwd, options);
+    const refs = await this.git(args, repo.path, options);
     if (!refs.ok) return refs;
     const checked = requireExit0(refs.value, args);
     if (!checked.ok) return checked;
-    const tracked = checked.value.stdout.split(/\r?\n/)
+    return ok(checked.value.stdout.split(/\r?\n/)
       .filter(line => line.startsWith("origin "))
-      .map(line => line.slice("origin ".length));
-    if (!tracked.length) return ok(undefined);
+      .map(line => line.slice("origin ".length)));
+  }
 
-    const query = ["ls-remote", "--symref", "origin", "HEAD"];
-    const head = await this.git(query, cwd, options);
-    if (!head.ok) return head;
-    const answer = requireExit0(head.value, query);
-    if (!answer.ok) return answer;
-    const branch = /^ref: (refs\/heads\/[^\s]+)\tHEAD$/m.exec(answer.value.stdout)?.[1];
-    const missing = tracked.find(ref => ref !== branch);
+  /** Repointing origin preserves branch configuration. A pruning fetch can
+   *  still remove its target if the new fork omitted that branch. Check the
+   *  remote's live HEAD, since origin/HEAD can be stale or missing. */
+  private async checkForkTracking(
+    repo: Repo,
+    signal: AbortSignal | undefined,
+    beforeFork?: { defaultRef: string | undefined }
+  ): Promise<Result<string | undefined>> {
+    let tracked = await this.originTracking(repo, signal);
+    if (!tracked.ok) return tracked;
+    let defaultRef = beforeFork?.defaultRef;
+    if (!tracked.value.length) return ok(defaultRef);
+
+    if (defaultRef === undefined) {
+      if (!this.readOriginHead) {
+        return err({ kind: "remote", code: "remote_unavailable", message: "Cannot verify origin HEAD." });
+      }
+      const head = await this.readOriginHead(repo, signal);
+      if (!head.ok) return head;
+      defaultRef = /^ref: (refs\/heads\/[^\s]+)\tHEAD$/m.exec(head.value.stdout)?.[1];
+      // Tracking may have appeared for the first time after fork creation.
+      // Never base the rewire on a snapshot taken before a network round trip.
+      if (beforeFork) {
+        tracked = await this.originTracking(repo, signal);
+        if (!tracked.ok) return tracked;
+      }
+    }
+    const missing = tracked.value.find(ref => ref !== defaultRef);
     if (missing !== undefined) {
+      const branch = missing.replace(/^refs\/heads\//, "");
       return err({
         kind: "validation",
         code: "fork_tracking_at_risk",
-        message: `A local branch tracks origin/${missing.replace(/^refs\/heads\//, "")}. Uncheck “Copy the default branch only” to keep its tracking branch, or change its upstream first.`
+        message: beforeFork
+          ? `A local branch now tracks origin/${branch}. Check its upstream before switching origin to the fork.`
+          : `A local branch tracks origin/${branch}. Uncheck “Copy the default branch only” to keep its tracking branch, or change its upstream first.`
       });
     }
-    return ok(undefined);
+    return ok(defaultRef);
   }
 
   /** Refresh one remote's refs. Never fails the operation it follows. */
