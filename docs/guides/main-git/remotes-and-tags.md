@@ -24,7 +24,7 @@ missing names. A tag re-cut on origin therefore stays at its old object here.
   rides on every Fetch: explicit Refresh is a tracked activity. The automatic
   checks live in `tag-auto-check.ts` (own timeout, no lock, yield to tracked
   work, never `--no-tags`): the Tags tab's (stale after 10 min) and the one
-  after every Fetch or Pull, toolbar, bulk or timed (stale after 1 h, else a
+  after Fetch, explicit fork sync or bulk sync (stale after 1 h, else a
   name + id recount). The second obeys the sync menu's "Check tags after
   sync" (`general.tagCheckAfterSync`, on by default), runs at most
   `TAG_CHECK_CONCURRENCY` at once, and shares one check per repository. An
@@ -59,6 +59,58 @@ missing names. A tag re-cut on origin therefore stays at its old object here.
   `tag-auto-check.property.test.ts` (the ceiling, the switch, `--no-tags`
   and the failure back-off under any interleaving). Run them after any
   change here.
+
+## What the worktree Pull button fetches
+
+With no saved choice, `WorktreeHeader` dispatches `remote:pull` even on a
+fork. The handler runs `pullFastForward` under the repository and checkout
+locks. Its fetch asks only the checkout's configured remote for the single
+`branch.<name>.merge` head. The source and the remote-tracking destination
+can both differ from the local branch name. A local upstream (`remote = .`)
+requires no transfer. An absent or ambiguous mapping stops Pull.
+
+The command uses an explicit refspec and an empty command-line refmap. It
+leaves fetch configuration, unrelated refs, tags and `FETCH_HEAD` alone.
+Pull checks the checkout and Git's resolved upstream again before stashing
+or fast-forwarding. Updating the local branch index and worktree still costs
+time. Tracked Pull skips the automatic tag listing, whose publisher could
+be a different remote.
+
+The Pull menu remembers source-only and sync-and-push choices. Those go to
+`remote:syncFork`, which refreshes both tracked and source remotes before
+integrating the source. This path produced the reported
+`git fetch --prune --progress --multiple origin upstream` under a Pull
+activity. Older versions removed the preference for the then-default Sync.
+The separate “Keep syncing” answer survives, but an absent preference alone
+cannot distinguish a past Sync pick from an untouched default.
+
+Header Fetch (`remote:fetch`) still prunes and can include a fork's source.
+Repository Fetch all (`remote:fetchRepo`) still uses `--all --prune`.
+Sidebar Pull recent uses `remote:bulkSync` in `soft-pull` mode for the
+selected repositories. It keeps the separate “Sync forks with upstream”
+setting and per-repository choices. Its scope is described below.
+
+### Local fetch comparison
+
+Three runs per command, rotating order, each started from a fresh copy of
+the same checkout with two local remotes, one incoming main commit, a
+stale tracking ref and an unrelated branch containing 8 MiB of random data.
+Each remote also advertised the indicated number of additional branch
+names. Git 2.56.1-dev-pwrgit.2 used local upload-pack with tracing enabled
+and `fetch.unpackLimit=1` to make new pack bytes measurable.
+
+| Extra branches per remote | Two remotes with prune | Tracking remote with prune | Tracked head only |
+| ---: | ---: | ---: | ---: |
+| 64 | 277 ms | 220 ms | 45 ms |
+| 128 | 406 ms | 267 ms | 47 ms |
+| 256 | 504 ms | 337 ms | 52 ms |
+
+At 256, the medians on immediate repeat were 98, 42 and 37 ms respectively.
+The initial commands started two, one and one upload-pack processes and
+installed 8,391,851, 8,391,582 and 261 pack bytes. Wildcards select matching
+refs, while Git transfers missing objects. These medians cover fetch alone.
+They do not measure full application latency or explain how much of the
+reported 30 seconds without output came from fetch scope.
 
 ## Bulk sync fetch scope and case-folding ref stores
 

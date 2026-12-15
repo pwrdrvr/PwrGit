@@ -557,7 +557,8 @@ export function BulkSyncDialog({
           const choice: BulkSyncForkMode =
             readMovedOnAnswer(repo.id) === "tracked"
               ? "tracked"
-              : readPullChoice(repo.id);
+              // Without a per-repository choice, honor Sync forks with upstream.
+              : readPullChoice(repo.id, "sync");
           if (choice !== "sync") forkModes[repo.id] = choice;
         }
       }

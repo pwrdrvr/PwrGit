@@ -23,7 +23,17 @@ describe("pullFastForward timeout recovery", () => {
     const finishRecovery = vi.fn();
     const seenSignals: Array<AbortSignal | undefined> = [];
     const git: GitExec = vi.fn(async (args, _cwd, options) => {
-      if (args[0] === "rev-parse") return output("a".repeat(40));
+      if (args[0] === "symbolic-ref") {
+        return args[2] === "HEAD" ? output("refs/heads/main") : ok({ stdout: "", stderr: "", exitCode: 1 });
+      }
+      if (args[0] === "config") {
+        return output([
+          "branch.main.remote\norigin", "branch.main.merge\nrefs/heads/main",
+          "remote.origin.url\n../origin", "remote.origin.fetch\n+refs/heads/*:refs/remotes/origin/*"
+        ].map((entry) => `local\0file:.git/config\0${entry}\0`).join(""));
+      }
+      if (args[0] === "check-ref-format") return output();
+      if (args[0] === "rev-parse") return output(args[1] === "--symbolic-full-name" ? "refs/remotes/origin/main" : "a".repeat(40));
       if (args[0] === "fetch") return output();
       if (args[0] === "diff") return output();
       if (args[0] === "status") return output();

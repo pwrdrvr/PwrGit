@@ -125,6 +125,7 @@ export const PULL_REFRESH_WAIT_LIMIT_MS = 2 * 60_000;
 
 const APP_AUTHORED_PULL_CODES = new Set([
   "fork_sync_stale",
+  "pull_stale",
   "fork_source_missing",
   "detached_head",
   "remote_missing"
@@ -1644,11 +1645,8 @@ export function registerRemoteHandlers(
           `pull refresh failed ${path} during ${pullPhaseDescription("refresh")} after ${seconds(startedAt)}: ${sanitizeGitLogDetail(cause)}`
         );
       }
-      // The refresh above repaints the graph only when this branch's own
-      // counters moved. A pull that found the branch current, or moved only
-      // other branches' remote refs, moves none of them — and a graph built
-      // between the fetch and the fast-forward would keep drawing the trunk
-      // as fetched-but-unapplied.
+      // A graph built between fetch and fast-forward can show an unapplied
+      // tip even when the branch counters end up exactly where they started.
       emitEvent("graph:changed", { repoId: worktree.repoId });
       logMain(
         "info",
@@ -1669,7 +1667,8 @@ export function registerRemoteHandlers(
         fetchCoordinator?.recordManualFetch(worktree.path, {
           repoId: worktree.repoId
         });
-        tagChecks.afterSync(worktree.repoId);
+        // Tracked Pull skips tags. A publisher check here could contact a second remote.
+        if (target.kind === "ref") tagChecks.afterSync(worktree.repoId);
       }
       // Pull retains its recovery copy after successful and failed restoration.
       emitEvent("stash:changed", { repoId: worktree.repoId });

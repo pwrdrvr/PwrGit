@@ -36,7 +36,7 @@ export type TagAutoCheckOptions = {
 
 /**
  * The automatic published-tag checks: the Tags tab's (stale after 10 min) and
- * the one after a Fetch or Pull from any path (stale after 1 h, behind the
+ * the one after Fetch, fork sync or bulk sync (stale after 1 h, behind the
  * sync menu's switch). Background checks, as the tip checker: untracked,
  * their own timeout, no repository lock (`ls-remote` writes no ref; the
  * snapshot is SQLite), and stopped by `yield` when the user starts an
