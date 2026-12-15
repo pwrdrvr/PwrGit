@@ -268,6 +268,7 @@ describe("automatic selected-branch remote check", () => {
       }
     });
     try {
+      checker.noteUserInteraction("unselected-repo");
       checker.report(1, ["unselected-repo"]);
       expect(checked).toEqual([]);
       await vi.waitFor(() => expect(behind).toBe(2), { timeout: 5_000 });

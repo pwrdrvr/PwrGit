@@ -150,7 +150,8 @@ export function registerBulkSyncHandlers(
   onRunStart?: (profileId: string) => void,
   forkSync?: BulkSyncForkSupport,
   fetchCoordinator: AutoFetchCoordinator = new AutoFetchCoordinator(),
-  tipChecker?: Pick<RemoteTipChecker, "noteRepositoryChecked">
+  tipChecker?: Pick<RemoteTipChecker, "noteRepositoryChecked"> &
+    Partial<Pick<RemoteTipChecker, "noteSyncStarted">>
 ): BulkSyncHandlers {
   const active = new Map<
     string,
@@ -340,7 +341,7 @@ export function registerBulkSyncHandlers(
         runWorktree: (worktreeId, operation) =>
           operations.run(worktreeId, operation),
         onRepoSyncStart: (repo) => {
-          tipChecker?.noteRepositoryChecked(repo.id);
+          tipChecker?.noteSyncStarted?.(repo.id);
         },
         onProgress: (progress) =>
           emitEvent("remote:bulkSyncProgress", progress),
@@ -406,8 +407,13 @@ export function registerBulkSyncHandlers(
             fetched || result.remotes.some((remote) => remote.reason === "unchanged");
           if (remoteChecked) {
             // Always record tip-checker freshness for both leader and coalesced/cooldown
-            // sibling repoIds so viewport polls do not immediately re-probe them.
-            tipChecker?.noteRepositoryChecked(repo.id);
+            // sibling repoIds so viewport polls and immediate selections do not re-probe.
+            tipChecker?.noteRepositoryChecked(repo.id, {
+              full: req.mode === "fetch" && !automatic,
+              changed: shouldRefreshRemoteState,
+              userAction: false,
+              worktreeKeys: repo.worktrees.map((w) => `${w.id}\0${w.branch}`)
+            });
             // Timed and bulk syncs check tags as a toolbar Fetch does: behind
             // the sync menu's switch, hourly at most, a few at a time.
             if (meta?.coalesced !== true) {

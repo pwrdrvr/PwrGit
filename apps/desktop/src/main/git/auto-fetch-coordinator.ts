@@ -189,6 +189,11 @@ export class AutoFetchCoordinator {
     this.now = options?.now ?? Date.now;
   }
 
+  /** True while a fetch leader is actively running for this canonical repository. */
+  isFetchInFlight(canonicalKey: string): boolean {
+    return this.inFlight.has(canonicalKey);
+  }
+
   /** Serialize repository-wide fetch work per canonical `git-common-dir`. */
   async runExclusive<T>(canonicalKey: string, operation: () => Promise<T>): Promise<T> {
     const previous = this.locks.get(canonicalKey) ?? Promise.resolve();

@@ -368,6 +368,7 @@ describe("remote handlers", () => {
     const bus = new CommandBus();
     const checker = registerRemoteHandlers(bus, db, refresher, new WorktreeOperationQueue(), indexer);
     try {
+      checker.noteUserInteraction("repo-visible");
       checker.report(1, ["wt-visible"]);
       await vi.advanceTimersByTimeAsync(500);
       expect(checkSelectedRemoteTips).toHaveBeenCalledTimes(1);
@@ -375,11 +376,14 @@ describe("remote handlers", () => {
       expect(refresher.refreshWorktree).toHaveBeenCalledExactlyOnceWith("wt-visible");
       expect(emitEvent).toHaveBeenCalledWith("graph:changed", { repoId: "repo-visible" });
       expect(liveActivities(vi.mocked(emitEvent))).toEqual([]);
-      // Explicit selection and deliberate hover ask again, even with a fresh answer.
+      // Hover never opens SSH, and immediate selection within freshness window reuses the check.
+      await bus.dispatch("remote:checkSelected", { worktreeId: "wt-visible", intent: "hover" });
+      await bus.dispatch("remote:checkSelected", { worktreeId: "wt-visible" });
+      expect(checkSelectedRemoteTips).toHaveBeenCalledTimes(1);
+      // Once the freshness window expires, explicit selection refreshes again.
+      await vi.advanceTimersByTimeAsync(60_000);
       await bus.dispatch("remote:checkSelected", { worktreeId: "wt-visible" });
       expect(checkSelectedRemoteTips).toHaveBeenCalledTimes(2);
-      await bus.dispatch("remote:checkSelected", { worktreeId: "wt-visible", intent: "hover" });
-      expect(checkSelectedRemoteTips).toHaveBeenCalledTimes(3);
     } finally {
       checker.stop();
     }
@@ -398,6 +402,8 @@ describe("remote handlers", () => {
       refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn()
     }, new WorktreeOperationQueue());
     try {
+      checker.noteUserInteraction("paused");
+      checker.noteUserInteraction("other");
       checker.report(1, ["paused", "other"]);
       await vi.advanceTimersByTimeAsync(500);
       expect(vi.mocked(checkSelectedRemoteTips).mock.calls.map(([, path]) => path)).toEqual(["/repos/other"]);
@@ -408,7 +414,7 @@ describe("remote handlers", () => {
     }
   });
 
-  it.each(["selected", "hover"] as const)("retries a %s check joined to a paused ambient check", async (intent) => {
+  it("retries a selected check joined to a paused ambient check", async () => {
     vi.useFakeTimers();
     let paused = false;
     const db = { prepare: (sql: string) => ({ get: () => {
@@ -426,10 +432,11 @@ describe("remote handlers", () => {
       refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn()
     }, operations);
     try {
+      checker.noteUserInteraction("repo-a");
       const ambient = checker.request("wt-a", "visible").result;
       await vi.advanceTimersByTimeAsync(500);
       expect(checkSelectedRemoteTips).toHaveBeenCalledTimes(1);
-      const direct = bus.dispatch("remote:checkSelected", { worktreeId: "wt-a", intent });
+      const direct = bus.dispatch("remote:checkSelected", { worktreeId: "wt-a", intent: "selected" });
       paused = true;
       unblock();
       expect(await ambient).toEqual(ok({ status: "superseded" }));
@@ -485,9 +492,10 @@ describe("remote handlers", () => {
     expect(await same).toEqual(ok({ status: "checked" }));
     expect(await second).toEqual(ok({ status: "checked" }));
     expect(await third).toEqual(ok({ status: "checked" }));
+    // Re-selecting wt-a immediately reuses its fresh confirmed check without re-running SSH.
     expect(await bus.dispatch("remote:checkSelected", { worktreeId: "wt-a" }))
       .toEqual(ok({ status: "checked" }));
-    expect(checkSelectedRemoteTips).toHaveBeenCalledTimes(4);
+    expect(checkSelectedRemoteTips).toHaveBeenCalledTimes(3);
   });
 
   it("sends visible worktrees of one canonical repo in a single batch and retains its cooldown across branches", async () => {
@@ -504,6 +512,7 @@ describe("remote handlers", () => {
       refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn()
     }, new WorktreeOperationQueue());
     try {
+      checker.noteUserInteraction("repo-a");
       checker.report(1, ["wt-main", "wt-topic"]);
       await vi.advanceTimersByTimeAsync(500);
       expect(checkRemoteTips).toHaveBeenCalledTimes(1);
@@ -513,7 +522,7 @@ describe("remote handlers", () => {
       checker.focus();
       await vi.advanceTimersByTimeAsync(500);
       expect(checkRemoteTips).toHaveBeenCalledTimes(1);
-      await checker.request("wt-topic", "hover").result;
+      await checker.request("wt-topic", "selected").result;
       expect(checkRemoteTips).toHaveBeenCalledTimes(2);
       expect(vi.mocked(checkRemoteTips).mock.calls[1]?.[1].map((w) => w.branch)).toEqual(["changed"]);
     } finally { checker.stop(); }
@@ -638,11 +647,13 @@ describe("remote handlers", () => {
       refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn()
     }, new WorktreeOperationQueue());
     try {
+      checker.noteUserInteraction("repo-b");
+      checker.noteUserInteraction("repo-c");
       expect(await bus.dispatch("remote:checkSelected", { worktreeId: "a" }))
         .toEqual(ok({ status: "unavailable" }));
       checker.report(1, ["b", "c"]);
       await vi.advanceTimersByTimeAsync(500);
-      expect(await bus.dispatch("remote:checkSelected", { worktreeId: "d", intent: "hover" }))
+      expect(await bus.dispatch("remote:checkSelected", { worktreeId: "d" }))
         .toEqual(ok({ status: "unavailable" }));
       expect(checkSelectedRemoteTips).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(119_499);
@@ -652,6 +663,8 @@ describe("remote handlers", () => {
       await vi.advanceTimersByTimeAsync(1);
       expect(await bus.dispatch("remote:checkSelected", { worktreeId: "d" }))
         .toEqual(ok({ status: "checked" }));
+      // After network pause expires, ambient checks resume for interacted repos within token budget.
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
       checker.tick();
       await vi.advanceTimersByTimeAsync(500);
       expect(checkSelectedRemoteTips).toHaveBeenCalledTimes(4);
@@ -678,10 +691,14 @@ describe("remote handlers", () => {
     }, new WorktreeOperationQueue());
     try {
       expect(await bus.dispatch("remote:checkSelected", { worktreeId: "a" })).toEqual(ok({ status: "unavailable" }));
-      expect(await bus.dispatch("remote:checkSelected", { worktreeId: "b", intent: "hover" })).toEqual(ok({ status: "unavailable" }));
+      expect(await bus.dispatch("remote:checkSelected", { worktreeId: "b" })).toEqual(ok({ status: "unavailable" }));
       expect(checkSelectedRemoteTips).toHaveBeenCalledTimes(1);
       expect((await bus.dispatch("remote:fetch", { worktreeId: "b" })).ok).toBe(true);
+      // Repo b was just fetched, so selecting b skips a redundant SSH probe.
       expect(await bus.dispatch("remote:checkSelected", { worktreeId: "b" })).toEqual(ok({ status: "checked" }));
+      expect(checkSelectedRemoteTips).toHaveBeenCalledTimes(1);
+      // Repo c proves network backoff recovered early after b's successful fetch.
+      expect(await bus.dispatch("remote:checkSelected", { worktreeId: "c" })).toEqual(ok({ status: "checked" }));
       expect(checkSelectedRemoteTips).toHaveBeenCalledTimes(2);
     } finally {
       checker.stop();

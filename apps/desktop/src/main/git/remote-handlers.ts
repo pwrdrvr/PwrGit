@@ -100,7 +100,7 @@ import {
   testSshRemoteRecovery
 } from "./ssh-remote-recovery";
 import { RemoteTipChecker, type RemoteCheckAnswer } from "./remote-tip-checker";
-import type { AutoFetchCoordinator } from "./auto-fetch-coordinator";
+import { resolveCanonicalRepoKey, type AutoFetchCoordinator } from "./auto-fetch-coordinator";
 import { WorktreeOperationQueue } from "./worktree-operation-queue";
 import { mapLimit } from "../util/map-limit";
 import { inspectForkTracking, repairForkTracking } from "./fork-tracking";
@@ -590,13 +590,28 @@ export function registerRemoteHandlers(
   const AUTO_CHECK_SUPERSEDED = "superseded by a remote operation";
   const AUTO_CHECK_PAUSED = "paused by automatic sync CPU protection";
   const autoCheckAborts = new Map<string, Set<AbortController>>();
+  const canonicalRepoByPath = new Map<string, string>();
+  const canonicalRepoKey = (repoId: string): string => {
+    const repo = repoOf(repoId);
+    if (repo === null) return repoId;
+    let key = canonicalRepoByPath.get(repo.path);
+    if (key === undefined) {
+      key = resolveCanonicalRepoKey(repo.path);
+      canonicalRepoByPath.set(repo.path, key);
+    }
+    return key;
+  };
+  const abortAutoChecks = (canonicalKey: string): void => {
+    for (const controller of autoCheckAborts.get(canonicalKey) ?? []) {
+      controller.abort(AUTO_CHECK_SUPERSEDED);
+    }
+  };
   const automaticSyncPauses = new AutomaticSyncPauses(db);
   let networkPausedUntil = 0;
 
   yieldAutoChecks = (repoId) => {
-    for (const controller of autoCheckAborts.get(repoId) ?? []) {
-      controller.abort(AUTO_CHECK_SUPERSEDED);
-    }
+    const canonical = canonicalRepoKey(repoId);
+    abortAutoChecks(canonical);
     tagAutoChecksFor(db).yield(repoId);
     tipChecker.invalidateRepository(repoId);
   };
@@ -604,13 +619,19 @@ export function registerRemoteHandlers(
 
   const tipChecker = new RemoteTipChecker({
     isFocused,
-    onLockForRemoval: (repoId) => yieldAutoChecks(repoId),
+    resolveRepository: canonicalRepoKey,
+    isExternalSyncActive: (canonical) => fetchCoordinator?.isFetchInFlight(canonical) ?? false,
+    onLockForRemoval: (canonical) => {
+      abortAutoChecks(canonical);
+      for (const [path, mapped] of canonicalRepoByPath) {
+        if (mapped === canonical) canonicalRepoByPath.delete(path);
+      }
+    },
     keyFor: (id) => {
       const row = worktreeOf(id);
       return `${id}\0${row.ok ? row.value.branch ?? "" : ""}`;
     },
-    // RepoIndexer canonicalizes linked worktrees to their common Git-dir
-    // owner's primary path; its repo id is shared across all those checkouts.
+    // `resolveRepository` canonicalizes each repoId to its physical `.git` common dir.
     repositoryFor: (id) => {
       const row = worktreeOf(id);
       return row.ok ? row.value.repoId : `missing:${id}`;
@@ -627,20 +648,21 @@ export function registerRemoteHandlers(
       const first = worktrees[0];
       if (first === undefined) return answers;
       const repo = repoOf(first.repoId);
+      const canonical = canonicalRepoKey(first.repoId);
       const finishAll = (status: AutoCheckStatus | "paused"): typeof answers => {
         for (const w of worktrees) answers.set(w.id, status === "paused" ? status : ok({ status }));
         return answers;
       };
       if (repo === null || Date.now() < networkPausedUntil) return finishAll("unavailable");
       // Ambient tip checks can fetch refspecs and refresh checkout status.
-      // Selection and hover are direct requests to check this checkout.
+      // Selection is a direct request to check this checkout.
       const automatic = request.reason !== "selected" && request.reason !== "hover";
       if (automatic && automaticSyncPauses.isPaused(first.repoId)) return finishAll("paused");
       const controller = new AbortController();
       const superseded = () => finishAll(controller.signal.reason === AUTO_CHECK_PAUSED ? "paused" : "superseded");
-      const aborts = autoCheckAborts.get(first.repoId) ?? new Set();
+      const aborts = autoCheckAborts.get(canonical) ?? new Set();
       aborts.add(controller);
-      autoCheckAborts.set(first.repoId, aborts);
+      autoCheckAborts.set(canonical, aborts);
       const timeout = AbortSignal.timeout(12_000);
       const signal = AbortSignal.any([controller.signal, timeout]);
       const git = controlledGit(execGit, { signal });
@@ -681,7 +703,10 @@ export function registerRemoteHandlers(
         for (const w of worktrees) {
           const answer = result.get(w.id);
           if (answer !== undefined && !answer.ok) unavailable(answer.error.message);
-          answers.set(w.id, ok({ status: answer?.ok ? answer.value : "unavailable" }));
+          answers.set(w.id, {
+            answer: ok({ status: answer?.ok ? answer.value : "unavailable" }),
+            changed: fetched
+          });
         }
         return answers;
       } catch (cause) {
@@ -690,18 +715,26 @@ export function registerRemoteHandlers(
         return finishAll("unavailable");
       } finally {
         aborts.delete(controller);
-        if (aborts.size === 0) autoCheckAborts.delete(first.repoId);
+        if (aborts.size === 0) autoCheckAborts.delete(canonical);
         if (fetched) {
-          if (refresher.refreshWorktrees !== undefined) {
-            // Batch the whole visible worktree set once: avoids O(W^2) SQLite/IPC
-            // reloads and W+1 uncoalesced repo:changed / graph:changed events.
-            await refreshRemoteBranches(first.repoId, "automatic check", { emitChanged: false });
-            await refresher.refreshWorktrees(first.repoId, worktrees);
-          } else {
-            await refreshRemoteBranches(first.repoId, "automatic check");
-            // Keep each queue slot to one Git-producing probe at a time.
-            for (const w of worktrees) await refresher.refreshWorktree(w.id);
-            emitEvent("graph:changed", { repoId: first.repoId });
+          const byRepoId = new Map<string, typeof worktrees>();
+          for (const w of worktrees) {
+            const list = byRepoId.get(w.repoId) ?? [];
+            list.push(w);
+            byRepoId.set(w.repoId, list);
+          }
+          for (const [repoId, repoWorktrees] of byRepoId) {
+            if (refresher.refreshWorktrees !== undefined) {
+              // Batch the whole visible worktree set once: avoids O(W^2) SQLite/IPC
+              // reloads and W+1 uncoalesced repo:changed / graph:changed events.
+              await refreshRemoteBranches(repoId, "automatic check", { emitChanged: false });
+              await refresher.refreshWorktrees(repoId, repoWorktrees);
+            } else {
+              await refreshRemoteBranches(repoId, "automatic check");
+              // Keep each queue slot to one Git-producing probe at a time.
+              for (const w of repoWorktrees) await refresher.refreshWorktree(w.id);
+              emitEvent("graph:changed", { repoId });
+            }
           }
         }
       }
@@ -868,7 +901,13 @@ export function registerRemoteHandlers(
     );
     refreshIdentity?.(worktree.repoId);
     refresher.refreshWorktree(req.worktreeId);
-    tipChecker.noteRepositoryChecked(worktree.repoId);
+    tipChecker.noteRepositoryChecked(worktree.repoId, {
+      full: req.remotes === undefined,
+      userAction: true,
+      ...(req.remotes !== undefined
+        ? { worktreeKeys: [`${req.worktreeId}\0${worktree.branch ?? ""}`] }
+        : {})
+    });
     fetchCoordinator?.recordManualFetch(worktree.path, {
       ...(asked.length > 0 ? { remoteNames: asked } : {}),
       repoId: worktree.repoId,
@@ -910,7 +949,10 @@ export function registerRemoteHandlers(
     );
     refreshIdentity?.(req.repoId);
     refresher.refreshRepoWorktrees(req.repoId);
-    tipChecker.noteRepositoryChecked(req.repoId);
+    tipChecker.noteRepositoryChecked(req.repoId, {
+      full: req.remote === undefined,
+      userAction: true
+    });
     fetchCoordinator?.recordManualFetch(repo.path, {
       ...(req.remote !== undefined ? { remoteNames: [req.remote] } : { allRemotes: true }),
       repoId: req.repoId,
@@ -1577,7 +1619,10 @@ export function registerRemoteHandlers(
       activity.finish();
       // After finish: the check skips a repository with a live activity.
       if (synced) {
-        tipChecker.noteRepositoryChecked(worktree.repoId);
+        tipChecker.noteRepositoryChecked(worktree.repoId, {
+          full: true,
+          userAction: true
+        });
         fetchCoordinator?.recordManualFetch(worktree.path, {
           repoId: worktree.repoId
         });
@@ -1618,6 +1663,7 @@ export function registerRemoteHandlers(
     if (!result.ok) return err(sanitizeRemoteError(classifyAuthFailure(result.error)));
     logMain("info", "remote", `pushed ${worktree.path} (${seconds(startedAt)})`);
     refresher.refreshWorktree(req.worktreeId);
+    tipChecker.noteUserInteraction(worktree.repoId);
     fetchCoordinator?.clearKnownAbsent(worktree.path);
     return ok(null);
   });

@@ -22,7 +22,11 @@ import {
   KNOWN_ABSENT_REF_TTL_MS
 } from "./auto-fetch-coordinator";
 import { execGit, type GitExec } from "./dugite";
-import { REMOTE_VISIBLE_INTERVAL_MS, RemoteTipChecker } from "./remote-tip-checker";
+import {
+  REMOTE_SELECTED_FRESH_MS,
+  REMOTE_VISIBLE_INTERVAL_MS,
+  RemoteTipChecker
+} from "./remote-tip-checker";
 import { createSystemGit } from "./test-support/system-git";
 import { WorktreeOperationQueue } from "./worktree-operation-queue";
 
@@ -541,6 +545,10 @@ describe("multi-window and staggered-timer deduplication model (remote:bulkSync)
         .run("r-p1", p1, "Repo", primary);
       db.prepare("INSERT INTO repos (id, profile_id, name, path) VALUES (?, ?, ?, ?)")
         .run("r-p2", p2, "RepoLinked", linked);
+      db.prepare("INSERT INTO worktrees (id, repo_id, branch, path, is_primary) VALUES (?, ?, ?, ?, 1)")
+        .run("wt-p1", "r-p1", "main", primary);
+      db.prepare("INSERT INTO worktrees (id, repo_id, branch, path, is_primary) VALUES (?, ?, ?, ?, 1)")
+        .run("wt-p2", "r-p2", "side", linked);
 
       let now = 1_000_000;
       const coordinator = new AutoFetchCoordinator({ now: () => now });
@@ -776,6 +784,10 @@ describe("multi-window and staggered-timer deduplication model (remote:bulkSync)
         .run("r-p1", p1, "Repo", primary);
       db.prepare("INSERT INTO repos (id, profile_id, name, path) VALUES (?, ?, ?, ?)")
         .run("r-p2", p2, "RepoLinked", linked);
+      db.prepare("INSERT INTO worktrees (id, repo_id, branch, path, is_primary) VALUES (?, ?, ?, ?, 1)")
+        .run("wt-p1", "r-p1", "main", primary);
+      db.prepare("INSERT INTO worktrees (id, repo_id, branch, path, is_primary) VALUES (?, ?, ?, ?, 1)")
+        .run("wt-p2", "r-p2", "side", linked);
 
       let now = 1_000_000;
       const coordinator = new AutoFetchCoordinator({ now: () => now });
@@ -783,12 +795,17 @@ describe("multi-window and staggered-timer deduplication model (remote:bulkSync)
       const tipChecker = new RemoteTipChecker({
         isFocused: () => true,
         now: () => now,
+        keyFor: (id) => (id === "wt-p1" ? `${id}\0main` : `${id}\0side`),
         repositoryFor: (id) => (id === "wt-p1" ? "r-p1" : "r-p2"),
         check: async (ids) => {
           tipChecked.push(...ids);
           return new Map(ids.map((id) => [id, ok({ status: "checked" as const })]));
         }
       });
+      // Mark both profiles as interacted so the test specifically proves bulk-sync
+      // freshness (not untouched-repo gating) suppresses immediate ambient polls.
+      tipChecker.noteUserInteraction("r-p1");
+      tipChecker.noteUserInteraction("r-p2");
 
       const refreshIdentity = vi.fn();
       const refreshRepoRemoteBranches = vi.fn().mockResolvedValue(ok(undefined));
@@ -843,20 +860,23 @@ describe("multi-window and staggered-timer deduplication model (remote:bulkSync)
         expect(refreshRepoWorktrees).toHaveBeenCalledWith("r-p2");
 
         // Real bulk-sync wiring suppressed RemoteTipChecker ambient polls for BOTH
-        // leader (r-p1) and coalesced/cooldown sibling (r-p2).
+        // leader (r-p1) and coalesced/cooldown sibling (r-p2), AND immediate selection
+        // skips redundant SSH because bulk sync just synced wt-p2's branch.
         tipChecker.report(1, ["wt-p1", "wt-p2"]);
         tipChecker.tick();
+        expect(await tipChecker.request("wt-p2", "selected").result).toEqual(ok({ status: "checked" }));
         expect(tipChecked).toEqual([]);
 
-        // Direct user selection still bypasses repository freshness immediately.
+        // Once the selected freshness window passes, direct selection checks wt-p2.
+        now += REMOTE_SELECTED_FRESH_MS + 1;
         const direct = await tipChecker.request("wt-p2", "selected").result;
         expect(direct).toEqual(ok({ status: "checked" }));
         expect(tipChecked).toEqual(["wt-p2"]);
 
-        // Once the visible interval passes, ambient polling resumes normally.
+        // Once the ambient interval passes, ambient polling resumes for interacted repos.
         now += REMOTE_VISIBLE_INTERVAL_MS + 1;
         tipChecker.tick();
-        await vi.waitFor(() => expect(tipChecked).toEqual(["wt-p2", "wt-p1", "wt-p2"]));
+        await vi.waitFor(() => expect(tipChecked).toEqual(["wt-p2", "wt-p2", "wt-p1"]));
       } finally {
         tipChecker.stop();
       }
