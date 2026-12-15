@@ -108,14 +108,16 @@ export async function readBulkSyncSnapshot(git: GitExec, cwd: string): Promise<B
     // those, and report malformed values, through the ordinary path.
     if (skipFetchAll === null) return null;
     const mappings = config.get(`remote.${name}.fetch`) ?? [];
-    const urls = (config.get(`remote.${name}.url`) ?? []).filter((value): value is string => value !== null && value !== "");
+    const urls = config.get(`remote.${name}.url`) ?? [];
     const pushUrls = (config.get(`remote.${name}.pushurl`) ?? []).filter((value): value is string => value !== null && value !== "");
     remotes.push({
       name, skipFetchAll, configError: false,
       standardMapping: mappings.length === 1 && mappings[0] === standardFetchMapping(name),
       noTags: config.get(`remote.${name}.tagopt`)?.at(-1) === "--no-tags" &&
         !config.has("fetch.prunetags") && !config.has(`remote.${name}.prunetags`),
-      fetchUrl: urls.at(-1) ?? "",
+      // Git fetches from the first URL. A matching secondary URL cannot
+      // justify copying another remote's tips. Avoid reuse on empty entries.
+      fetchUrl: urls.every(Boolean) ? urls[0] ?? "" : "",
       pushUrls
     });
   }

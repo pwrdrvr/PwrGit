@@ -127,6 +127,12 @@ remotes:
   `extensions.worktreeConfig` and `includeIf.*` overrides), the primary
   repository default branch (`origin/HEAD` or `main`/`master`), and fork
   source / enabled writable sibling fork branches.
+- Git receives the deduplicated branch list in one fetch per targeted remote.
+  For example, 20 linked worktrees following 20 branches on origin normally
+  use one transfer. Each checkout still needs its own local safety check.
+  Only the first configured fetch URL identifies a remote for reuse. Copying
+  a fetched tip to a mirror uses the previous tracking OID as a lease. A
+  lost lease makes the mirror fetch its own current tip.
 - Transfers pass `--atomic --no-prune --no-prune-tags --no-write-fetch-head
   --no-tags --refmap= --stdin --progress` so Git protocol v2 advertises only
   the requested branches and skips tag following (published tags stay on
@@ -135,9 +141,15 @@ remotes:
   without network I/O. Remotes with custom or multi-line `remote.<r>.fetch`
   refspecs stay on Git's ordinary configured fetch path.
 - If a requested branch was deleted on the remote (`couldn't find remote ref`),
-  that remote falls back to `ls-remote --heads --refs`, fetches surviving
-  targets by OID, and leased-prunes only confirmed-deleted targets. Broad
-  pruning of unrelated remote-tracking refs stays on manual Fetch.
+  that remote falls back to `ls-remote --heads --refs` with the requested
+  names. For a list too long for the Windows command line, it lists all
+  heads once. It fetches changed survivors by OID and leased-prunes only
+  confirmed-deleted targets. Broad pruning stays on manual Fetch.
+- Planning uses direct lookups for present upstreams. Only the absent-branch
+  shortcut needs an index of local spellings, built once from ref prefixes.
+  On case-sensitive stores, targeted transfers check the exact destinations.
+  Git omits dangling symbolic refs from ordinary listings, so only missing
+  destinations need an extra local `symbolic-ref` check.
 - Targeted fetches do not write `FETCH_HEAD` or record full-fetch freshness for
   Reset to Remote.
 
@@ -167,6 +179,22 @@ the result. Pull and fork sync use the reviewed ref set. On full fetches, Git
 creates or retargets a symbolic remote HEAD according to its follow mode when
 the advertised target was safely fetched, and a completed full reviewed fetch
 records freshness for Reset to Remote while preserving `FETCH_HEAD`.
+
+### Worktree batching checks
+
+In disposable repositories with 5, 10 and 20 checked-out branches tracking
+one remote, manual `remote:bulkSync` in `soft-pull` mode issued one fetch
+with 5, 10 and 20 refspecs respectively. With packed refs and no changes,
+the handler ran one local status check per checkout. Moving one upstream
+kept the single fetch and triggered one branch-index refresh and one
+repository worktree refresh. The probe used real Git and SQLite with
+counters standing in for the refresh services.
+
+In a separate synthetic planner probe with 20 remotes and 21,620 tracking
+refs, reading each ref name once per remote plus twice for indexing cost
+475,640 reads. With the on-demand index, the planner read zero unrelated
+names for present upstreams and made one pass for missing upstreams. This
+excludes Git's initial snapshot, live case-collision checks and rendering.
 
 ## Every long-running remote command registers an activity
 

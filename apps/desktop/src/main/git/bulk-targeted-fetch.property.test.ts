@@ -195,6 +195,41 @@ describe("planTargetedRemoteRefs properties", () => {
     );
   });
 
+  it("plans active upstreams without scanning unrelated refs per remote", () => {
+    fc.assert(fc.property(
+      fc.integer({ min: 1, max: 20 }), fc.integer({ min: 1, max: 20 }), fc.boolean(),
+      (remoteCount, checkoutCount, missing) => {
+        const remotes = Array.from({ length: remoteCount }, (_, i) => ({
+          name: `team/${i}`, skipFetchAll: false, configError: false, standardMapping: true,
+          noTags: true, fetchUrl: `/server/${i}`, pushUrls: []
+        }));
+        const snapshot = makeSnapshot({ remotes });
+        const ref = (name: string): BulkSyncRef => ({
+          name, oid: oid("a"), upstream: "", remote: "", remoteRef: "", track: "", path: "", symbolic: ""
+        });
+        let visits = 0;
+        for (const { name } of remotes) {
+          const key = `refs/remotes/${name}/unrelated`;
+          snapshot.refs.set(key, { ...ref(key), get name() { visits++; return key; } });
+        }
+        for (let i = 0; i < checkoutCount; i++) {
+          const remote = remotes[i % remoteCount]!.name;
+          const upstream = `refs/remotes/${remote}/work-${i}`;
+          if (!missing) snapshot.refs.set(upstream, ref(upstream));
+          snapshot.checkouts.set(`/repo/${i}`, {
+            ...ref(`refs/heads/local-${i}`), remote, upstream, remoteRef: `refs/heads/work-${i}`
+          });
+        }
+        const plans = planTargetedRemoteRefs(snapshot, { skipGoneUpstreams: true });
+        const planned = [...plans.values()].flatMap((plan) => plan.kind === "targeted" ? plan.refs : []);
+        expect(planned).toHaveLength(missing ? 0 : checkoutCount);
+        // A missing destination can require a single collision index. Present
+        // upstreams need only exact lookups, regardless of the remote count.
+        expect(visits).toBeLessThanOrEqual(missing ? 4 * remoteCount : 0);
+      }
+    ), { examples: [[1, 1, false], [20, 20, true]] });
+  });
+
   it("rejects unsafe ref names and falls back to ordinary fetch for non-branch upstreams", () => {
     const remotes: BulkSyncRemote[] = [
       {
@@ -469,6 +504,7 @@ describe("targeted bulk sync, with real Git as the oracle", () => {
     });
     expect(pull.results[0]?.outcome).toBe("success");
     expect(pull.counts.worktrees.updated).toBe(2);
+    expect(calls.filter((c) => c[0] === "fetch")).toHaveLength(1);
     expect(git(f.local, "rev-parse", "HEAD")).toBe(f.newActive1);
     expect(git(f.wt2, "rev-parse", "HEAD")).toBe(f.newActive2);
     expect(git(f.local, "rev-parse", "refs/remotes/origin/main")).toBe(f.newMain);
@@ -495,6 +531,27 @@ describe("targeted bulk sync, with real Git as the oracle", () => {
     expect(git(f.local, "tag", "-l").split("\n").sort()).toEqual(["v1.0-annot", "v1.0-light"]);
   });
 
+  it.each([false, true])("does not fetch through a symbolic destination on a case-sensitive store (dangling %s)", async (dangling) => {
+    const f = createManyBranchRepo(0);
+    const alias = "refs/remotes/origin/active-2";
+    const other = "refs/remotes/origin/other";
+    if (!dangling) git(f.local, "update-ref", other, f.base);
+    git(f.local, "symbolic-ref", alias, other);
+    // Force the case-sensitive path even on the default macOS volume.
+    const observed: GitExec = (args, cwd, options) =>
+      args.includes("--show-ref-format")
+        ? Promise.resolve({ ok: true, value: { exitCode: 0, stdout: ".git\nreftable\n.git\n", stderr: "" } })
+        : systemGit(args, cwd, options);
+    const pull = await bulkSyncRepositories(observed, [f.input], {
+      operationId: "symbolic", mode: "soft-pull"
+    });
+    expect(git(f.local, "for-each-ref", "--format=%(objectname)", other)).toBe(dangling ? "" : f.base);
+    expect(git(f.local, "symbolic-ref", alias)).toBe(other);
+    expect(git(f.wt2, "rev-parse", "HEAD")).toBe(f.base);
+    expect(pull.results[0]?.remotes[0]?.heldBackBranches).toContain("active-2");
+    expect(git(f.local, "rev-parse", "HEAD")).toBe(f.newActive1);
+  });
+
   it("prunes only deleted tracked targets during targeted pull and leaves unrelated stale refs to manual Fetch", async () => {
     const f = createManyBranchRepo(2);
     git(f.local, "fetch", "origin");
@@ -504,10 +561,18 @@ describe("targeted bulk sync, with real Git as the oracle", () => {
     // Delete both an active tracked branch (active-2) and an unrelated branch (noise/branch-00).
     git(f.publisher, "push", "origin", "--delete", "active-2", "noise/branch-00");
 
-    const pull = await bulkSyncRepositories(systemGit, [f.input], {
+    const listed: string[] = [];
+    const observed: GitExec = async (args, cwd, options) => {
+      const result = await systemGit(args, cwd, options);
+      if (result.ok && args[0] === "ls-remote") listed.push(result.value.stdout);
+      return result;
+    };
+    const pull = await bulkSyncRepositories(observed, [f.input], {
       operationId: "deleted-target",
       mode: "soft-pull"
     });
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).not.toContain("refs/heads/noise/");
     expect(pull.results[0]?.outcome).toBe("success");
     expect(pull.results[0]?.worktrees[0]?.outcome).toBe("updated");
     expect(pull.results[0]?.worktrees[1]?.reason).toBe("no_upstream");
