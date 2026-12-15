@@ -185,6 +185,7 @@ it("forks the seeded checkout in place, and only while it is the source", async 
       "repo:forkCheckout",
       expect.objectContaining({
         repoId: "r1",
+        defaultBranchOnly: true,
         targetOwner: "huntharo",
         targetOwnerKind: "user",
         targetName: "diskhound",

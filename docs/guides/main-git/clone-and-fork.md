@@ -65,10 +65,13 @@ branches track `origin`, which is now the fork.
   remote that already points at the original, else takes `upstream` or a
   suffixed variant. The user may have configured a remote (a mirror, a second
   fork).
-- **`defaultBranchOnly` is never set here, and the fetches never `--prune`.**
-  A partial fork only saves clone size, and this clones nothing. It would
-  leave `origin/*` refs for branches the fork lacks, and the next pruning
-  fetch would delete refs that local branches track.
+- **Copy only the default branch by default where the forge supports it.**
+  For an in-place fork, check local branches tracking `origin` against its
+  live symbolic HEAD before creating the fork. If a tracked branch would
+  disappear on the next prune, stop and offer the full copy or a change of
+  tracking. Never publish local branches to compensate. The post-fork
+  fetches still omit `--prune`. Reusing an existing fork leaves its branches
+  alone. MCP callers can request all branches with `defaultBranchOnly: false`.
 
 Four entry points raise `ForkCheckoutDialog`: the sidebar repo row's
 read-only mark, the fork action on REMOTES' `origin` row, the worktree

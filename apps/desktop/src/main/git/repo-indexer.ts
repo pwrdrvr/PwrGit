@@ -725,6 +725,22 @@ export class RepoIndexer {
     );
   }
 
+  /** Fork preflight needs matching paths, including hidden checkouts, in
+   *  sidebar order. Do not load worktrees, pins or other repositories. */
+  checkoutPathsForIdentity(
+    profileId: ProfileId,
+    identity: Pick<RepoIdentity, "host" | "hostname" | "owner" | "name">
+  ): string[] {
+    const rows = this.db.prepare(
+      `SELECT r.path FROM repos r JOIN repo_identity i ON i.repo_id = r.id
+       WHERE r.profile_id = ? AND i.host = ? AND i.hostname = ?
+         AND i.owner = ? COLLATE NOCASE AND i.name = ? COLLATE NOCASE
+       ORDER BY r.pinned DESC, (r.custom_order IS NULL), r.custom_order,
+                r.name COLLATE NOCASE, r.name`
+    ).all(profileId, identity.host, identity.hostname, identity.owner, identity.name) as { path: string }[];
+    return rows.map(row => row.path);
+  }
+
   getRepo(repoId: string): Repo | null {
     const row = this.db
       .prepare(

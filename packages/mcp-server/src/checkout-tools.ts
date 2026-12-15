@@ -28,7 +28,7 @@ const forkSchema = z.strictObject({
   ...common,
   targetOwner: z.string().max(255).regex(new RegExp(`^${segment}(?:/${segment}){0,6}$`)).optional().describe("Defaults to the signed-in user."),
   targetName: z.string().max(255).regex(new RegExp(`^${segment}$`)).optional().describe("Defaults to the source repository name."),
-  defaultBranchOnly: z.boolean().default(false).describe("Copy only the default branch on forges that support this option.")
+  defaultBranchOnly: z.boolean().optional().describe("Defaults to copying only the default branch where supported. Set false to copy all branches.")
 });
 
 type Checkout = { id: string; profileId: string; path: string; hostname: string; repository: string; warning?: string };

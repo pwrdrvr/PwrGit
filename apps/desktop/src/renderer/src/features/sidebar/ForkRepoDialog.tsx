@@ -1,10 +1,10 @@
+import { ForkBranchOption } from "./ForkBranchOption";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SUGGESTED_ROOTS, type NewRootChoice } from "@pwrgit/shared";
 import { tildeFor, useSuggestedRoots } from "../onboarding/NewRootPicker";
 import { NoFolderDestination, useNoFolderDestination } from "./NoFolderDestination";
 import {
   forgeLabel,
-  forgeProductOrAssumed,
   isForgeKind,
   searchableForgeInstances,
   type CloneDestination,
@@ -182,7 +182,7 @@ export function ForkRepoDialog({
   const [upstream, setUpstream] = useState<string | null>(() =>
     defaultUpstream(preparedFork)
   );
-  const [defaultBranchOnly, setDefaultBranchOnly] = useState(false);
+  const [defaultBranchOnly, setDefaultBranchOnly] = useState(true);
   const [protocol, setProtocol] = useState<CloneProtocol>("ssh");
   const [destinationQuery, setDestinationQuery] = useState("");
   const [selectedDestination, setSelectedDestination] =
@@ -689,6 +689,7 @@ export function ForkRepoDialog({
       operationId,
       profileId: profile.id,
       repoId: inPlace.repoId,
+      defaultBranchOnly: defaultBranchOnlySupported && defaultBranchOnly && !preflight?.existing,
       targetOwner: targetOwner.login,
       targetOwnerKind: targetOwner.kind,
       targetName: forkName.trim(),
@@ -743,7 +744,7 @@ export function ForkRepoDialog({
       targetName: forkName,
       protocol,
       parentPath: activeDestination.path,
-      defaultBranchOnly: defaultBranchOnly && defaultBranchOnlySupported,
+      defaultBranchOnly: defaultBranchOnly && defaultBranchOnlySupported && !preflight?.existing,
       upstream: addUpstream ? upstream : null,
       ...(noFolder ? { newRoot } : {})
     });
@@ -1176,35 +1177,8 @@ export function ForkRepoDialog({
                   </div>
                 )}
 
-                {/* Never in place: it is a clone-size saving, and this path
-                    clones nothing — see `forkCheckout` in main. */}
-                {defaultBranchOnlySupported && !inPlaceMode && (
-                  <label
-                    className={`fork-option${defaultBranchOnly ? " is-on" : ""}`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={defaultBranchOnly}
-                      disabled={busy}
-                      onChange={(event) =>
-                        setDefaultBranchOnly(event.target.checked)
-                      }
-                    />
-                    <span>
-                      <strong>Copy the default branch only</strong>
-                      <small>
-                        A smaller fork —{" "}
-                        {/* The CLI is the source host's, not a literal: this
-                            block is gated on the `forkDefaultBranchOnly`
-                            capability, never on a kind, so any product that
-                            sets it would otherwise be shown GitHub's command. */}
-                        <code>
-                          {forgeProductOrAssumed(sourceHost).cli} repo fork
-                          --default-branch-only
-                        </code>
-                      </small>
-                    </span>
-                  </label>
+                {defaultBranchOnlySupported && !preflight?.existing && (
+                  <ForkBranchOption checked={defaultBranchOnly} disabled={busy} onChange={setDefaultBranchOnly} />
                 )}
               </div>
             </section>

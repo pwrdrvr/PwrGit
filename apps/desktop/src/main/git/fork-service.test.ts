@@ -958,9 +958,15 @@ function checkoutServices(options: {
   indexer: RepoIndexer;
   root: string;
   fetched: string[];
+  readOriginHead: ReturnType<typeof vi.fn>;
+  calls: string[][];
 } {
   const root = temporaryRoot();
   const fetched: string[] = [];
+  const calls: string[][] = [];
+  const readOriginHead = vi.fn(async () => ({
+    ok: true as const, value: { stdout: "ref: refs/heads/main\tHEAD\n", stderr: "", exitCode: 0 }
+  }));
   const forkGit: GitExec = async (args, cwd, gitOptions) => {
     if (args[0] === "fetch") {
       fetched.push(args[1] ?? "");
@@ -1001,7 +1007,7 @@ function checkoutServices(options: {
             parent: { full_name: "desktop/dugite" },
             permissions: { push: true, pull: true }
           }
-        }
+        }, (args) => calls.push(args)
       )
     )
   );
@@ -1009,6 +1015,8 @@ function checkoutServices(options: {
   return {
     root,
     fetched,
+    readOriginHead,
+    calls,
     indexer,
     profileId: profile.id,
     forks: new ForkService(
@@ -1017,7 +1025,9 @@ function checkoutServices(options: {
       profiles,
       registry,
       new CloneService(db, forkGit, indexer, profiles, registry, status),
-      status
+      status,
+      undefined,
+      readOriginHead
     )
   };
 }
@@ -1101,6 +1111,73 @@ describe("ForkService.checkoutPreflight", () => {
 });
 
 describe("ForkService.forkCheckout", () => {
+  it.each([0, 1, 2, 4])("preserves remotes when tracking changes during creation (%i initial branches)", async (count) => {
+    const { forks, indexer, profileId, root, fetched, readOriginHead } = checkoutServices();
+    const { repoId, path } = await indexedCheckout(indexer, profileId, root);
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", path, ...args], { encoding: "utf8" }).trim();
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("update-ref", "refs/remotes/origin/topic", "HEAD");
+    for (let i = 0; i < count; i++) git("branch", "--track", "local-" + i, "origin/main");
+    const before = git("remote", "-v");
+    const result = await forks.forkCheckout({
+      profileId, repoId, targetOwner: "huntharo", targetOwnerKind: "user",
+      targetName: "dugite", upstream: "desktop/dugite", defaultBranchOnly: true
+    }, ({ phase }) => {
+      if (phase === "awaiting_fork") git("branch", "--track", "late", "origin/topic");
+    });
+    expect(readOriginHead).toHaveBeenCalledTimes(1);
+    expect(git("rev-parse", "--abbrev-ref", "late@{upstream}")).toBe("origin/topic");
+    expect(git("remote", "-v")).toBe(before);
+    expect(fetched).toEqual([]);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "fork_tracking_at_risk", message: expect.stringContaining("huntharo/dugite") }
+    });
+  });
+
+  // Oracle: pruning against a fork with just main must preserve every
+  // local branch's upstream, even when the local and remote names differ.
+  it.each([
+    ["main", true, true],
+    ["topic", true, false],
+    ["topic", false, true]
+  ] as const)("tracking origin/%s with default-only %s", async (remote, defaultBranchOnly, allowed) => {
+    const { forks, indexer, profileId, root, calls, readOriginHead } = checkoutServices();
+    const { repoId, path } = await indexedCheckout(indexer, profileId, root);
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", path, ...args], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"]
+      }).trim();
+    git("update-ref", "refs/remotes/origin/" + remote, "HEAD");
+    git("branch", "--track", "local", "origin/" + remote);
+    const before = git("remote", "-v");
+    const result = await forks.forkCheckout({
+      profileId, repoId, targetOwner: "huntharo", targetOwnerKind: "user",
+      targetName: "dugite", upstream: "desktop/dugite", defaultBranchOnly
+    });
+    expect(readOriginHead).toHaveBeenCalledTimes(defaultBranchOnly ? 1 : 0);
+    expect(result.ok).toBe(allowed);
+    const create = calls.find(([command, sub]) => command === "repo" && sub === "fork");
+    if (!allowed) {
+      expect(result).toMatchObject({
+        ok: false,
+        error: { code: "fork_tracking_at_risk" }
+      });
+      expect(create).toBeUndefined();
+      expect(git("remote", "-v")).toBe(before);
+      return;
+    }
+    expect(create?.includes("--default-branch-only")).toBe(defaultBranchOnly);
+    const fork = join(root, "fork.git");
+    git("init", "--bare", "-b", "main", fork);
+    git("push", fork, "HEAD:main", ...(defaultBranchOnly ? [] : ["HEAD:topic"]));
+    git("remote", "set-url", "origin", fork);
+    git("fetch", "--prune", "origin");
+    expect(git("rev-parse", "--abbrev-ref", "local@{upstream}")).toBe("origin/" + remote);
+  });
+
   it("points origin at the fork, keeps the original, and fetches both", async () => {
     const { forks, indexer, profileId, root, fetched } = checkoutServices();
     const { repoId, path } = await indexedCheckout(indexer, profileId, root);

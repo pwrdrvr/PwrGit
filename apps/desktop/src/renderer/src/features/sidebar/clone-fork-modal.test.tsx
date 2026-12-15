@@ -205,3 +205,112 @@ describe.each([
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
+
+// Only the initial target is taken. A new owner or name can create a fork.
+async function openCheckout(initial: "existing" | "collision" | "free", pending?: Promise<void>) {
+  const queries: string[] = [];
+  const source = {
+    name: "repo", owner: "source", nameWithOwner: "source/repo", host: "github",
+    hostname: "github.com", visibility: "public", localPaths: []
+  };
+  dispatchMock.mockImplementation(async (channel: string, req) => {
+    if (channel === "repo:forkTargets") return ok([
+      { login: "me", kind: "user", host: "github" },
+      { login: "team", kind: "organization", host: "github" }
+    ]);
+    if (channel !== "repo:forkCheckoutPreflight") return new Promise(() => undefined);
+    const owner = req.targetOwner ?? "me";
+    const name = req.targetName ?? "repo";
+    const target = { owner, name, nameWithOwner: owner + "/" + name };
+    queries.push(name);
+    const seeded = target.nameWithOwner === "me/repo";
+    if (!seeded) await pending;
+    return ok({
+      fork: {
+        source, target, upstreamChoices: [{ nameWithOwner: source.nameWithOwner, url: "" }],
+        ...(seeded && initial === "existing" ? { existing: target } : {}),
+        ...(seeded && initial === "collision" ? {
+          blocked: { code: "forking_disabled", message: "Rename the fork." }
+        } : {})
+      },
+      origin: { nameWithOwner: source.nameWithOwner, url: "https://github.com/source/repo" },
+      protocol: "https", upstreamRemote: { name: "upstream", existing: false }, upstreamFor: source.nameWithOwner
+    });
+  });
+  await act(async () => root.render(createElement(ForkCheckoutDialog, {
+    profileId: "p", repoId: "r", repoName: "repo", onForked: vi.fn(), onClose: vi.fn()
+  })));
+  return queries;
+}
+
+it.each(["owner", "name"])("requires an answer for the current fork %s before submitting", async (edit) => {
+  vi.useFakeTimers();
+  let answer!: () => void;
+  const pending = new Promise<void>((resolve) => { answer = resolve; });
+  try {
+    await openCheckout("existing", pending);
+    const submit = dialog().querySelector<HTMLButtonElement>(".clone-dialog__submit")!;
+    expect(submit.disabled).toBe(false);
+    if (edit === "owner") {
+      await act(async () => dialog().querySelectorAll<HTMLButtonElement>(".clone-protocol")[1]!.click());
+    } else {
+      const field = dialog().querySelector<HTMLInputElement>("#fork-checkout-name")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "copy");
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(submit.disabled).toBe(true);
+      await act(async () => { vi.advanceTimersByTime(300); });
+    }
+    expect(submit.disabled).toBe(true);
+    await act(async () => answer());
+    expect(submit.disabled).toBe(false);
+    await act(async () => submit.click());
+    expect(dispatchMock).toHaveBeenCalledWith("repo:forkCheckout", expect.objectContaining({
+      targetOwner: edit === "owner" ? "team" : "me",
+      targetName: edit === "name" ? "copy" : "repo",
+      defaultBranchOnly: true
+    }));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+async function renameCheckoutFork(name: string) {
+  const field = dialog().querySelector<HTMLInputElement>("#fork-checkout-name");
+  expect(field).not.toBeNull();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, name);
+    field!.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => { vi.advanceTimersByTime(300); });
+}
+
+it("keeps a colliding fork target editable and submits only the corrected name", async () => {
+  vi.useFakeTimers();
+  try {
+    await openCheckout("collision");
+    const submit = dialog().querySelector<HTMLButtonElement>(".clone-dialog__submit")!;
+    expect(submit.disabled).toBe(true);
+    await renameCheckoutFork("copy");
+    expect(submit.disabled).toBe(false);
+    await act(async () => submit.click());
+    expect(dispatchMock).toHaveBeenCalledWith("repo:forkCheckout", expect.objectContaining({
+      targetName: "copy", defaultBranchOnly: true
+    }));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("asks once per settled fork target, including the seeded name and account", async () => {
+  vi.useFakeTimers();
+  try {
+    const queries = await openCheckout("free");
+    await renameCheckoutFork("copy");
+    await renameCheckoutFork("repo");
+    expect(queries).toEqual(["repo", "copy", "repo"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

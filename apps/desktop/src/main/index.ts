@@ -883,19 +883,7 @@ if (!gotSingleInstanceLock) {
       forgeStatus,
       () => forgeHosts.overrides()
     );
-    const forkService = new ForkService(
-      execGit,
-      indexer,
-      profiles,
-      forges,
-      cloneService,
-      forgeStatus,
-      // Only the checkout-rewiring path reads it, and only to classify the
-      // remotes a checkout already has. Same map, same reason as
-      // `IdentityService`: a hostname is not evidence of which forge runs on
-      // it, and without it a self-managed instance reads as `other`.
-      () => forgeHosts.overrides()
-    );
+
     const worktreeOperations = new WorktreeOperationQueue();
     const checkoutCostTracker = new CheckoutCostTracker();
     const stateService = new WorktreeStateService(
@@ -1347,7 +1335,6 @@ if (!gotSingleInstanceLock) {
       newRoots,
       home: () => app.getPath("home")
     });
-    registerForkHandlers(bus, forkService, identityService, indexer, refresher, newRootHooks);
     registerWorktreeHandlers(bus, stateService, db, refresher, execGit, (id) => {
       activeWorktreeId = id;
     });
@@ -1457,7 +1444,7 @@ if (!gotSingleInstanceLock) {
       () => settings.get().general?.tagCheckAfterSync ?? GENERAL_DEFAULTS.tagCheckAfterSync
     );
     const autoFetchCoordinator = new AutoFetchCoordinator();
-    const remoteTipChecker = registerRemoteHandlers(
+    const { tipChecker: remoteTipChecker, readOriginHead } = registerRemoteHandlers(
       bus,
       db,
       refresher,
@@ -1477,6 +1464,21 @@ if (!gotSingleInstanceLock) {
         identityService.ensureRemoteIdentities(repoId, candidates),
       autoFetchCoordinator
     );
+    const forkService = new ForkService(
+      execGit,
+      indexer,
+      profiles,
+      forges,
+      cloneService,
+      forgeStatus,
+      // Only the checkout-rewiring path reads it, and only to classify the
+      // remotes a checkout already has. Same map, same reason as
+      // `IdentityService`: a hostname is not evidence of which forge runs on
+      // it, and without it a self-managed instance reads as `other`.
+      () => forgeHosts.overrides(),
+      readOriginHead
+    );
+    registerForkHandlers(bus, forkService, identityService, indexer, refresher, newRootHooks);
     const bulkSyncHandlers = registerBulkSyncHandlers(
       bus,
       db,

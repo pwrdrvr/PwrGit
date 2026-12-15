@@ -217,6 +217,19 @@ it("sends no new folder once the profile has one", async () => {
   expect(call?.[1]).not.toHaveProperty("newRoot");
 });
 
+it.each([true, false])("creates a fork with default branch only set to %s", async (only) => {
+  mockForge(preflight());
+  await openAndPick();
+  await act(async () => card("Your fork").click());
+  const scope = container.querySelector<HTMLInputElement>("#clone-from-hint input")!;
+  expect(scope.checked).toBe(true);
+  if (!only) await act(async () => scope.click());
+  await act(async () => submit().click());
+  expect(dispatchMock).toHaveBeenCalledWith("repo:fork", expect.objectContaining({
+    defaultBranchOnly: only
+  }));
+});
+
 it("keeps the original as the default when no fork exists, and forks on request", async () => {
   mockForge(preflight());
   await openAndPick();
