@@ -45,6 +45,11 @@ export type NoteRepositoryCheckedOptions = {
   /** True when initiated directly by the user for this single repository
    *  (promotes it in MRU and resets backoff). Bulk sync passes false. */
   userAction?: boolean;
+  /** True when this completion reused an already-recorded leader/cooldown sync
+   *  for the same canonical repository. Registers `worktreeKeys` freshness
+   *  without double-advancing backoff, moving `lastCheckedAt`, or invalidating
+   *  cached answers. */
+  coalesced?: boolean;
   /** Exact worktree keys (`worktreeId\0branch`) covered by a targeted sync so
    *  selecting them within `REMOTE_SELECTED_FRESH_MS` skips redundant SSH. */
   worktreeKeys?: readonly string[];
@@ -77,7 +82,7 @@ type Dependencies = {
   isFocused: () => boolean;
   now?: () => number;
   keyFor?: (id: string) => string;
-  repositoryFor?: (id: string) => string;
+  repositoryFor?: (id: string) => string | null;
   /** Normalize a repository id passed to lifecycle/freshness hooks into the
    *  same canonical repository key returned by `repositoryFor`. */
   resolveRepository?: (repository: string) => string;
@@ -157,10 +162,15 @@ export class RemoteTipChecker {
     return this.deps.resolveRepository?.(repository) ?? repository;
   }
 
-  private repository(id: string): string {
-    return this.deps.repositoryFor !== undefined
-      ? this.normalizeRepo(this.deps.repositoryFor(id))
-      : this.key(id);
+  private repository(id: string): string | null {
+    if (this.deps.repositoryFor === undefined) return this.key(id);
+    const raw = this.deps.repositoryFor(id);
+    return raw === null ? null : this.normalizeRepo(raw);
+  }
+
+  private hasActiveDirectBatch(repository: string): boolean {
+    const batch = this.directBatches.get(repository);
+    return batch !== undefined && batch.entries.some((entry) => !entry.canceled);
   }
 
   private ensureRepoState(repository: string): RepoState {
@@ -220,6 +230,7 @@ export class RemoteTipChecker {
     const interacted: Array<{ repository: string; at: number; seq: number }> = [];
     for (const [repository, state] of this.repoState) {
       if (state.lastInteractedAt === -Infinity) continue;
+      if (this.removalLocks.has(repository)) continue;
       interacted.push({ repository, at: state.lastInteractedAt, seq: state.interactionSeq });
     }
     interacted.sort((a, b) => (b.at !== a.at ? b.at - a.at : b.seq - a.seq));
@@ -285,7 +296,9 @@ export class RemoteTipChecker {
   /** Record direct user interaction with a repository (promotes it in the
    *  top-5 MRU list and resets its backoff ladder to the initial step). */
   noteUserInteraction(repository: string): void {
+    if (this.stopped) return;
     const canonical = this.normalizeRepo(repository);
+    if (this.removalLocks.has(canonical)) return;
     const now = this.now();
     const state = this.ensureRepoState(canonical);
     state.lastInteractedAt = now;
@@ -307,6 +320,10 @@ export class RemoteTipChecker {
     const key = this.key(id);
     const repository = this.repository(id);
     const now = this.now();
+
+    if (repository === null || this.stopped || this.removalLocks.has(repository)) {
+      return { result: Promise.resolve(ok({ status: "superseded" })), cancel: () => undefined };
+    }
 
     // Hover no longer triggers remote SSH checks.
     if (reason === "hover") {
@@ -339,10 +356,6 @@ export class RemoteTipChecker {
         };
       }
       existing.cancel(); // Move this member to the direct lane, retaining its siblings.
-    }
-
-    if (this.stopped || this.removalLocks.has(repository)) {
-      return { result: Promise.resolve(ok({ status: "superseded" })), cancel: () => undefined };
     }
 
     if (immediate) {
@@ -449,8 +462,28 @@ export class RemoteTipChecker {
    *  refreshed this repository so neither ambient polls nor an immediate
    *  selection check fires a redundant ls-remote. */
   noteRepositoryChecked(repository: string, options: NoteRepositoryCheckedOptions = {}): void {
+    if (this.stopped) return;
     const canonical = this.normalizeRepo(repository);
+    if (this.removalLocks.has(canonical)) return;
     const now = this.now();
+
+    if (options.coalesced === true) {
+      if (options.worktreeKeys !== undefined) {
+        const existing = this.repoState.get(canonical);
+        const syncedAt =
+          existing !== undefined &&
+          Number.isFinite(existing.lastCheckedAt) &&
+          now - existing.lastCheckedAt >= 0 &&
+          now - existing.lastCheckedAt < REMOTE_SELECTED_FRESH_MS
+            ? existing.lastCheckedAt
+            : now;
+        for (const worktreeKey of options.worktreeKeys) {
+          this.syncedKeys.set(worktreeKey, { at: syncedAt, repository: canonical });
+        }
+      }
+      return;
+    }
+
     const full = options.full ?? (options.worktreeKeys === undefined);
     const changed = options.changed === true;
     const userAction = options.userAction === true;
@@ -501,10 +534,12 @@ export class RemoteTipChecker {
     this.removalLocks.set(canonical, (this.removalLocks.get(canonical) ?? 0) + 1);
     try {
       this.invalidateRepository(canonical);
+      this.repoState.delete(canonical);
       this.deps.onLockForRemoval?.(canonical);
       while (this.running.has(canonical)) {
         await this.running.get(canonical);
       }
+      this.repoState.delete(canonical);
     } catch (cause) {
       decrement();
       throw cause;
@@ -551,8 +586,10 @@ export class RemoteTipChecker {
     const byRepo = new Map<string, string[]>();
     for (const id of ids) {
       const repository = this.repository(id);
+      if (repository === null) continue;
       if (!eligibleRank.has(repository)) continue;
       if (this.removalLocks.has(repository)) continue;
+      if (this.running.has(repository) || this.hasActiveDirectBatch(repository)) continue;
       if (this.deps.isExternalSyncActive?.(repository) === true) continue;
       if (!this.isAmbientDue(repository, now)) continue;
       const list = byRepo.get(repository) ?? [];
@@ -686,7 +723,7 @@ export class RemoteTipChecker {
         }
         entry.resolve(answer);
       }
-      if (learned) {
+      if (learned && !this.stopped && !this.removalLocks.has(batch.repository)) {
         const state = this.ensureRepoState(batch.repository);
         state.lastCheckedAt = finishedAt;
         const userInteractedMidFlight = state.interactionSeq > startedInteractionSeq;

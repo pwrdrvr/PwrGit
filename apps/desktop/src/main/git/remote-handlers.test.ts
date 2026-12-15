@@ -414,6 +414,148 @@ describe("remote handlers", () => {
     }
   });
 
+  it("checks pause state and acquires locks across every distinct repoId in a canonical batch", async () => {
+    vi.useFakeTimers();
+    let pauseSibling = true;
+    const db = {
+      prepare: (sql: string) => ({
+        get: (id: string) => {
+          if (sql.includes("automatic_sync_pauses")) {
+            return id === "repo-b" && pauseSibling ? { paused: 1 } : undefined;
+          }
+          if (sql.includes("FROM worktrees")) {
+            return id === "wt-a"
+              ? { path: "/repos/shared", repoId: "repo-a", branch: "main" }
+              : { path: "/repos/shared", repoId: "repo-b", branch: "topic" };
+          }
+          return { path: "/repos/shared", name: id, profileId: id };
+        }
+      })
+    } as unknown as DB;
+    const operations = new WorktreeOperationQueue();
+    let fetchRan = false;
+    vi.mocked(checkSelectedRemoteTips).mockImplementation(async (_git, _path, _branch, _parent, exclusive) =>
+      exclusive(async () => {
+        fetchRan = true;
+        return ok("checked" as const);
+      })
+    );
+    const bus = new CommandBus();
+    const checker = registerRemoteHandlers(bus, db, {
+      refreshWorktree: vi.fn(),
+      refreshRepoWorktrees: vi.fn()
+    }, operations);
+    let releaseRepoB!: () => void;
+    try {
+      // 1. repo-a is first in the batch and unpaused, repo-b is paused -> ambient batch must pause.
+      checker.noteUserInteraction("repo-a");
+      checker.report(1, ["wt-a", "wt-b"]);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(checkSelectedRemoteTips).not.toHaveBeenCalled();
+
+      // 2. Unpause repo-b, hold repo-b's repository lock, and trigger a canonical batch
+      // starting with wt-a (repo-a) + wt-b (repo-b). `exclusive` must wait for repo-b's lock.
+      pauseSibling = false;
+      const heldB = operations.runRepository("repo-b", () => new Promise<void>((resolve) => {
+        releaseRepoB = resolve;
+      }));
+      checker.report(1, ["wt-a", "wt-b"]);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(checkSelectedRemoteTips).toHaveBeenCalledTimes(2);
+      expect(fetchRan).toBe(false);
+
+      releaseRepoB();
+      await heldB;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchRan).toBe(true);
+    } finally {
+      releaseRepoB?.();
+      checker.stop();
+    }
+  });
+
+  it("scopes remote:pull and remote:fetch freshness to the synced worktree rather than marking all remotes fresh", async () => {
+    vi.useFakeTimers();
+    const db = {
+      prepare: (sql: string) => ({
+        get: (id: string) => {
+          if (sql.includes("automatic_sync_pauses")) return undefined;
+          if (sql.includes("FROM worktrees")) {
+            return id === "wt-1"
+              ? { path: "/repos/multi/wt-1", repoId: "repo-1", branch: "main" }
+              : { path: "/repos/multi/wt-2", repoId: "repo-1", branch: "upstream-branch" };
+          }
+          return { path: "/repos/multi", name: "multi", profileId: "profile-a" };
+        }
+      })
+    } as unknown as DB;
+    vi.mocked(checkSelectedRemoteTips).mockResolvedValue(ok("checked"));
+    const bus = new CommandBus();
+    const checker = registerRemoteHandlers(bus, db, {
+      refreshWorktree: vi.fn(async () => undefined),
+      refreshRepoWorktrees: vi.fn()
+    }, new WorktreeOperationQueue());
+    try {
+      // remote:fetch on wt-1 marks wt-1 fresh, NOT wt-2 (which may track another remote).
+      expect((await bus.dispatch("remote:fetch", { worktreeId: "wt-1" })).ok).toBe(true);
+      expect(await bus.dispatch("remote:checkSelected", { worktreeId: "wt-1" })).toEqual(ok({ status: "checked" }));
+      expect(checkSelectedRemoteTips).toHaveBeenCalledTimes(0);
+      expect(await bus.dispatch("remote:checkSelected", { worktreeId: "wt-2" })).toEqual(ok({ status: "checked" }));
+      expect(checkSelectedRemoteTips).toHaveBeenCalledTimes(1);
+
+      // remote:pull on wt-1 marks wt-1 fresh, NOT wt-2 (advance past wt-2's own cached answer).
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect((await bus.dispatch("remote:pull", { worktreeId: "wt-1" })).ok).toBe(true);
+      expect(await bus.dispatch("remote:checkSelected", { worktreeId: "wt-1" })).toEqual(ok({ status: "checked" }));
+      expect(checkSelectedRemoteTips).toHaveBeenCalledTimes(1);
+      expect(await bus.dispatch("remote:checkSelected", { worktreeId: "wt-2" })).toEqual(ok({ status: "checked" }));
+      expect(checkSelectedRemoteTips).toHaveBeenCalledTimes(2);
+    } finally {
+      checker.stop();
+    }
+  });
+
+  it("returns worktree errors directly on remote:checkSelected without burning an MRU slot", async () => {
+    vi.useFakeTimers();
+    const db = {
+      prepare: (sql: string) => ({
+        get: (id: string) => {
+          if (sql.includes("automatic_sync_pauses")) return undefined;
+          if (sql.includes("FROM worktrees")) {
+            if (id === "wt-missing") return { path: "/repos/gone", repoId: "repo-gone", branch: "main", missing: 1 };
+            if (id === "wt-unknown") return undefined;
+            return { path: `/repos/${id}`, repoId: `repo-${id}`, branch: "main" };
+          }
+          return { path: `/repos/${id}`, name: id, profileId: "profile-a" };
+        }
+      })
+    } as unknown as DB;
+    vi.mocked(checkSelectedRemoteTips).mockResolvedValue(ok("checked"));
+    const bus = new CommandBus();
+    const checker = registerRemoteHandlers(bus, db, {
+      refreshWorktree: vi.fn(),
+      refreshRepoWorktrees: vi.fn()
+    }, new WorktreeOperationQueue());
+    try {
+      for (let i = 1; i <= 5; i += 1) {
+        checker.noteUserInteraction(`repo-w${i}`);
+        await vi.advanceTimersByTimeAsync(10);
+      }
+      const missingRes = await bus.dispatch("remote:checkSelected", { worktreeId: "wt-missing" });
+      expect(missingRes.ok).toBe(false);
+      const unknownRes = await bus.dispatch("remote:checkSelected", { worktreeId: "wt-unknown" });
+      expect(unknownRes.ok).toBe(false);
+      expect(checkSelectedRemoteTips).not.toHaveBeenCalled();
+
+      // w1 (the oldest of the 5 live repos) must STILL be in the top-5 MRU cap.
+      checker.report(1, ["w1"]);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(vi.mocked(checkSelectedRemoteTips).mock.calls.map(([, path]) => path)).toEqual(["/repos/w1"]);
+    } finally {
+      checker.stop();
+    }
+  });
+
   it("retries a selected check joined to a paused ambient check", async () => {
     vi.useFakeTimers();
     let paused = false;

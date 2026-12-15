@@ -634,7 +634,7 @@ export function registerRemoteHandlers(
     // `resolveRepository` canonicalizes each repoId to its physical `.git` common dir.
     repositoryFor: (id) => {
       const row = worktreeOf(id);
-      return row.ok ? row.value.repoId : `missing:${id}`;
+      return row.ok ? row.value.repoId : null;
     },
     check: async (ids, request) => {
       const answers = new Map<string, RemoteCheckAnswer>();
@@ -647,6 +647,7 @@ export function registerRemoteHandlers(
       }
       const first = worktrees[0];
       if (first === undefined) return answers;
+      const distinctRepoIds = [...new Set(worktrees.map((w) => w.repoId))].sort();
       const repo = repoOf(first.repoId);
       const canonical = canonicalRepoKey(first.repoId);
       const finishAll = (status: AutoCheckStatus | "paused"): typeof answers => {
@@ -657,7 +658,9 @@ export function registerRemoteHandlers(
       // Ambient tip checks can fetch refspecs and refresh checkout status.
       // Selection is a direct request to check this checkout.
       const automatic = request.reason !== "selected" && request.reason !== "hover";
-      if (automatic && automaticSyncPauses.isPaused(first.repoId)) return finishAll("paused");
+      const isAnyPaused = (): boolean =>
+        distinctRepoIds.some((repoId) => automaticSyncPauses.isPaused(repoId));
+      if (automatic && isAnyPaused()) return finishAll("paused");
       const controller = new AbortController();
       const superseded = () => finishAll(controller.signal.reason === AUTO_CHECK_PAUSED ? "paused" : "superseded");
       const aborts = autoCheckAborts.get(canonical) ?? new Set();
@@ -667,11 +670,18 @@ export function registerRemoteHandlers(
       const signal = AbortSignal.any([controller.signal, timeout]);
       const git = controlledGit(execGit, { signal });
       let waitedForLock = false;
+      const runAllRepositories = <T>(repoIds: readonly string[], run: () => Promise<T>): Promise<T> => {
+        const next = (index: number): Promise<T> =>
+          index >= repoIds.length
+            ? run()
+            : operations.runRepository(repoIds[index]!, () => next(index + 1));
+        return next(0);
+      };
       const exclusive = <T>(run: () => Promise<T>): Promise<T> => {
         const queuedAt = Date.now();
-        return operations.runRepository(first.repoId, () => {
+        return runAllRepositories(distinctRepoIds, () => {
           if (Date.now() - queuedAt > 250) waitedForLock = true;
-          if (automatic && automaticSyncPauses.isPaused(first.repoId)) {
+          if (automatic && isAnyPaused()) {
             controller.abort(AUTO_CHECK_PAUSED);
             throw controller.signal.reason;
           }
@@ -835,9 +845,11 @@ export function registerRemoteHandlers(
     return result;
   });
 
-  bus.register("remote:checkSelected", (req) =>
-    tipChecker.request(req.worktreeId, req.intent ?? "selected").result
-  );
+  bus.register("remote:checkSelected", (req) => {
+    const live = worktreeOf(req.worktreeId);
+    if (!live.ok) return live;
+    return tipChecker.request(req.worktreeId, req.intent ?? "selected").result;
+  });
 
   // Ordinary sync successes log at info; Pull adds live phase/failure details
   // below because a long-running command cannot wait for command-bus logging.
@@ -902,11 +914,9 @@ export function registerRemoteHandlers(
     refreshIdentity?.(worktree.repoId);
     refresher.refreshWorktree(req.worktreeId);
     tipChecker.noteRepositoryChecked(worktree.repoId, {
-      full: req.remotes === undefined,
+      full: false,
       userAction: true,
-      ...(req.remotes !== undefined
-        ? { worktreeKeys: [`${req.worktreeId}\0${worktree.branch ?? ""}`] }
-        : {})
+      worktreeKeys: [`${req.worktreeId}\0${worktree.branch ?? ""}`]
     });
     fetchCoordinator?.recordManualFetch(worktree.path, {
       ...(asked.length > 0 ? { remoteNames: asked } : {}),
@@ -1620,8 +1630,9 @@ export function registerRemoteHandlers(
       // After finish: the check skips a repository with a live activity.
       if (synced) {
         tipChecker.noteRepositoryChecked(worktree.repoId, {
-          full: true,
-          userAction: true
+          full: false,
+          userAction: true,
+          worktreeKeys: [`${worktreeId}\0${worktree.branch ?? ""}`]
         });
         fetchCoordinator?.recordManualFetch(worktree.path, {
           repoId: worktree.repoId
