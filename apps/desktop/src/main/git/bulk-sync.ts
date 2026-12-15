@@ -29,7 +29,7 @@ import { formatPullDuration, PullWatchdog } from "./pull-watchdog";
 import {
   BULK_OPERATION_STATE_PATHS, HEAD_REVISIONS, readBulkSyncSnapshot, readBulkSyncRefs, readFetchRefs,
   readLinkedCheckoutTracking, bulkSyncRefsChanged, remoteTipsUnchanged, inspectReadOnlyWorktree,
-  inspectScheduledWorktree, type BulkSyncSnapshot
+  inspectScheduledWorktree, type BulkSyncSnapshot, type BulkSyncRef
 } from "./bulk-sync-preflight";
 import {
   parseGitBoolean,
@@ -1055,7 +1055,8 @@ async function inspectWorktree(
   fetched: ReadonlyMap<string, BulkSyncRemoteResult>,
   reviewedFetches: ReadonlyMap<string, ReviewedRemoteFetch>,
   report: (detail: string) => void,
-  expected?: ReadyWorktree
+  expected?: ReadyWorktree,
+  planned?: BulkSyncRef
 ): Promise<WorktreeInspection> {
   report("Checking for uncommitted changes…");
   const status = await checked(
@@ -1180,10 +1181,20 @@ async function inspectWorktree(
       })
     };
   }
+  const changedSinceSelection = (): WorktreeInspection => ({
+    kind: "result",
+    value: worktreeResult(worktree, {
+      branch, outcome: "skipped", reason: "unsafe_state",
+      message: "The checkout or its upstream changed after branch selection."
+    })
+  });
+  if (planned && (planned.name !== branchPrefix + branch || planned.oid !== head)) {
+    return changedSinceSelection();
+  }
   // Git can resolve an absent upstream through a differently-cased loose
   // ref. Compare its configured destination before looking up its commit.
   let upstreamRef = "@{u}";
-  if (reviewedFetches.size > 0) {
+  if (planned || reviewedFetches.size > 0) {
     const branchRef = `refs/heads/${branch}`;
     const tracking = await checked(git, [
       "for-each-ref", "--format=%(refname)%00%(upstream:remotename)%00%(upstream)%00%(upstream:remoteref)", branchRef
@@ -1192,6 +1203,9 @@ async function inspectWorktree(
     const row = tracking.value.stdout.split("\n").find((line) => line.startsWith(`${branchRef}\0`));
     if (row === undefined) return unsafeProbe(worktree, "Git could not verify the checked-out branch.");
     const [, remote = "", upstream = "", source = ""] = row.split("\0");
+    if (planned && (planned.remote !== remote || planned.upstream !== upstream || planned.remoteRef !== source)) {
+      return changedSinceSelection();
+    }
     const partial = reviewedFetches.get(remote);
     if (partial !== undefined) {
       const blocked = reviewedFetchBlock(partial, upstream, source);
@@ -1398,14 +1412,15 @@ async function softPullWorktree(
   fetched: ReadonlyMap<string, BulkSyncRemoteResult>,
   reviewedFetches: ReadonlyMap<string, ReviewedRemoteFetch>,
   signal: AbortSignal | undefined,
-  report: (detail: string) => void
+  report: (detail: string) => void,
+  planned?: BulkSyncRef
 ): Promise<BulkSyncWorktreeResult> {
   const cancelled = (): BulkSyncWorktreeResult => worktreeResult(worktree, {
     outcome: "cancelled", reason: "cancelled",
     message: "Cancelled before the fast-forward started."
   });
   if (isAborted(signal)) return cancelled();
-  const first = await inspectWorktree(git, worktree, fetched, reviewedFetches, report);
+  const first = await inspectWorktree(git, worktree, fetched, reviewedFetches, report, undefined, planned);
   if (isAborted(signal)) return cancelled();
   if (first.kind === "result") return first.value;
 
@@ -1414,7 +1429,7 @@ async function softPullWorktree(
   const second = await inspectWorktree(
     git, worktree, fetched, reviewedFetches,
     (detail) => report(`Rechecking before update: ${detail}`),
-    first.value
+    first.value, planned
   );
   if (isAborted(signal)) return cancelled();
   if (second.kind === "result") return second.value;
@@ -1670,6 +1685,7 @@ async function syncRepo(
       didNetworkFetch: false
     };
   }
+  const plannedCheckouts = new Map<string, BulkSyncRef>();
   const selectedPaths = new Set<string>();
   const watchOnlyPaths = new Set<string>();
   let targetedPlans: Map<string, TargetedRemotePlan> | null = null;
@@ -1688,7 +1704,15 @@ async function syncRepo(
       ...(knownAbsentRefs === undefined || knownAbsentRefs.size === 0 ? {} : { knownAbsentRefs }),
       skipGoneUpstreams: automatic
     });
-    if (repo.selection) repo.selection.selectedPaths = selectedPaths;
+    if (repo.selection) {
+      repo.selection.selectedPaths = selectedPaths;
+      // Save the pre-network checkout and route. The post-fetch snapshot
+      // may already describe a replacement branch using the same upstream.
+      for (const path of selectedPaths) {
+        const ref = snapshot.checkouts.get(path)!;
+        plannedCheckouts.set(path, { ...ref, ...worktreeOverrides?.get(path) });
+      }
+    }
   }
 
   const reviewedFetches = new Map<string, ReviewedRemoteFetch>();
@@ -1816,7 +1840,9 @@ async function syncRepo(
   if (beforeFetch !== null && anyFetched) {
     const afterFetch = await readFetchRefs(git, repo.path);
     if (afterFetch !== null) refsChanged = beforeFetch !== afterFetch;
-  } else if (automatic && options.mode === "fetch" && snapshot !== null && anyFetched) {
+  } else if ((automatic || repo.selection) && options.mode === "fetch" && snapshot !== null && anyFetched) {
+    // Manual Fetch recent has the same preflight snapshot as the timer.
+    // Confirm changes before scheduling status/index work for every checkout.
     const afterRefs = await readBulkSyncRefs(git, repo.path);
     if (afterRefs !== null) refsChanged = bulkSyncRefsChanged(snapshot.refs, afterRefs.refs);
   }
@@ -1869,7 +1895,9 @@ async function syncRepo(
         if (isAborted(options.signal)) return worktreeResult(worktree, {
           outcome: "cancelled", reason: "cancelled", message: "Cancelled before this worktree was checked."
         });
-        const allowFork = maySyncFork && !watchOnlyPaths.has(resolve(worktree.path));
+        const path = resolve(worktree.path);
+        const planned = plannedCheckouts.get(path);
+        const allowFork = maySyncFork && !watchOnlyPaths.has(path);
         const checkFork =
           allowFork &&
           repo.forkSync !== undefined &&
@@ -1891,7 +1919,8 @@ async function syncRepo(
             options.signal,
             reportWorktree,
             runRepoPush,
-            automatic
+            automatic,
+            planned
           );
           if (forked !== null) return forked;
           if (automatic && checkFork && !isAborted(options.signal)) {
@@ -1899,7 +1928,7 @@ async function syncRepo(
             if (readOnly !== null && !isAborted(options.signal)) return worktreeResult(worktree, readOnly);
           }
         }
-        return softPullWorktree(git, exec, worktree, fetchedByName, reviewedFetches, options.signal, reportWorktree);
+        return softPullWorktree(git, exec, worktree, fetchedByName, reviewedFetches, options.signal, reportWorktree, planned);
       });
       report({ worktreeResult: result });
       return result;
@@ -2289,7 +2318,7 @@ export async function fetchButtonBranches(
       const only = { ...review, fetchedRefs: new Map([[route.upstream, route.remoteRef]]) };
       updates.push(await lock(w.id, () => softPullWorktree(
         watchedGit(exec, signal), exec, w, new Map([[route.remote, fetched]]),
-        new Map([[route.remote, only]]), signal, () => {}
+        new Map([[route.remote, only]]), signal, () => {}, { ...ref, ...route }
       )));
     }
     return updates;

@@ -135,9 +135,7 @@ export function reviewedCoversTargetedPlan(
   if (reviewed === undefined || !reviewed.targeted) return true;
   return plan.refs.every(
     (target) =>
-      reviewed.fetchedRefs.has(target.destination) ||
-      reviewed.absentRefs?.has(target.destination) === true ||
-      reviewed.heldBackRefs.has(target.destination)
+      (reviewed.requestedRefs ?? reviewed.fetchedRefs).get(target.destination) === target.source
   );
 }
 

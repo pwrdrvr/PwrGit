@@ -541,6 +541,7 @@ export function planTargetedReviewedFetch(
     refspecs,
     prune,
     targeted: true,
+    requestedRefs: new Map(targets.map(({ destination, source }) => [destination, source])),
     ...(missingTargets.length > 0
       ? { absentRefs: new Set(missingTargets.map((target) => target.destination)) }
       : {}),

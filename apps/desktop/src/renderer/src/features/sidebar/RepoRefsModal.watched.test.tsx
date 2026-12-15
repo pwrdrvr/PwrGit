@@ -232,6 +232,24 @@ describe("Watch on remote rows", () => {
     expect(showErrorToast).not.toHaveBeenCalled();
   });
 
+  it("keeps the newest intent through a watch, unwatch, watch sequence", async () => {
+    const replies: Array<(value: unknown) => void> = [];
+    setTracking = () => new Promise(done => replies.push(done));
+    await show("branches");
+    const eye = () => labelled("Watch origin/feature/x")!;
+    for (let i = 0; i < 3; i++) await act(async () => eye().click());
+    expect(replies).toHaveLength(3);
+    // Main has committed both the add and removal by the time the first
+    // reply triggers a read. The last add is still validating its remote.
+    await act(async () => replies[0]!(ok({ changed: true })));
+    expect(eye().getAttribute("aria-pressed")).toBe("true");
+    await act(async () => replies[1]!(ok({ changed: true })));
+    expect(eye().getAttribute("aria-pressed")).toBe("true");
+    watched.push({ remote: "origin", branch: "feature/x" });
+    await act(async () => replies[2]!(ok({ changed: true })));
+    expect(eye().getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("puts the eye back and names the repository when main refuses", async () => {
     setTracking = async () => err({ code: "git_failed", message: "config is locked" });
     await show("remotes");
@@ -356,6 +374,25 @@ describe("Watched tab", () => {
     await settle(260);
     expect(tab("Branches").classList.contains("is-active")).toBe(true);
     expect(labelled("Watch origin/feature/x")).not.toBeNull();
+  });
+
+  it("coalesces overlapping watch notifications and renders the last answer", async () => {
+    await show("watched");
+    const before = listReads();
+    const count = 10;
+    const notify = () => {
+      for (const handler of handlers.get("repo:trackedBranchesChanged") ?? []) {
+        (handler as Handler)({ repoId: "repo-1", profileId: "profile-1" });
+      }
+    };
+    await act(async () => {
+      for (let i = 0; i < count; i++) {
+        watched.push({ remote: "origin", branch: "topic-" + i });
+        notify();
+      }
+    });
+    expect(rows()).toHaveLength(count + 4);
+    expect(listReads() - before).toBeLessThanOrEqual(2);
   });
 
   it("re-reads only for this repository's own change event", async () => {

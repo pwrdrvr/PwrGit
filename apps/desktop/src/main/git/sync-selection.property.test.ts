@@ -2,11 +2,12 @@ import { resolve } from "node:path";
 import { ok, RECENT_MS } from "@pwrgit/shared";
 import fc from "fast-check";
 import { expect, it, vi } from "vitest";
+import { reviewedCoversTargetedPlan } from "./auto-fetch-coordinator";
 import { CommandBus } from "../command-bus";
 import { openDatabase } from "../persistence/db";
 import { emitEvent } from "../ipc";
 import { buttonSelection, registerBranchTracking, type BranchSelection } from "./sync-selection";
-import { planTargetedRemoteRefs } from "./bulk-targeted-fetch";
+import { planTargetedRemoteRefs, planTargetedReviewedFetch } from "./bulk-targeted-fetch";
 import type { BulkSyncSnapshot } from "./bulk-sync-preflight";
 
 vi.mock("../ipc", () => ({ emitEvent: vi.fn() }));
@@ -123,4 +124,43 @@ it("a watch alone cannot enroll an idle checkout in fork sync or pull another id
   expect(selectedPaths).toEqual(new Set(["/live", "/watched"]));
   expect(watchOnlyPaths).toEqual(new Set(["/watched"]));
   expect(plans.get("upstream")?.kind).toBe("skip");
+});
+
+it("requires the same source when reusing a fetch after a custom mapping change", () => {
+  const destination = "refs/remotes/team/stable";
+  const ref = (branch: string) => ({ source: "refs/heads/" + branch, destination });
+  for (const review of [
+    planTargetedReviewedFetch([ref("release")], []),
+    planTargetedReviewedFetch([ref("release")], [], new Map()),
+    planTargetedReviewedFetch([ref("release")], [{ name: destination, symbolic: true, oid: "" }])
+  ]) {
+    expect(reviewedCoversTargetedPlan(review, { kind: "targeted", refs: [ref("release")] })).toBe(true);
+    expect(reviewedCoversTargetedPlan(review, { kind: "targeted", refs: [ref("next")] })).toBe(false);
+  }
+});
+
+it("invalidates repository membership only on the first watch and last removal", async () => {
+  const db = openDatabase(":memory:");
+  try {
+    db.exec(`
+      INSERT INTO profiles (id, name, email) VALUES ('p','One','a@test.invalid'), ('q','Two','b@test.invalid');
+      INSERT INTO repos (id, profile_id, name, path) VALUES ('a','p','app','/a'), ('b','q','app','/b');
+      INSERT INTO tracked_branches VALUES ('b','origin','other');
+    `);
+    const bus = new CommandBus();
+    registerBranchTracking(bus, db);
+    bus.register("repo:remotes", () => ok([{ name: "origin", fetchUrl: "/local", pushUrl: "/local" }]));
+    vi.mocked(emitEvent).mockClear();
+    const count = 10;
+    for (const tracked of [true, false]) {
+      for (let i = 0; i < count; i++) {
+        expect(await bus.dispatch("repo:setBranchTracking", {
+          repoId: "a", remote: "origin", branch: "topic-" + i, tracked
+        })).toEqual(ok({ changed: true }));
+      }
+    }
+    const calls = vi.mocked(emitEvent).mock.calls;
+    expect(calls.filter(([name]) => name === "repo:trackedBranchesChanged")).toHaveLength(2 * count);
+    expect(calls.filter(([name]) => name === "repo:changed")).toHaveLength(2);
+  } finally { db.close(); }
 });

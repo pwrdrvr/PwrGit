@@ -205,6 +205,18 @@ records freshness for Reset to Remote while preserving `FETCH_HEAD`.
 
 ### Worktree batching checks
 
+A second probe followed Fetch recent through the actual indexer and worktree
+state refresh in a packed disposable repository. There were 5, 10 and 20
+checkouts following one watched branch on a local bare remote. A warm fetch
+with no changes took 31, 41 and 73 Git processes before ref comparison and
+6 at each size afterward, including one fetch. The post-fetch comparison
+replaced 5, 10 and 20 status calls with one repository ref read. When the
+publisher advanced the watched tip, all affected checkouts still refreshed.
+That pass took 31, 41 and 72 processes before and 38, 47 and 82 afterward
+with less cached state from the preceding unchanged runs. The comparison
+saves work on unchanged runs. These are call counts with tag checks off
+and IPC recorded at the main-process boundary, excluding rendering.
+
 A disposable packed-ref repository with 10, 20 and 40 active checkouts,
 one watched remote-only branch and one unreachable unrelated remote took
 one fetch of 11, 21 and 21 tips respectively on each of the two buttons,

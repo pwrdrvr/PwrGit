@@ -646,7 +646,7 @@ describe("bulk pull remote preflight, with Git as the oracle", () => {
   });
 
   it.each([
-    "current", "pending", "tag-only", "manual-fetch", "scheduled-fetch", "scheduled-tag-only",
+    "current", "pending", "tag-only", "manual-fetch", "recent-fetch", "advanced-recent-fetch", "scheduled-fetch", "scheduled-tag-only",
     "scheduled-symbolic", "scheduled-chain", "scheduled-custom", "scheduled-prune", "scheduled-uncertain"
   ])("refreshes family state according to the ref comparison (%s)", async (scenario) => {
     const f = fixture();
@@ -655,7 +655,8 @@ describe("bulk pull remote preflight, with Git as the oracle", () => {
     const automatic = scenario.startsWith("scheduled-");
     const mode = scenario.endsWith("fetch") || automatic ? "fetch" : "soft-pull";
     const uncertain = scenario === "scheduled-uncertain";
-    const expectedChange = false; // Neither custom side mappings nor symbolic aliases are targets.
+    const expectedChange = scenario === "advanced-recent-fetch";
+    if (expectedChange) f.advance();
     const fetchedChanges = expectedChange || uncertain || scenario === "manual-fetch";
     if (pending) {
       f.advance();
@@ -710,7 +711,8 @@ describe("bulk pull remote preflight, with Git as the oracle", () => {
       const bus = new CommandBus();
       registerBulkSyncHandlers(bus, db, refresher, new WorktreeOperationQueue(), indexer, identity);
       const result = await bus.dispatch("remote:bulkSync", {
-        profileId: mine, operationId: "profile", mode, automatic, repoIds: [f.input.id, "other"]
+        profileId: mine, operationId: "profile", mode, automatic,
+        ...(scenario === "manual-fetch" ? {} : { repoIds: [f.input.id, "other"] })
       });
       expect(result.ok).toBe(true);
       if (result.ok) {

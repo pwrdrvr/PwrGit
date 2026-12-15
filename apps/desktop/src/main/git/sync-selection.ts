@@ -44,13 +44,19 @@ export function registerBranchTracking(bus: CommandBus, db: DB): void {
       }
       const repo = db.prepare("SELECT profile_id FROM repos WHERE id = ?").get(repoId) as { profile_id: string } | undefined;
       if (!repo) return err({ kind: "validation", code: "unknown_repo", message: "Repository not found." });
+      // The sidebar only needs to know membership in Recent. The primary
+      // key lets SQLite stop at the first row, even for a large watchlist.
+      const hasWatches = () => !!db.prepare("SELECT 1 FROM tracked_branches WHERE repo_id = ? LIMIT 1").get(repoId);
+      const hadWatches = tracked && hasWatches();
       const changed = db.prepare(tracked
         ? "INSERT OR IGNORE INTO tracked_branches (repo_id, remote, branch) VALUES (?, ?, ?)"
         : "DELETE FROM tracked_branches WHERE repo_id = ? AND remote = ? AND branch = ?"
       ).run(repoId, remote, branch).changes !== 0;
       if (changed) {
         emitEvent("repo:trackedBranchesChanged", { repoId, profileId: repo.profile_id });
-        emitEvent("repo:changed", { repoIds: [repoId], profileId: repo.profile_id });
+        if (tracked ? !hadWatches : !hasWatches()) {
+          emitEvent("repo:changed", { repoIds: [repoId], profileId: repo.profile_id });
+        }
       }
       return ok({ changed });
     })

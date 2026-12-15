@@ -23,7 +23,7 @@ import {
   HEAD_REVISIONS,
   probePullCheckout,
   pullBlockMessages,
-  type BulkSyncSnapshot
+  type BulkSyncSnapshot, type BulkSyncRef
 } from "./bulk-sync-preflight";
 import {
   pushBranchWithLease,
@@ -431,7 +431,8 @@ export async function tryBulkForkSync(
   signal: AbortSignal | undefined,
   report: (detail: string) => void,
   runRepoPush: <T>(operation: () => Promise<T>) => Promise<T>,
-  automatic = false
+  automatic = false,
+  planned?: BulkSyncRef
 ): Promise<BulkSyncWorktreeResult | null> {
   if (forkSync.mode === "tracked") return null;
   const cancelled = (): BulkSyncWorktreeResult =>
@@ -460,6 +461,13 @@ export async function tryBulkForkSync(
     return null;
   }
   const { source, tracked } = fork;
+  if (planned && (planned.name !== `refs/heads/${fork.branch}` || planned.oid !== fork.head ||
+      planned.remote !== tracked.remote || planned.upstream !== tracked.ref)) {
+    return worktreeResult(worktree, {
+      branch: fork.branch, outcome: "skipped", reason: "unsafe_state",
+      message: "The checkout or its upstream changed after branch selection."
+    });
+  }
   forkSync.onDiscoverSiblings?.(tracked.remote, source.remote);
 
   const blockedSource = reviewedFetchBlock(reviewedFetches.get(source.remote), source.ref);

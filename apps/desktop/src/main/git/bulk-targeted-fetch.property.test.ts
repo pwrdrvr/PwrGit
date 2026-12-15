@@ -502,6 +502,34 @@ describe("targeted bulk sync, with real Git as the oracle", () => {
     expect(git(f.local, "for-each-ref", "refs/remotes/origin/noise")).toBe("");
   });
 
+  it.each(["button", "scheduled"] as const)("keeps a replacement checkout untouched during %s pull", async mode => {
+    const f = createManyBranchRepo(1);
+    f.input.selection = { focusedPath: f.local, tracked: [{ remote: "origin", branch: "active-2" }], activity: new Map() };
+    git(f.wt2, "branch", "--track", "replacement", "origin/active-2");
+    const lock = async <T>(id: string, work: () => Promise<T>) => {
+      if (id === f.input.worktrees[1]!.id) git(f.wt2, "switch", "replacement");
+      return work();
+    };
+    const results = async () => {
+      if (mode === "button") {
+        const batch = await fetchButtonBranches(systemGit, f.input, new AbortController().signal);
+        if (!batch.ok) throw new Error(batch.error.message);
+        return batch.value.pullTracked(systemGit, lock);
+      }
+      const summary = await bulkSyncRepositories(systemGit, [f.input], {
+        ...scheduled, operationId: "switch", mode: "soft-pull", runWorktree: lock
+      });
+      return summary.results[0]!.worktrees;
+    };
+    const rows = await results();
+    expect(git(f.wt2, "branch", "--show-current")).toBe("replacement");
+    expect(git(f.wt2, "rev-parse", "origin/active-2")).toBe(f.newActive2);
+    expect(git(f.wt2, "rev-parse", "HEAD")).toBe(f.base);
+    expect(rows.find(row => row.worktreeId === f.input.worktrees[1]!.id)).toMatchObject({
+      outcome: "skipped", reason: "unsafe_state"
+    });
+  });
+
   it("keeps a watch available offline without guessing an upstream for the active branch", async () => {
     const f = createManyBranchRepo(2);
     git(f.local, "branch", "--unset-upstream");

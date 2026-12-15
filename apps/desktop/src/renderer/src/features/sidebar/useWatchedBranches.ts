@@ -47,46 +47,57 @@ export function useWatchedBranches({
     ReadonlyMap<string, { watched: WatchedBranch; on: boolean }>
   >(new Map());
 
-  // Only the newest read may write: a toggle's re-read and an event's can
-  // cross, and the older answer must not win.
-  const generation = useRef(0);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-
-  const load = useCallback(async (): Promise<void> => {
-    const stamp = ++generation.current;
-    setLoading(true);
-    const result = await dispatch("repo:trackedBranches", { repoId });
-    if (!mounted.current || stamp !== generation.current) return;
-    setLoading(false);
-    setLoaded(true);
-    if (!result.ok) {
-      setError(result.error.message);
-      return;
+  // A burst during a read needs just one trailing read. All writers wait
+  // for the same up-to-date snapshot before dropping optimistic changes.
+  const active = useRef<{ again: boolean; done: Promise<void> } | null>(null);
+  const load = useCallback((): Promise<void> => {
+    if (active.current) {
+      active.current.again = true;
+      return active.current.done;
     }
-    setError(null);
-    setListed(
-      Array.isArray(result.value)
-        ? sortWatched(
-            result.value.map(({ remote, branch }) => ({ remote, branch }))
-          )
-        : []
-    );
+    const pass = { again: false, done: Promise.resolve() };
+    active.current = pass;
+    setLoading(true);
+    pass.done = (async () => {
+      try {
+        do {
+          pass.again = false;
+          const result = await dispatch("repo:trackedBranches", { repoId });
+          if (active.current !== pass) return;
+          if (pass.again) continue;
+          setLoaded(true);
+          if (!result.ok) {
+            setError(result.error.message);
+            return;
+          }
+          setError(null);
+          setListed(Array.isArray(result.value) ? sortWatched(result.value) : []);
+        } while (pass.again);
+      } finally {
+        if (active.current === pass) {
+          active.current = null;
+          setLoading(false);
+        }
+      }
+    })();
+    return pass.done;
   }, [repoId]);
 
+  const scope = useRef<typeof load | undefined>(load);
   useEffect(() => {
     if (!enabled) return;
+    scope.current = load;
     void load();
-    return subscribe("repo:trackedBranchesChanged", (event) => {
+    const unsubscribe = subscribe("repo:trackedBranchesChanged", (event) => {
       if (event.profileId === profileId && event.repoId === repoId) {
         void load();
       }
     });
+    return () => {
+      unsubscribe();
+      active.current = null;
+      scope.current = undefined;
+    };
   }, [enabled, load, profileId, repoId]);
 
   const rows = useMemo(
@@ -105,7 +116,8 @@ export function useWatchedBranches({
   const setWatched = useCallback(
     async (watched: WatchedBranch, on: boolean): Promise<void> => {
       const key = watchKey(watched.remote, watched.branch);
-      setOverrides((current) => new Map(current).set(key, { watched, on }));
+      const intent = { watched, on };
+      setOverrides((current) => new Map(current).set(key, intent));
       const result = await dispatch("repo:setBranchTracking", {
         repoId,
         remote: watched.remote,
@@ -118,13 +130,13 @@ export function useWatchedBranches({
           message: result.error.message,
           subject: { repoId }
         });
-      } else {
+      } else if (scope.current === load) {
         await load();
       }
-      if (!mounted.current) return;
+      if (scope.current !== load) return;
       setOverrides((current) => {
         // A later toggle of the same branch owns the override now.
-        if (current.get(key)?.on !== on) return current;
+        if (current.get(key) !== intent) return current;
         const next = new Map(current);
         next.delete(key);
         return next;
