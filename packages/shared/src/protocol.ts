@@ -2153,11 +2153,12 @@ export interface Commands {
   };
   /**
    * Quiet, bounded check of the selected branch's tracked and fork-source
-   * tips. `superseded`: a fetch, pull or push on the repository stopped it,
-   * so it learned nothing — keep whatever was known before.
-   * Selection and deliberate hover use the immediate queue; periodic header
-   * checks share the background queue with visible rows. Direct interactions
-   * skip the TTL; viewport and periodic checks share a 60-second cooldown.
+   * tips. `superseded`: a fetch, pull, push, backoff/budget gate, or focus
+   * change stopped it, so it learned nothing — keep whatever was known before.
+   * Selection uses the immediate queue and skips SSH when the checkout/repo was
+   * already confirmed or synced within the freshness window; periodic checks
+   * share the bounded ambient queue (top-5 recently interacted repos,
+   * exponential backoff to pause when unchanged, and global token bucket).
    */
   "remote:checkSelected": {
     req: { worktreeId: string; intent?: "selected" | "hover" | "periodic" };

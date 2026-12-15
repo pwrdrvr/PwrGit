@@ -19,10 +19,18 @@ import { registerBulkSyncHandlers } from "./bulk-sync-handlers";
 import {
   AUTO_FETCH_COOLDOWN_MS,
   AutoFetchCoordinator,
-  KNOWN_ABSENT_REF_TTL_MS
+  KNOWN_ABSENT_REF_TTL_MS,
+  resolveCanonicalRepoKey
 } from "./auto-fetch-coordinator";
 import { execGit, type GitExec } from "./dugite";
-import { REMOTE_VISIBLE_INTERVAL_MS, RemoteTipChecker } from "./remote-tip-checker";
+import {
+  REMOTE_AMBIENT_BUCKET_CAPACITY,
+  REMOTE_CHECK_BACKOFF_STEPS_MS,
+  REMOTE_SELECTED_FRESH_MS,
+  REMOTE_VISIBLE_DEBOUNCE_MS,
+  REMOTE_VISIBLE_INTERVAL_MS,
+  RemoteTipChecker
+} from "./remote-tip-checker";
 import { createSystemGit } from "./test-support/system-git";
 import { WorktreeOperationQueue } from "./worktree-operation-queue";
 
@@ -541,6 +549,10 @@ describe("multi-window and staggered-timer deduplication model (remote:bulkSync)
         .run("r-p1", p1, "Repo", primary);
       db.prepare("INSERT INTO repos (id, profile_id, name, path) VALUES (?, ?, ?, ?)")
         .run("r-p2", p2, "RepoLinked", linked);
+      db.prepare("INSERT INTO worktrees (id, repo_id, branch, path, is_primary) VALUES (?, ?, ?, ?, 1)")
+        .run("wt-p1", "r-p1", "main", primary);
+      db.prepare("INSERT INTO worktrees (id, repo_id, branch, path, is_primary) VALUES (?, ?, ?, ?, 1)")
+        .run("wt-p2", "r-p2", "side", linked);
 
       let now = 1_000_000;
       const coordinator = new AutoFetchCoordinator({ now: () => now });
@@ -776,19 +788,31 @@ describe("multi-window and staggered-timer deduplication model (remote:bulkSync)
         .run("r-p1", p1, "Repo", primary);
       db.prepare("INSERT INTO repos (id, profile_id, name, path) VALUES (?, ?, ?, ?)")
         .run("r-p2", p2, "RepoLinked", linked);
+      db.prepare("INSERT INTO worktrees (id, repo_id, branch, path, is_primary) VALUES (?, ?, ?, ?, 1)")
+        .run("wt-p1", "r-p1", "main", primary);
+      db.prepare("INSERT INTO worktrees (id, repo_id, branch, path, is_primary) VALUES (?, ?, ?, ?, 1)")
+        .run("wt-p2", "r-p2", "side", linked);
 
       let now = 1_000_000;
       const coordinator = new AutoFetchCoordinator({ now: () => now });
+      const canonical = resolveCanonicalRepoKey(primary);
       const tipChecked: string[] = [];
       const tipChecker = new RemoteTipChecker({
         isFocused: () => true,
         now: () => now,
+        keyFor: (id) => (id === "wt-p1" ? `${id}\0main` : `${id}\0side`),
         repositoryFor: (id) => (id === "wt-p1" ? "r-p1" : "r-p2"),
+        resolveRepository: (repo) =>
+          repo === "r-p1" || repo === "r-p2" ? canonical : repo,
+        isExternalSyncActive: (key) => coordinator.isFetchInFlight(key),
         check: async (ids) => {
           tipChecked.push(...ids);
           return new Map(ids.map((id) => [id, ok({ status: "checked" as const })]));
         }
       });
+      // Mark the canonical repo as interacted so the test specifically proves bulk-sync
+      // freshness (not untouched-repo gating) suppresses immediate ambient polls.
+      tipChecker.noteUserInteraction("r-p1");
 
       const refreshIdentity = vi.fn();
       const refreshRepoRemoteBranches = vi.fn().mockResolvedValue(ok(undefined));
@@ -843,21 +867,184 @@ describe("multi-window and staggered-timer deduplication model (remote:bulkSync)
         expect(refreshRepoWorktrees).toHaveBeenCalledWith("r-p2");
 
         // Real bulk-sync wiring suppressed RemoteTipChecker ambient polls for BOTH
-        // leader (r-p1) and coalesced/cooldown sibling (r-p2).
+        // leader (r-p1) and coalesced/cooldown sibling (r-p2), AND immediate selection
+        // skips redundant SSH because bulk sync just synced wt-p2's branch.
         tipChecker.report(1, ["wt-p1", "wt-p2"]);
         tipChecker.tick();
+        expect(await tipChecker.request("wt-p2", "selected").result).toEqual(ok({ status: "checked" }));
         expect(tipChecked).toEqual([]);
 
-        // Direct user selection still bypasses repository freshness immediately.
+        // Once the selected freshness window passes, direct selection checks wt-p2.
+        now += REMOTE_SELECTED_FRESH_MS + 1;
         const direct = await tipChecker.request("wt-p2", "selected").result;
         expect(direct).toEqual(ok({ status: "checked" }));
         expect(tipChecked).toEqual(["wt-p2"]);
 
-        // Once the visible interval passes, ambient polling resumes normally.
+        // Once the ambient interval passes, ambient polling resumes for the canonical batch.
         now += REMOTE_VISIBLE_INTERVAL_MS + 1;
         tipChecker.tick();
         await vi.waitFor(() => expect(tipChecked).toEqual(["wt-p2", "wt-p1", "wt-p2"]));
       } finally {
+        tipChecker.stop();
+      }
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("wires AutoFetchCoordinator.isFetchInFlight and onRepoSyncStart -> noteSyncStarted without burning tokens, and refuses freshness on partial failures", async () => {
+    const tempRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "pwrgit-sync-yield-wire-")));
+    try {
+      const originBare = join(tempRoot, "origin.git");
+      const upstreamBare = join(tempRoot, "upstream.git");
+      const pub = join(tempRoot, "pub");
+      const local = join(tempRoot, "local");
+      git(tempRoot, "init", "--bare", "-b", "main", originBare);
+      git(tempRoot, "init", "--bare", "-b", "main", upstreamBare);
+      git(tempRoot, "clone", originBare, pub);
+      git(pub, "config", "core.autocrlf", "false");
+      writeFileSync(join(pub, "a.txt"), "1\n");
+      git(pub, "add", ".");
+      git(pub, "commit", "-m", "init");
+      git(pub, "push", "-u", "origin", "main");
+      git(pub, "remote", "add", "upstream", upstreamBare);
+      git(pub, "push", "upstream", "main");
+      git(tempRoot, "clone", originBare, local);
+      git(local, "remote", "add", "upstream", upstreamBare);
+      git(local, "fetch", "upstream");
+
+      const db = openDatabase(":memory:");
+      dbs.push(db);
+      const profiles = new ProfileService(db);
+      const profileId = profiles.create({ name: "Main", email: "m@example.test", roots: [] }).id;
+      db.prepare("INSERT INTO repos (id, profile_id, name, path) VALUES (?, ?, ?, ?)")
+        .run("r-main", profileId, "Local", local);
+      db.prepare("INSERT INTO worktrees (id, repo_id, branch, path, is_primary) VALUES (?, ?, ?, ?, 1)")
+        .run("wt-main", "r-main", "main", local);
+
+      let now = 1_000_000;
+      const canonical = resolveCanonicalRepoKey(local);
+      const coordinator = new AutoFetchCoordinator({ now: () => now });
+      const checked: string[] = [];
+      const tipChecker = new RemoteTipChecker({
+        isFocused: () => true,
+        now: () => now,
+        keyFor: (id) => `${id}\0main`,
+        repositoryFor: (id) => (id === "wt-main" ? "r-main" : `repo-${id}`),
+        resolveRepository: (repo) => (repo === "r-main" ? canonical : repo),
+        isExternalSyncActive: (key) => coordinator.isFetchInFlight(key),
+        check: async (ids) => {
+          checked.push(...ids);
+          return new Map(ids.map((id) => [id, ok({ status: "checked" as const })]));
+        }
+      });
+
+      let fetchStartedResolve!: () => void;
+      const fetchStarted = new Promise<void>((resolve) => { fetchStartedResolve = resolve; });
+      let releaseFetch!: () => void;
+      const fetchGate = new Promise<void>((resolve) => { releaseFetch = resolve; });
+      let failUpstream = true;
+
+      vi.mocked(execGit).mockImplementation(async (args, cwd, options) => {
+        if (args[0] === "fetch") {
+          const remote = networkTargetRemote(args);
+          if (remote === "origin") {
+            fetchStartedResolve();
+            await fetchGate;
+          }
+          if (remote === "upstream" && failUpstream) {
+            return ok({ exitCode: 128, stdout: "", stderr: "fatal: transient upstream outage" });
+          }
+        }
+        return systemGit(args, cwd, options);
+      });
+
+      const bus = new CommandBus();
+      registerBulkSyncHandlers(
+        bus,
+        db,
+        { refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn() },
+        new WorktreeOperationQueue(),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        coordinator,
+        tipChecker
+      );
+
+      try {
+        // Queue a debouncing ambient check on r-main before bulk sync starts.
+        tipChecker.noteUserInteraction("repo-other-1");
+        tipChecker.noteUserInteraction("repo-other-2");
+        tipChecker.noteUserInteraction("repo-other-3");
+        tipChecker.noteUserInteraction("r-main");
+        const debouncing = tipChecker.request("wt-main", "periodic");
+
+        const syncPromise = bus.dispatch("remote:bulkSync", {
+          profileId,
+          operationId: "in-flight-yield",
+          mode: "fetch",
+          automatic: true
+        });
+        await fetchStarted;
+
+        // 1. onRepoSyncStart -> noteSyncStarted cancelled the debouncing ambient check.
+        expect(await debouncing.result).toEqual(ok({ status: "superseded" }));
+        // 2. AutoFetchCoordinator.isFetchInFlight is true while bulk fetch runs.
+        expect(coordinator.isFetchInFlight(canonical)).toBe(true);
+        // 3. Ambient tick yields for wt-main WITHOUT burning any of the 3 ambient tokens,
+        //    so all 3 other interacted repos run in this burst.
+        tipChecker.report(1, ["wt-main", "other-1", "other-2", "other-3"]);
+        tipChecker.tick();
+        await vi.waitFor(() =>
+          expect(checked).toHaveLength(REMOTE_AMBIENT_BUCKET_CAPACITY),
+          { timeout: REMOTE_VISIBLE_DEBOUNCE_MS + 2_000 }
+        );
+        expect(checked).not.toContain("wt-main");
+
+        // Let bulk sync finish with partial failure (origin ok, upstream failed).
+        releaseFetch();
+        const res = await syncPromise;
+        expect(res.ok).toBe(true);
+        expect(coordinator.isFetchInFlight(canonical)).toBe(false);
+
+        // 4. Because upstream failed, bulk-sync-handlers must NOT mark wt-main fresh:
+        //    selecting wt-main immediately probes the remote instead of falsely returning checked.
+        checked.length = 0;
+        expect(await tipChecker.request("wt-main", "selected").result).toEqual(ok({ status: "checked" }));
+        expect(checked).toEqual(["wt-main"]);
+
+        // 5. Clean unchanged leader + coalesced sibling does not double-advance backoff.
+        failUpstream = false;
+        now += REMOTE_SELECTED_FRESH_MS + 1;
+        coordinator.clearCooldown(local);
+        const cleanLeader = await bus.dispatch("remote:bulkSync", {
+          profileId,
+          operationId: "clean-leader",
+          mode: "fetch",
+          automatic: true
+        });
+        expect(cleanLeader.ok).toBe(true);
+        now += 10_000;
+        const cleanCooldown = await bus.dispatch("remote:bulkSync", {
+          profileId,
+          operationId: "clean-cooldown",
+          mode: "fetch",
+          automatic: true
+        });
+        expect(cleanCooldown.ok).toBe(true);
+
+        // Backoff is at step 1 (5m from cleanLeader, NOT step 2 / 15m).
+        checked.length = 0;
+        now += REMOTE_CHECK_BACKOFF_STEPS_MS[1] - 10_000 + 1;
+        tipChecker.report(1, ["wt-main"]);
+        tipChecker.tick();
+        await vi.waitFor(() => expect(checked).toEqual(["wt-main"]), {
+          timeout: REMOTE_VISIBLE_DEBOUNCE_MS + 2_000
+        });
+      } finally {
+        releaseFetch?.();
         tipChecker.stop();
       }
     } finally {

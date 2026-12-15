@@ -23,7 +23,11 @@ import { WorktreeOperationQueue } from "./worktree-operation-queue";
 import { visibleRepoSql } from "./hidden-repos";
 import { tagAutoChecksFor } from "./tag-auto-check";
 import { AutomaticSyncPauses } from "./automatic-sync-pauses";
-import { AutoFetchCoordinator, resolveCanonicalRepoKey } from "./auto-fetch-coordinator";
+import {
+  AutoFetchCoordinator,
+  isCleanRemoteFetch,
+  resolveCanonicalRepoKey
+} from "./auto-fetch-coordinator";
 import type { RemoteTipChecker } from "./remote-tip-checker";
 
 export type BulkSyncHandlers = {
@@ -150,7 +154,8 @@ export function registerBulkSyncHandlers(
   onRunStart?: (profileId: string) => void,
   forkSync?: BulkSyncForkSupport,
   fetchCoordinator: AutoFetchCoordinator = new AutoFetchCoordinator(),
-  tipChecker?: Pick<RemoteTipChecker, "noteRepositoryChecked">
+  tipChecker?: Pick<RemoteTipChecker, "noteRepositoryChecked"> &
+    Partial<Pick<RemoteTipChecker, "noteSyncStarted">>
 ): BulkSyncHandlers {
   const active = new Map<
     string,
@@ -340,7 +345,7 @@ export function registerBulkSyncHandlers(
         runWorktree: (worktreeId, operation) =>
           operations.run(worktreeId, operation),
         onRepoSyncStart: (repo) => {
-          tipChecker?.noteRepositoryChecked(repo.id);
+          tipChecker?.noteSyncStarted?.(repo.id);
         },
         onProgress: (progress) =>
           emitEvent("remote:bulkSyncProgress", progress),
@@ -404,15 +409,32 @@ export function registerBulkSyncHandlers(
           }
           const remoteChecked =
             fetched || result.remotes.some((remote) => remote.reason === "unchanged");
-          if (remoteChecked) {
-            // Always record tip-checker freshness for both leader and coalesced/cooldown
-            // sibling repoIds so viewport polls do not immediately re-probe them.
-            tipChecker?.noteRepositoryChecked(repo.id);
+          const attemptedRemotes = result.remotes.filter(
+            (remote) => remote.reason !== "not_targeted" && remote.reason !== "skip_fetch_all"
+          );
+          const allAttemptedClean =
+            result.outcome !== "cancelled" &&
+            attemptedRemotes.length > 0 &&
+            attemptedRemotes.every(isCleanRemoteFetch);
+          if (allAttemptedClean) {
+            const allRemotesFetched = attemptedRemotes.length === result.remotes.length;
+            // Record worktree freshness when every attempted remote succeeded
+            // cleanly (ignoring intentionally untargeted or skipFetchAll
+            // remotes), and mark `full` only when every remote in the repo was
+            // fetched. Coalesced/cooldown siblings register worktreeKeys
+            // without double-advancing canonical backoff or clearing answers.
+            tipChecker?.noteRepositoryChecked(repo.id, {
+              full: req.mode === "fetch" && !automatic && allRemotesFetched,
+              changed: shouldRefreshRemoteState,
+              userAction: false,
+              coalesced: meta?.coalesced === true,
+              worktreeKeys: repo.worktrees.map((w) => `${w.id}\0${w.branch}`)
+            });
+          }
+          if (remoteChecked && meta?.coalesced !== true) {
             // Timed and bulk syncs check tags as a toolbar Fetch does: behind
             // the sync menu's switch, hourly at most, a few at a time.
-            if (meta?.coalesced !== true) {
-              tagAutoChecksFor(db).afterSync(repo.id);
-            }
+            tagAutoChecksFor(db).afterSync(repo.id);
           }
           logMain(
             result.outcome === "failed" ? "warn" : "info",

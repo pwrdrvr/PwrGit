@@ -176,8 +176,9 @@ export class AutoFetchCoordinator {
   private readonly refGenerations = new Map<string, number>();
   /** Last refreshed generation keyed by `${canonicalKey}\0${repoId}`. */
   private readonly repoRefreshedGeneration = new Map<string, number>();
-  /** Keyed by `${canonicalKey}\0${remoteName}` -> Map<sourceRef, AbsentEntry>. */
-  private readonly knownAbsent = new Map<string, Map<string, AbsentEntry>>();
+  /** Keyed by `canonicalKey -> remoteName -> sourceRef -> AbsentEntry` so
+   *  clearing a repository is O(1) instead of scanning every known repository. */
+  private readonly knownAbsent = new Map<string, Map<string, Map<string, AbsentEntry>>>();
 
   constructor(options?: {
     cooldownMs?: number;
@@ -187,6 +188,11 @@ export class AutoFetchCoordinator {
     this.cooldownMs = options?.cooldownMs ?? AUTO_FETCH_COOLDOWN_MS;
     this.absentTtlMs = options?.absentTtlMs ?? KNOWN_ABSENT_REF_TTL_MS;
     this.now = options?.now ?? Date.now;
+  }
+
+  /** True while a fetch leader is actively running for this canonical repository. */
+  isFetchInFlight(canonicalKey: string): boolean {
+    return this.inFlight.has(canonicalKey);
   }
 
   /** Serialize repository-wide fetch work per canonical `git-common-dir`. */
@@ -468,21 +474,19 @@ export class AutoFetchCoordinator {
   }
 
   clearKnownAbsentByKey(canonicalKey: string): void {
-    const prefix = `${canonicalKey}\0`;
-    for (const key of this.knownAbsent.keys()) {
-      if (key.startsWith(prefix)) this.knownAbsent.delete(key);
-    }
+    this.knownAbsent.delete(canonicalKey);
   }
 
   knownAbsentFor(
     canonicalKey: string,
     remotes: ReadonlyArray<{ name: string; fetchUrl?: string }>
   ): Map<string, Set<string>> {
+    const byRemote = this.knownAbsent.get(canonicalKey);
+    if (byRemote === undefined) return new Map();
     const now = this.now();
     const result = new Map<string, Set<string>>();
     for (const remote of remotes) {
-      const mapKey = `${canonicalKey}\0${remote.name}`;
-      const entries = this.knownAbsent.get(mapKey);
+      const entries = byRemote.get(remote.name);
       if (entries === undefined) continue;
       const valid = new Set<string>();
       for (const [source, entry] of entries) {
@@ -497,9 +501,10 @@ export class AutoFetchCoordinator {
           entries.delete(source);
         }
       }
-      if (entries.size === 0) this.knownAbsent.delete(mapKey);
+      if (entries.size === 0) byRemote.delete(remote.name);
       if (valid.size > 0) result.set(remote.name, valid);
     }
+    if (byRemote.size === 0) this.knownAbsent.delete(canonicalKey);
     return result;
   }
 
@@ -510,11 +515,15 @@ export class AutoFetchCoordinator {
     sources: readonly string[]
   ): void {
     if (fetchUrl === undefined || fetchUrl === "" || sources.length === 0) return;
-    const mapKey = `${canonicalKey}\0${remoteName}`;
-    let entries = this.knownAbsent.get(mapKey);
+    let byRemote = this.knownAbsent.get(canonicalKey);
+    if (byRemote === undefined) {
+      byRemote = new Map();
+      this.knownAbsent.set(canonicalKey, byRemote);
+    }
+    let entries = byRemote.get(remoteName);
     if (entries === undefined) {
       entries = new Map();
-      this.knownAbsent.set(mapKey, entries);
+      byRemote.set(remoteName, entries);
     }
     const at = this.now();
     for (const source of sources) {

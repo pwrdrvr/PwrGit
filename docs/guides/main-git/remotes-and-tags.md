@@ -165,9 +165,17 @@ exists.
 header's "up to date", and the automatic published-tag check
 (`TagAutoChecks`, `tag-auto-check.ts`).** The registry drives the header's buttons. Registered,
 this check showed "Preparing local changes…" on Fetch and locked Pull and Push
-every minute. It stays out because it cannot wedge: it has its own 12s
+whenever it ran. It stays out because it cannot wedge: it has its own 12s
 timeout, holds the repository lock only for ref writes (`ls-remote` runs
 unlocked), and `tracked()` aborts it so a user's fetch never queues behind it.
+`RemoteTipChecker` also bounds ambient checks tightly so idle or untouched
+repositories never churn SSH: hovering sidebar rows does not trigger SSH,
+direct selection skips SSH within 60s of a confirmed check or sync, ambient
+checks are restricted to the 5 most recently user-interacted repositories,
+unchanged repositories back off exponentially (`2m → 5m → 15m → 30m → pause`),
+a global token bucket (`capacity 3`, `1 token / 2m`) caps bursts, and ambient
+checks yield while `AutoFetchCoordinator` has an in-flight sync for the same
+canonical `git-common-dir`.
 The tag check meets the same three (20s timeout, no lock, `yield`), and also
 skips a repository whose tracked operation is live.
 A background check without all three belongs in the registry.
