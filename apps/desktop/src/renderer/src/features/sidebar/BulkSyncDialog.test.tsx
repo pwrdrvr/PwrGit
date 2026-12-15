@@ -346,6 +346,74 @@ describe("BulkSyncDialog", () => {
     ).toHaveLength(0);
   });
 
+  async function startPull(totalWorktrees: number): Promise<BulkSyncProgress> {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    dispatch.mockReturnValue(new Promise(() => {}));
+    await act(async () => {
+      root.render(
+        <BulkSyncDialog profileId="profile-1" repos={repos} mode="soft-pull" platform="darwin" onClose={vi.fn()} />
+      );
+    });
+    const operationId = dispatch.mock.calls[0]?.[1].operationId as string;
+    return {
+      operationId, mode: "soft-pull", phase: "repo_progress", totalRepos: 2,
+      completedRepos: 0, repoId: "repo-safe", totalWorktrees
+    };
+  }
+
+  it("counts unique checks and lists only the latest visible result for each worktree", async () => {
+    const update = await startPull(8);
+    const trees = detachedSkips(8);
+    await fc.assert(fc.asyncProperty(
+      fc.array(fc.record({
+        id: fc.integer({ min: 0, max: 7 }),
+        detached: fc.boolean()
+      }), { minLength: 1, maxLength: 40 }),
+      async (events) => {
+        await act(async () => {
+          progressHandler?.({ ...update, phase: "repo_started" });
+          for (const { id, detached } of events) {
+            const tree = trees[id]!;
+            progressHandler?.({ ...update, worktreeResult: detached ? tree : {
+              ...tree, branch: `topic-${id}`, reason: "dirty"
+            } });
+          }
+          vi.advanceTimersToNextFrame();
+        });
+        const keys = events.map(({ id }) => id);
+        const expected = events.flatMap(({ id, detached }, i) =>
+          !detached && keys.lastIndexOf(id) === i ? [`topic-${id}`] : []
+        );
+        const card = container.querySelector(".bulk-sync__repo.is-running")!;
+        expect(card.textContent).toContain(`${new Set(keys).size} of 8 worktrees checked`);
+        const names = (selector: string) =>
+          Array.from(card.querySelectorAll(`${selector} li strong`), (node) => node.textContent);
+        expect(names(".bulk-sync__completed")).toEqual(expected);
+        expect(names(".bulk-sync__recent")).toEqual(expected.slice(-3));
+      }
+    ), { numRuns: 50 });
+  });
+
+  it.each([32, 64, 128])("processes %i detached completions with linear work", async (count) => {
+    const update = await startPull(count);
+    let reads = 0;
+    await act(async () => {
+      for (const tree of detachedSkips(count)) {
+        const worktreeResult = {
+          ...tree,
+          get worktreeId() {
+            reads++;
+            return tree.worktreeId;
+          }
+        };
+        progressHandler?.({ ...update, worktreeResult });
+      }
+      vi.advanceTimersToNextFrame();
+    });
+    expect(container.textContent).toContain(`${count} of ${count} worktrees checked`);
+    expect(reads).toBeLessThanOrEqual(3 * count);
+  });
+
   it.each([4, 8, 16])("keeps the same actionable details with %i detached HEAD skips", async (count) => {
     const run = summary([safeResult, {
       ...partialResult,
