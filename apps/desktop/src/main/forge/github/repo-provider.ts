@@ -21,6 +21,7 @@ import {
   type GhRunOptions
 } from "../../github/gh-cli";
 import { targetHost, type HostTargeting } from "../cli-runner";
+import { mapLimit } from "../../util/map-limit";
 
 const HOSTNAME = "github.com";
 
@@ -214,10 +215,13 @@ export function parseGhOrgLogins(stdout: string): string[] {
     .filter((login): login is string => login !== undefined);
 }
 
-/** Most slugs one viewer-forks query names. A search answers at most 40
- *  rows, so this is one request in practice; the cap keeps a larger caller
- *  inside GitHub's query-size limits. */
-export const VIEWER_FORKS_BATCH = 50;
+/** Most slugs one viewer-forks query names. GitHub resolves the aliases one
+ *  after another: measured on popular repositories, 10 take ~0.75s, 20
+ *  ~1.5s and 40 ~2.2s, past the search's 2s budget. Ten per query, four
+ *  queries at once, answers a 40-row page in ~1.1s. */
+export const VIEWER_FORKS_BATCH = 10;
+/** Viewer-forks queries in flight at once for one lookup. */
+export const VIEWER_FORKS_CONCURRENCY = 4;
 
 /** Forks per repository asked for. The filter keeps only the viewer's own
  *  and their organizations', so this is far more than anyone holds. */
@@ -395,33 +399,39 @@ export class GitHubRepoProvider implements ForgeRepoProvider {
       const split = splitNameWithOwner(nameWithOwner);
       return split === null ? [] : [{ nameWithOwner, ...split }];
     });
+    const batches: (typeof asked)[] = [];
     for (let start = 0; start < asked.length; start += VIEWER_FORKS_BATCH) {
-      const batch = asked.slice(start, start + VIEWER_FORKS_BATCH);
+      batches.push(asked.slice(start, start + VIEWER_FORKS_BATCH));
+    }
+    // A batch that fails leaves only its own slugs unanswered; the lookup
+    // fails only when no batch answered at all.
+    const failures: unknown[] = [];
+    const parts = await mapLimit(batches, VIEWER_FORKS_CONCURRENCY, async (batch) => {
+      const slugs = batch.map((slug) => slug.nameWithOwner);
       const { query, variables } = viewerForksQuery(batch);
       const args = ["api", "graphql", "-f", `query=${query}`];
       for (const [key, value] of Object.entries(variables)) args.push("-f", `${key}=${value}`);
-      let stdout: string;
       try {
-        stdout = await this.runCli(args, {
+        const stdout = await this.runCli(args, {
           timeoutMs: 15_000,
           ...(signal === undefined ? {} : { signal })
         });
+        const parsed = parseViewerForks(stdout, slugs, this.hostname);
+        if (parsed === null) throw new Error("GitHub returned no answer about your forks.");
+        return parsed;
       } catch (cause) {
         // One unresolvable slug fails the whole command, but `gh` still
         // prints the answer for the rest. Keep those; rethrow anything that
         // carries no data (auth, network, a timeout).
         const partial = (cause as { stdout?: unknown }).stdout;
-        const parsed = typeof partial === "string"
-          ? parseViewerForks(partial, batch.map((slug) => slug.nameWithOwner), this.hostname)
-          : null;
-        if (parsed === null) throw cause;
-        for (const [key, value] of parsed) answers.set(key, value);
-        continue;
+        const parsed = typeof partial === "string" ? parseViewerForks(partial, slugs, this.hostname) : null;
+        if (parsed !== null) return parsed;
+        failures.push(cause);
+        return new Map<string, ForgeRepoRef[]>();
       }
-      const parsed = parseViewerForks(stdout, batch.map((slug) => slug.nameWithOwner), this.hostname);
-      if (parsed === null) throw new Error("GitHub returned no answer about your forks.");
-      for (const [key, value] of parsed) answers.set(key, value);
-    }
+    });
+    if (batches.length > 0 && failures.length === batches.length) throw failures[0];
+    for (const part of parts) for (const [key, value] of part) answers.set(key, value);
     return answers;
   }
 

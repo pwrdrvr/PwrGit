@@ -77,12 +77,16 @@ failed instance whenever another answered made a repository on it read as
 missing (`clone-service.search-skips.property.test.ts`).
 
 **Each result row says where you already forked it, and opens on its
-forge.** Main answers `viewerForks` with the rows, from one GraphQL request per
-search (`repository.forks(affiliations: [OWNER, ORGANIZATION_MEMBER])`, aliased
-per row), cached five minutes per repository in `ViewerForkReads`
-(`main/git/viewer-forks.ts`), cleared by a fork or a sign-in change, and
-bounded to 2s; it never fails a search. Absent is "not asked", never "no
-fork". Because the answer comes with the rows, the "your fork" chip and the
+forge.** Main answers `viewerForks` with the rows: GraphQL
+`repository.forks(affiliations: [OWNER, ORGANIZATION_MEMBER])`, aliased ten
+rows per query and four queries at once (GitHub resolves aliases one after
+another, so one 40-alias query took ~2.2s; four of ten take ~1.1s). Answers
+are cached five minutes per repository in `ViewerForkReads`
+(`main/git/viewer-forks.ts`), cleared by a fork or a sign-in change, and the
+search waits at most 2s; it never fails a search. Only the drawn exact-name
+check asks too (`viewerForks: true` on `repo:checkCloneSource`): the lineage
+lookup and a clone's upstream check never wait on it. Absent is "not asked",
+never "no fork". Because the answer comes with the rows, the "your fork" chip and the
 ranking bonus (`VIEWER_FORK_BONUS`, below an exact name or slug) are final
 when the rows are drawn. The row's open button is a sibling laid over a slot
 every forge row reserves (a button cannot hold a button), out of the Tab

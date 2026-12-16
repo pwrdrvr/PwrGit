@@ -256,7 +256,7 @@
         <div class="dv-thd"><span class="dv-tid">5</span><h2 class="dv-tname">Rules for the build</h2></div>
         <table class="cmp">
           <tr><th>Rule</th><th>Why</th></tr>
-          <tr><td>One forge request per search answer</td><td>GitHub's <code>repository.forks(affiliations: [OWNER, ORGANIZATION_MEMBER])</code> answers for every row at once (aliases in one GraphQL query). Never one request per row or per account.</td></tr>
+          <tr><td>Batched with the search answer</td><td>GitHub's <code>repository.forks(affiliations: [OWNER, ORGANIZATION_MEMBER])</code>, aliased ten rows per GraphQL query, four queries at once: GitHub resolves aliases one after another, so one 40-alias query took ~2.2s and four of ten ~1.1s. Never one request per row or per account.</td></tr>
           <tr><td>Cached in main, per repository</td><td>Retyping a query asks only about rows not seen in the last few minutes. Forking or a sign-in change clears it.</td></tr>
           <tr><td>Bounded wait, never a failure</td><td>A slow or failed lookup returns the rows without the answer (no chips, no boost). The search itself never fails because of it.</td></tr>
           <tr><td>Three states</td><td>Absent = not asked; empty = asked, none; a list = where. Only a list draws anything.</td></tr>

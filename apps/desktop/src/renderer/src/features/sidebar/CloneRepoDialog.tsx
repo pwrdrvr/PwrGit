@@ -1012,7 +1012,9 @@ export function CloneRepoDialog({
               // main answer from github.com/gitlab.com, so a self-managed
               // project was confirmed — and then cloned — as whatever repo
               // shares its slug on the SaaS instance.
-              ...(exactHostname === null ? {} : { hostname: exactHostname })
+              ...(exactHostname === null ? {} : { hostname: exactHostname }),
+              // This row is drawn, so it says where you forked it.
+              viewerForks: true
             })
           : dispatch("repo:checkLocalCloneSource", {
               profileId: profile.id,

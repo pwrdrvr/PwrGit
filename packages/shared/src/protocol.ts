@@ -1295,6 +1295,9 @@ export interface Commands {
        *  resolves to the forge's SaaS provider, which answers about a
        *  different repository that happens to share the slug. */
       hostname?: string;
+      /** Also answer `viewerForks`, for a row the dialog draws. Only the
+       *  exact-name check asks: the lineage lookup never reads it. */
+      viewerForks?: boolean;
     };
     res: CloneRepository;
   };

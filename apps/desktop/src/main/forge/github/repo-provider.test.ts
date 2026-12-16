@@ -8,6 +8,7 @@ import {
   parseViewerForks,
   SEARCH_JSON_FIELDS,
   VIEWER_FORKS_BATCH,
+  VIEWER_FORKS_CONCURRENCY,
   viewerForksQuery
 } from "./repo-provider";
 
@@ -485,6 +486,40 @@ describe("viewerForks", () => {
       throw Object.assign(new Error("HTTP 401"), { stdout: "" });
     });
     await expect(new GitHubRepoProvider(gh).viewerForks(["a/b"])).rejects.toThrow("HTTP 401");
+  });
+
+  it("keeps the batches that answered when another fails, and runs at most four at once", async () => {
+    let running = 0;
+    let peak = 0;
+    const gh = vi.fn(async (args: string[]) => {
+      running += 1;
+      peak = Math.max(peak, running);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      running -= 1;
+      const count = args.filter((arg) => /^o\d+=/.test(arg)).length;
+      if (args.includes("o0=o") && args.includes("n0=r10")) {
+        throw Object.assign(new Error("HTTP 502"), { stdout: "" });
+      }
+      const data = Object.fromEntries(Array.from({ length: count }, (_, i) => [`r${i}`, { forks: { nodes: [] } }]));
+      return JSON.stringify({ data });
+    });
+    const slugs = Array.from({ length: VIEWER_FORKS_BATCH * 6 }, (_, i) => `o/r${i}`);
+    const answers = await new GitHubRepoProvider(gh).viewerForks(slugs);
+    expect(gh).toHaveBeenCalledTimes(6);
+    expect(peak).toBeLessThanOrEqual(VIEWER_FORKS_CONCURRENCY);
+    // The second batch (r10…r19) is unanswered; the rest are answered.
+    expect(answers.size).toBe(slugs.length - VIEWER_FORKS_BATCH);
+    expect(answers.has("o/r10")).toBe(false);
+    expect(answers.get("o/r20")).toEqual([]);
+  });
+
+  it("fails when no batch answered", async () => {
+    const gh = vi.fn(async (_args: string[]): Promise<string> => {
+      throw Object.assign(new Error("HTTP 401"), { stdout: "" });
+    });
+    await expect(
+      new GitHubRepoProvider(gh).viewerForks(Array.from({ length: 25 }, (_, i) => `o/r${i}`))
+    ).rejects.toThrow("HTTP 401");
   });
 
   it("splits a long list into bounded requests", async () => {

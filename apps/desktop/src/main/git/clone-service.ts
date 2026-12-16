@@ -699,7 +699,12 @@ export class CloneService {
     /** The instance the slug was named on. Omitted means the SaaS instance;
      *  passing it is what stops a self-managed project being confirmed against
      *  github.com/gitlab.com's repository of the same name. */
-    hostname?: string
+    hostname?: string,
+    /** `viewerForks: true` also asks where the account has forked it, for a
+     *  row the dialog draws. Off for every other caller: the lineage lookup
+     *  that gates Clone and a clone's upstream check never read the answer
+     *  and must not wait on it. */
+    options: { viewerForks?: boolean } = {}
   ): Promise<Result<CloneRepository>> {
     const profile = this.profiles.get(profileId);
     if (profile === null) {
@@ -746,11 +751,10 @@ export class CloneService {
     );
     if (unavailable !== null) return unavailable;
     try {
-      const [repository] = await this.viewerForkReads().annotate(
-        provider,
-        [await provider.viewRepo(nameWithOwner)]
-      );
-      if (repository === undefined) throw new Error(`No repository for ${nameWithOwner}`);
+      const viewed = await provider.viewRepo(nameWithOwner);
+      const repository = options.viewerForks === true
+        ? ((await this.viewerForkReads().annotate(provider, [viewed]))[0] ?? viewed)
+        : viewed;
       const local = localForgeState(this.indexer.listRepos(profileId, { includeHidden: true }));
       repository.localPaths =
         local.pathsByRepo.get(

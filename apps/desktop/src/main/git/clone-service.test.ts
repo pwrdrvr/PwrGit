@@ -1639,11 +1639,23 @@ describe("search rows carry where you have forked them", () => {
     for (const row of result.value.repositories) expect(row).not.toHaveProperty("viewerForks");
   });
 
+  // The lineage lookup gates the Clone button, and a clone's upstream check
+  // runs mid-clone: neither reads the forks, so neither may wait on them.
+  it("asks about forks only when the caller will draw them", async () => {
+    const { gh, profile, clones } = service(async () => JSON.stringify({ data: { r0: { forks: { nodes: [] } } } }));
+    const result = await clones.checkSource(profile.id, "TelegramMessenger/Telegram-iOS");
+    expect(result.ok).toBe(true);
+    expect(result.ok && result.value).not.toHaveProperty("viewerForks");
+    expect(gh.mock.calls.filter(([args]) => args[1] === "graphql")).toHaveLength(0);
+  });
+
   it("marks the exact-name check's row too", async () => {
     const { profile, clones } = service(async () => JSON.stringify({
       data: { r0: { forks: { nodes: [{ nameWithOwner: "acme/Telegram-iOS" }] } } }
     }));
-    const result = await clones.checkSource(profile.id, "TelegramMessenger/Telegram-iOS");
+    const result = await clones.checkSource(profile.id, "TelegramMessenger/Telegram-iOS", "github", undefined, {
+      viewerForks: true
+    });
     expect(result.ok && result.value.viewerForks).toEqual([
       { nameWithOwner: "acme/Telegram-iOS", url: "https://github.com/acme/Telegram-iOS" }
     ]);

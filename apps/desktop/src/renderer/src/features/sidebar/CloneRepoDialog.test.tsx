@@ -434,6 +434,12 @@ it("reads the lineage once more for a search row, and waits for it before clonin
 
   // Not known yet: Clone waits rather than sending no upstream.
   expect(checks).toBe(2);
+  // Only the drawn exact-name check asks about your forks; the lineage
+  // lookup Clone waits on does not, so it never waits on them either.
+  const checkRequests = dispatchMock.mock.calls
+    .filter(([channel]) => channel === "repo:checkCloneSource")
+    .map(([, req]) => (req as { viewerForks?: boolean }).viewerForks);
+  expect(checkRequests).toEqual([true, undefined]);
   expect(upstreamOption()).toBeNull();
   expect(submit().disabled).toBe(true);
   await act(async () => submit().click());
@@ -1233,7 +1239,8 @@ it("resolves a bare owner/name to the sole signed-out self-hosted instance inste
     profileId: "northwind",
     nameWithOwner: "platform/tools/iris",
     host: "gitlab",
-    hostname: "gitlab.northwind-labs.net"
+    hostname: "gitlab.northwind-labs.net",
+    viewerForks: true
   });
   expect(container.querySelector(".clone-source-row__host")?.textContent).toBe("gitlab.northwind-labs.net");
 });
