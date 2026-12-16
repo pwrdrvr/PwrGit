@@ -495,6 +495,47 @@ describe("Git spawn storm & cache-bypass regression oracles", () => {
     }
   });
 
+  it("rechecks a dependent when an independent status read predates the fast-forward", async () => {
+    const f = buildFleetFixture(1);
+    const child = f.worktrees[1]!;
+    runGitSync(child.path, f.env, "branch", "--set-upstream-to=main");
+    const db = openDatabase(":memory:");
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    try {
+      db.prepare("INSERT INTO profiles (id, name, email) VALUES ('p', 'P', 'p@example.test')").run();
+      db.prepare("INSERT INTO repos (id, profile_id, name, path) VALUES ('r', 'p', 'repo', ?)").run(f.primary);
+      db.prepare("INSERT INTO worktrees (id, repo_id, branch, path) VALUES (?, 'r', ?, ?)")
+        .run(child.id, child.branch, child.path);
+      let ready!: () => void;
+      const statusRead = new Promise<void>(resolve => { ready = resolve; });
+      let statuses = 0;
+      const state = new WorktreeStateService(db, async (args, cwd, options) => {
+        const result = await f.exec(args, cwd, options);
+        if (args[0] === "status" && ++statuses === 1) {
+          ready();
+          await gate;
+        }
+        return result;
+      });
+      const refresher = createWorktreeRefresher(state, db);
+      const watcher = refresher.refreshWorktree(child.id);
+      await statusRead;
+      runGitSync(f.publisher, f.env, "commit", "--allow-empty", "-m", "advance");
+      runGitSync(f.primary, f.env, "pull", "--ff-only", f.publisher, "main");
+      const refresh = refresher.refreshWorktrees!("r", [child]);
+      release();
+      await Promise.all([watcher, refresh]);
+      const behind = Number(runGitSync(child.path, f.env, "rev-list", "--count", "HEAD..@{u}"));
+      expect(behind).toBe(1);
+      expect(state.getCached(child.id)?.behind).toBe(behind);
+      expect(statuses).toBe(2);
+    } finally {
+      release();
+      db.close();
+    }
+  });
+
   it.each(["full", "scoped", "mixed"])("coalesces dependent refreshes after a pending pass (%s)", async (scenario) => {
     const db = openDatabase(":memory:");
     try {

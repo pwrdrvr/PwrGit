@@ -181,10 +181,13 @@ export async function readBulkSyncSnapshot(
 export async function readBulkSyncRefs(
   git: GitExec, cwd: string, purpose: "sync" | "dependencies" = "sync"
 ): Promise<Pick<BulkSyncSnapshot, "refs" | "checkouts"> | null> {
-  // Post-merge refresh needs ownership and routes, never an ancestry walk.
+  // Post-merge refresh needs only owners and symbolic aliases. Keep looking
+  // across namespaces for aliases but let Git emit blank lines for idle refs.
   const trackFormat = purpose === "sync" ? "%(upstream:trackshort)" : "";
+  const record = `%(refname)%00%(objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)%00${trackFormat}%00%(worktreepath)%00%(symref)`;
+  const format = purpose === "sync" ? record : `%(if)%(worktreepath)%(symref)%(then)${record}%(end)`;
   const raw = await git([
-    "for-each-ref", `--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)%00${trackFormat}%00%(worktreepath)%00%(symref)`,
+    "for-each-ref", `--format=${format}`,
     "refs/heads", "refs/remotes", "refs/tags"
   ], cwd, NO_OPTIONAL_LOCKS);
   if (!raw.ok || raw.value.exitCode !== 0) return null;

@@ -1602,11 +1602,15 @@ async function localRefreshScope(
   const ids = new Set(moved.map(row => row.worktreeId));
   // A loose ref can resolve under another spelling on a folding filesystem.
   // An extra refresh on a case-sensitive store is safe.
-  const upstreams = new Set(moved.map(row => foldRefName(`refs/heads/${row.branch}`)));
+  const movedRefs = new Set(moved.map(row => `refs/heads/${row.branch}`));
+  const upstreams = new Set([...movedRefs].map(foldRefName));
   const followsMove = (name: string) => name !== "" && upstreams.has(foldRefName(name));
   for (const ref of live.refs.values()) {
     // A symbolic alias of a moved branch may itself be a tracking ref or base.
     if (followsMove(ref.symbolic)) return;
+    // A separate commit while waiting for a checkout lock can also move
+    // the comparison base or an upstream outside the planned set.
+    if (ref.path && !movedRefs.has(ref.name) && snapshot.refs.get(ref.name)?.oid !== ref.oid) return;
   }
   const dependents = await mapLimit(repo.worktrees, BULK_WORKTREE_CONCURRENCY, async w => {
     if (ids.has(w.id)) return false;

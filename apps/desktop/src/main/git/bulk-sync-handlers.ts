@@ -408,7 +408,7 @@ export function registerBulkSyncHandlers(
               const local = !shouldRefreshRemoteState && !pushedFork && headMoved && result.refsChanged === false
                 ? repo.selection?.localRefresh : undefined;
               const base = local && refresher.refreshWorktrees
-                ? await refresher.defaultRef?.(repo.id, repo.path) : undefined;
+                ? await refresher.defaultRef?.(repo.id, repo.path).catch(() => undefined) : undefined;
               // If the graph base moved, every checkout's comparison may
               // have changed. Unknown or shared changes keep the full pass.
               if (local && base && base !== "HEAD" && !local.movedBranches.has(foldRefName(base)) && refresher.refreshWorktrees) {

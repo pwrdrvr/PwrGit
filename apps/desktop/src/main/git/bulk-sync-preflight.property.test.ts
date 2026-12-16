@@ -5,6 +5,7 @@ import { join } from "node:path";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { bulkSyncRepositories, type BulkSyncRepoInput } from "./bulk-sync";
+import { readBulkSyncRefs } from "./bulk-sync-preflight";
 import { execGit, type GitExec } from "./dugite";
 import { createSystemGit } from "./test-support/system-git";
 import { PULL_STALL_TIMEOUT_MS } from "./pull-watchdog";
@@ -82,6 +83,31 @@ function fixture() {
 const scheduled = { withAutomaticSync: async (_repo: BulkSyncRepoInput, work: () => Promise<void>) => work() };
 
 describe("scheduled bulk sync, with real Git", () => {
+  it("limits dependency records to checkout owners and symbolic aliases", async () => {
+    const f = fixture();
+    const child = join(f.root, "child");
+    git(f.path, "worktree", "add", "--track", "-b", "child", child, "main");
+    git(f.path, "symbolic-ref", "refs/remotes/origin/alias", "refs/heads/main");
+    const tip = git(f.path, "rev-parse", "HEAD");
+    const names = Array.from({ length: 16 }, (_, i) =>
+      ["heads", "tags", "remotes/origin"].map(prefix => `create refs/${prefix}/idle-${i} ${tip}\n`).join(""));
+    execFileSync("git", ["-C", f.path, "update-ref", "--stdin"], {
+      cwd: tmpdir(), env, input: names.join("")
+    });
+    git(f.path, "pack-refs", "--all");
+    let records = 0;
+    const snapshot = await readBulkSyncRefs(async (args, cwd, options) => {
+      const result = await f.exec(args, cwd, options);
+      if (result.ok) records += result.value.stdout.split(/\r?\n/).filter(Boolean).length;
+      return result;
+    }, f.path, "dependencies");
+    expect(snapshot?.checkouts.get(child)?.upstream).toBe("refs/heads/main");
+    expect(snapshot?.refs.get("refs/remotes/origin/alias")?.symbolic).toBe("refs/heads/main");
+    expect(f.calls).toHaveLength(1);
+    const aliases = git(f.path, "for-each-ref", "--format=%(symref)").split(/\r?\n/).filter(Boolean);
+    expect(records).toBe(2 + aliases.length);
+  });
+
   it("bounds idle checkout probes across linked worktrees and packed refs", async () => {
     await fc.assert(fc.asyncProperty(fc.integer({ min: 1, max: 4 }), fc.boolean(), async (count, packed) => {
       const f = fixture();
@@ -157,7 +183,7 @@ describe("scheduled bulk sync, with real Git", () => {
 
   it.each([
     "remote base", "local base", "worktree config", "folded local", "folded worktree",
-    "changed while queued", "failed dependency read", "symbolic alias"
+    "changed while queued", "sibling commit", "failed dependency read", "failed base read", "symbolic alias"
   ])(
     "refreshes only dependents of a local fast-forward (%s)", async (scenario) => {
     const f = fixture();
@@ -204,15 +230,21 @@ describe("scheduled bulk sync, with real Git", () => {
       let full = false;
       registerBulkSyncHandlers(bus, db, {
         refreshWorktree: vi.fn(),
-        defaultRef: async () => scenario === "local base" ? "main" : "origin/main",
+        defaultRef: async () => {
+          if (scenario === "failed base read") throw new Error("base unavailable");
+          return scenario === "local base" ? "main" : "origin/main";
+        },
         refreshRepoWorktrees: () => { full = true; refreshed.push("main", "dependent", "other"); },
         refreshWorktrees: async (_, rows) => { refreshed.push(...rows.map(r => r.id)); }
       }, queue);
-      if (scenario === "changed while queued") {
+      if (scenario === "changed while queued" || scenario === "sibling commit") {
         const run = queue.run.bind(queue);
         queue.run = (key, operation) => {
-          // Another operation owns main until it changes the sibling's route.
-          const change = run(key, async () => { git(other, "branch", "--set-upstream-to=main"); });
+          // Another operation owns main while the sibling changes.
+          const change = run(key, async () => {
+            if (scenario === "sibling commit") git(other, "commit", "--allow-empty", "-m", "advance");
+            else git(other, "branch", "--set-upstream-to=main");
+          });
           const pull = run(key, operation);
           return Promise.all([change, pull]).then(([, result]) => result);
         };
@@ -226,7 +258,7 @@ describe("scheduled bulk sync, with real Git", () => {
       }
       expect(refreshed.sort()).toEqual(scenario === "remote base"
         ? ["dependent", "main"] : ["dependent", "main", "other"]);
-      expect(full).toBe(["local base", "symbolic alias", "failed dependency read"].includes(scenario));
+      expect(full).toBe(["local base", "symbolic alias", "sibling commit", "failed dependency read", "failed base read"].includes(scenario));
       expect(postMergeReads).toBe(1);
     } finally {
       db.close();
