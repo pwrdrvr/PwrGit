@@ -14,12 +14,8 @@ import { FORGE_KINDS } from "./types";
 
 const label = fc.stringMatching(/^[a-z0-9](?:[a-z0-9-]{0,8}[a-z0-9])?$/);
 /**
- * Hostnames a forge can live at. Precondition: the last label has a letter.
- * No DNS name ends in an all-numeric label (RFC 3696 §2), and the URL parser
- * reads one as IPv4 shorthand (`0.0` is `0.0.0.0`) — so such a "host" can
- * never match, and the scan fails closed on it, which is the safe answer.
- * Real dotted-quad addresses are kept: a self-managed instance at an IP is
- * plausible, and those must still be found.
+ * A usable forge URL must preserve the hostname. Even a label containing
+ * letters can trigger IPv4 parsing (`a.0x`). Keep real IPv4 addresses too.
  */
 const hostname = fc.oneof(
   fc
@@ -28,7 +24,7 @@ const hostname = fc.oneof(
     .filter(
       (host) =>
         !host.startsWith("www.") &&
-        /[a-z]/.test(host.slice(host.lastIndexOf(".") + 1)) &&
+        URL.parse(`https://${host}`)?.hostname === host &&
         canonicalForgeHostname(host) === host
     ),
   fc.ipV4()
@@ -169,6 +165,10 @@ describe("normalizeForgeToken", () => {
 });
 
 describe("forgeSignInMethods / forgeTokenCreateUrl", () => {
+  it.each(["a.0x", "a.0xff", "0.0"])("omits a token link if HTTPS cannot preserve %s", host => {
+    for (const kind of FORGE_KINDS) expect(forgeTokenCreateUrl(kind, host)).toBeNull();
+  });
+
   it("always offers a way in, and a token link only where a token is taken", () => {
     fc.assert(
       fc.property(fc.constantFrom(...FORGE_KINDS), hostname, (kind, host) => {
