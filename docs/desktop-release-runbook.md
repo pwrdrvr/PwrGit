@@ -88,8 +88,11 @@ RELEASE_TAG=vX.Y.Z pnpm release:check
 
 Before the metadata-only commit, require the latest release-branch `CI` run
 (push, or manual branch dispatch on a maintenance branch) for the exact
-fetched release-branch source SHA to be completed successfully. Retain that SHA,
-run URL and conclusion, plus successful native transport CI for the same SHA.
+fetched release-branch source SHA to be completed successfully. Verify that the
+classifier and all selected jobs passed. Scoped CI qualifies. For a
+classifier-only run, verify the changes qualify for the product-job skip.
+Retain the SHA, run URL and conclusion, plus successful native transport CI for
+the same SHA.
 An older green main run or a PR run does not validate a newer source commit.
 Wait for pending CI; stop on failed, cancelled, missing or unexpectedly skipped
 CI. Do not duplicate install, lint/typecheck, Rust checks, native builds, tests
@@ -99,10 +102,10 @@ Commit the version and changelog together in an SSH-signed checkpoint and push
 it directly, without force, to `<release-branch>` (`main` for the active train).
 This is the maintainer-authorized default: do not create a routine release
 metadata PR and spend another PR CI run before the guarded release workflow.
-A scoped success permits landing the metadata. Tagging requires a completed
-full product run. A version/changelog-only checkpoint may reuse that evidence
-from its direct parent. On main, these edits do not trigger a product build.
-If the parent has no full CI evidence, dispatch full CI explicitly before tagging.
+Main's classifier skips product builds for a version/changelog-only checkpoint.
+Reuse the successful CI on its direct parent and proceed to tagging after
+verifying the landed commit. No full CI dispatch or metadata-push CI wait is
+required.
 
 Fetch immediately before pushing. If the remote advanced beyond the validated
 base, integrate and review the concurrent changes and require successful CI for
@@ -111,21 +114,14 @@ never overwrite them. Use a template-based metadata PR only if branch protection
 rejects direct push, then wait for required checks and squash merge. A
 non-fast-forward rejection is a sync/validation issue, not a reason to force-push.
 
-After landing, fetch again, identify the actual remote commit, and verify its
-tree matches the intended metadata-only checkpoint on the CI-validated source.
+After landing, fetch again and verify that the actual remote commit is the
+intended checkpoint, its direct parent is the CI-validated source, and its diff
+changes only the changelog and desktop package version.
 Review newly landed changes and require their exact-source CI before selecting
 the release commit. Check out the landed SHA and rerun the metadata check.
-Before creating the signed annotated tag, verify the full run and retain its
-URL and SHA alongside the native transport evidence.
-
-```bash
-node scripts/release/check-full-ci.mjs <release-branch> <run-id>
-```
-
-The verifier checks the exact branch and commit, successful full-selection
-step and product gates. If no eligible run has full evidence, use
-`gh workflow run ci.yml --ref <release-branch>`, wait for completion, and
-verify the run before tagging. Pushing the tag starts the release workflow.
+Create and push the signed annotated tag as soon as those checks pass.
+The tag starts the independent release workflow, including platform builds
+and release validation.
 Manual release dispatch requires a tag that already exists in the repository.
 
 Every workflow-created release starts as a GitHub Pre-release. Promotion to

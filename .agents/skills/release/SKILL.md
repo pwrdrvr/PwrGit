@@ -209,10 +209,12 @@ repository's default branch:
    the pre-commit validation gate. Inspect the latest release-branch `CI` run
    (push, or a manual branch dispatch on a maintenance branch)
    whose `headSha` equals the fetched release-branch SHA. Require `completed`
-   and `success`. Retain its run URL, SHA and conclusion.
-   Pending CI means wait; failed, cancelled, missing or unexpectedly skipped
-   CI means stop, not rerun locally or bypass it. Retain successful native
-   transport CI for that same source SHA as release evidence too.
+   and `success`. Confirm the classifier and every selected job passed. A
+   successful scoped build qualifies. When product jobs all skip, verify that
+   the classifier selected a plan with no product changes. Retain the run URL,
+   SHA, conclusion and successful native transport CI for that same source SHA.
+   Resolve pending, failed, cancelled, missing or unexpectedly skipped source
+   checks before preparing the checkpoint.
 
    Do not repeat dependency installation, lint/typecheck, Rust checks, native
    builds, unit tests or production builds locally merely to cut a release.
@@ -222,10 +224,6 @@ repository's default branch:
    RELEASE_TAG=v<version> pnpm release:check
    ```
 
-   A green scoped run permits landing the metadata. Before tagging, require
-   completed full product CI on the landed checkpoint or its direct parent
-   when only the version and changelog changed. Follow the evidence check in
-   **Tag And Publish**.
    Local diagnostic tests or packaging smokes require a separate need or an
    explicit request; they are not routine release prerequisites.
 
@@ -289,20 +287,16 @@ RELEASE_TAG=v<version> pnpm release:check
 
 Only proceed when the user has asked to publish, not merely prepare.
 
-Fetch the release branch and check out its landed checkpoint. Run the full-CI
-gate below before creating the tag. Supply the successful full `ci.yml` push
-or branch dispatch run ID. The gate verifies the branch, eligible SHA, full
-test selection and successful Typecheck, Build, Test and Desktop E2E jobs.
-Retain the printed run URL and SHA alongside the native transport evidence.
+Fetch the release branch and verify the signed checkpoint landed directly on
+the source SHA validated above. Confirm that the diff contains only the
+changelog and desktop package version, then rerun the release metadata check
+on the landed checkpoint. Tag it immediately after those checks pass.
 
-```bash
-node scripts/release/check-full-ci.mjs <release-branch> <run-id>
-```
-
-Main pushes containing only release metadata skip product builds. If the
-eligible parent has only scoped CI or lacks a successful full-selection
-marker, dispatch `gh workflow run ci.yml --ref <release-branch>` and wait for
-full CI on the eligible SHA. Run the gate again on the landed checkpoint.
+Main classifies changelog and version-only pushes without scheduling product
+jobs. The source CI evidence is sufficient for this checkpoint, including
+when the source ran scoped CI. Skip a separate full CI dispatch and proceed
+without waiting for CI on the metadata push. The tag runs the release build,
+tests, signing gates, and publication workflow independently.
 
 Create exactly one tag on the verified commit, preferably a signed annotated tag.
 

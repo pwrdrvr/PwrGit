@@ -81,8 +81,9 @@ still determine the plan. Tag-triggered release builds run the release
 workflow independently. The standalone
 three-OS Rust transport workflow still runs for every main and release branch
 push as exact-source release evidence. PRs run transport on Rust or selection
-changes and with `ci:full`. Before tagging, verify full product CI on the landed
-checkpoint or its eligible source parent as described in the
+changes and with `ci:full`. The release checkpoint uses the successful normal
+CI on its exact source parent, including scoped CI. Tag after verifying the
+landed version/changelog-only checkpoint, as described in the
 [desktop release runbook](../../docs/desktop-release-runbook.md).
 
 Linux lint restores dependency-cruiser's content cache and the renderer bytecode
