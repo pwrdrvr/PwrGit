@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.80.0 - 2026-12-16
+
+- Sync - Watch remote branches from the Watched tab to keep their latest fetched commits available offline, even without a checkout. Eligible clean worktrees can fast-forward automatically.
+- Pull - Reduce Git launches and refresh only affected repositories and worktrees when pulling recent work or fast-forwarding locally.
+- Agent Access - Restore the desktop MCP clone and fork tools and keep forge token links on the requested host.
+
 ## v0.79.0 - 2026-12-15
 
 - Forks - New GitHub forks copy only the default branch by default. You can still choose to copy all branches.
