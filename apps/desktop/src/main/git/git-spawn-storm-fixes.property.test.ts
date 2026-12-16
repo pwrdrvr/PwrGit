@@ -495,6 +495,86 @@ describe("Git spawn storm & cache-bypass regression oracles", () => {
     }
   });
 
+  it("rechecks a dependent when an independent status read predates the fast-forward", async () => {
+    const f = buildFleetFixture(1);
+    const child = f.worktrees[1]!;
+    runGitSync(child.path, f.env, "branch", "--set-upstream-to=main");
+    const db = openDatabase(":memory:");
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    try {
+      db.prepare("INSERT INTO profiles (id, name, email) VALUES ('p', 'P', 'p@example.test')").run();
+      db.prepare("INSERT INTO repos (id, profile_id, name, path) VALUES ('r', 'p', 'repo', ?)").run(f.primary);
+      db.prepare("INSERT INTO worktrees (id, repo_id, branch, path) VALUES (?, 'r', ?, ?)")
+        .run(child.id, child.branch, child.path);
+      let ready!: () => void;
+      const statusRead = new Promise<void>(resolve => { ready = resolve; });
+      let statuses = 0;
+      const state = new WorktreeStateService(db, async (args, cwd, options) => {
+        const result = await f.exec(args, cwd, options);
+        if (args[0] === "status" && ++statuses === 1) {
+          ready();
+          await gate;
+        }
+        return result;
+      });
+      const refresher = createWorktreeRefresher(state, db);
+      const watcher = refresher.refreshWorktree(child.id);
+      await statusRead;
+      runGitSync(f.publisher, f.env, "commit", "--allow-empty", "-m", "advance");
+      runGitSync(f.primary, f.env, "pull", "--ff-only", f.publisher, "main");
+      const refresh = refresher.refreshWorktrees!("r", [child]);
+      release();
+      await Promise.all([watcher, refresh]);
+      const behind = Number(runGitSync(child.path, f.env, "rev-list", "--count", "HEAD..@{u}"));
+      expect(behind).toBe(1);
+      expect(state.getCached(child.id)?.behind).toBe(behind);
+      expect(statuses).toBe(2);
+    } finally {
+      release();
+      db.close();
+    }
+  });
+
+  it.each(["full", "scoped", "mixed"])("coalesces dependent refreshes after a pending pass (%s)", async (scenario) => {
+    const db = openDatabase(":memory:");
+    try {
+      db.exec(`
+        INSERT INTO profiles (id, name, email) VALUES ('p', 'P', 'p@example.test');
+        INSERT INTO repos (id, profile_id, name, path) VALUES ('r', 'p', 'repo', '/repo');
+        INSERT INTO worktrees (id, repo_id, branch, path) VALUES
+          ('w', 'r', 'topic', '/repo/w'), ('x', 'r', 'x', '/repo/x'), ('y', 'r', 'y', '/repo/y');
+      `);
+      const rows = [{ id: "w", branch: "topic" }];
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      let behind = 0;
+      const observed: { behind: number; ids: string[] }[] = [];
+      const refresher = createWorktreeRefresher({
+        getCached: () => null,
+        refreshMany: async (batch: typeof rows) => {
+          observed.push({ behind, ids: batch.map(r => r.id).sort() });
+          if (observed.length === 1) await gate;
+        }
+      } as unknown as WorktreeStateService, db);
+      const scoped = () => refresher.refreshWorktrees!("r", rows);
+      const first = scenario === "full" ? refresher.refreshRepoWorktrees("r") : scoped();
+      behind++;
+      const late = Array.from({ length: 5 }, scoped);
+      if (scenario === "mixed") late.push(Promise.resolve(refresher.refreshRepoWorktrees("r")));
+      late.push(refresher.refreshWorktrees!("r", [{ id: "x", branch: "x" }]));
+      const beforeRelease = [...observed];
+      release();
+      await Promise.all([first, ...late]);
+      expect(beforeRelease).toEqual([{ behind: 0, ids: scenario === "full" ? ["w", "x", "y"] : ["w"] }]);
+      expect(observed).toEqual([...beforeRelease, {
+        behind: 1, ids: scenario === "mixed" ? ["w", "x", "y"] : ["w", "x"]
+      }]);
+    } finally {
+      db.close();
+    }
+  });
+
   it("checkRemoteTips keeps shared batching when one worktree is deleted and short-circuits on open circuit breaker", async () => {
     const f = buildFleetFixture(6);
     const missingPath = join(f.root, "scan-root", "deleted-worktree");

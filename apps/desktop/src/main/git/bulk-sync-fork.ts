@@ -1,4 +1,5 @@
 import {
+  remoteFetchForgeMetadata,
   type BulkSyncForkMode,
   type BulkSyncRemoteResult,
   type BulkSyncWorktreeResult,
@@ -23,6 +24,7 @@ import {
   HEAD_REVISIONS,
   probePullCheckout,
   matchesCheckoutRoute,
+  sharesCheckoutRoute,
   pullBlockMessages,
   type BulkSyncSnapshot, type BulkSyncRef
 } from "./bulk-sync-preflight";
@@ -415,6 +417,61 @@ async function probeCheckoutSafety(
 }
 
 /**
+ * A two-remote fork with three identical tips needs neither ancestry walks
+ * nor a second status resolution in the push queue. This can only return a
+ * read-only result. Ambiguous routes, sibling push targets, nonstandard
+ * mappings and any change since planning use the full fork path.
+ */
+async function currentFork(
+  git: GitExec,
+  worktree: WorktreeInput,
+  config: BulkSyncForkConfig,
+  snapshot: BulkSyncSnapshot,
+  fetched: ReadonlyMap<string, BulkSyncRemoteResult>,
+  reviewed: ReadonlyMap<string, ReviewedRemoteFetch>,
+  planned?: BulkSyncRef
+): Promise<BulkSyncWorktreeResult | null> {
+  const path = resolve(worktree.path);
+  const ref = snapshot.checkouts.get(path);
+  if (!ref || ref.remote !== "origin" || ref.symbolic || ref.track !== "=" ||
+      snapshot.ambiguousUpstreams?.has(ref.name) || snapshot.remotes.length !== 2 ||
+      snapshot.remotes.some(r => !r.standardMapping || !r.fetchUrl) ||
+      !snapshot.remotes.some(r => r.name === "upstream") ||
+      (planned && (planned.name !== ref.name || planned.oid !== ref.oid ||
+        planned.remote !== ref.remote || planned.upstream !== ref.upstream ||
+        planned.remoteRef !== ref.remoteRef))) return null;
+  const branch = ref.name.slice("refs/heads/".length);
+  if (ref.remoteRef !== ref.name || ref.upstream !== `refs/remotes/origin/${branch}`) return null;
+  for (const remote of snapshot.remotes) {
+    const name = `refs/remotes/${remote.name}/${branch}`;
+    const tip = snapshot.refs.get(name);
+    const result = fetched.get(remote.name);
+    if (tip?.oid !== ref.oid || tip.symbolic ||
+        (result?.outcome !== "fetched" && result?.reason !== "unchanged") ||
+        reviewedFetchBlock(reviewed.get(remote.name), name, ref.name)) return null;
+  }
+  const origin = snapshot.remotes.find(r => r.name === "origin");
+  if (!origin) return null;
+  // A disabled alias may affect another remote's preference.
+  if ([...config.forkSyncPrefs.values()].includes(false)) return null;
+  if (!await sharesCheckoutRoute(git, path, snapshot, ref)) return null;
+  const sourceLabel = `upstream/${branch}`;
+  const live = await probePullCheckout(git, path, {
+    ref: `refs/remotes/${sourceLabel}`, trackedRef: ref.upstream, head: ref.oid
+  });
+  if (!live || live.blocked || live.head !== ref.oid || live.branch !== branch) return null;
+  // Exactly these two remotes were confirmed, so no sibling needs discovery.
+  const writable = remoteFetchForgeMetadata(
+    origin, config.identity, snapshot.remotes, config.remoteIdentities, config.hosts
+  )?.viewerCanPush !== false;
+  return summarizeBulkForkSyncResult({
+    worktree, branch, beforeHead: ref.oid, afterHead: ref.oid, headMoved: false, sourceLabel,
+    pushes: config.mode === "sync" && writable
+      ? [{ outcome: "up_to_date", remote: "origin", branch }] : []
+  });
+}
+
+/**
  * Attempt fork-aware pull (and optional multi-fork leased fast-forward push)
  * for one worktree during bulk `soft-pull`.
  *
@@ -433,7 +490,8 @@ export async function tryBulkForkSync(
   report: (detail: string) => void,
   runRepoPush: <T>(operation: () => Promise<T>) => Promise<T>,
   automatic = false,
-  planned?: BulkSyncRef
+  planned?: BulkSyncRef,
+  snapshot?: BulkSyncSnapshot | null
 ): Promise<BulkSyncWorktreeResult | null> {
   if (forkSync.mode === "tracked") return null;
   const cancelled = (): BulkSyncWorktreeResult =>
@@ -445,6 +503,11 @@ export async function tryBulkForkSync(
   if (isAborted(signal)) return cancelled();
 
   report("Checking fork upstream…");
+  if (snapshot) {
+    const current = await currentFork(git, worktree, forkSync, snapshot, fetched, reviewedFetches, planned);
+    if (isAborted(signal)) return cancelled();
+    if (current) return current;
+  }
   const statusOptions = statusOptionsOf(forkSync);
   const initial = await resolveForkStatus(
     git,

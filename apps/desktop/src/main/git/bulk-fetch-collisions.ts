@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readdir, stat } from "node:fs/promises";
+import { lstat, readdir, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { NO_OPTIONAL_LOCKS, type GitExec } from "./dugite";
 
@@ -27,8 +27,17 @@ export function tagFollowingRefspecs(): string {
 }
 
 export async function caseFoldingRefStore(
-  git: GitExec, cwd: string
+  git: GitExec, cwd: string, primaryFilesStore = false
 ): Promise<{ commonDir: string; gitDir: string } | null> {
+  // The scoped config read already located the primary repository. Keep
+  // asking Git for redirected stores, linked checkouts and other backends.
+  if (primaryFilesStore && !["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"].some(key => process.env[key] !== undefined)) {
+    const dir = resolve(cwd, ".git");
+    const ordinary = await lstat(dir).then(info => info.isDirectory(), () => false);
+    const shared = await lstat(join(dir, "commondir")).then(() => true,
+      (cause: NodeJS.ErrnoException) => cause.code !== "ENOENT");
+    if (ordinary && !shared) return foldingFilesStore(dir, dir);
+  }
   // Use the shared ref store, which may be on another volume than a linked
   // worktree. core.ignoreCase describes Git's worktree behavior.
   const raw = await git(["rev-parse", "--git-common-dir", "--show-ref-format", "--git-dir"], cwd, NO_OPTIONAL_LOCKS);
@@ -36,14 +45,17 @@ export async function caseFoldingRefStore(
   const [path, format, gitDir] = raw.value.stdout.trimEnd().split(/\r?\n/);
   // Git before --show-ref-format echoes the unrecognized flag.
   if (!path || !gitDir || (format !== "files" && format !== "--show-ref-format")) return null;
-  const common = resolve(cwd, path);
+  return foldingFilesStore(resolve(cwd, path), resolve(cwd, gitDir));
+}
+
+async function foldingFilesStore(common: string, gitDir: string) {
   try {
     const [lower, upper] = await Promise.all([
       stat(join(common, "refs"), { bigint: true }),
       stat(join(common, "REFS"), { bigint: true })
     ]);
     return lower.isDirectory() && lower.dev === upper.dev && lower.ino === upper.ino
-      ? { commonDir: common, gitDir: resolve(cwd, gitDir) }
+      ? { commonDir: common, gitDir }
       : null;
   } catch {
     return null;

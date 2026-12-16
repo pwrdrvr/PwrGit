@@ -861,6 +861,9 @@ export class TagSources {
     // Never listed: nothing can differ, and no local tag needs reading.
     const published = this.store.tags(repoId, remote);
     if (published === null) return ok(false);
+    // Only names present on both sides can differ. Still clear any previous
+    // differences when the publisher removed its last tag.
+    if (published.size === 0) return ok(this.recordComparison(repoId, remote, compareTags([], published, new Map())));
     const local = await readLocalTagRefs(git, cwd);
     if (!local.ok) return local;
     const compared = compareTags(local.value.tags, published, this.store.keeps(repoId, remote));

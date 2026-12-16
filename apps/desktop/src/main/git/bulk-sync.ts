@@ -38,7 +38,7 @@ import {
 } from "./checkout-config-variance";
 import { listRemoteEndpoints, type PullTracking } from "./git-service";
 import {
-  caseFoldingRefStore, followReviewedRemoteHead, includeUnresolvedTrackingRefs, parseRemoteBranchTips, parseTrackingRefs,
+  caseFoldingRefStore, foldRefName, followReviewedRemoteHead, includeUnresolvedTrackingRefs, parseRemoteBranchTips, parseTrackingRefs,
   reviewedFetchBlock, planReviewedRemoteFetch,
   standardFetchMapping, tagFollowingRefspecs, type LocalTrackingRef, type ReviewedRemoteFetch
 } from "./bulk-fetch-collisions";
@@ -780,7 +780,7 @@ async function fetchConfiguredRemotes(
     return targetedPlans?.get(remote.name)?.kind !== "skip";
   });
   const foldingStore = willFetchAny
-    ? await caseFoldingRefStore(git, repo.path)
+    ? await caseFoldingRefStore(git, repo.path, repo.selection && snapshot?.primaryFilesStore)
     : null;
   const results: BulkSyncRemoteResult[] = [];
   const fetchedByUrl = new Map<string, FetchedUrlRecord>();
@@ -1585,6 +1585,54 @@ type SyncRepoOutput = {
   didNetworkFetch: boolean;
 };
 
+/** A local fast-forward also changes the upstream of branches tracking
+ * that local ref. Include those checkouts even when they were idle. */
+async function localRefreshScope(
+  git: GitExec, repo: BulkSyncRepoInput, snapshot: BulkSyncSnapshot,
+  results: BulkSyncWorktreeResult[]
+) {
+  const moved = results.filter(row => row.outcome === "updated" ||
+    (row.afterHead !== undefined && row.afterHead !== row.beforeHead));
+  if (!moved.length || moved.length === repo.worktrees.length) return;
+  // The planning snapshot predates all checkout queue waits. Re-read the
+  // family once, including newly enabled worktree-specific configuration.
+  const live = await readBulkSyncSnapshot(git, repo.path, "dependencies");
+  if (!live) return;
+  const movedBranches = new Set(moved.map(row => foldRefName(row.branch)));
+  const ids = new Set(moved.map(row => row.worktreeId));
+  // A loose ref can resolve under another spelling on a folding filesystem.
+  // An extra refresh on a case-sensitive store is safe.
+  const movedRefs = new Set(moved.map(row => `refs/heads/${row.branch}`));
+  const upstreams = new Set([...movedRefs].map(foldRefName));
+  const followsMove = (name: string) => name !== "" && upstreams.has(foldRefName(name));
+  for (const ref of live.refs.values()) {
+    // A symbolic alias of a moved branch may itself be a tracking ref or base.
+    if (followsMove(ref.symbolic)) return;
+    // A separate commit while waiting for a checkout lock can also move
+    // the comparison base or an upstream outside the planned set.
+    if (ref.path && !movedRefs.has(ref.name) && snapshot.refs.get(ref.name)?.oid !== ref.oid) return;
+  }
+  const dependents = await mapLimit(repo.worktrees, BULK_WORKTREE_CONCURRENCY, async w => {
+    if (ids.has(w.id)) return false;
+    const path = resolve(w.path);
+    const ref = live.checkouts.get(path);
+    const before = snapshot.checkouts.get(path);
+    if (!ref || before?.name !== ref.name || before.upstream !== ref.upstream ||
+        live.ambiguousUpstreams?.has(ref.name) || followsMove(ref.upstream)) return true;
+    if (path === live.path || !live.checkoutDependent) return false;
+    // A conditional include can turn an otherwise unrelated checkout into
+    // a local tracker. Read its route only, never scan its working files.
+    const raw = await git(["for-each-ref", "--format=%(HEAD)%00%(upstream)", ref.name], w.path, NO_OPTIONAL_LOCKS);
+    if (!raw.ok || raw.value.exitCode !== 0 || raw.value.stderr) return true;
+    const match = /^\*\0([^\r\n]*)\r?\n$/.exec(raw.value.stdout);
+    return !match || followsMove(match[1]!);
+  });
+  dependents.forEach((include, index) => {
+    if (include) ids.add(repo.worktrees[index]!.id);
+  });
+  return { ids, movedBranches };
+}
+
 async function syncRepo(
   exec: GitExec,
   repo: BulkSyncRepoInput,
@@ -1920,7 +1968,8 @@ async function syncRepo(
             reportWorktree,
             runRepoPush,
             automatic,
-            planned
+            planned,
+            snapshot
           );
           if (forked !== null) return forked;
           if (automatic && checkFork && !isAborted(options.signal)) {
@@ -1940,6 +1989,11 @@ async function syncRepo(
       )
     ) {
       refsChanged = true;
+    }
+    if (repo.selection && !repo.selection.allWorktrees && snapshot && refsChanged === false) {
+      const scope = await localRefreshScope(git, repo, snapshot, worktrees);
+      if (scope) repo.selection.localRefresh = scope;
+      else delete repo.selection.localRefresh;
     }
   }
   return {

@@ -77,6 +77,8 @@ export type BulkSyncSnapshot = {
   checkouts: Map<string, BulkSyncRef>;
   remotes: BulkSyncRemote[];
   checkoutDependent: boolean;
+  /** Git read this checkout's own .git/config using the files backend. */
+  primaryFilesStore?: boolean;
   configuration: string;
   ambiguousUpstreams?: Set<string>;
 };
@@ -94,9 +96,29 @@ function trackingConfiguration(config: Configuration): string {
   ).sort(([a], [b]) => a.localeCompare(b)));
 }
 
+/** The primary's resolved route is reusable only with the same complete
+ * tracking configuration, a single explicit merge and the same endpoint.
+ * Let Git handle URL rewriting and nonstandard mappings in the usual path. */
+export async function sharesCheckoutRoute(
+  git: GitExec, path: string, snapshot: BulkSyncSnapshot, ref: BulkSyncRef
+): Promise<boolean> {
+  const remote = snapshot.remotes.find(r => r.name === ref.remote);
+  if (!remote?.standardMapping || !remote.fetchUrl || !ref.remoteRef ||
+      endpoint(path, remote.fetchUrl) !== endpoint(snapshot.path, remote.fetchUrl)) return false;
+  const scoped = await readScopedConfiguration(git, path);
+  if (!scoped || [...scoped.values.keys()].some(key => /^url\..+\.insteadof$/.test(key))) return false;
+  const prefix = "branch." + ref.name.slice("refs/heads/".length);
+  const merge = scoped.values.get(prefix + ".merge");
+  return merge?.length === 1 && merge[0] === ref.remoteRef &&
+    scoped.values.get(prefix + ".remote")?.at(-1) === ref.remote &&
+    trackingConfiguration(scoped.values) === snapshot.configuration;
+}
+
 /** Read effective configuration every cycle. Fetch still uses the primary
  * checkout's configuration, as it does on the ordinary bulk-pull path. */
-export async function readBulkSyncSnapshot(git: GitExec, cwd: string): Promise<BulkSyncSnapshot | null> {
+export async function readBulkSyncSnapshot(
+  git: GitExec, cwd: string, purpose: "sync" | "dependencies" = "sync"
+): Promise<BulkSyncSnapshot | null> {
   const scoped = await readScopedConfiguration(git, cwd);
   if (scoped === null) return null;
   const config = scoped.values;
@@ -137,11 +159,15 @@ export async function readBulkSyncSnapshot(git: GitExec, cwd: string): Promise<B
     for (const remote of remotes) remote.fetchUrl = urls.get(remote.name) ?? "";
   }
   const [refs, checkoutDependent] = await Promise.all([
-    readBulkSyncRefs(git, cwd),
+    readBulkSyncRefs(git, cwd, purpose),
     canConfigVaryAcrossWorktrees(scoped, cwd)
   ]);
   return refs === null ? null : {
     ...refs, remotes, path: resolve(cwd),
+    primaryFilesStore: !config.has("extensions.refstorage") &&
+      scoped.entries.some(entry => entry.scope === "local" &&
+        entry.key === "core.repositoryformatversion" && entry.origin.startsWith("file:") &&
+        resolve(cwd, entry.origin.slice(5)) === resolve(cwd, ".git", "config")),
     checkoutDependent,
     ambiguousUpstreams: new Set([...config].flatMap(([key, values]) =>
       key.startsWith("branch.") && key.endsWith(".merge") && values.length !== 1
@@ -152,12 +178,20 @@ export async function readBulkSyncSnapshot(git: GitExec, cwd: string): Promise<B
 
 /** One Git invocation for branch tips, tracking, ancestry and checkout owners.
  * trackshort is machine-readable; the long tracking sentence is translated. */
-export async function readBulkSyncRefs(git: GitExec, cwd: string): Promise<Pick<BulkSyncSnapshot, "refs" | "checkouts"> | null> {
+export async function readBulkSyncRefs(
+  git: GitExec, cwd: string, purpose: "sync" | "dependencies" = "sync"
+): Promise<Pick<BulkSyncSnapshot, "refs" | "checkouts"> | null> {
+  // Post-merge refresh needs only owners and symbolic aliases. Keep looking
+  // across namespaces for aliases but let Git emit blank lines for idle refs.
+  const trackFormat = purpose === "sync" ? "%(upstream:trackshort)" : "";
+  const record = `%(refname)%00%(objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)%00${trackFormat}%00%(worktreepath)%00%(symref)`;
+  const format = purpose === "sync" ? record : `%(if)%(worktreepath)%(symref)%(then)${record}%(end)`;
   const raw = await git([
-    "for-each-ref", "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream:trackshort)%00%(worktreepath)%00%(symref)",
+    "for-each-ref", `--format=${format}`,
     "refs/heads", "refs/remotes", "refs/tags"
   ], cwd, NO_OPTIONAL_LOCKS);
   if (!raw.ok || raw.value.exitCode !== 0) return null;
+  if (purpose === "dependencies" && raw.value.stderr !== "") return null;
   const refs = new Map<string, BulkSyncRef>();
   const checkouts = new Map<string, BulkSyncRef>();
   for (const line of raw.value.stdout.split("\n")) {
@@ -222,6 +256,12 @@ export async function readLinkedCheckoutTracking(
     const eligible = !selection || selection.allWorktrees || selection.focusedPath === checkoutPath ||
       (activity && activity.mergedHead !== ref.oid);
     if (!eligible && watches.size === 0) continue;
+    if (selection && await sharesCheckoutRoute(git, checkoutPath, snapshot, ref)) {
+      if (eligible || watches.has(`${ref.remote}\0${ref.remoteRef}`)) {
+        overrides.set(checkoutPath, { upstream: ref.upstream, remote: ref.remote, remoteRef: ref.remoteRef });
+      }
+      continue;
+    }
     const raw = await git([
       "for-each-ref",
       "--format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)",
@@ -271,25 +311,32 @@ type ReadOnlyResult = Pick<BulkSyncWorktreeResult, "branch" | "outcome" | "reaso
 export async function probePullCheckout(
   git: GitExec,
   path: string,
-  expected?: { ref: string; head: string }
+  expected?: { ref: string; head: string; trackedRef?: string }
 ): Promise<PullCheckout | null> {
   const markers = [...BULK_OPERATION_STATE_PATHS, "sequencer"];
   const index = await git(["ls-files", "--unmerged", "-z"], path, NO_OPTIONAL_LOCKS);
   if (!index.ok || index.value.exitCode !== 0 || index.value.stderr !== "" ||
     (index.value.stdout !== "" && !index.value.stdout.endsWith("\0"))) return null;
+  // For a no-op fork sync prove both remote tips and the live upstream
+  // under the checkout lock in the same read as HEAD and operation paths.
+  const tracked = expected?.trackedRef;
   const raw = await git([
     "rev-parse", "--is-inside-work-tree", "--show-prefix",
     ...markers.flatMap((marker) => ["--git-path", marker]),
     "--revs-only", "HEAD", ...(expected === undefined ? [] : [expected.ref]),
-    "--symbolic-full-name", "HEAD", "--"
+    ...(tracked ? [tracked] : []),
+    "--symbolic-full-name", "HEAD", ...(tracked ? ["@{u}"] : []), "--"
   ], path, NO_OPTIONAL_LOCKS);
   if (!raw.ok || raw.value.exitCode !== 0 || raw.value.stderr !== "") return null;
   const lines = raw.value.stdout.trimEnd().split(/\r?\n/);
-  if (lines.length !== markers.length + (expected === undefined ? 4 : 5) || lines[0] !== "true" || lines[1] !== "") return null;
-  const head = lines[markers.length + 2]!;
-  const headRef = lines.at(-1)!;
+  const revisions = lines.slice(markers.length + 2);
+  const expectedLength = tracked ? 5 : expected ? 3 : 2;
+  if (revisions.length !== expectedLength || lines[0] !== "true" || lines[1] !== "") return null;
+  const head = revisions[0]!;
+  const headRef = revisions.at(tracked ? -2 : -1)!;
   if (!oidPattern.test(head) || (headRef !== "HEAD" && !headRef.startsWith("refs/heads/")) ||
-    (expected !== undefined && lines.at(-2) !== expected.head)) return null;
+    (expected && revisions[1] !== expected.head) ||
+    (tracked && (revisions[2] !== expected?.head || revisions[4] !== tracked))) return null;
   const paths = lines.slice(2, markers.length + 2);
   if (paths.some((value, index) => value === "" || !value.replaceAll("\\", "/").endsWith(`/${markers[index]}`))) return null;
   const operating = await Promise.all(paths.map((value) =>

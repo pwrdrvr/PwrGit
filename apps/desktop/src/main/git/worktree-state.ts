@@ -998,7 +998,13 @@ export class WorktreeStateService {
     // grows with the number of tips.
     const defaultBatch: DefaultBatchRequest | undefined =
       branches.length >= 8 && branches.length <= 256 ? { branches } : undefined;
-    await mapLimit(worktrees, concurrency, async ({ id }) => {
+    // An independent watcher may already have read status before the
+    // mutation that requested this batch. Drain only those older probes.
+    // Newer callers can still share the fresh computation.
+    const prior = worktrees.map(({ id }) => this.pendingComputes.get(id));
+    await mapLimit(worktrees, concurrency, async ({ id }, index) => {
+      const pending = prior[index];
+      if (pending) await pending.catch(() => undefined);
       await this.compute(id, defaultBatch);
     });
   }

@@ -40,6 +40,7 @@ async function checkListings(listings: Array<Array<[string, string]>>): Promise<
   db.prepare("INSERT INTO profiles (id, name, email) VALUES ('p2', 'Other', 'other@example.com')").run();
   db.prepare("INSERT INTO repos (id, profile_id, name, path) VALUES ('other', 'p2', 'r0', '/other/r0')").run();
   let now = TAG_SOURCE_SYNC_TTL_MS * 2;
+  let localReads = 0;
   let listed = 0;
   const sources = new TagSources(db, () => now);
   const local = "a".repeat(40);
@@ -55,6 +56,7 @@ async function checkListings(listings: Array<Array<[string, string]>>): Promise<
         stdout = [...published].map(([name, id]) => `${id}\trefs/tags/${name}`).join("\n");
         break;
       case "for-each-ref":
+        localReads++;
         stdout = `${local} refs/tags/release\n`;
         break;
       default:
@@ -71,8 +73,10 @@ async function checkListings(listings: Array<Array<[string, string]>>): Promise<
     now += TAG_SOURCE_SYNC_TTL_MS + 1;
     published = new Map(listing);
     events.mockClear();
+    localReads = 0;
     await Promise.all([checks.view("r0"), checks.view("r0")]);
     expect(listed).toBe(i + 1);
+    expect(localReads).toBe(Number(published.size > 0));
     const snapshot = sources.store.tags("r0", "origin");
     expect(new Map([...snapshot ?? []].map(([name, tag]) => [name, tag.objectId]))).toEqual(published);
     expect(sources.store.snapshot("r0", "origin")?.checked_at_ms).toBe(now);
@@ -94,6 +98,10 @@ async function checkListings(listings: Array<Array<[string, string]>>): Promise<
 }
 
 describe("automatic tag notification oracle", () => {
+  it("clears previous differences without scanning local tags for an empty publisher", async () => {
+    await checkListings([[["release", "b".repeat(40)]], [], []]);
+  });
+
   it("does not reload the repository tree after an identical expired listing", async () => {
     const listing: Array<[string, string]> = [["release", "a".repeat(40)]];
     await checkListings([listing, listing]);

@@ -12,6 +12,8 @@ import { stateChanged, type WorktreeStateService } from "./worktree-state";
 export type WorktreeRefresher = {
   /** Recompute one worktree; emit worktree:changed only if it actually moved. */
   refreshWorktree: (worktreeId: string) => Promise<void>;
+  /** Check the same cached graph base used by worktree comparisons. */
+  defaultRef?: (repoId: string, path: string) => Promise<string>;
   /** Recompute a repo; emit moved worktrees individually, then its tree once. */
   refreshRepoWorktrees: (repoId: string) => void | Promise<void>;
   /**
@@ -29,7 +31,10 @@ export function createWorktreeRefresher(
   state: WorktreeStateService,
   db: DB
 ): WorktreeRefresher {
+  type BatchRow = { id: string; branch: string };
   type TrailingRepoRefresh = {
+    // A full request supersedes any scoped requests in this pass.
+    rows: Map<string, BatchRow> | undefined;
     promise: Promise<void>;
     resolve: () => void;
     reject: (cause: unknown) => void;
@@ -116,7 +121,7 @@ export function createWorktreeRefresher(
   // arriving while a pass is in flight collapse into at most one follow-up
   // pass, while any mutation that happened mid-pass is guaranteed to be
   // observed before late callers resolve.
-  const refreshRepoWorktrees = (repoId: string): Promise<void> => {
+  const scheduleRefresh = (repoId: string, rows?: readonly BatchRow[]): Promise<void> => {
     if (activeRepoRefreshes.has(repoId)) {
       let trailing = trailingRepoRefreshes.get(repoId);
       if (trailing === undefined) {
@@ -126,14 +131,18 @@ export function createWorktreeRefresher(
           resolve = res;
           reject = rej;
         });
-        trailing = { promise, resolve, reject };
+        trailing = { promise, resolve, reject, rows: new Map() };
         trailingRepoRefreshes.set(repoId, trailing);
+      }
+      if (rows === undefined) trailing.rows = undefined;
+      else if (trailing.rows) {
+        for (const row of rows) trailing.rows.set(row.id, row);
       }
       return trailing.promise;
     }
 
     activeRepoRefreshes.add(repoId);
-    const firstRun = runRepoRefreshOnce(repoId);
+    const firstRun = rows ? runWorktreeBatch(repoId, rows) : runRepoRefreshOnce(repoId);
     const drainTrailing = async (): Promise<void> => {
       try {
         while (true) {
@@ -144,7 +153,8 @@ export function createWorktreeRefresher(
           }
           trailingRepoRefreshes.delete(repoId);
           try {
-            await runRepoRefreshOnce(repoId);
+            if (trailing.rows) await runWorktreeBatch(repoId, [...trailing.rows.values()]);
+            else await runRepoRefreshOnce(repoId);
             trailing.resolve();
           } catch (cause) {
             trailing.reject(cause);
@@ -159,12 +169,12 @@ export function createWorktreeRefresher(
     return firstRun;
   };
 
-  const refreshWorktrees = (
-    repoId: string,
-    worktrees: readonly { id: string; branch: string }[]
-  ): Promise<void> => runWorktreeBatch(repoId, worktrees);
-
-  return { refreshWorktree, refreshRepoWorktrees, refreshWorktrees };
+  return {
+    refreshWorktree,
+    refreshRepoWorktrees: (repoId) => scheduleRefresh(repoId),
+    refreshWorktrees: (repoId, rows) => scheduleRefresh(repoId, rows),
+    defaultRef: async (repoId, path) => (await state.resolveDefaultBranch(repoId, path)).ref
+  };
 }
 
 export function registerWorktreeHandlers(

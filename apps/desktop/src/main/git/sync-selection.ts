@@ -15,6 +15,8 @@ export type BranchSelection = {
   activity: Map<string, { at: number; mergedHead: string | null }>;
   focusedPath?: string;
   selectedPaths?: Set<string>;
+  /** Only when Pull moved local heads without changing any remote refs. */
+  localRefresh?: { ids: Set<string>; movedBranches: Set<string> };
   allWorktrees?: boolean;
 };
 
