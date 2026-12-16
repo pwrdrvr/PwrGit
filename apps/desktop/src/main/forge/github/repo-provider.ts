@@ -21,7 +21,7 @@ import {
   type GhRunOptions
 } from "../../github/gh-cli";
 import { targetHost, type HostTargeting } from "../cli-runner";
-import { mapLimit } from "../../util/map-limit";
+import { limitConcurrency, mapLimit } from "../../util/map-limit";
 
 const HOSTNAME = "github.com";
 
@@ -220,8 +220,16 @@ export function parseGhOrgLogins(stdout: string): string[] {
  *  ~1.5s and 40 ~2.2s, past the search's 2s budget. Ten per query, four
  *  queries at once, answers a 40-row page in ~1.1s. */
 export const VIEWER_FORKS_BATCH = 10;
-/** Viewer-forks queries in flight at once for one lookup. */
+/** Viewer-forks `gh` processes in flight at once, across every lookup and
+ *  every GitHub instance. Searches overlap as the user types, an All search
+ *  asks each instance, and a lookup outlives the search's budget: a ceiling
+ *  per lookup let those multiply (8 overlapping searches on 3 instances ran
+ *  96 processes at once). Main decides how many processes exist. */
 export const VIEWER_FORKS_CONCURRENCY = 4;
+const viewerForksSlot = limitConcurrency(
+  (run: () => Promise<string>) => run(),
+  VIEWER_FORKS_CONCURRENCY
+);
 
 /** Forks per repository asked for. The filter keeps only the viewer's own
  *  and their organizations', so this is far more than anyone holds. */
@@ -412,10 +420,10 @@ export class GitHubRepoProvider implements ForgeRepoProvider {
       const args = ["api", "graphql", "-f", `query=${query}`];
       for (const [key, value] of Object.entries(variables)) args.push("-f", `${key}=${value}`);
       try {
-        const stdout = await this.runCli(args, {
+        const stdout = await viewerForksSlot(() => this.runCli(args, {
           timeoutMs: 15_000,
           ...(signal === undefined ? {} : { signal })
-        });
+        }));
         const parsed = parseViewerForks(stdout, slugs, this.hostname);
         if (parsed === null) throw new Error("GitHub returned no answer about your forks.");
         return parsed;

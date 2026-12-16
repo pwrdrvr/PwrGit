@@ -79,8 +79,11 @@ missing (`clone-service.search-skips.property.test.ts`).
 **Each result row says where you already forked it, and opens on its
 forge.** Main answers `viewerForks` with the rows: GraphQL
 `repository.forks(affiliations: [OWNER, ORGANIZATION_MEMBER])`, aliased ten
-rows per query and four queries at once (GitHub resolves aliases one after
-another, so one 40-alias query took ~2.2s; four of ten take ~1.1s). Answers
+rows per query, at most four `gh` processes at once across every lookup and
+instance (GitHub resolves aliases one after another, so one 40-alias query
+took ~2.2s; four of ten take ~1.1s; a per-lookup ceiling let overlapping
+searches multiply it). `viewer-forks-fanout.property.test.ts` holds the
+ceiling. Answers
 are cached five minutes per repository in `ViewerForkReads`
 (`main/git/viewer-forks.ts`), cleared by a fork or a sign-in change, and the
 search waits at most 2s; it never fails a search. Only the drawn exact-name
