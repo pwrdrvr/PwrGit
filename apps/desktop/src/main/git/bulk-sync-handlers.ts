@@ -404,7 +404,17 @@ export function registerBulkSyncHandlers(
           }
           if (shouldRefreshRemoteState || headMoved || pushedFork) {
             try {
-              await refresher.refreshRepoWorktrees(repo.id);
+              const local = !shouldRefreshRemoteState && !pushedFork && headMoved && result.refsChanged === false
+                ? repo.selection?.localRefresh : undefined;
+              const base = local && refresher.refreshWorktrees
+                ? await refresher.defaultRef?.(repo.id, repo.path) : undefined;
+              // If the graph base moved, every checkout's comparison may
+              // have changed. Unknown or shared changes keep the full pass.
+              if (local && base && base !== "HEAD" && !local.movedBranches.has(base) && refresher.refreshWorktrees) {
+                await refresher.refreshWorktrees(repo.id, repo.worktrees.filter(w => local.ids.has(w.id)));
+              } else {
+                await refresher.refreshRepoWorktrees(repo.id);
+              }
             } catch (cause) {
               logMain(
                 "warn",

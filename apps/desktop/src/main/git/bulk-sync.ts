@@ -780,7 +780,7 @@ async function fetchConfiguredRemotes(
     return targetedPlans?.get(remote.name)?.kind !== "skip";
   });
   const foldingStore = willFetchAny
-    ? await caseFoldingRefStore(git, repo.path)
+    ? await caseFoldingRefStore(git, repo.path, repo.selection && snapshot?.primaryFilesStore)
     : null;
   const results: BulkSyncRemoteResult[] = [];
   const fetchedByUrl = new Map<string, FetchedUrlRecord>();
@@ -1585,6 +1585,41 @@ type SyncRepoOutput = {
   didNetworkFetch: boolean;
 };
 
+/** A local fast-forward also changes the upstream of branches tracking
+ * that local ref. Include those checkouts even when they were idle. */
+async function localRefreshScope(
+  git: GitExec, repo: BulkSyncRepoInput, snapshot: BulkSyncSnapshot,
+  results: BulkSyncWorktreeResult[]
+) {
+  const moved = results.filter(row => row.outcome === "updated" ||
+    (row.afterHead !== undefined && row.afterHead !== row.beforeHead));
+  if (!moved.length || moved.length === repo.worktrees.length) return;
+  const movedBranches = new Set(moved.map(row => row.branch));
+  const ids = new Set(moved.map(row => row.worktreeId));
+  const upstreams = new Set(moved.map(row => `refs/heads/${row.branch}`));
+  for (const ref of snapshot.refs.values()) {
+    // A symbolic alias of a moved branch may itself be a tracking ref or base.
+    if (upstreams.has(ref.symbolic)) return;
+  }
+  const dependents = await mapLimit(repo.worktrees, BULK_WORKTREE_CONCURRENCY, async w => {
+    if (ids.has(w.id)) return false;
+    const path = resolve(w.path);
+    const ref = snapshot.checkouts.get(path);
+    if (!ref || snapshot.ambiguousUpstreams?.has(ref.name) || upstreams.has(ref.upstream)) return true;
+    if (path === snapshot.path || !snapshot.checkoutDependent) return false;
+    // A conditional include can turn an otherwise unrelated checkout into
+    // a local tracker. Read its route only, never scan its working files.
+    const raw = await git(["for-each-ref", "--format=%(HEAD)%00%(upstream)", ref.name], w.path, NO_OPTIONAL_LOCKS);
+    if (!raw.ok || raw.value.exitCode !== 0 || raw.value.stderr) return true;
+    const match = /^\*\0([^\r\n]*)\r?\n$/.exec(raw.value.stdout);
+    return !match || upstreams.has(match[1]!);
+  });
+  dependents.forEach((include, index) => {
+    if (include) ids.add(repo.worktrees[index]!.id);
+  });
+  return { ids, movedBranches };
+}
+
 async function syncRepo(
   exec: GitExec,
   repo: BulkSyncRepoInput,
@@ -1920,7 +1955,8 @@ async function syncRepo(
             reportWorktree,
             runRepoPush,
             automatic,
-            planned
+            planned,
+            snapshot
           );
           if (forked !== null) return forked;
           if (automatic && checkFork && !isAborted(options.signal)) {
@@ -1940,6 +1976,11 @@ async function syncRepo(
       )
     ) {
       refsChanged = true;
+    }
+    if (repo.selection && !repo.selection.allWorktrees && snapshot && refsChanged === false) {
+      const scope = await localRefreshScope(git, repo, snapshot, worktrees);
+      if (scope) repo.selection.localRefresh = scope;
+      else delete repo.selection.localRefresh;
     }
   }
   return {

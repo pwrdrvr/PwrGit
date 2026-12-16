@@ -12,6 +12,8 @@ import { stateChanged, type WorktreeStateService } from "./worktree-state";
 export type WorktreeRefresher = {
   /** Recompute one worktree; emit worktree:changed only if it actually moved. */
   refreshWorktree: (worktreeId: string) => Promise<void>;
+  /** Check the same cached graph base used by worktree comparisons. */
+  defaultRef?: (repoId: string, path: string) => Promise<string>;
   /** Recompute a repo; emit moved worktrees individually, then its tree once. */
   refreshRepoWorktrees: (repoId: string) => void | Promise<void>;
   /**
@@ -164,7 +166,10 @@ export function createWorktreeRefresher(
     worktrees: readonly { id: string; branch: string }[]
   ): Promise<void> => runWorktreeBatch(repoId, worktrees);
 
-  return { refreshWorktree, refreshRepoWorktrees, refreshWorktrees };
+  return {
+    refreshWorktree, refreshRepoWorktrees, refreshWorktrees,
+    defaultRef: async (repoId, path) => (await state.resolveDefaultBranch(repoId, path)).ref
+  };
 }
 
 export function registerWorktreeHandlers(

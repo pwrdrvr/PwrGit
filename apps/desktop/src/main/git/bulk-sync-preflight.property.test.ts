@@ -125,6 +125,81 @@ describe("scheduled bulk sync, with real Git", () => {
     expect(f.calls.filter((call) => call.args[0] === "ls-files")).toHaveLength(1);
   });
 
+  it("uses the already identified ordinary files store on bounded Pull", async () => {
+    const f = fixture();
+    f.input.selection = { tracked: [{ remote: "origin", branch: "main" }], activity: new Map() };
+    const result = await f.run();
+    expect(result.counts.worktrees.upToDate).toBe(1);
+    expect(f.calls.filter(c => c.args.includes("--show-ref-format"))).toHaveLength(0);
+    expect(f.calls.some(c => c.args.includes("--ignore-case"))).toBe(f.foldsRefCase);
+  });
+
+  it.each([false, true])("bounds current fork Pull probes and preserves the push summary (automatic=%s)", async (automatic) => {
+    const f = fixture();
+    git(f.root, "clone", "--bare", "remote.git", "upstream.git");
+    git(f.path, "remote", "add", "upstream", join(f.root, "upstream.git"));
+    f.input.forkSync = { mode: "sync", parent: null, remoteIdentities: [], forkSyncPrefs: new Map(), hosts: {} };
+    f.input.selection = { tracked: [{ remote: "origin", branch: "main" }], activity: new Map([[f.path, { at: Date.now(), mergedHead: null }]]) };
+    const result = await bulkSyncRepositories(f.exec, [f.input], {
+      ...(automatic ? scheduled : {}), operationId: "equal", mode: "soft-pull"
+    });
+    const head = git(f.path, "rev-parse", "HEAD");
+    expect(git(f.path, "rev-parse", "upstream/main")).toBe(head);
+    expect(git(f.path, "rev-parse", "@{u}")).toBe(head);
+    expect(result.results[0]?.worktrees[0]).toMatchObject({
+      outcome: "up_to_date", beforeHead: head, afterHead: head, forkSource: "upstream/main",
+      forkPushes: [{ outcome: "up_to_date", remote: "origin", branch: "main" }]
+    });
+    expect(f.calls.filter(c => c.args[0] === "fetch")).toHaveLength(2);
+    expect(f.calls.length).toBeLessThanOrEqual(12);
+    expect(f.calls.filter(c => ["push", "merge", "rev-list"].includes(c.args[0]!))).toEqual([]);
+  });
+
+  it.each(["remote base", "local base", "worktree config"])(
+    "refreshes only dependents of a local fast-forward (%s)", async (scenario) => {
+    const f = fixture();
+    const db = openDatabase(":memory:");
+    try {
+      const id = new ProfileService(db).create({ name: "test", email: "test@example.org", roots: [] }).id;
+      db.prepare("INSERT INTO repos (id, profile_id, path, name) VALUES ('r', ?, ?, 'local')").run(id, f.path);
+      const add = db.prepare("INSERT INTO worktrees (id, repo_id, path, branch, is_primary) VALUES (?, 'r', ?, ?, ?)");
+      add.run("main", f.path, "main", 1);
+      for (const branch of ["dependent", "other"]) {
+        const path = join(f.root, branch);
+        git(f.path, "worktree", "add", "--track", "-b", branch, path, branch === "dependent" ? "main" : "origin/main");
+        add.run(branch, path, branch, 0);
+      }
+      if (scenario === "worktree config") {
+        git(f.path, "config", "extensions.worktreeConfig", "true");
+        const other = join(f.root, "other");
+        git(other, "config", "--worktree", "branch.other.remote", ".");
+        git(f.path, "config", "--unset", "branch.other.merge");
+        git(other, "config", "--worktree", "branch.other.merge", "refs/heads/main");
+      }
+      db.prepare("INSERT INTO app_meta(key,value) VALUES (?,?)").run(`profile:${id}:navigation`, JSON.stringify({ selectedWorktreeId: "main", visits: {} }));
+      tagAutoChecksFor(db).afterSyncWhen(() => false);
+      const tip = f.advance();
+      git(f.path, "fetch", "origin");
+      vi.mocked(execGit).mockImplementation(f.exec);
+      const bus = new CommandBus();
+      const refreshed: string[] = [];
+      registerBulkSyncHandlers(bus, db, {
+        refreshWorktree: vi.fn(),
+        defaultRef: async () => scenario === "local base" ? "main" : "origin/main",
+        refreshRepoWorktrees: () => { refreshed.push("main", "dependent", "other"); },
+        refreshWorktrees: async (_, rows) => { refreshed.push(...rows.map(r => r.id)); }
+      }, new WorktreeOperationQueue());
+      const result = await bus.dispatch("remote:bulkSync", { profileId: id, repoIds: ["r"], mode: "soft-pull", operationId: "local" });
+      expect(result.ok && result.value.counts.worktrees.updated).toBe(1);
+      expect(git(f.path, "rev-parse", "HEAD")).toBe(tip);
+      expect(git(join(f.root, "dependent"), "rev-parse", "@{u}")).toBe(tip);
+      expect(refreshed.sort()).toEqual(scenario === "remote base"
+        ? ["dependent", "main"] : ["dependent", "main", "other"]);
+    } finally {
+      db.close();
+    }
+  });
+
   it("settles an ahead-only fork without scanning tracked files", async () => {
     const f = fixture();
     git(f.path, "remote", "add", "upstream", join(f.root, "remote.git"));
@@ -191,6 +266,43 @@ describe("scheduled bulk sync, with real Git", () => {
     expect(git(f.path, "rev-parse", "HEAD")).toBe(before);
     expect(git(f.path, "rev-parse", "--verify", "MERGE_HEAD")).toBe(git(f.path, "rev-parse", "side"));
     expect(f.calls.some((call) => call.args[0] === "status")).toBe(false);
+  });
+
+  it("reads matching linked checkout routes once before a bounded fetch", async () => {
+    const f = fixture();
+    const path = join(f.root, "linked");
+    git(f.path, "worktree", "add", "--track", "-b", "topic", path, "origin/main");
+    git(f.path, "config", "extensions.worktreeConfig", "true");
+    git(path, "config", "--worktree", "user.name", "Other");
+    f.input.worktrees.push({ id: "topic", branch: "topic", path });
+    f.input.selection = { tracked: [], activity: new Map([[path, { at: Date.now(), mergedHead: null }]]) };
+    const result = await f.run();
+    expect(result.counts.worktrees.upToDate).toBe(1);
+    const firstFetch = f.calls.findIndex(c => c.args[0] === "fetch");
+    expect(firstFetch).toBeGreaterThan(0);
+    expect(f.calls.slice(0, firstFetch).filter(c => c.cwd === path)).toHaveLength(1);
+    git(path, "config", "--worktree", "branch.topic.merge", "refs/heads/ambiguous");
+    expect((await f.run()).results[0]!.worktrees).toEqual([]);
+  });
+
+  it("rechecks an equal fork whose source changed while waiting for the checkout lock", async () => {
+    const f = fixture();
+    git(f.root, "clone", "--bare", "remote.git", "fork.git");
+    git(f.path, "remote", "set-url", "origin", join(f.root, "fork.git"));
+    git(f.path, "remote", "add", "upstream", join(f.root, "remote.git"));
+    f.input.forkSync = { mode: "source", parent: null, remoteIdentities: [], forkSyncPrefs: new Map(), hosts: {} };
+    let tip = "";
+    const result = await bulkSyncRepositories(f.exec, [f.input], {
+      operationId: "fork-race", mode: "soft-pull",
+      runWorktree: async (_id, work) => {
+        tip = f.advance();
+        git(f.path, "fetch", "upstream");
+        return work();
+      }
+    });
+    expect(result.counts.worktrees.updated).toBe(1);
+    expect(git(f.path, "rev-parse", "HEAD")).toBe(tip);
+    expect(f.calls.filter(c => c.args[0] === "merge")).toHaveLength(1);
   });
 
   it("reads live linked-worktree tracking after the repository snapshot", async () => {
