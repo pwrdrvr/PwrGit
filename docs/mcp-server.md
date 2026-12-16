@@ -36,9 +36,13 @@ explicit opt-in before replacing legacy non-cone rules or removing tracked
 directories that contain ignored files). Tools retain their schemas, annotations
 and structured/text output.
 
-Use `pwrgit_find_checkout` to locate an existing clone. To acquire a missing
-checkout, use Clone or Fork in the desktop app. Agent-initiated checkout tools
-are disabled pending filesystem boundary validation on all three platforms.
+Use `pwrgit_find_checkout` to locate an existing clone. For a new checkout,
+choose a registered root from `pwrgit_app_profiles` as the direct `parentPath`.
+`pwrgit_app_clone` requires `repository.clone` and supports shallow history.
+`pwrgit_app_fork` also requires `forge.fork`. It creates a remote fork, clones
+it and adds the original repository as upstream. Both tools enforce the
+role's repository scope. See the [checkout skill](../packages/mcp-server/skills/pwrgit-checkouts/SKILL.md)
+for inputs and recovery after a partial fork.
 
 Live updates use standard MCP resources: call `pwrgit_watch_repository`, read its
 returned URI, subscribe with `resources/subscribe`, and re-read after
