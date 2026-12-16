@@ -61,7 +61,7 @@ test("Native stdio MCP answers recent repos from the app and opens and refreshes
     expect(handle.app.windows()).toHaveLength(windows);
     const tools = await client.listTools();
     for (const name of ["pwrgit_app_clone", "pwrgit_app_fork"]) {
-      expect(tools.tools.map(tool => tool.name)).not.toContain(name);
+      expect(tools.tools.map(tool => tool.name)).toContain(name);
     }
     const list = async () => {
       const response = await client.callTool({ name: "pwrgit_app_repositories", arguments: {} });

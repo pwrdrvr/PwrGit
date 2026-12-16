@@ -23,7 +23,6 @@ import type { IdentityService } from "../forge/identity-service";
 import { createSystemGit } from "../git/test-support/system-git";
 import { fixtureGit, fileUrl, isShallow } from "../git/test-support/shallow-fixture";
 import type { GitExec } from "../git/dugite";
-import { createCheckoutBackend } from "./checkout-backend";
 import { createAppBackend } from "./app-backend";
 
 vi.mock("../ipc", () => ({ emitEvent: vi.fn() }));
@@ -158,14 +157,15 @@ it.each(cases)("clones and forks a private $kind project on $hostname through MC
   const policy = new McpPolicyStore(join(root, "policy.json"));
   policy.initialize();
   const grant = policy.createNativeSession("Test", "builtin.workspace-manager");
-  const appBackend = createAppBackend(db, profiles, indexer, bus);
-  appBackend.checkouts = createCheckoutBackend(bus, profiles, host => host === hostname ? { kind, enabled: true } : null);
+  const appBackend = createAppBackend(db, profiles, indexer, bus, host => host === hostname ? { kind, enabled: true } : null);
   const server = await createPwrGitMcpServer({ appBackend, authorizer: new PolicyFileAuthorizer(policy.filePath, grant.token) });
   const client = new Client({ name: "fixture", version: "1" });
   const [c, s] = InMemoryTransport.createLinkedPair();
   try {
     await server.mcp.connect(s);
     await client.connect(c);
+    const names = (await client.listTools()).tools.map(tool => tool.name);
+    expect(names).toEqual(expect.arrayContaining(["pwrgit_app_clone", "pwrgit_app_fork"]));
     const source = { profileId: profile.id, parentPath, repository, hostname, protocol };
     const call = (name: string, extras: Record<string, unknown>) => client.callTool({ name, arguments: { ...source, ...extras } });
     expect((await call("pwrgit_app_clone", { host: kind === "gitcafe" ? "github" : "gitcafe" })).isError).toBe(true);

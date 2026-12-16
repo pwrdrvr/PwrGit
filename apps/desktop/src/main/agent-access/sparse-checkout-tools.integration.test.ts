@@ -137,7 +137,7 @@ describe("MCP sparse-checkout tools integration", () => {
     const privateWt = privateRepo.worktrees[0]!;
 
     registerSparseCheckoutHandlers(bus, db, git, operations, refresher, costTracker);
-    const appBackend = createAppBackend(db, profiles, indexer, bus);
+    const appBackend = createAppBackend(db, profiles, indexer, bus, () => null);
 
     const policy = new McpPolicyStore(join(root, "policy.json"));
     policy.initialize();

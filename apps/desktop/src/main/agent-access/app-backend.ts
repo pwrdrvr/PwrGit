@@ -1,3 +1,4 @@
+import { createCheckoutBackend } from "./checkout-backend";
 import { err, ok, type Err, type PwrGitError } from "@pwrgit/shared";
 import { McpAccessError, type AppBackend, type AppCatalog } from "@pwrgit/mcp-server";
 import type { CommandBus } from "../command-bus";
@@ -45,7 +46,8 @@ function sparseAuthRejection(cause: unknown): Err<PwrGitError> {
 
 type Navigation = { selectedWorktreeId: string | null; visits: Record<string, number> };
 export function createAppBackend(
-  db: DB, profiles: ProfileService, indexer: RepoIndexer, bus: CommandBus
+  db: DB, profiles: ProfileService, indexer: RepoIndexer, bus: CommandBus,
+  forgeForHostname: Parameters<typeof createCheckoutBackend>[2]
 ): AppBackend {
   const key = (profileId: string) => `profile:${profileId}:navigation`;
   const read = (profileId: string): Navigation => {
@@ -70,6 +72,7 @@ export function createAppBackend(
     return ok(null);
   });
   return {
+    checkouts: createCheckoutBackend(bus, profiles, forgeForHostname),
     catalog(): AppCatalog {
       const snapshot = profiles.snapshot();
       return {

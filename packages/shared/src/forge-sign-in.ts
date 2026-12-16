@@ -99,7 +99,9 @@ export function forgeTokenCreateUrl(kind: ForgeKind, host: string): string | nul
   const query = token.createQuery
     .replace("{name}", encodeURIComponent("PwrGit"))
     .replace("{scopes}", token.scopes.map(encodeURIComponent).join(","));
-  return `https://${canonical}${token.createPath}?${query}`;
+  const link = `https://${canonical}${token.createPath}?${query}`;
+  // Numeric final labels can make HTTPS reject or reinterpret the host as IPv4.
+  return URL.parse(link)?.hostname === canonical ? link : null;
 }
 
 /**
