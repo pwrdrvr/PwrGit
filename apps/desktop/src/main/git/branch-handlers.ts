@@ -11,6 +11,7 @@ import {
   type SiblingForkCandidate
 } from "@pwrgit/shared";
 import type { CommandBus } from "../command-bus";
+import { registerBranchTracking } from "./sync-selection";
 import { emitEvent } from "../ipc";
 import { logMain } from "../logs";
 import { prSummaryFromRow, prSummarySelect } from "../forge/pr-row";
@@ -169,6 +170,8 @@ export function registerBranchHandlers(
     const row = live.value;
     return listLocalBranchNames(execGit, row.path);
   });
+
+  registerBranchTracking(bus, db);
 
   bus.register("repo:refs", async (req) => {
     const repo = db

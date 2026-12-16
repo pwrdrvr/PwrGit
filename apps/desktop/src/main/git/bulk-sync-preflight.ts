@@ -8,6 +8,8 @@ import {
   readScopedConfiguration
 } from "./checkout-config-variance";
 import { reviewedFetchBlock, standardFetchMapping, type ReviewedRemoteFetch } from "./bulk-fetch-collisions";
+import type { BranchSelection } from "./sync-selection";
+import { listRemoteEndpoints } from "./git-service";
 import { parseStatus } from "./worktree-state";
 
 export const BULK_OPERATION_STATE_PATHS = [
@@ -53,6 +55,8 @@ export type BulkSyncRef = {
   upstream: string;
   remote: string;
   remoteRef: string;
+  /** Effective endpoint captured before network I/O, only for planned moves. */
+  fetchEndpoint?: string;
   track: string;
   path: string;
   symbolic: string;
@@ -62,6 +66,7 @@ export type BulkSyncRemote = {
   skipFetchAll: boolean;
   configError: boolean;
   standardMapping: boolean;
+  fetchSpecs?: string[];
   noTags: boolean;
   fetchUrl: string;
   pushUrls: string[];
@@ -73,6 +78,7 @@ export type BulkSyncSnapshot = {
   remotes: BulkSyncRemote[];
   checkoutDependent: boolean;
   configuration: string;
+  ambiguousUpstreams?: Set<string>;
 };
 
 type Configuration = Map<string, Array<string | null>>;
@@ -112,6 +118,7 @@ export async function readBulkSyncSnapshot(git: GitExec, cwd: string): Promise<B
     const pushUrls = (config.get(`remote.${name}.pushurl`) ?? []).filter((value): value is string => value !== null && value !== "");
     remotes.push({
       name, skipFetchAll, configError: false,
+      fetchSpecs: mappings.filter((value): value is string => value !== null),
       standardMapping: mappings.length === 1 && mappings[0] === standardFetchMapping(name),
       noTags: config.get(`remote.${name}.tagopt`)?.at(-1) === "--no-tags" &&
         !config.has("fetch.prunetags") && !config.has(`remote.${name}.prunetags`),
@@ -121,6 +128,14 @@ export async function readBulkSyncSnapshot(git: GitExec, cwd: string): Promise<B
       pushUrls
     });
   }
+  // Git expands insteadOf before opening the transport. Resolve rewrites in
+  // one local command across remotes, never by comparing raw config strings.
+  if ([...config.keys()].some(key => /^url\..+\.insteadof$/.test(key))) {
+    const listed = await listRemoteEndpoints(git, cwd);
+    if (!listed.ok) return null;
+    const urls = new Map(listed.value.map(row => [row.name, row.fetchUrl]));
+    for (const remote of remotes) remote.fetchUrl = urls.get(remote.name) ?? "";
+  }
   const [refs, checkoutDependent] = await Promise.all([
     readBulkSyncRefs(git, cwd),
     canConfigVaryAcrossWorktrees(scoped, cwd)
@@ -128,6 +143,9 @@ export async function readBulkSyncSnapshot(git: GitExec, cwd: string): Promise<B
   return refs === null ? null : {
     ...refs, remotes, path: resolve(cwd),
     checkoutDependent,
+    ambiguousUpstreams: new Set([...config].flatMap(([key, values]) =>
+      key.startsWith("branch.") && key.endsWith(".merge") && values.length !== 1
+        ? ["refs/heads/" + key.slice(7, -6)] : [])),
     configuration: trackingConfiguration(config)
   };
 }
@@ -163,16 +181,47 @@ export type CheckoutTrackingOverride = {
   remoteRef: string;
 };
 
+// Local relative URLs are relative to the checkout that runs fetch.
+function endpoint(path: string, url: string): string {
+  return !url || /^[^/\\]+:/.test(url) ? url : resolve(path, url);
+}
+
+export function plannedCheckout(
+  snapshot: BulkSyncSnapshot, ref: BulkSyncRef, route: CheckoutTrackingOverride = ref
+): BulkSyncRef {
+  const url = snapshot.remotes.find(row => row.name === route.remote)?.fetchUrl ?? "";
+  return { ...ref, ...route, fetchEndpoint: endpoint(snapshot.path, url) };
+}
+
+/** for-each-ref reports just the first merge target. Ask the owning checkout
+ * for every effective value and for Git's expanded fetch URL (no network). */
+export async function matchesCheckoutRoute(git: GitExec, path: string, planned: BulkSyncRef): Promise<boolean> {
+  if (!planned.fetchEndpoint || !planned.remote || planned.remote.startsWith("-")) return false;
+  const merge = await git(["config", "--null", "--get-all", `branch.${planned.name.slice("refs/heads/".length)}.merge`], path, NO_OPTIONAL_LOCKS);
+  if (!merge.ok || merge.value.exitCode !== 0 || merge.value.stdout !== planned.remoteRef + "\0") return false;
+  const url = await git(["remote", "get-url", "--", planned.remote], path, NO_OPTIONAL_LOCKS);
+  return url.ok && url.value.exitCode === 0 &&
+    endpoint(path, url.value.stdout.replace(/\r?\n$/, "")) === planned.fetchEndpoint;
+}
+
 /** Resolve worktree-local or conditional-include tracking for linked checkouts
  *  so targeted fetch never misses an upstream hidden from the primary config. */
 export async function readLinkedCheckoutTracking(
   git: GitExec,
-  snapshot: BulkSyncSnapshot
+  snapshot: BulkSyncSnapshot,
+  selection?: BranchSelection
 ): Promise<Map<string, CheckoutTrackingOverride>> {
   const overrides = new Map<string, CheckoutTrackingOverride>();
   if (!snapshot.checkoutDependent) return overrides;
+  const watches = new Set(selection?.tracked.map(row => `${row.remote}\0refs/heads/${row.branch}`));
   for (const [checkoutPath, ref] of snapshot.checkouts) {
     if (checkoutPath === snapshot.path) continue;
+    // Failed probes must not fall back to the primary checkout's upstream.
+    if (selection) overrides.set(checkoutPath, { remote: "", upstream: "", remoteRef: "" });
+    const activity = selection?.activity.get(checkoutPath);
+    const eligible = !selection || selection.allWorktrees || selection.focusedPath === checkoutPath ||
+      (activity && activity.mergedHead !== ref.oid);
+    if (!eligible && watches.size === 0) continue;
     const raw = await git([
       "for-each-ref",
       "--format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)",
@@ -183,11 +232,10 @@ export async function readLinkedCheckoutTracking(
     if (row === "" || row.includes("\n")) continue;
     const parts = row.split("\0");
     if (parts.length !== 4 || parts[0] !== ref.name) continue;
-    overrides.set(checkoutPath, {
-      upstream: parts[1]!,
-      remote: parts[2]!,
-      remoteRef: parts[3]!
-    });
+    const route = { upstream: parts[1]!, remote: parts[2]!, remoteRef: parts[3]! };
+    if (!eligible && !watches.has(`${route.remote}\0${route.remoteRef}`)) continue;
+    if (selection && !await matchesCheckoutRoute(git, checkoutPath, plannedCheckout(snapshot, ref, route))) continue;
+    overrides.set(checkoutPath, route);
   }
   return overrides;
 }

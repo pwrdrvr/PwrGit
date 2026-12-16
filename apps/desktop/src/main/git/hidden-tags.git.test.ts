@@ -1,8 +1,9 @@
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, realpathSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { emitEvent } from "../ipc";
 import { CommandBus } from "../command-bus";
 import { openDatabase, type DB } from "../persistence/db";
 import type { SettingsService } from "../settings/settings-service";
@@ -80,10 +81,10 @@ afterAll(() => {
   for (const root of [template, ...runs]) rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
-type Real = { bus: CommandBus; db: DB; local: string };
+type Real = { refresher: WorktreeRefresher; bus: CommandBus; db: DB; local: string };
 
-function start(): Real {
-  const root = mkdtempSync(join(tmpdir(), "pwrgit-hidden-tags-run-"));
+function start(index?: Pick<RepoIndexer, "refreshRepoRemoteBranches">): Real {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "pwrgit-hidden-tags-run-")));
   runs.push(root);
   cpSync(template, root, { recursive: true });
   const local = join(root, "local");
@@ -101,13 +102,13 @@ function start(): Real {
   const bus = new CommandBus();
   const refresher = { refreshWorktree: vi.fn(async () => undefined), refreshRepoWorktrees: vi.fn() } satisfies WorktreeRefresher;
   const operations = new WorktreeOperationQueue();
-  registerRemoteHandlers(bus, db, refresher, operations);
+  registerRemoteHandlers(bus, db, refresher, operations, index);
   registerTagHandlers(bus, db);
   const indexer = { pinnedBranchNames: () => new Set<string>() } as unknown as RepoIndexer;
   const settings = { get: () => ({ worktreeRoot: root }) } as unknown as SettingsService;
   registerBranchHandlers(bus, db, indexer, refresher, operations, settings);
   registerGraphHandlers(bus, db, new WorktreeStateService(db, systemGit));
-  return { bus, db, local };
+  return { bus, db, local, refresher };
 }
 
 async function must<T>(result: Promise<{ ok: true; value: T } | { ok: false; error: { message: string } }>): Promise<T> {
@@ -136,6 +137,59 @@ const tagOpt = (real: Real): string => {
     return "";
   }
 };
+
+describe("watch identity through the real remote handlers", () => {
+  it("maps both kinds of row to the configured source and back to the tracking destination", async () => {
+    const real = start();
+    const repoId = "repo-1";
+    const source = { remote: "origin", branch: "main" };
+    const trackingRef = "refs/remotes/origin/stable";
+    git(real.local, "config", "remote.origin.fetch", `+refs/heads/main:${trackingRef}`);
+    git(real.local, "fetch", "origin");
+    expect(git(real.local, "rev-parse", "--symbolic-full-name", "@{u}")).toBe(trackingRef);
+    const listing = await sidebar(real);
+    expect.soft(listing.branches.find(row => row.name === "main")?.watchSource).toEqual(source);
+    const page = await must(real.bus.dispatch("repo:remoteBranches", { repoId }));
+    expect.soft(page.rows.find(row => row.fullName === trackingRef)?.watchSource).toEqual(source);
+    expect.soft(page.rows.find(row => row.qualifiedName === "origin/main")?.watchSource).toBeNull();
+    await must(real.bus.dispatch("repo:setBranchTracking", { repoId, ...source, tracked: true }));
+    expect(await must(real.bus.dispatch("repo:trackedBranches", { repoId, includeTrackingRefs: true })))
+      .toEqual([{ ...source, trackingRef }]);
+  });
+
+  it("announces successful transfers even when a second selected remote fails", async () => {
+    const refreshRepoRemoteBranches = vi.fn(async () => ({ ok: true as const, value: undefined }));
+    const real = start({ refreshRepoRemoteBranches });
+    git(real.local, "remote", "set-url", "upstream", join(real.local, "missing.git"));
+    real.db.exec("INSERT INTO tracked_branches VALUES ('repo-1','upstream','main')");
+    git(real.local, "update-ref", "-d", "refs/remotes/origin/main");
+    vi.mocked(emitEvent).mockClear();
+    const result = await real.bus.dispatch("remote:fetch", { worktreeId: "wt-1", activeBranches: true });
+    expect(result.ok).toBe(false);
+    expect(git(real.local, "rev-parse", "origin/main")).toBe(git(real.local, "rev-parse", "main"));
+    expect(refreshRepoRemoteBranches).toHaveBeenCalledExactlyOnceWith("repo-1");
+    expect(emitEvent).toHaveBeenCalledWith("repo:changed", { repoIds: ["repo-1"], profileId: "p1" });
+    expect(emitEvent).toHaveBeenCalledWith("graph:changed", { repoId: "repo-1" });
+    expect(real.refresher.refreshWorktree).toHaveBeenCalledWith("wt-1");
+  });
+
+  it("watches follow a rename but never follow a replacement or removed remote across profiles", async () => {
+    const real = start();
+    const repoId = "repo-1";
+    real.db.exec("INSERT INTO tracked_branches VALUES ('repo-1','origin','main'),('repo-2','origin','main'),('repo-1','upstream','topic')");
+    const watches = (repoId: string) => must(real.bus.dispatch("repo:trackedBranches", { repoId }));
+    const fetchUrl = git(real.local, "remote", "get-url", "origin");
+    vi.mocked(emitEvent).mockClear();
+    await must(real.bus.dispatch("remote:update", { repoId, originalName: "origin", name: "fork", fetchUrl }));
+    expect.soft(await watches(repoId)).toContainEqual({ remote: "fork", branch: "main" });
+    expect.soft(emitEvent).toHaveBeenCalledWith("repo:trackedBranchesChanged", { repoId, profileId: "p1" });
+    await must(real.bus.dispatch("remote:update", { repoId, originalName: "fork", name: "fork", fetchUrl: fetchUrl + ".new" }));
+    await must(real.bus.dispatch("remote:remove", { repoId, remote: "upstream" }));
+    expect(await watches(repoId)).toEqual([]);
+    expect(await watches("repo-2")).toEqual([{ remote: "origin", branch: "main" }]);
+    expect(emitEvent).toHaveBeenCalledWith("repo:changed", { profileId: "p1", repoIds: [repoId] });
+  });
+});
 
 describe("a hidden remote's tags", () => {
   it("leave the sidebar, the lineage and the Tags tab's All once the fork moved on", async () => {

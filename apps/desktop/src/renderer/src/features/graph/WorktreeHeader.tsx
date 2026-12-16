@@ -1309,14 +1309,12 @@ export function WorktreeHeader({
   const onFetch = (): void => {
     void run(
       "fetch",
-      () => dispatch("remote:fetch", { worktreeId: id }),
+      () => dispatch("remote:fetch", { worktreeId: id, activeBranches: true }),
       { text: "fetched", tone: "muted" },
-      // Name what was asked: on a fork a plain Fetch asks the source too, and
-      // a receipt that read the same either way could not say so. Only what
-      // was asked: "refs and tags are up to date" was said even after a fetch
-      // brought in 25 commits. The chip says what moved (Post-ship 2f).
-      ({ remotes }) =>
-        remotes.length === 0 ? "Fetched" : `Fetched ${remotes.join(" + ")}`,
+      // Name the remotes actually used by this branch selection.
+      ({ remotes, trackingWarning }) =>
+        (remotes.length === 0 ? "Fetched" : `Fetched ${remotes.join(" + ")}`) +
+          (trackingWarning ? ` · ${trackingWarning}` : ""),
       "Fetch"
     );
   };
@@ -1368,6 +1366,12 @@ export function WorktreeHeader({
         status.settle({
           status: "error",
           summary: `Pulled — your stashed changes came back with conflicts${recoveryStash === undefined ? "" : " · recovery stash kept in Stashes"}`
+        });
+      } else if (result.value.trackingWarning) {
+        showFlash({ text: "pulled · check watched branches", tone: "warn" }, 4000);
+        status.settle({
+          status: "error",
+          summary: `Pulled${stashed ? " · local changes restored" : ""} · ${result.value.trackingWarning}`
         });
       } else if (stashed) {
         showFlash({ text: "pulled · changes reapplied", tone: "ok" }, 2400);

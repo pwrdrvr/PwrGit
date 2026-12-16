@@ -13,6 +13,9 @@ export type RepoMenuActions = {
   onMove: (direction: "up" | "down") => void;
   onFork: () => void;
   onManageRemotes: () => void;
+  /** The refs browser on its Watched tab: remote branches PwrGit keeps
+   *  fetched whichever branch is focused. */
+  onWatchedBranches: () => void;
   onOpenSetup: () => void;
   onRefreshForgeInfo: () => void;
   /** Manually pause scheduled fetch and pull for this repository. */
@@ -109,6 +112,11 @@ export function repoMenuItems({
     { type: "sep" },
     { type: "item", label: forkMenuLabel(repo), onSelect: actions.onFork },
     { type: "item", label: "Manage remotes…", onSelect: actions.onManageRemotes },
+    {
+      type: "item",
+      label: "Watched branches…",
+      onSelect: actions.onWatchedBranches
+    },
     { type: "item", label: "Repository setup…", onSelect: actions.onOpenSetup },
     { type: "sep" },
     {

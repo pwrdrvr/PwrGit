@@ -83,7 +83,7 @@ import {
   type DeleteTreeProgress
 } from "../util/delete-tree";
 import { delay } from "../util/timing";
-import { mappedTrackingRefs } from "./tracking-refspec";
+import { mappedTrackingRefs, readWatchMappings, watchMappings } from "./tracking-refspec";
 import { parseGitBoolean, readScopedConfigurationResult } from "./checkout-config-variance";
 import { NO_OPTIONAL_LOCKS, requireExit0, type GitExec } from "./dugite";
 import { readReviewedFetch } from "./bulk-fetch-freshness";
@@ -1701,6 +1701,7 @@ export async function removeRemote(
 }
 
 export type PullOutcome = {
+  trackingWarning?: string;
   fastForwarded: boolean;
   /** Commit used as the merge target for a pull to an explicit ref. */
   sourceHead?: string;
@@ -1743,6 +1744,9 @@ export type GitControl = {
 };
 
 export type PullExecutionControl = GitControl & {
+  /** An absent route permits only explicit watches, never a guessed upstream.
+   * Returning null leaves the single-branch transfer to the caller. */
+  fetchSelection?: (git: GitExec, tracking?: PullTracking) => Promise<Result<void> | null>;
   startRecovery?: () => PullRecoveryControl;
 };
 
@@ -1777,6 +1781,7 @@ function isPullTimeout(error: PwrGitError): boolean {
 }
 
 type UpstreamRef = {
+  trackingWarning?: string;
   name: string;
   head: string;
 };
@@ -3563,7 +3568,7 @@ async function applyPullStash(
   });
 }
 
-type PullTracking = { branch: string; remote: string; source: string; destination: string };
+export type PullTracking = { branch: string; remote: string; source: string; destination: string };
 
 const noPullUpstream = () => err<PwrGitError>({
   kind: "remote",
@@ -3601,22 +3606,35 @@ async function pullTracking(git: GitExec, cwd: string): Promise<Result<PullTrack
 async function fetchPullUpstream(
   git: GitExec,
   cwd: string,
-  originalHead: string | undefined
+  originalHead: string | undefined,
+  fetchSelection: PullExecutionControl["fetchSelection"]
 ): Promise<Result<UpstreamRef>> {
   const plan = await pullTracking(git, cwd);
-  if (!plan.ok) return plan;
+  if (!plan.ok) {
+    if (plan.error.code === "no_upstream" || plan.error.code === "detached_head") {
+      await fetchSelection?.(git);
+    }
+    return plan;
+  }
   const { branch, remote, source, destination } = plan.value;
   const valid = await git(["check-ref-format", source], cwd);
   if (!valid.ok) return valid;
   if (valid.value.exitCode !== 0) return noPullUpstream();
-  if (remote !== ".") {
+  let trackingWarning: string | undefined;
+  if (remote === ".") {
+    const watched = await fetchSelection?.(git);
+    if (watched && !watched.ok) {
+      if (isPullTimeout(watched.error) || ["canceled", "aborted"].includes(watched.error.code)) return watched;
+      trackingWarning = "Could not fetch watched branches. Check your connection and remote settings.";
+    }
+  } else {
     // Never write through a symbolic tracking ref to another branch.
     const symbolic = await git(["symbolic-ref", "--quiet", destination], cwd);
     if (!symbolic.ok) return symbolic;
     if (symbolic.value.exitCode !== 1) return noPullUpstream();
     // An explicit source:destination plus an empty refmap confines writes
     // even with configured pruning, extra mappings or a custom tracking name.
-    const fetched = await fetchWithRefRaceRetry(git, cwd, [
+    const fetched = await fetchSelection?.(git, plan.value) ?? await fetchWithRefRaceRetry(git, cwd, [
       "fetch", "--progress", "--no-prune", "--no-prune-tags", "--no-tags",
       "--no-write-fetch-head", "--refmap=", "--", remote, `+${source}:${destination}`
     ]);
@@ -3649,7 +3667,7 @@ async function fetchPullUpstream(
   if (!tip.ok) return tip;
   const oid = tip.value.stdout.trim();
   if (tip.value.exitCode !== 0 || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(oid)) return noPullUpstream();
-  return ok({ name: destination, head: oid });
+  return ok({ name: destination, head: oid, ...(trackingWarning ? { trackingWarning } : {}) });
 }
 
 /**
@@ -3696,7 +3714,7 @@ export async function pullFastForward(
     if (!fetched.ok) return fetched;
   }
   const upstream = await (target.kind === "upstream"
-    ? fetchPullUpstream(pullGit, cwd, originalHeadOid)
+    ? fetchPullUpstream(pullGit, cwd, originalHeadOid, control.fetchSelection)
     : resolveFetchedRef(pullGit, cwd, target));
   if (!upstream.ok) return upstream;
   if (target.kind === "ref") {
@@ -3928,7 +3946,8 @@ export async function pullFastForward(
     });
   }
 
-  const source = target.kind === "ref" ? { sourceHead: upstream.value.head } : {};
+  const source = target.kind === "ref" ? { sourceHead: upstream.value.head }
+    : upstream.value.trackingWarning ? { trackingWarning: upstream.value.trackingWarning } : {};
   if (stashSha === undefined) {
     return ok({ ...source, fastForwarded: true, stashed: false, reappliedWithConflicts: false });
   }
@@ -5305,7 +5324,7 @@ export async function listRepoRefs(
     listRemoteNames(git, cwd),
     git(["remote", "-v"], cwd, NO_OPTIONAL_LOCKS),
     git(
-      ["config", "--null", "--get-regexp", "^remote\\..*\\.skipfetchall$"],
+      ["config", "--null", "--get-regexp", "^(remote\\..*\\.(skipfetchall|fetch)|branch\\..*\\.(remote|merge))$"],
       cwd,
       NO_OPTIONAL_LOCKS
     ),
@@ -5360,6 +5379,7 @@ export async function listRepoRefs(
       ? parseSkipFetchAllMap(skipFetchAllRaw.value.stdout)
       : { resolved: new Map<string, boolean>(), ambiguous: new Set<string>() };
   const skipFetchAllByRemote = skipParsed.resolved;
+  const watches = watchMappings(skipFetchAllRaw.value.exitCode === 0 ? skipFetchAllRaw.value.stdout : "");
   if (skipParsed.ambiguous.size > 0) {
     const exactBools = await Promise.all(
       [...skipParsed.ambiguous].map(async (name) => {
@@ -5391,7 +5411,7 @@ export async function listRepoRefs(
         name: row.shortName,
         fullName: row.fullName,
         head: row.head,
-        ...(row.upstream === "" ? {} : { upstream: row.upstream }),
+        ...(row.upstream === "" ? {} : { upstream: row.upstream, watchSource: watches.local(row.fullName.slice("refs/heads/".length)) }),
         ...status,
         checkedOutWorktreeIds: checkedOutByBranch.get(row.shortName) ?? [],
         ...(row.lastCommitAt === "" ? {} : { lastCommitAt: row.lastCommitAt }),
@@ -5418,6 +5438,9 @@ export async function listRepoRefs(
       localNames
     )
   );
+  for (const remote of remotes) {
+    for (const row of remote.previewBranches) row.watchSource = watches.tracking(row.fullName);
+  }
   return ok({
     branches,
     previewTags: tagPage.value.rows,
@@ -5571,7 +5594,12 @@ export async function listRemoteBranchPage(
 
   const start = Math.max(0, offset);
   const size = Math.min(Math.max(1, limit), REMOTE_BRANCH_PAGE_MAX);
-  return ok({ rows: matches.slice(start, start + size), total: matches.length });
+  const rows = matches.slice(start, start + size);
+  if (rows.length) {
+    const watches = await readWatchMappings(git, cwd);
+    for (const row of rows) row.watchSource = watches.tracking(row.fullName);
+  }
+  return ok({ rows, total: matches.length });
 }
 
 /**

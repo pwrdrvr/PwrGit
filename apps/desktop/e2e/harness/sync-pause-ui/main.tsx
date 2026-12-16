@@ -203,6 +203,7 @@ function MenuStage({ paused }: { paused: boolean }) {
       onMove: noop,
       onFork: noop,
       onManageRemotes: noop,
+      onWatchedBranches: noop,
       onOpenSetup: noop,
       onRefreshForgeInfo: noop,
       onPauseScheduledSync: noop,

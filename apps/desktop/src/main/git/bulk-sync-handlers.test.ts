@@ -51,18 +51,26 @@ describe("bulk sync identity refresh", () => {
   it.each(["fetch", "soft-pull"] as const)(
     "refreshes only repositories with a successful fetch during %s",
     async (mode) => {
-      const db = {
-        prepare: (sql: string) => ({
-          get: () => ({ id: "profile-1" }),
-          all: () => sql.includes("FROM repos")
-            ? ["success", "failed", "skipped"].map((id) => ({ id, name: id, path: `/repos/${id}` }))
-            : []
-        })
-      } as unknown as DB;
+      const db = openDatabase(":memory:");
+      db.exec("INSERT INTO profiles (id, name, email) VALUES ('profile-1', 'Mine', 'a@test.invalid'), ('other','Other','b@test.invalid')");
+      for (const id of ["success", "failed", "skipped", "foreign"]) {
+        db.prepare("INSERT INTO repos (id, profile_id, name, path) VALUES (?,?,?,?)")
+          .run(id, id === "foreign" ? "other" : "profile-1", id, `/repos/${id}`);
+        db.prepare("INSERT INTO tracked_branches VALUES (?, 'origin', 'main')").run(id);
+      }
+      let updated = false;
       vi.mocked(execGit).mockImplementation(async (args, cwd) => {
         if (args.includes("--show-ref-format")) return ok({ exitCode: 128, stdout: "", stderr: "" });
         if (args[0] === "remote") return ok({ exitCode: 0, stdout: "origin\n", stderr: "" });
+        if (args[0] === "for-each-ref") return ok({ exitCode: 0, stderr: "", stdout: updated && cwd.endsWith("success")
+          ? ["refs/remotes/origin/main", "a".repeat(40), "", "", "", "", "", ""].join("\0") + "\n" : "" });
+        if (args[0] === "symbolic-ref") return ok({ exitCode: 1, stdout: "", stderr: "" });
+        if (args.includes("--show-scope")) return ok({ exitCode: 0, stderr: "", stdout:
+          "local\0file:config\0remote.origin.url\n/server\0local\0file:config\0remote.origin.fetch\n+refs/heads/*:refs/remotes/origin/*\0" +
+          `local\0file:config\0remote.origin.skipfetchall\n${cwd.endsWith("skipped")}\0`
+        });
         if (args[0] === "config") return ok({ exitCode: 0, stdout: cwd.endsWith("skipped") ? "true" : "false", stderr: "" });
+        if (args[0] === "fetch" && cwd.endsWith("success")) updated = true;
         if (args[0] === "fetch") return ok({ exitCode: cwd.endsWith("failed") ? 1 : 0, stdout: "", stderr: "" });
         throw new Error(`Unexpected git command: ${args.join(" ")}`);
       });
@@ -76,6 +84,7 @@ describe("bulk sync identity refresh", () => {
       const result = await bus.dispatch("remote:bulkSync", {
         profileId: "profile-1", operationId: "bulk-1", mode
       });
+      db.close();
       expect(result.ok).toBe(true);
       expect(refreshIdentity).toHaveBeenCalledExactlyOnceWith("success");
     }

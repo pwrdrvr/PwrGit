@@ -27,7 +27,7 @@ function refsGridTemplates(): { selector: string; template: string }[] {
   for (const block of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const selector = (block[1] ?? "").trim();
     if (
-      !/\.refs-(table__(header|row)|pr-table__row|tag-table__row|remote-branch(?![\w-]))/.test(
+      !/\.refs-(table__(header|row)|pr-table__row|watched-table__row|tag-table__row|remote-branch(?![\w-]))/.test(
         selector
       )
     ) {
@@ -81,16 +81,25 @@ it("gives each remote card's branch rows the same token", () => {
   const remote = refsGridTemplates().filter((t) =>
     /\.refs-remote-branch(?![\w-])/.test(t.selector)
   );
-  // Full, compact (no age) and stacked.
+  // Full, compact (no age) and stacked. Each includes the eye and branch icon.
   expect(remote.length).toBe(3);
   for (const { selector, template } of remote) {
-    if (tracks(template).length > 2) {
+    expect(tracks(template).slice(0, 2)).toEqual(["16px", "18px"]);
+    if (tracks(template).length > 3) {
       expect(template.endsWith("var(--refs-actions-w)"), selector).toBe(true);
     } else {
       expect(template, selector).not.toContain("--refs-actions-w");
     }
   }
-  expect(remote.map((t) => tracks(t.template).length)).toEqual([4, 3, 2]);
+  expect(remote.map((t) => tracks(t.template).length)).toEqual([5, 4, 3]);
+});
+
+it("keeps the Watched actions aligned until the stacked layout", () => {
+  const watched = refsGridTemplates().filter(t => t.selector === ".refs-watched-table__row");
+  expect(watched.map(t => tracks(t.template).length)).toEqual([4, 3, 2]);
+  for (const { template } of watched) {
+    expect(template.endsWith("var(--refs-actions-w)")).toBe(tracks(template).length > 2);
+  }
 });
 
 it("never sizes a refs grid's last column by its content", () => {

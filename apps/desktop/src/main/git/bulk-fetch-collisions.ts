@@ -89,6 +89,8 @@ export type ReviewedRemoteFetch = {
   /** True when the remote was fetched with an explicit active-ref target list
    *  rather than a full remote branch listing. */
   targeted?: true;
+  /** Source for each requested destination, including absent and held-back refs. */
+  requestedRefs?: ReadonlyMap<string, string>;
   /** Targeted destinations confirmed absent on the remote during fallback. */
   absentRefs?: ReadonlySet<string>;
 };

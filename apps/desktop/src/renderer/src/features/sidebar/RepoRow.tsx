@@ -386,6 +386,10 @@ export function RepoRow({
           if (!expanded) onToggleExpand();
           setRefsBrowserRequest({ tab: "remotes" });
         },
+        onWatchedBranches: () => {
+          if (!expanded) onToggleExpand();
+          setRefsBrowserRequest({ tab: "watched" });
+        },
         onOpenSetup: () => onOpenSetup?.(),
         // Forced: this is the manual trigger for a row whose identity never
         // landed, which is exactly the row the TTL and backoff would skip.

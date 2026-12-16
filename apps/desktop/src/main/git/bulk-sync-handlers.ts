@@ -8,11 +8,13 @@ import {
   type RepoIdentity,
   type SiblingForkCandidate
 } from "@pwrgit/shared";
+import { resolve } from "node:path";
 import type { CommandBus } from "../command-bus";
 import { emitEvent } from "../ipc";
 import { logMain } from "../logs";
 import { withResourceSource } from "../diagnostics/resource-usage";
 import type { DB } from "../persistence/db";
+import { loadBranchSelections } from "./sync-selection";
 import { bulkSyncRepositories, type BulkSyncRepoInput } from "./bulk-sync";
 import { execGit, sanitizeGitLogDetail } from "./dugite";
 import { readForkSyncPrefs, readRemoteIdentities } from "./fork-sync-remotes";
@@ -276,6 +278,15 @@ export function registerBulkSyncHandlers(
         message: `No profile "${req.profileId}"`
       });
     }
+    // Only manual Fetch all refreshes every configured ref. Manual Pull
+    // all keeps all worktrees eligible and also includes explicit branches.
+    const bounded = automatic || req.repoIds !== undefined || req.mode === "soft-pull";
+    if (bounded) {
+      loadBranchSelections(db, req.profileId, repos);
+      if (!automatic && req.repoIds === undefined) {
+        for (const repo of repos) repo.selection!.allWorktrees = true;
+      }
+    }
     if (syncForks) {
       const hosts = forkSync?.hostsForRemotes?.() ?? {};
       for (const repo of repos) {
@@ -334,6 +345,7 @@ export function registerBulkSyncHandlers(
       const summary = await withResourceSource(req.mode === "fetch" ? "bulk-fetch" : "bulk-pull", () => bulkSyncRepositories(execGit, repos, {
         operationId: req.operationId,
         mode: req.mode,
+        ...(bounded ? { fetchScope: "targeted" } : {}),
         signal: controller.signal,
         fetchCoordinator,
         ...(automatic ? {
@@ -424,11 +436,13 @@ export function registerBulkSyncHandlers(
             // fetched. Coalesced/cooldown siblings register worktreeKeys
             // without double-advancing canonical backoff or clearing answers.
             tipChecker?.noteRepositoryChecked(repo.id, {
-              full: req.mode === "fetch" && !automatic && allRemotesFetched,
+              full: req.mode === "fetch" && !bounded && allRemotesFetched,
               changed: shouldRefreshRemoteState,
               userAction: false,
               coalesced: meta?.coalesced === true,
-              worktreeKeys: repo.worktrees.map((w) => `${w.id}\0${w.branch}`)
+              worktreeKeys: repo.worktrees
+                .filter(w => !bounded || repo.selection?.selectedPaths?.has(resolve(w.path)))
+                .map(w => `${w.id}\0${w.branch}`)
             });
           }
           if (remoteChecked && meta?.coalesced !== true) {

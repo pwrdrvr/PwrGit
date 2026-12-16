@@ -160,6 +160,46 @@ test("includes fetched remote-only branches in the branches browser", async () =
   await expect(release.getByRole("button", { name: "New worktree" })).toBeVisible();
 });
 
+test("Pull on main updates a watched remote-only branch and leaves its neighbor alone", async () => {
+  sandbox = createGitSandbox();
+  const box = sandbox;
+  const repo = box.makeRepoBehindRemote("offline");
+  addRemoteOnlyBranch(box, repo, "release");
+  addRemoteOnlyBranch(box, repo, "idle");
+  const origin = box.git(repo.path, "remote", "get-url", "origin");
+  const before = box.git(repo.path, "rev-parse", "HEAD");
+  const next = box.git(repo.path, "rev-parse", "origin/main");
+  expect(next).not.toBe(before);
+
+  handle = await launchApp({ worktreeRoot: box.worktreeRoot });
+  const { window } = handle;
+  await addRootAndExpand(window, handle, box, "offline");
+  await window.getByRole("button", { name: /^Remotes/ }).click();
+  const manage = window.getByRole("button", { name: "Manage remotes and remote branches…" });
+  const browser = window.getByRole("dialog", { name: "offline branches, tags, and remotes" });
+  await manage.click();
+  await browser.getByRole("button", { name: /^Branches/ }).click();
+  const eye = browser.getByRole("button", { name: "Watch origin/release", exact: true });
+  await eye.click();
+  await expect(eye).toHaveAttribute("aria-pressed", "true");
+  await browser.getByRole("button", { name: "Close", exact: true }).click();
+
+  // Reopen to verify persistence independently of optimistic UI state.
+  await manage.click();
+  await browser.getByRole("button", { name: /^Watched/ }).click();
+  await expect(eye).toHaveAttribute("aria-pressed", "true");
+  await expect(browser).toContainText("Not checked out");
+  await browser.getByRole("button", { name: "Close", exact: true }).click();
+  for (const branch of ["release", "idle"]) {
+    box.git(origin, "update-ref", `refs/heads/${branch}`, next);
+  }
+  await window.getByRole("button", { name: /^Pull/ }).click();
+  await expect.poll(() => box.git(repo.path, "rev-parse", "HEAD")).toBe(next);
+  expect(box.git(repo.path, "rev-parse", "origin/release")).toBe(next);
+  expect(box.git(repo.path, "rev-parse", "origin/idle")).toBe(before);
+  expect(box.git(repo.path, "branch", "--list", "release")).toBe("");
+});
+
 test("finds fetched remote-only branches from the command palette", async () => {
   sandbox = createGitSandbox();
   const box = sandbox;

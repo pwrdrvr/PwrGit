@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script src="./support.js"></script>
+  </head>
+  <body>
+    <x-dc>
+      <helmet data-dc-atomics>
+        <meta name="design_doc_mode" content="canvas" />
+        <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&amp;family=Geist+Mono:wght@400..700&amp;display=swap" rel="stylesheet" />
+        <style>
+          :root {
+            --rv-bg: #050505; --rv-line: rgba(247, 243, 235, 0.1);
+            --rv-t1: #f7f3eb; --rv-t2: #b8b0a5; --rv-t3: #8c857a; --rv-tsub: rgba(247, 243, 235, 0.54);
+            --rv-acc: #ff8a1f; --rv-accb: #ffb35c; --rv-bad: #b94232; --rv-ok: #5fa969;
+            --font-sans: "Geist", "SF Pro Text", "Inter", system-ui, sans-serif;
+            --font-mono: "Geist Mono", "SF Mono", "JetBrains Mono", Consolas, monospace;
+          }
+          /* The app's light tokens (styles/tokens.css, data-theme="light"). */
+          .lt {
+            --bg-app: #ffffff; --bg-shell: #f7f4ef; --bg-panel: #fdfcfa; --bg-el: #ffffff; --bg-input: #f7f4ef;
+            --bg-hover: #f4f0e8; --bg-hover-strong: #ebe5da; --row-active: #fff5e9; --active-strong: #ffe8cf;
+            --b-subtle: rgba(0, 0, 0, 0.08); --b-default: rgba(0, 0, 0, 0.12); --b-strong: rgba(0, 0, 0, 0.18);
+            --t1: #1a1612; --t2: #524a40; --t3: #736c64; --tsub: rgba(26, 22, 18, 0.68);
+            --acc: #b74c00; --accb: #994c00; --acc-on: #ffffff;
+            --acc-soft: color-mix(in srgb, #b74c00 12%, transparent);
+            --acc-border: color-mix(in srgb, #b74c00 42%, transparent);
+            --ok: #2e7d3c; --okt: #1a5c2e; --warn: #805200;
+            --shadow-overlay: 0 32px 80px rgba(0, 0, 0, 0.16); --shadow-popover: 0 18px 48px rgba(0, 0, 0, 0.14);
+            color: var(--t1);
+          }
+          *, *::before, *::after { box-sizing: border-box; }
+          html { background: var(--rv-bg); }
+          body { margin: 0; background: var(--rv-bg); font-family: var(--font-sans); }
+          a { color: var(--rv-accb); text-decoration: none; }
+
+          /* ---- review chrome (house convention) ---- */
+          .dv-turn { padding: 40px 44px 32px; background: var(--rv-bg); border-bottom: 1px solid var(--rv-line); }
+          .dv-thd { display: flex; align-items: baseline; gap: 10px; margin: 0 0 6px; }
+          .dv-tid { font: 600 10px var(--font-mono); padding: 3px 7px; background: var(--rv-t1); color: var(--rv-bg); border-radius: 4px; }
+          .dv-tname { font: 600 13px/1.2 var(--font-sans); color: var(--rv-t1); }
+          .dv-sub { margin: 0 0 22px; font: 400 11.5px/1.55 var(--font-sans); color: var(--rv-t3); max-width: 880px; text-wrap: pretty; }
+          .dv-sub b, .note b, .fitem b, .tbl b { color: var(--rv-t2); font-weight: 600; }
+          .dv-sub code, .note code, .fitem code, .tbl code { font: 500 10px/1.4 var(--font-mono); color: var(--rv-t2); }
+          .dv-opts { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+          .dv-opt { flex: none; display: flex; flex-direction: column; gap: 9px; }
+          .dv-olabel { display: flex; align-items: baseline; gap: 8px; font: 400 11px/1.3 var(--font-sans); color: var(--rv-tsub); max-width: 720px; }
+          .dv-olabel b { color: var(--rv-accb); font-weight: 600; }
+          .dv-oid { font: 600 10.5px var(--font-mono); padding: 3px 7px; background: rgba(247, 243, 235, 0.08); color: var(--rv-t1); border-radius: 5px; }
+          .dv-next { margin: 26px 0 0; font: 400 11px/1.5 var(--font-sans); color: var(--rv-t3); }
+          .dv-next b { color: var(--rv-accb); font-weight: 600; }
+          .note { margin: 0; font: 400 10.5px/1.55 var(--font-sans); color: var(--rv-t3); text-wrap: pretty; max-width: 640px; }
+          .find { width: 460px; display: flex; flex-direction: column; gap: 14px; padding: 16px; border: 1px solid var(--rv-line); border-radius: 9px; background: #0a0a0a; }
+          .fitem { display: grid; grid-template-columns: 15px minmax(0, 1fr); gap: 9px; align-items: start; }
+          .fitem h4 { margin: 0 0 3px; font: 650 11.5px/1.3 var(--font-sans); color: var(--rv-t1); }
+          .fitem p { margin: 0; font: 400 10.5px/1.5 var(--font-sans); color: var(--rv-t3); text-wrap: pretty; }
+          .num { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border-radius: 999px; background: var(--rv-acc); color: #050505; font: 700 9px/1 var(--font-mono); }
+          .tbl { border-collapse: collapse; font: 400 11px/1.45 var(--font-sans); color: var(--rv-t3); }
+          .tbl th { white-space: nowrap; text-align: left; font: 600 10px/1.3 var(--font-mono); color: var(--rv-t2); padding: 0 16px 8px 0; border-bottom: 1px solid var(--rv-line); }
+          .tbl td { padding: 8px 16px 8px 0; border-bottom: 1px solid var(--rv-line); vertical-align: top; max-width: 260px; }
+          .tbl .m { font: 500 10.5px/1.4 var(--font-mono); color: var(--rv-t1); white-space: nowrap; }
+          .tbl .y { color: var(--rv-ok); } .tbl .n { color: var(--rv-accb); }
+
+          /* ---- app specimens: the refs browser ---- */
+          .stage { position: relative; padding: 22px; border-radius: 10px; background: #f7f4ef; }
+          .rb { width: 880px; background: var(--bg-el); border: 1px solid var(--b-strong); border-radius: 12px; box-shadow: var(--shadow-overlay); overflow: hidden; }
+          .rb.narrow { width: 560px; }
+          .rb-tool { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--b-subtle); }
+          .tabs { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--b-subtle); border-radius: 8px; background: var(--bg-input); }
+          .tab { height: 27px; display: inline-flex; align-items: center; padding: 0 10px; border-radius: 5px; color: var(--t3); font: 600 11px/1 var(--font-sans); cursor: pointer; }
+          .tab.on { background: var(--row-active); color: var(--accb); }
+          .tab span { margin-left: 4px; color: var(--tsub); font-family: var(--font-mono); }
+          .search { flex: 1; max-width: 260px; height: 32px; display: flex; align-items: center; gap: 7px; padding: 0 10px; border: 1px solid var(--b-default); border-radius: 7px; background: var(--bg-input); color: var(--tsub); font: 500 12px/1 var(--font-sans); }
+          .search .q { color: var(--t1); }
+          .act { height: 28px; display: inline-flex; align-items: center; padding: 0 10px; border: 1px solid var(--b-default); border-radius: 6px; color: var(--t2); font: 600 11px/1 var(--font-sans); white-space: nowrap; cursor: pointer; background: var(--bg-el); }
+          .banner { display: flex; align-items: center; gap: 14px; margin: 10px 16px 0; padding: 10px 12px; border: 1px solid var(--b-subtle); border-radius: 8px; background: var(--bg-panel); }
+          .banner > div { flex: 1; min-width: 0; }
+          .banner strong { display: block; color: var(--t1); font: 650 11.5px/1.3 var(--font-sans); }
+          .banner small { display: block; margin-top: 3px; color: var(--t3); font: 500 10.5px/1.45 var(--font-sans); }
+          .body { padding: 8px 16px 14px; }
+          .thead, .tr { display: grid; grid-template-columns: minmax(190px, 1.8fr) minmax(96px, 0.8fr) 96px 64px 230px; gap: 12px; align-items: center; }
+          .thead.w, .tr.w { grid-template-columns: minmax(190px, 1.6fr) minmax(150px, 1.1fr) 64px 230px; }
+          .thead { height: 28px; padding: 0 9px; color: var(--tsub); font: 700 9px/1 var(--font-sans); letter-spacing: 0.07em; text-transform: uppercase; }
+          .tr { min-height: 46px; padding: 6px 9px; border-top: 1px solid var(--b-subtle); color: var(--t3); }
+          .tr.hl { background: var(--bg-hover); }
+          .id { display: flex; align-items: center; gap: 8px; min-width: 0; }
+          .slot { flex: 0 0 16px; width: 16px; display: flex; align-items: center; justify-content: center; }
+          .tg { width: 22px; height: 22px; margin: -3px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; border: 1px solid var(--b-default); color: var(--tsub); cursor: pointer; }
+          .tg.on { color: var(--acc); border-color: var(--acc-border); background: var(--acc-soft); }
+          .tg.ring { outline: 2px solid var(--acc); outline-offset: -2px; }
+          .bg { flex: none; color: var(--tsub); display: inline-flex; }
+          .nm { min-width: 0; }
+          .nm b { display: block; font: 600 12px/1.25 var(--font-mono); color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .nm b.acc { color: var(--acc); }
+          .nm small { display: block; margin-top: 2px; font: 500 10.5px/1.3 var(--font-sans); color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .mono { font: 500 10.5px/1.3 var(--font-mono); color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .up { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+          .eye-mini { color: var(--acc); display: inline-flex; flex: none; }
+          .st { font: 600 10px/1 var(--font-mono); color: var(--t3); }
+          .st.rem { color: var(--acc); } .st.ok { color: var(--okt); } .st.wn { color: var(--warn); }
+          .acts { display: flex; justify-content: flex-end; gap: 5px; }
+          .ra { height: 24px; display: inline-flex; align-items: center; padding: 0 7px; border: 1px solid var(--b-default); border-radius: 6px; color: var(--t2); font: 600 10.5px/1 var(--font-sans); white-space: nowrap; cursor: pointer; }
+          .ra.q { color: var(--t3); }
+          .kb { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; color: var(--t3); border: 1px solid transparent; }
+          .wt { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--b-default); font: 600 9.5px/1 var(--font-mono); color: var(--t2); white-space: nowrap; }
+          .wt.here { border-color: var(--acc-border); color: var(--acc); }
+          .foot { display: flex; align-items: center; gap: 12px; padding: 10px 9px 0; border-top: 1px solid var(--b-subtle); color: var(--t3); font: 500 11px/1.4 var(--font-sans); }
+          .empty { padding: 26px 12px; text-align: center; color: var(--t3); font: 500 11.5px/1.55 var(--font-sans); }
+          .empty strong { display: block; color: var(--t1); font: 650 12px/1.3 var(--font-sans); margin-bottom: 4px; }
+          .tip { position: absolute; padding: 7px 9px; max-width: 280px; border-radius: 7px; background: #1a1612; color: #f7f3eb; font: 500 10.5px/1.45 var(--font-sans); box-shadow: var(--shadow-popover); }
+          .tip b { color: #ffb35c; font-weight: 600; }
+          .menu { position: absolute; width: 250px; padding: 5px; border: 1px solid var(--b-default); border-radius: 9px; background: var(--bg-el); box-shadow: var(--shadow-popover); }
+          .mi { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; font: 500 11.5px/1.3 var(--font-sans); color: var(--t1); }
+          .mi.sel { background: var(--row-active); }
+          .mi small { display: block; color: var(--t3); font-size: 10px; }
+          .msep { height: 1px; margin: 4px 6px; background: var(--b-subtle); }
+          .segs { display: flex; gap: 6px; margin-bottom: 10px; }
+          .seg { padding: 5px 10px; border-radius: 999px; border: 1px solid var(--rv-line); color: var(--rv-t2); font: 600 10.5px/1 var(--font-sans); cursor: pointer; }
+          .seg.on { border-color: var(--rv-acc); color: var(--rv-accb); }
+          .toast { margin-top: 10px; display: inline-flex; gap: 8px; padding: 8px 11px; border-radius: 8px; background: #1a1612; color: #f7f3eb; font: 500 11px/1.4 var(--font-sans); }
+        </style>
+      </helmet>
+
+      <!-- ============================== TURN 1 ============================== -->
+      <section class="dv-turn" id="t1" data-screen-label="Turn 1 Brief">
+        <div class="dv-thd"><span class="dv-tid">1</span><span class="dv-tname">Brief: keep chosen remote branches fetched, without touching upstream or pins</span></div>
+        <p class="dv-sub">Today Fetch and Pull follow the <b>focused</b> branch (#785): a branch you care about but are not standing on goes stale until you come back to it. The new state is a per-repository list of remote branches that PwrGit <b>always</b> fetches &#8212; on scheduled sync, on Fetch and on Pull &#8212; whichever branch is focused. Pull also fast-forwards any clean checkout of one, and never switches a worktree onto it. Other recently used worktree branches stay best effort, up to 20 per repository, and <b>Fetch all remotes</b> still fetches everything. The state is PwrGit&#8217;s own (<code>repo:setBranchTracking</code>); it writes nothing to <code>.git/config</code>.</p>
+        <div class="dv-opts">
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid">1a</span><span><b>Three things a branch row can already say.</b> The new one must not read as either of the others.</span></div>
+            <table class="tbl">
+              <tr><th></th><th>Upstream</th><th>Pin</th><th>Watch (new)</th></tr>
+              <tr><td>Applies to</td><td>a local branch</td><td>a local branch or its worktree</td><td class="n">a remote branch, local copy or not</td></tr>
+              <tr><td>Changes</td><td>where Pull and Push go (<code>branch.&lt;b&gt;.merge</code>)</td><td>where the sidebar lists it</td><td>what every Fetch and Pull also fetch</td></tr>
+              <tr><td>Stored</td><td><code>.git/config</code></td><td>PwrGit (<code>pinned_branches</code>)</td><td>PwrGit, per repository</td></tr>
+              <tr><td>Glyph</td><td>route chip / <code>origin/&#8230;</code></td><td>star</td><td class="n">eye</td></tr>
+              <tr><td>Word on screen</td><td>&#8220;tracks origin/main&#8221;</td><td>Pin / Unpin</td><td class="n">Watch / Stop watching</td></tr>
+            </table>
+          </div>
+          <div class="find">
+            <div class="fitem"><span class="num">1</span><div><h4>Name it &#8220;Watch&#8221;, not &#8220;Track&#8221;</h4><p>Git already owns <i>tracking</i>: the switcher says &#8220;tracks origin/main&#8221; and Tracking Another Remote turns that text into the control that <b>changes upstream</b>. A &#8220;Track origin/x&#8221; button beside it would read as that same change. <b>Watch</b> says what happens (PwrGit keeps an eye on it) with no Git meaning. The IPC keeps its name; only the copy differs, and it lives in one module (<code>watched-branches.ts</code>) so a rename is one file.</p></div></div>
+            <div class="fitem"><span class="num">2</span><div><h4>Mark it where you already browse remote branches</h4><p>The refs browser pages remote branches from main (<code>useRemoteBranchSearch</code>) and is the only place that reaches all 4,000 of them. The eye goes into the leading slot that remote rows already keep empty for the star, so names stay aligned and no new column is needed.</p></div></div>
+            <div class="fitem"><span class="num">3</span><div><h4>Manage them in a tab of their own</h4><p>A <b>Watched</b> tab in the same browser lists, filters and un-watches, including branches with no local branch or worktree. The sidebar reaches it from the repository menu, as &#8220;Manage remotes&#8230;&#8221; reaches Remotes.</p></div></div>
+          </div>
+        </div>
+        <p class="dv-next">Open decision: <b>&#8220;Watch&#8221;</b> (recommended) &#183; <b>&#8220;Keep fetched&#8221;</b> (literal, but a toggle state reads &#8220;Kept fetched&#8221;) &#183; <b>&#8220;Track in PwrGit&#8221;</b> (matches the IPC, collides with upstream)</p>
+      </section>
+
+      <!-- ============================== TURN 2 ============================== -->
+      <section class="dv-turn" id="t2" data-screen-label="Turn 2 Marking">
+        <div class="dv-thd"><span class="dv-tid">2</span><span class="dv-tname">Marking: an eye in the slot remote rows already keep</span></div>
+        <p class="dv-sub">The Branches tab shows local and remote rows in one table. Local rows lead with the star; remote rows keep that 16px slot empty so names line up. The eye goes there: bordered at rest, so it reads as a control among hundreds of rows, and filled on the accent once watched &#8212; the star&#8217;s states, a different silhouette. It is a toggle button (<code>aria-pressed</code>), named for the remote ref so two remotes&#8217; <code>feature/x</code> never share a name. The row&#8217;s <code>&#8942;</code> carries the same verb. Space keeps meaning Pin, so it does nothing on a remote row.</p>
+        <div class="dv-opts">
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid">2a</span><span><b>Branches tab.</b> Two remote rows, one watched; a local row whose upstream is watched shows the eye in its Upstream cell.</span></div>
+            <div class="stage lt">
+              <div class="rb">
+                <div class="rb-tool">
+                  <div class="tabs"><span class="tab">Worktrees <span>6</span></span><span class="tab on">Branches <span>412</span></span><span class="tab">Tags <span>38</span></span><span class="tab">Remotes <span>2</span></span><span class="tab">Watched <span>3</span></span><span class="tab">Pull requests <span>9</span></span></div>
+                  <span class="search">Filter branches&#8230;</span>
+                </div>
+                <div class="body">
+                  <div class="thead"><span>Branch</span><span>Upstream</span><span>Status</span><span>Last commit</span><span></span></div>
+                  <div class="tr">
+                    <div class="id"><span class="slot"><span class="tg" style="color: var(--tsub);"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 15 9 22 9.3 16.5 14 18.5 21 12 17 5.5 21 7.5 14 2 9.3 9 9Z"/></svg></span></span><span class="bg"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg></span><div class="nm"><b>release/2026.12</b><small>Cut the December release notes</small></div></div>
+                    <span class="up"><span class="eye-mini"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg></span><span class="mono">origin/&#8230;</span></span>
+                    <span class="st wn">&#8595;3</span><span class="mono">2h</span>
+                    <div class="acts"><span class="ra">Switch here</span><span class="ra q">New worktree</span><span class="kb">&#8942;</span></div>
+                  </div>
+                  <div class="tr hl">
+                    <div class="id"><span class="slot"><span class="tg on ring"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg></span></span><span class="bg"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg></span><div class="nm"><b>teammate/search-rewrite</b><small>Index trigram shards lazily</small></div></div>
+                    <span class="mono">origin/&#8230;</span><span class="st rem">Remote</span><span class="mono">40m</span>
+                    <div class="acts"><span class="ra">Switch here</span><span class="ra q">New worktree</span><span class="kb">&#8942;</span></div>
+                  </div>
+                  <div class="tr">
+                    <div class="id"><span class="slot"><span class="tg"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></span></span><span class="bg"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg></span><div class="nm"><b>dependabot/npm/vite-7.3.1</b><small>Bump vite from 7.3.0 to 7.3.1</small></div></div>
+                    <span class="mono">origin/&#8230;</span><span class="st rem">Remote</span><span class="mono">1d</span>
+                    <div class="acts"><span class="ra">Switch here</span><span class="ra q">New worktree</span><span class="kb">&#8942;</span></div>
+                  </div>
+                </div>
+              </div>
+              <div class="tip" style="left: 60px; top: 196px;"><b>Stop watching origin/teammate/search-rewrite</b><br />Watched: every Fetch and Pull also fetch it. Doesn&#8217;t change any upstream or pin.</div>
+            </div>
+            <p class="note">The focused row shows the ring inside the button (as <code>.refs-pin</code> does: the body scrolls and would clip an outer ring). Accessible name: &#8220;Stop watching origin/teammate/search-rewrite&#8221;, pressed. The tooltip adds the one-line meaning once, the first thing a hover meets.</p>
+          </div>
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid">2b</span><span><b>The row menus.</b> Remote rows and local rows with an upstream get the same verb; it names the remote branch.</span></div>
+            <div class="stage lt" style="width: 560px; height: 300px;">
+              <div class="menu" style="left: 22px; top: 22px;">
+                <div class="mi sel">Watch branch<span style="flex:1"></span></div>
+                <div class="mi">Copy branch name</div>
+                <div class="mi">Copy origin/dependabot/npm/vite-7.3.1</div>
+              </div>
+              <div class="menu" style="left: 290px; top: 22px;">
+                <div class="mi">Pin branch</div>
+                <div class="mi sel"><div>Stop watching origin/release/2026.12<small>Its upstream stays as it is</small></div></div>
+                <div class="mi">Copy branch name</div>
+                <div class="msep"></div>
+                <div class="mi">Rename&#8230;</div>
+                <div class="mi" style="color: #8a1f12;">Delete&#8230;</div>
+              </div>
+              <p class="note" style="position: absolute; left: 22px; bottom: 18px; width: 510px; color: #524a40;">Left: a remote row. Right: a local row whose upstream is watched. A local branch with no upstream has nothing to watch, so it gets no entry (rather than a disabled one that would invite pushing just to watch).</p>
+            </div>
+          </div>
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid">2c</span><span><b>Remotes tab card.</b> The same eye, before the branch glyph, so a remote&#8217;s whole list can be scanned and marked.</span></div>
+            <div class="stage lt">
+              <div class="rb narrow">
+                <div class="body">
+                  <div class="tr" style="grid-template-columns: 42px minmax(0,1fr) 56px 200px;">
+                    <span class="id"><span class="slot"><span class="tg on"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg></span></span><span class="bg"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg></span></span>
+                    <div class="nm"><b>release/2026.12</b><small>Cut the December release notes</small></div><span class="mono">2h</span>
+                    <div class="acts"><span class="ra">Show worktree</span><span class="kb">&#8942;</span></div>
+                  </div>
+                  <div class="tr" style="grid-template-columns: 42px minmax(0,1fr) 56px 200px;">
+                    <span class="id"><span class="slot"><span class="tg"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></span></span><span class="bg"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg></span></span>
+                    <div class="nm"><b>hotfix/login-loop</b><small>Clear the stale session cookie</small></div><span class="mono">3d</span>
+                    <div class="acts"><span class="ra">Switch here</span><span class="ra q">New worktree</span><span class="kb">&#8942;</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <p class="note">The card row grid grows by the slot (16px + an 8px gap), so its container steps move from 522/434px to 546/458px.</p>
+          </div>
+        </div>
+        <p class="dv-next">Try next: <b>&#8220;should watching a branch with no local copy also offer New worktree in the toast?&#8221;</b></p>
+      </section>
+
+      <!-- ============================== TURN 3 ============================== -->
+      <section class="dv-turn" id="t3" data-screen-label="Turn 3 Watched tab">
+        <div class="dv-thd"><span class="dv-tid">3</span><span class="dv-tname">Managing: the Watched tab</span></div>
+        <p class="dv-sub">One row per watched remote branch, filtered by the browser&#8217;s search field like every other tab (main answers <code>repo:trackedBranches</code> with the query). Rows show <b>what a Pull will do with it</b>: a worktree that will fast-forward, a local branch with no worktree, or nothing local at all. The eye stays in the leading slot, so un-watching is the same press in every tab. The banner says once what watching means and what it does not change.</p>
+        <div class="dv-opts">
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid">3a</span><span><b>Three watched branches, three local situations.</b></span></div>
+            <div class="stage lt">
+              <div class="rb">
+                <div class="rb-tool">
+                  <div class="tabs"><span class="tab">Worktrees <span>6</span></span><span class="tab">Branches <span>412</span></span><span class="tab">Tags <span>38</span></span><span class="tab">Remotes <span>2</span></span><span class="tab on">Watched <span>3</span></span><span class="tab">Pull requests <span>9</span></span></div>
+                  <span class="search">Filter watched&#8230;</span>
+                </div>
+                <div class="banner"><div><strong>PwrGit fetches these on every Fetch, Pull and scheduled sync, whichever branch is focused.</strong><small>Pull also fast-forwards a clean worktree on one; it never switches a worktree onto it. Watching doesn&#8217;t change any branch&#8217;s upstream or pin. Fetch all remotes still fetches everything.</small></div></div>
+                <div class="body">
+                  <div class="thead w"><span>Remote branch</span><span>Here</span><span>Remote</span><span></span></div>
+                  <div class="tr w">
+                    <div class="id"><span class="slot"><span class="tg on"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg></span></span><span class="bg"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg></span><div class="nm"><b>release/2026.12</b><small>origin/release/2026.12</small></div></div>
+                    <span class="up"><span class="wt">&#9638; pwrgit-release</span></span><span class="mono">origin</span>
+                    <div class="acts"><span class="ra">Show worktree</span><span class="kb">&#8942;</span></div>
+                  </div>
+                  <div class="tr w">
+                    <div class="id"><span class="slot"><span class="tg on"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg></span></span><span class="bg"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg></span><div class="nm"><b>main</b><small>upstream/main</small></div></div>
+                    <span class="mono">Local branch, no worktree</span><span class="mono">upstream</span>
+                    <div class="acts"><span class="ra">Switch here</span><span class="ra q">New worktree</span><span class="kb">&#8942;</span></div>
+                  </div>
+                  <div class="tr w">
+                    <div class="id"><span class="slot"><span class="tg on"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg></span></span><span class="bg"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg></span><div class="nm"><b>teammate/search-rewrite</b><small>origin/teammate/search-rewrite</small></div></div>
+                    <span class="mono">Not checked out</span><span class="mono">origin</span>
+                    <div class="acts"><span class="ra">Switch here</span><span class="ra q">New worktree</span><span class="kb">&#8942;</span></div>
+                  </div>
+                  <div class="foot"><span>3 watched &#183; fetched with every sync</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid">3b</span><span><b>Empty.</b> The way in is the list that already pages remote branches.</span></div>
+            <div class="stage lt">
+              <div class="rb narrow">
+                <div class="empty"><strong>No watched branches</strong>Watch a remote branch to keep it fetched while you work on another.<br />Press the eye on any remote branch in Branches or Remotes.<div style="margin-top: 12px;"><span class="act">Browse remote branches</span></div></div>
+              </div>
+            </div>
+            <div class="dv-olabel" style="margin-top: 14px;"><span class="dv-oid">3c</span><span><b>Sidebar way in.</b> The repository menu, beside Manage remotes&#8230;</span></div>
+            <div class="stage lt" style="height: 170px;">
+              <div class="menu" style="left: 22px; top: 22px;">
+                <div class="mi">Fork&#8230;</div>
+                <div class="mi">Manage remotes&#8230;</div>
+                <div class="mi sel">Watched branches&#8230;</div>
+                <div class="mi">Repository setup&#8230;</div>
+              </div>
+            </div>
+            <p class="note">Rejected: a <b>Watched</b> chip in the Branches status bar. Every chip there is a local branch&#8217;s upstream state and the bar says so (&#8220;Filter local branches by status&#8221;); a chip that lists remote-only rows would break that sentence.</p>
+          </div>
+        </div>
+        <p class="dv-next">Try next: <b>&#8220;show when each watched branch was last fetched&#8221;</b> (needs a field from main) &#183; <b>&#8220;flag a watched branch the remote deleted&#8221;</b></p>
+      </section>
+
+      <!-- ============================== TURN 4 ============================== -->
+      <section class="dv-turn" id="t4" data-screen-label="Turn 4 Live">
+        <div class="dv-thd"><span class="dv-tid">4</span><span class="dv-tname">Live: watch from Branches, manage in Watched</span></div>
+        <p class="dv-sub">Press an eye on Branches, then open Watched. Un-watch there, or filter. Synthetic data only.</p>
+        <div class="dv-opts">
+          <div class="dv-opt">
+            <div class="stage lt">
+              <div class="rb">
+                <div class="rb-tool">
+                  <div class="tabs">
+                    <span class="{{ tabBranches }}" onClick="{{ toBranches }}">Branches <span>{{ branchCount }}</span></span>
+                    <span class="{{ tabWatched }}" onClick="{{ toWatched }}">Watched <span>{{ watchedCount }}</span></span>
+                  </div>
+                  <span class="search"><span class="q">{{ queryText }}</span></span>
+                  <div class="segs" style="margin: 0;">
+                    <sc-for list="{{ queries }}" as="qq" hint-placeholder-count="3">
+                      <span class="{{ qq.cls }}" onClick="{{ qq.on }}">{{ qq.label }}</span>
+                    </sc-for>
+                  </div>
+                </div>
+                <sc-if value="{{ showBanner }}" hint-placeholder-val="{{ false }}">
+                  <div class="banner"><div><strong>PwrGit fetches these on every Fetch, Pull and scheduled sync, whichever branch is focused.</strong><small>Pull also fast-forwards a clean worktree on one. Watching doesn&#8217;t change any upstream or pin.</small></div></div>
+                </sc-if>
+                <div class="body">
+                  <sc-for list="{{ rows }}" as="r" hint-placeholder-count="4">
+                    <div class="tr w">
+                      <div class="id"><span class="slot"><span class="{{ r.eyeCls }}" onClick="{{ r.toggle }}" title="{{ r.label }}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></span></span><div class="nm"><b>{{ r.name }}</b><small>{{ r.ref }}</small></div></div>
+                      <span class="mono">{{ r.here }}</span><span class="mono">{{ r.remote }}</span>
+                      <div class="acts"><span class="ra">{{ r.primary }}</span><span class="kb">&#8942;</span></div>
+                    </div>
+                  </sc-for>
+                  <sc-if value="{{ isEmpty }}" hint-placeholder-val="{{ false }}">
+                    <div class="empty"><strong>{{ emptyTitle }}</strong>{{ emptyText }}</div>
+                  </sc-if>
+                </div>
+              </div>
+              <sc-if value="{{ hasToast }}" hint-placeholder-val="{{ false }}">
+                <div class="toast">{{ toastText }}</div>
+              </sc-if>
+            </div>
+          </div>
+        </div>
+        <p class="dv-next">Try next: <b>&#8220;add the failure toast when main refuses a write&#8221;</b></p>
+      </section>
+    </x-dc>
+    <script type="text/x-dc" data-dc-script data-props='{}'>
+      class Component extends DCLogic {
+        constructor(props) {
+          super(props);
+          this.state = { tab: "branches", q: "", watched: ["origin/release/2026.12"], toast: "" };
+        }
+        renderVals() {
+          const st = this.state;
+          const ALL = [
+            { remote: "origin", name: "release/2026.12", here: "Worktree pwrgit-release", primary: "Show worktree" },
+            { remote: "origin", name: "teammate/search-rewrite", here: "Not checked out", primary: "Switch here" },
+            { remote: "upstream", name: "main", here: "Local branch, no worktree", primary: "Switch here" },
+            { remote: "origin", name: "dependabot/npm/vite-7.3.1", here: "Not checked out", primary: "Switch here" }
+          ];
+          const refOf = (b) => b.remote + "/" + b.name;
+          const isOn = (b) => st.watched.indexOf(refOf(b)) >= 0;
+          const match = (b) => st.q === "" || refOf(b).indexOf(st.q) >= 0;
+          const toggle = (b) => () => {
+            const ref = refOf(b);
+            const on = isOn(b);
+            const next = on ? st.watched.filter((x) => x !== ref) : st.watched.concat([ref]);
+            this.setState({ watched: next, toast: on ? "Stopped watching " + ref : "Watching " + ref + " · fetched with every sync" });
+          };
+          const list = (st.tab === "watched" ? ALL.filter(isOn) : ALL).filter(match);
+          const rows = list.map((b) => ({
+            name: b.name,
+            ref: refOf(b),
+            remote: b.remote,
+            here: b.here,
+            primary: b.primary,
+            eyeCls: isOn(b) ? "tg on" : "tg",
+            label: (isOn(b) ? "Stop watching " : "Watch ") + refOf(b),
+            toggle: toggle(b)
+          }));
+          const Q = ["", "release", "zzz"];
+          return {
+            tabBranches: st.tab === "branches" ? "tab on" : "tab",
+            tabWatched: st.tab === "watched" ? "tab on" : "tab",
+            toBranches: () => this.setState({ tab: "branches" }),
+            toWatched: () => this.setState({ tab: "watched" }),
+            branchCount: ALL.filter(match).length,
+            watchedCount: ALL.filter(isOn).filter(match).length,
+            queryText: st.q === "" ? "Filter…" : st.q,
+            queries: Q.map((q) => ({ label: q === "" ? "no filter" : "“" + q + "”", cls: q === st.q ? "seg on" : "seg", on: () => this.setState({ q }) })),
+            showBanner: st.tab === "watched",
+            rows,
+            isEmpty: rows.length === 0,
+            emptyTitle: st.q !== "" ? "Nothing matches" : "No watched branches",
+            emptyText: st.q !== "" ? "No watched branch matches this filter." : "Press the eye on any remote branch in Branches to watch it.",
+            hasToast: st.toast !== "",
+            toastText: st.toast
+          };
+        }
+      }
+    </script>
+  </body>
+</html>

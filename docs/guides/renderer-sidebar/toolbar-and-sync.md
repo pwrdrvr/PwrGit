@@ -40,7 +40,8 @@ pull moves the first and agent worktrees carry the second, so through 0.46.0
 "recent" held 88 repos the user had not touched. The worktree list inside a
 repo (`partitionFocusedWorktrees`) still surfaces work in flight.
 `focusedAndRecentRepos` also supplies Fetch/Pull Recent. That scope uses the
-current worktree, recent visits, and recent authored commits. A pin by itself
+current worktree, recent visits, recent authored commits and repositories with
+watched branches. Watches do not affect Focused ordering. A pin by itself
 does not qualify a repository for sync.
 `lastAuthoredAt` is kept current for every worktree by main's sweep
 (`WorktreeStateService.sweepAuthored`, at launch and every 15 minutes), not

@@ -11,7 +11,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { bulkSyncRepositories, type BulkSyncRepoInput } from "./bulk-sync";
+import { watchMappings } from "./tracking-refspec";
+import { AutoFetchCoordinator } from "./auto-fetch-coordinator";
+import { bulkSyncRepositories, fetchButtonBranches, type BulkSyncRepoInput } from "./bulk-sync";
 import { foldRefName, type LocalTrackingRef } from "./bulk-fetch-collisions";
 import type { BulkSyncRef, BulkSyncRemote, BulkSyncSnapshot } from "./bulk-sync-preflight";
 import {
@@ -21,7 +23,7 @@ import {
   type TargetedRemoteRef
 } from "./bulk-targeted-fetch";
 import type { GitExec } from "./dugite";
-import { resolveResetTargets } from "./git-service";
+import { pullFastForward, resolveResetTargets } from "./git-service";
 import { createSystemGit } from "./test-support/system-git";
 
 const env: NodeJS.ProcessEnv = {
@@ -193,6 +195,25 @@ describe("planTargetedRemoteRefs properties", () => {
       ),
       { numRuns: 150 }
     );
+  });
+
+  it("round-trips custom watch sources and rejects exclusions and ambiguous destinations", () => {
+    fc.assert(fc.property(branchNameArb, fc.boolean(), fc.boolean(), (branch, excluded, ambiguous) => {
+      const remote = "my/fork";
+      const key = `remote.${remote}.fetch\n`;
+      const destination = `refs/remotes/my/fork/cache/${branch}`;
+      const config = [
+        `${key}+refs/heads/release/*:refs/remotes/my/fork/cache/*`,
+        ...(excluded ? [`${key}^refs/heads/release/${branch}`] : []),
+        ...(ambiguous ? [`${key}+refs/heads/dev/${branch}:${destination}`] : [])
+      ];
+      const mappings = watchMappings(config.join("\0"));
+      const release = { remote, branch: "release/" + branch };
+      const dev = { remote, branch: "dev/" + branch };
+      const possible = [...(excluded ? [] : [release]), ...(ambiguous ? [dev] : [])];
+      expect(mappings.tracking(destination)).toEqual(possible.length === 1 ? possible[0] : null);
+      expect(mappings.destination(release)).toEqual(excluded ? null : destination);
+    }));
   });
 
   it("plans active upstreams without scanning unrelated refs per remote", () => {
@@ -457,6 +478,206 @@ describe("targeted bulk sync, with real Git as the oracle", () => {
     };
     return { dir, bare, publisher, local, wt2, base, newMain, newActive1, newActive2, input };
   }
+
+  it.each(["endpoint", "merge"] as const)("requires an unambiguous matching %s before selection and integration", async (change) => {
+    const f = createManyBranchRepo(0);
+    git(f.local, "config", "extensions.worktreeConfig", "true");
+    f.input.selection = {
+      focusedPath: f.local, activity: new Map(),
+      tracked: [{ remote: "origin", branch: "active-2" }]
+    };
+    const signal = new AbortController().signal;
+    const before = await fetchButtonBranches(systemGit, f.input, signal);
+    if (!before.ok) throw new Error(before.error.message);
+    expect(before.value.selected.map(w => w.path)).toContain(f.wt2);
+    if (change === "endpoint") {
+      const url = git(f.local, "remote", "get-url", "origin");
+      git(f.wt2, "config", "--worktree", "url.other.insteadOf", url);
+      expect(git(f.wt2, "remote", "get-url", "origin")).not.toBe(url);
+    } else {
+      git(f.wt2, "config", "--worktree", "branch.active-2.merge", "refs/heads/main");
+      expect(git(f.wt2, "config", "--get-all", "branch.active-2.merge").split("\n")).toHaveLength(2);
+    }
+    await before.value.pullTracked(systemGit, async (_id, work) => work());
+    expect.soft(git(f.wt2, "rev-parse", "HEAD")).toBe(f.base);
+    const after = await fetchButtonBranches(systemGit, f.input, signal);
+    if (!after.ok) throw new Error(after.error.message);
+    expect(after.value.selected.map(w => w.path)).not.toContain(f.wt2);
+    expect(git(f.local, "rev-parse", "origin/active-2")).toBe(f.newActive2);
+  });
+
+  it("local Pull depends on its upstream and cancellation, independent of optional transfer availability", async () => {
+    const f = createManyBranchRepo(0);
+    git(f.local, "branch", "local-tip", "active-2");
+    git(f.local, "fetch", "origin", "main:local-tip");
+    git(f.local, "branch", "--set-upstream-to", "local-tip");
+    for (const code of ["canceled", "pull_stalled", "pull_timed_out", "fetch_failed"]) {
+      const result = await pullFastForward(systemGit, f.local, undefined, {
+        fetchSelection: async () => ({ ok: false, error: { kind: "remote", code, message: "Offline" } })
+      });
+      const optional = code === "fetch_failed";
+      expect(result).toMatchObject(optional
+        ? { ok: true, value: { trackingWarning: expect.stringMatching(/watch/i) } }
+        : { ok: false, error: { code } });
+      expect(git(f.local, "rev-parse", "HEAD")).toBe(optional ? f.newMain : f.base);
+    }
+  });
+
+  it("button batches preserve the original timeout and credential classification", async () => {
+    const f = createManyBranchRepo(0);
+    f.input.selection = { focusedPath: f.local, activity: new Map(), tracked: [] };
+    for (const [code, message] of [
+      ["pull_stalled", "Stalled"], ["pull_timed_out", "Timed out"], ["canceled", "Stopped"],
+      ["authentication_required", "Authentication required"],
+      ["authentication_required", "Git credentials for https://example.invalid not found"]
+    ] as const) {
+      const controller = new AbortController();
+      const reason = { kind: "remote", code, message, cause: { phase: "fetch" } };
+      const fail: GitExec = async (args, cwd, options) => {
+        if (args[0] !== "fetch") return systemGit(args, cwd, options);
+        if (code !== "authentication_required") controller.abort(code === "canceled" ? undefined : reason);
+        return { ok: true, value: { exitCode: 1, stdout: "", stderr: message } };
+      };
+      const result = await fetchButtonBranches(fail, f.input, controller.signal);
+      expect.soft(result).toMatchObject({ ok: false, error: code.startsWith("pull_") ? reason : { code } });
+    }
+  });
+
+  it("reuses absence only while the retained tip is unchanged and the branch is unwatched", async () => {
+    const f = createManyBranchRepo(0);
+    git(f.publisher, "push", "origin", "--delete", "active-2");
+    let now = Date.now();
+    const fetchCoordinator = new AutoFetchCoordinator({ now: () => now });
+    const requests: string[] = [];
+    const observe: GitExec = (args, cwd, options) => {
+      if (args[0] === "fetch" || args[0] === "ls-remote") requests.push(args[0]);
+      return systemGit(args, cwd, options);
+    };
+    f.input.selection = { activity: new Map([[f.wt2, { at: now, mergedHead: null }]]), tracked: [] };
+    const cycle = async () => {
+      requests.length = 0;
+      now += 60_000;
+      await bulkSyncRepositories(observe, [f.input], { ...scheduled, operationId: "absent", mode: "fetch", fetchCoordinator });
+      return requests.slice();
+    };
+    expect(await cycle()).toContain("ls-remote");
+    expect(git(f.local, "rev-parse", "origin/active-2")).toBe(f.base);
+    expect.soft(await cycle()).toEqual([]);
+    git(f.local, "fetch", "origin", "main:refs/remotes/origin/active-2");
+    expect(await cycle()).toContain("ls-remote");
+    f.input.selection.tracked.push({ remote: "origin", branch: "active-2" });
+    expect(await cycle()).toContain("ls-remote");
+  });
+
+  it("one button fetch covers a renamed focused branch, an explicit sibling and an unoccupied branch", async () => {
+    const f = createManyBranchRepo(2);
+    git(f.local, "branch", "-m", "local-name");
+    git(f.local, "branch", "offline", f.base);
+    git(f.local, "branch", "--set-upstream-to", "origin/main", "offline");
+    f.input.selection = {
+      focusedPath: f.local, activity: new Map(),
+      tracked: [{ remote: "origin", branch: "main" }, { remote: "origin", branch: "active-2" }]
+    };
+    const fetches: string[] = [];
+    const observe: GitExec = (args, cwd, options) => {
+      if (args[0] === "fetch") fetches.push(args.at(-1)!);
+      return systemGit(args, cwd, options);
+    };
+    const signal = new AbortController().signal;
+    const first = await fetchButtonBranches(observe, f.input, signal);
+    expect(first.ok).toBe(true);
+    expect(fetches).toEqual(["origin"]);
+    expect(git(f.local, "rev-parse", "origin/main")).toBe(f.newMain);
+    expect(git(f.local, "rev-parse", "HEAD")).toBe(f.base);
+    expect(git(f.wt2, "rev-parse", "HEAD")).toBe(f.base);
+    writeFileSync(join(f.wt2, "file.txt"), "dirty\n");
+    let batch: Awaited<ReturnType<typeof fetchButtonBranches>> | undefined;
+    const result = await pullFastForward(observe, f.local, undefined, {
+      fetchSelection: async (git, route) => {
+        batch = await fetchButtonBranches(git, f.input, signal, route);
+        return batch.ok ? { ok: true, value: undefined } : batch;
+      }
+    });
+    expect(result.ok).toBe(true);
+    if (!batch?.ok) throw new Error("Missing button fetch");
+    const lock = async <T>(_id: string, work: () => Promise<T>) => work();
+    expect(await batch.value.pullTracked(systemGit, lock)).toMatchObject([{ outcome: "skipped", reason: "dirty" }]);
+    expect(git(f.wt2, "rev-parse", "HEAD")).toBe(f.base);
+    expect(readFileSync(join(f.wt2, "file.txt"), "utf8")).toBe("dirty\n");
+    git(f.wt2, "restore", "file.txt");
+    expect(await batch.value.pullTracked(systemGit, lock)).toMatchObject([{ outcome: "updated" }]);
+    expect(fetches).toEqual(["origin", "origin"]);
+    expect(git(f.local, "rev-parse", "HEAD")).toBe(f.newActive1);
+    expect(git(f.wt2, "rev-parse", "HEAD")).toBe(f.newActive2);
+    expect(git(f.local, "rev-parse", "offline")).toBe(f.base);
+    expect(git(f.local, "for-each-ref", "refs/remotes/origin/noise")).toBe("");
+  });
+
+  it.each(["button", "scheduled"] as const)("keeps a replacement checkout untouched during %s pull", async mode => {
+    const f = createManyBranchRepo(1);
+    f.input.selection = { focusedPath: f.local, tracked: [{ remote: "origin", branch: "active-2" }], activity: new Map() };
+    git(f.wt2, "branch", "--track", "replacement", "origin/active-2");
+    const lock = async <T>(id: string, work: () => Promise<T>) => {
+      if (id === f.input.worktrees[1]!.id) git(f.wt2, "switch", "replacement");
+      return work();
+    };
+    const results = async () => {
+      if (mode === "button") {
+        const batch = await fetchButtonBranches(systemGit, f.input, new AbortController().signal);
+        if (!batch.ok) throw new Error(batch.error.message);
+        return batch.value.pullTracked(systemGit, lock);
+      }
+      const summary = await bulkSyncRepositories(systemGit, [f.input], {
+        ...scheduled, operationId: "switch", mode: "soft-pull", runWorktree: lock
+      });
+      return summary.results[0]!.worktrees;
+    };
+    const rows = await results();
+    expect(git(f.wt2, "branch", "--show-current")).toBe("replacement");
+    expect(git(f.wt2, "rev-parse", "origin/active-2")).toBe(f.newActive2);
+    expect(git(f.wt2, "rev-parse", "HEAD")).toBe(f.base);
+    expect(rows.find(row => row.worktreeId === f.input.worktrees[1]!.id)).toMatchObject({
+      outcome: "skipped", reason: "unsafe_state"
+    });
+  });
+
+  it("keeps a watch available offline without guessing an upstream for the active branch", async () => {
+    const f = createManyBranchRepo(2);
+    git(f.local, "branch", "--unset-upstream");
+    f.input.selection = { tracked: [{ remote: "origin", branch: "main" }], activity: new Map() };
+    const result = await pullFastForward(systemGit, f.local, undefined, {
+      fetchSelection: async (git, route) => {
+        const batch = await fetchButtonBranches(git, f.input, new AbortController().signal, route);
+        return batch.ok ? { ok: true, value: undefined } : batch;
+      }
+    });
+    expect(result).toMatchObject({ ok: false, error: { code: "no_upstream" } });
+    expect(git(f.local, "rev-parse", "origin/main")).toBe(f.newMain);
+    expect(git(f.local, "rev-parse", "HEAD")).toBe(f.base);
+    expect(git(f.wt2, "rev-parse", "HEAD")).toBe(f.base);
+    expect(git(f.local, "for-each-ref", "refs/remotes/origin/noise")).toBe("");
+  });
+
+  it("scheduled sync batches explicitly tracked tips even without a checkout and skips idle worktrees", async () => {
+    const f = createManyBranchRepo(2);
+    const fetches: string[] = [];
+    const observe: GitExec = (args, cwd, options) => {
+      if (args[0] === "fetch") fetches.push(String(options?.input));
+      return systemGit(args, cwd, options);
+    };
+    f.input.selection = {
+      tracked: [{ remote: "origin", branch: "noise/branch-01" }, { remote: "origin", branch: "active-2" }],
+      activity: new Map()
+    };
+    await bulkSyncRepositories(observe, [f.input], { ...scheduled, operationId: "watch", mode: "soft-pull" });
+    expect(fetches).toEqual([
+      "+refs/heads/active-2:refs/remotes/origin/active-2\n+refs/heads/noise/branch-01:refs/remotes/origin/noise/branch-01\n"
+    ]);
+    expect(git(f.local, "rev-parse", "origin/noise/branch-01")).toBe(git(f.bare, "rev-parse", "noise/branch-01"));
+    expect(git(f.local, "rev-parse", "origin/main")).toBe(f.base);
+    expect(git(f.local, "rev-parse", "origin/active-1")).toBe(f.base);
+    expect(git(f.wt2, "rev-parse", "HEAD")).toBe(f.newActive2);
+  });
 
   it("fetches only active worktrees and default branch on Try Pull and scheduled fetch, skips unreferenced remotes, and leaves full refresh to manual Fetch", async () => {
     const f = createManyBranchRepo(22);
