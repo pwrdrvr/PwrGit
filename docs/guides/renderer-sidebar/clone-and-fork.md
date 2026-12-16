@@ -76,6 +76,23 @@ through late, out-of-order and failed answers (`MBT_RUNS=300` locally).
 failed instance whenever another answered made a repository on it read as
 missing (`clone-service.search-skips.property.test.ts`).
 
+**Each result row says where you already forked it, and opens on its
+forge.** Main answers `viewerForks` with the rows, from one GraphQL request per
+search (`repository.forks(affiliations: [OWNER, ORGANIZATION_MEMBER])`, aliased
+per row), cached five minutes per repository in `ViewerForkReads`
+(`main/git/viewer-forks.ts`), cleared by a fork or a sign-in change, and
+bounded to 2s; it never fails a search. Absent is "not asked", never "no
+fork". Because the answer comes with the rows, the "your fork" chip and the
+ranking bonus (`VIEWER_FORK_BONUS`, below an exact name or slug) are final
+when the rows are drawn. The row's open button is a sibling laid over a slot
+every forge row reserves (a button cannot hold a button), out of the Tab
+order; the row's menu (`cloneSourceMenuItems`, right-click, menu key or
+Shift+F10) opens the original or each fork and copies. A pick whose forks are
+known starts "Fork into" on an account holding one (`cloneForkTarget`) and
+asks preflight about the fork's real name, so a renamed fork is found.
+`clone-source-row.property.test.ts` and `viewer-forks.property.test.ts` hold
+these. Design: `design/Clone Results You Can Tell Apart - UX Review.dc.html`.
+
 **"Search in" is drawn from the first frame at a fixed width**, so CLI
 discovery that lands while the dialog is open changes its options, not the
 field under it. Before typing, the box lists every instance a CLI knows

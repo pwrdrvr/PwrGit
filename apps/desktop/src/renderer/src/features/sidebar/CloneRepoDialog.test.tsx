@@ -1439,3 +1439,79 @@ it("auto-picking and arrow-stepping search rows does not dispatch redundant chec
   expect(dispatchMock.mock.calls.filter(([c]) => c === "repo:checkCloneSource")).toHaveLength(0);
   rankSpy.mockRestore();
 });
+
+// design/Clone Results You Can Tell Apart - UX Review.dc.html
+describe("results you can tell apart", () => {
+  const forked: CloneRepository = {
+    ...source,
+    viewerForks: [{ nameWithOwner: "lumen-co/sparkline-mine", url: "https://github.com/lumen-co/sparkline-mine" }]
+  };
+
+  function mockForkedSource(): void {
+    mockForge(preflight());
+    const base = dispatchMock.getMockImplementation()!;
+    dispatchMock.mockImplementation((channel: string, req: unknown) => {
+      if (channel === "repo:checkCloneSource") return Promise.resolve(ok(forked));
+      if (channel === "shell:openExternal") return Promise.resolve(ok(null));
+      return base(channel, req);
+    });
+  }
+
+  const menuItem = (label: string): HTMLElement =>
+    [...document.querySelectorAll<HTMLElement>('[role="menu"] [role^="menuitem"]')].find(
+      (item) => item.textContent?.startsWith(label)
+    )!;
+
+  it("marks where you forked it, starts Fork into there, and asks about the fork's real name", async () => {
+    mockForkedSource();
+    await openAndPick();
+
+    expect(container.querySelector(".clone-chip--fork")?.textContent).toBe("your fork · lumen-co");
+    const into = container.querySelector<HTMLSelectElement>("#clone-fork-into")!;
+    expect(into.value).toBe("lumen-co");
+    expect([...into.options].map((option) => option.textContent)).toEqual([
+      "riverbend",
+      "lumen-co · has fork"
+    ]);
+    expect(dispatchMock).toHaveBeenCalledWith("repo:forkPreflight", expect.objectContaining({
+      source: "octo-labs/sparkline",
+      targetOwner: "lumen-co",
+      targetName: "sparkline-mine"
+    }));
+    // Choosing an account with no fork asks about the source's name again.
+    await act(async () => {
+      into.value = "riverbend";
+      into.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await advance(0);
+    const last = dispatchMock.mock.calls.filter(([channel]) => channel === "repo:forkPreflight").at(-1)?.[1];
+    expect(last).toMatchObject({ targetOwner: "riverbend" });
+    expect(last).not.toHaveProperty("targetName");
+  });
+
+  it("opens a result, or your fork of it, from its menu and from its button", async () => {
+    mockForkedSource();
+    await openAndPick();
+    const row = container.querySelector<HTMLButtonElement>(".clone-source-row")!;
+
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 60 }));
+    });
+    expect(document.querySelector('[role="menu"]')?.getAttribute("aria-label")).toBe("Actions for octo-labs/sparkline");
+    await act(async () => menuItem("Open lumen-co/sparkline-mine").click());
+    expect(dispatchMock).toHaveBeenCalledWith("shell:openExternal", { url: "https://github.com/lumen-co/sparkline-mine" });
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+
+    const open = container.querySelector<HTMLButtonElement>(".clone-source-row__open")!;
+    expect(open.getAttribute("aria-label")).toBe("Open on GitHub: octo-labs/sparkline");
+    expect(open.tabIndex).toBe(-1);
+    await act(async () => open.click());
+    expect(dispatchMock).toHaveBeenCalledWith("shell:openExternal", { url: "https://github.com/octo-labs/sparkline" });
+
+    // The keyboard reaches the same menu from the focused row.
+    await act(async () => {
+      row.dispatchEvent(new KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(menuItem("Open on GitHub")).toBeDefined();
+  });
+});

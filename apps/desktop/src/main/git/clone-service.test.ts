@@ -1580,3 +1580,72 @@ describe("CloneService", () => {
     expect(gitExec).not.toHaveBeenCalled();
   });
 });
+
+// design/Clone Results You Can Tell Apart - UX Review.dc.html, turn 5.
+describe("search rows carry where you have forked them", () => {
+  const rows = [
+    { name: "Telegram-iOS", fullName: "TelegramMessenger/Telegram-iOS", visibility: "public", url: "https://github.com/TelegramMessenger/Telegram-iOS" },
+    { name: "telegram-ios", fullName: "dracula/telegram-ios", visibility: "public", url: "https://github.com/dracula/telegram-ios" }
+  ];
+
+  function service(graphql: (args: string[]) => Promise<string>) {
+    const db = openDatabase(":memory:");
+    const profiles = new ProfileService(db);
+    const profile = profiles.create({ name: "P", email: "p@example.com", roots: [temporaryRoot()] });
+    const base = fakeGh({ search: () => rows });
+    const gh = vi.fn(async (args: string[]) =>
+      args[0] === "api" && args[1] === "graphql" ? graphql(args) : base(args)
+    );
+    return {
+      gh,
+      profile,
+      clones: new CloneService(db, systemGit, new RepoIndexer(db, systemGit), profiles, githubOnly(gh), fakeForgeStatus())
+    };
+  }
+
+  it("answers the rows and their forks together, in one forge request", async () => {
+    const { gh, profile, clones } = service(async () => JSON.stringify({
+      data: {
+        r0: { forks: { nodes: [{ nameWithOwner: "octodev/Telegram-iOS" }] } },
+        r1: { forks: { nodes: [] } }
+      }
+    }));
+    const result = await clones.searchSources(profile.id, "telegram-ios");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.repositories.map((row) => row.viewerForks)).toEqual([
+      [{ nameWithOwner: "octodev/Telegram-iOS", url: "https://github.com/octodev/Telegram-iOS" }],
+      []
+    ]);
+    const graphqlCalls = () => gh.mock.calls.filter(([args]) => args[1] === "graphql");
+    expect(graphqlCalls()).toHaveLength(1);
+    // Retyping the same query asks the forge for rows, not forks again.
+    await clones.searchSources(profile.id, "telegram-ios");
+    expect(graphqlCalls()).toHaveLength(1);
+    // A new fork is a reason to ask again.
+    clones.invalidateViewerForks();
+    await clones.searchSources(profile.id, "telegram-ios");
+    expect(graphqlCalls()).toHaveLength(2);
+  });
+
+  it("returns the rows, unmarked, when the forks lookup fails", async () => {
+    const { profile, clones } = service(async () => {
+      throw Object.assign(new Error("HTTP 502"), { stdout: "" });
+    });
+    const result = await clones.searchSources(profile.id, "telegram-ios");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.repositories).toHaveLength(2);
+    for (const row of result.value.repositories) expect(row).not.toHaveProperty("viewerForks");
+  });
+
+  it("marks the exact-name check's row too", async () => {
+    const { profile, clones } = service(async () => JSON.stringify({
+      data: { r0: { forks: { nodes: [{ nameWithOwner: "acme/Telegram-iOS" }] } } }
+    }));
+    const result = await clones.checkSource(profile.id, "TelegramMessenger/Telegram-iOS");
+    expect(result.ok && result.value.viewerForks).toEqual([
+      { nameWithOwner: "acme/Telegram-iOS", url: "https://github.com/acme/Telegram-iOS" }
+    ]);
+  });
+});

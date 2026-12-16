@@ -2,6 +2,7 @@ import {
   forgeWebUrl,
   type CloneRepository,
   type ForgeOwner,
+  type ForgeRepoRef,
   type RepoVisibility
 } from "@pwrgit/shared";
 import {
@@ -213,6 +214,89 @@ export function parseGhOrgLogins(stdout: string): string[] {
     .filter((login): login is string => login !== undefined);
 }
 
+/** Most slugs one viewer-forks query names. A search answers at most 40
+ *  rows, so this is one request in practice; the cap keeps a larger caller
+ *  inside GitHub's query-size limits. */
+export const VIEWER_FORKS_BATCH = 50;
+
+/** Forks per repository asked for. The filter keeps only the viewer's own
+ *  and their organizations', so this is far more than anyone holds. */
+const VIEWER_FORKS_PER_REPO = 20;
+
+/**
+ * One GraphQL query asking, for each slug, which of its forks the signed-in
+ * account owns or reaches through an organization it belongs to.
+ *
+ * `affiliations` is about the VIEWER: `[OWNER, ORGANIZATION_MEMBER]` keeps
+ * forks in your account and in your organizations, out of thousands.
+ * (`ownerAffiliations` is about the fork's owner and keeps nearly all of
+ * them.) Owners and names travel as variables, never spliced into the text.
+ */
+export function viewerForksQuery(slugs: readonly { owner: string; name: string }[]): {
+  query: string;
+  variables: Record<string, string>;
+} {
+  const params: string[] = [];
+  const fields: string[] = [];
+  const variables: Record<string, string> = {};
+  slugs.forEach((slug, index) => {
+    params.push(`$o${index}: String!`, `$n${index}: String!`);
+    variables[`o${index}`] = slug.owner;
+    variables[`n${index}`] = slug.name;
+    fields.push(
+      `r${index}: repository(owner: $o${index}, name: $n${index}) { ` +
+        `forks(first: ${VIEWER_FORKS_PER_REPO}, affiliations: [OWNER, ORGANIZATION_MEMBER]) ` +
+        `{ nodes { nameWithOwner url } } }`
+    );
+  });
+  return { query: `query(${params.join(", ")}) { ${fields.join(" ")} }`, variables };
+}
+
+/**
+ * The answer to `viewerForksQuery`, keyed by the slugs it was asked about.
+ *
+ * A repository GitHub could not resolve (renamed, deleted, private to someone
+ * else) comes back `null` beside an `errors` entry, and gets NO entry: it was
+ * not answered, which is different from "has no fork". Returns null when the
+ * payload holds no `data` at all.
+ */
+export function parseViewerForks(
+  stdout: string,
+  slugs: readonly string[],
+  hostname: string = HOSTNAME
+): Map<string, ForgeRepoRef[]> | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout) as unknown;
+  } catch {
+    return null;
+  }
+  if (parsed === null || typeof parsed !== "object") return null;
+  const data = (parsed as Record<string, unknown>)["data"];
+  if (data === null || typeof data !== "object") return null;
+  const answers = new Map<string, ForgeRepoRef[]>();
+  slugs.forEach((slug, index) => {
+    const repository = (data as Record<string, unknown>)[`r${index}`];
+    if (repository === null || typeof repository !== "object") return;
+    const forks = (repository as Record<string, unknown>)["forks"];
+    if (forks === null || typeof forks !== "object") return;
+    const nodes = (forks as Record<string, unknown>)["nodes"];
+    if (!Array.isArray(nodes)) return;
+    const refs: ForgeRepoRef[] = [];
+    for (const node of nodes) {
+      if (node === null || typeof node !== "object") continue;
+      const nameWithOwner = text((node as Record<string, unknown>)["nameWithOwner"]);
+      if (nameWithOwner === undefined || splitNameWithOwner(nameWithOwner) === null) continue;
+      refs.push({
+        nameWithOwner,
+        url: forgeWebUrl(hostname, nameWithOwner)
+      });
+    }
+    answers.set(slug, refs);
+  });
+  return answers;
+}
+
 export class GitHubRepoProvider implements ForgeRepoProvider {
   readonly host = "github" as const;
   readonly hostname: string;
@@ -300,6 +384,45 @@ export class GitHubRepoProvider implements ForgeRepoProvider {
     // this is about `gh`'s own parser, not injection.
     if (term !== "") args.push("--", term);
     return parseGhSearchRepos(await this.runCli(args), this.hostname);
+  }
+
+  async viewerForks(
+    nameWithOwners: readonly string[],
+    signal?: AbortSignal
+  ): Promise<Map<string, ForgeRepoRef[]>> {
+    const answers = new Map<string, ForgeRepoRef[]>();
+    const asked = nameWithOwners.flatMap((nameWithOwner) => {
+      const split = splitNameWithOwner(nameWithOwner);
+      return split === null ? [] : [{ nameWithOwner, ...split }];
+    });
+    for (let start = 0; start < asked.length; start += VIEWER_FORKS_BATCH) {
+      const batch = asked.slice(start, start + VIEWER_FORKS_BATCH);
+      const { query, variables } = viewerForksQuery(batch);
+      const args = ["api", "graphql", "-f", `query=${query}`];
+      for (const [key, value] of Object.entries(variables)) args.push("-f", `${key}=${value}`);
+      let stdout: string;
+      try {
+        stdout = await this.runCli(args, {
+          timeoutMs: 15_000,
+          ...(signal === undefined ? {} : { signal })
+        });
+      } catch (cause) {
+        // One unresolvable slug fails the whole command, but `gh` still
+        // prints the answer for the rest. Keep those; rethrow anything that
+        // carries no data (auth, network, a timeout).
+        const partial = (cause as { stdout?: unknown }).stdout;
+        const parsed = typeof partial === "string"
+          ? parseViewerForks(partial, batch.map((slug) => slug.nameWithOwner), this.hostname)
+          : null;
+        if (parsed === null) throw cause;
+        for (const [key, value] of parsed) answers.set(key, value);
+        continue;
+      }
+      const parsed = parseViewerForks(stdout, batch.map((slug) => slug.nameWithOwner), this.hostname);
+      if (parsed === null) throw new Error("GitHub returned no answer about your forks.");
+      for (const [key, value] of parsed) answers.set(key, value);
+    }
+    return answers;
   }
 
   async fork(input: ForkInput): Promise<CloneRepository> {

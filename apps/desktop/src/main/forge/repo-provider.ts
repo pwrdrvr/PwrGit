@@ -3,7 +3,8 @@ import type {
   CloneRepository,
   ForgeHost,
   ForgeKind,
-  ForgeOwner
+  ForgeOwner,
+  ForgeRepoRef
 } from "@pwrgit/shared";
 
 /** One spelling of the cache key, so `register` and `get` cannot disagree. */
@@ -43,6 +44,17 @@ export type ForgeRepoProvider = {
    *  trip per account before the user has typed a character. Searching is a
    *  single call and only ever runs on settled input. */
   searchRepos(input: RepoSearch): Promise<CloneRepository[]>;
+  /** The signed-in account's forks of each repository, for the clone
+   *  dialog's results. One request answers every slug; never one per row.
+   *
+   *  Optional: a forge that cannot answer leaves it out, and its rows stay
+   *  "not asked". The map has an entry for every slug the forge answered
+   *  (`[]` when it holds no fork) and none for one it did not resolve. Keys
+   *  are the slugs as given. */
+  viewerForks?(
+    nameWithOwners: readonly string[],
+    signal?: AbortSignal
+  ): Promise<Map<string, ForgeRepoRef[]>>;
   /** Create a fork, or return the caller's existing one. Resolves to the fork
    *  as the forge reports it after creation. */
   fork(input: ForkInput): Promise<CloneRepository>;

@@ -16,6 +16,7 @@ import {
   type CloneRepository,
   type ForgeKind,
   type ForgeOwner,
+  type ForgeRepoRef,
   type RepoVisibility
 } from "@pwrgit/shared";
 import type { GitExec } from "../git/dugite";
@@ -53,7 +54,8 @@ export type E2EForgeHostFixture = {
   repositories: Record<string, E2EForgeRepository>;
   /** Target slug -> the fork that becomes visible after `fork()` runs. */
   forks?: Record<string, E2EForgeRepository & { source: string }>;
-  /** Keys are `view:<slug>`, `search`, `fork:<source>`, `clone:<slug>`. */
+  /** Keys are `view:<slug>`, `search`, `viewerForks`, `fork:<source>`,
+   *  `clone:<slug>`. */
   errors?: Record<string, E2EForgeFailure>;
   cloneDelayMs?: number;
   /** Make an observable partial folder during clone delay. It is removed before
@@ -152,6 +154,33 @@ class E2EForgeRepoProvider implements ForgeRepoProvider {
       })
       .slice(0, input.limit)
       .map(([slug, repository]) => this.repository(slug, repository));
+  }
+
+  /** As GitHub answers it: forks whose owner is one of the fixture's own
+   *  accounts, from the repositories and any fork `fork()` made visible. */
+  async viewerForks(nameWithOwners: readonly string[]): Promise<Map<string, ForgeRepoRef[]>> {
+    this.record("viewerForks", { nameWithOwners: [...nameWithOwners] });
+    this.failIfConfigured("viewerForks");
+    const config = this.hostConfig();
+    const mine = new Set(config.owners.map((owner) => owner.login.toLowerCase()));
+    const candidates: [string, E2EForgeRepository & { source?: string }][] = [
+      ...Object.entries(config.repositories),
+      ...Object.entries(config.forks ?? {}).filter(([slug]) =>
+        this.materialized.has(slug.toLowerCase())
+      )
+    ];
+    const answers = new Map<string, ForgeRepoRef[]>();
+    for (const asked of nameWithOwners) {
+      if (this.repositoryConfig(asked) === null) continue;
+      const forks = candidates
+        .filter(([slug, repository]) =>
+          (repository.parent ?? repository.source)?.toLowerCase() === asked.toLowerCase() &&
+          mine.has((splitNameWithOwner(slug)?.owner ?? "").toLowerCase())
+        )
+        .map(([slug]) => ({ nameWithOwner: slug, url: forgeWebUrl(this.hostname, slug) }));
+      answers.set(asked, forks);
+    }
+    return answers;
   }
 
   async fork(input: ForkInput): Promise<CloneRepository> {

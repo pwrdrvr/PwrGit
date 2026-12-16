@@ -256,3 +256,42 @@ export function cloneUpstream(
   );
   return (picked ?? choices[0]!).nameWithOwner;
 }
+
+/** The signed-in account's fork of the source in one account, if the search
+ *  said it has one. The fork's own name: it may have been renamed. */
+export function viewerForkIn(
+  viewerForks: readonly ForgeRepoRef[] | undefined,
+  login: string
+): { owner: string; name: string } | null {
+  const wanted = login.toLowerCase();
+  for (const fork of viewerForks ?? []) {
+    const slash = fork.nameWithOwner.lastIndexOf("/");
+    if (slash <= 0) continue;
+    const owner = fork.nameWithOwner.slice(0, slash);
+    if (owner.toLowerCase() === wanted) {
+      return { owner, name: fork.nameWithOwner.slice(slash + 1) };
+    }
+  }
+  return null;
+}
+
+/**
+ * Which account "Fork into" starts on for a Clone pick.
+ *
+ * An account that already holds your fork of it, so the card finds the fork
+ * instead of offering to create one: your own account first, then the first
+ * listed account that has one. With no fork known, `fallback` decides (you,
+ * as before). Only an account in `targets` is ever chosen.
+ */
+export function cloneForkTarget(
+  targets: readonly ForgeOwner[],
+  viewerForks: readonly ForgeRepoRef[] | undefined,
+  fallback: (targets: ForgeOwner[]) => ForgeOwner | null
+): ForgeOwner | null {
+  const holding = targets.filter((owner) => viewerForkIn(viewerForks, owner.login) !== null);
+  return (
+    holding.find((owner) => owner.kind === "user") ??
+    holding[0] ??
+    fallback([...targets])
+  );
+}
