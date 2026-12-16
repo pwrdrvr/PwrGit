@@ -38,7 +38,7 @@ import {
 } from "./checkout-config-variance";
 import { listRemoteEndpoints, type PullTracking } from "./git-service";
 import {
-  caseFoldingRefStore, followReviewedRemoteHead, includeUnresolvedTrackingRefs, parseRemoteBranchTips, parseTrackingRefs,
+  caseFoldingRefStore, foldRefName, followReviewedRemoteHead, includeUnresolvedTrackingRefs, parseRemoteBranchTips, parseTrackingRefs,
   reviewedFetchBlock, planReviewedRemoteFetch,
   standardFetchMapping, tagFollowingRefspecs, type LocalTrackingRef, type ReviewedRemoteFetch
 } from "./bulk-fetch-collisions";
@@ -1594,25 +1594,34 @@ async function localRefreshScope(
   const moved = results.filter(row => row.outcome === "updated" ||
     (row.afterHead !== undefined && row.afterHead !== row.beforeHead));
   if (!moved.length || moved.length === repo.worktrees.length) return;
-  const movedBranches = new Set(moved.map(row => row.branch));
+  // The planning snapshot predates all checkout queue waits. Re-read the
+  // family once, including newly enabled worktree-specific configuration.
+  const live = await readBulkSyncSnapshot(git, repo.path, "dependencies");
+  if (!live) return;
+  const movedBranches = new Set(moved.map(row => foldRefName(row.branch)));
   const ids = new Set(moved.map(row => row.worktreeId));
-  const upstreams = new Set(moved.map(row => `refs/heads/${row.branch}`));
-  for (const ref of snapshot.refs.values()) {
+  // A loose ref can resolve under another spelling on a folding filesystem.
+  // An extra refresh on a case-sensitive store is safe.
+  const upstreams = new Set(moved.map(row => foldRefName(`refs/heads/${row.branch}`)));
+  const followsMove = (name: string) => name !== "" && upstreams.has(foldRefName(name));
+  for (const ref of live.refs.values()) {
     // A symbolic alias of a moved branch may itself be a tracking ref or base.
-    if (upstreams.has(ref.symbolic)) return;
+    if (followsMove(ref.symbolic)) return;
   }
   const dependents = await mapLimit(repo.worktrees, BULK_WORKTREE_CONCURRENCY, async w => {
     if (ids.has(w.id)) return false;
     const path = resolve(w.path);
-    const ref = snapshot.checkouts.get(path);
-    if (!ref || snapshot.ambiguousUpstreams?.has(ref.name) || upstreams.has(ref.upstream)) return true;
-    if (path === snapshot.path || !snapshot.checkoutDependent) return false;
+    const ref = live.checkouts.get(path);
+    const before = snapshot.checkouts.get(path);
+    if (!ref || before?.name !== ref.name || before.upstream !== ref.upstream ||
+        live.ambiguousUpstreams?.has(ref.name) || followsMove(ref.upstream)) return true;
+    if (path === live.path || !live.checkoutDependent) return false;
     // A conditional include can turn an otherwise unrelated checkout into
     // a local tracker. Read its route only, never scan its working files.
     const raw = await git(["for-each-ref", "--format=%(HEAD)%00%(upstream)", ref.name], w.path, NO_OPTIONAL_LOCKS);
     if (!raw.ok || raw.value.exitCode !== 0 || raw.value.stderr) return true;
     const match = /^\*\0([^\r\n]*)\r?\n$/.exec(raw.value.stdout);
-    return !match || upstreams.has(match[1]!);
+    return !match || followsMove(match[1]!);
   });
   dependents.forEach((include, index) => {
     if (include) ids.add(repo.worktrees[index]!.id);

@@ -15,6 +15,7 @@ import { logMain } from "../logs";
 import { withResourceSource } from "../diagnostics/resource-usage";
 import type { DB } from "../persistence/db";
 import { loadBranchSelections } from "./sync-selection";
+import { foldRefName } from "./bulk-fetch-collisions";
 import { bulkSyncRepositories, type BulkSyncRepoInput } from "./bulk-sync";
 import { execGit, sanitizeGitLogDetail } from "./dugite";
 import { readForkSyncPrefs, readRemoteIdentities } from "./fork-sync-remotes";
@@ -410,7 +411,7 @@ export function registerBulkSyncHandlers(
                 ? await refresher.defaultRef?.(repo.id, repo.path) : undefined;
               // If the graph base moved, every checkout's comparison may
               // have changed. Unknown or shared changes keep the full pass.
-              if (local && base && base !== "HEAD" && !local.movedBranches.has(base) && refresher.refreshWorktrees) {
+              if (local && base && base !== "HEAD" && !local.movedBranches.has(foldRefName(base)) && refresher.refreshWorktrees) {
                 await refresher.refreshWorktrees(repo.id, repo.worktrees.filter(w => local.ids.has(w.id)));
               } else {
                 await refresher.refreshRepoWorktrees(repo.id);

@@ -116,7 +116,9 @@ export async function sharesCheckoutRoute(
 
 /** Read effective configuration every cycle. Fetch still uses the primary
  * checkout's configuration, as it does on the ordinary bulk-pull path. */
-export async function readBulkSyncSnapshot(git: GitExec, cwd: string): Promise<BulkSyncSnapshot | null> {
+export async function readBulkSyncSnapshot(
+  git: GitExec, cwd: string, purpose: "sync" | "dependencies" = "sync"
+): Promise<BulkSyncSnapshot | null> {
   const scoped = await readScopedConfiguration(git, cwd);
   if (scoped === null) return null;
   const config = scoped.values;
@@ -157,7 +159,7 @@ export async function readBulkSyncSnapshot(git: GitExec, cwd: string): Promise<B
     for (const remote of remotes) remote.fetchUrl = urls.get(remote.name) ?? "";
   }
   const [refs, checkoutDependent] = await Promise.all([
-    readBulkSyncRefs(git, cwd),
+    readBulkSyncRefs(git, cwd, purpose),
     canConfigVaryAcrossWorktrees(scoped, cwd)
   ]);
   return refs === null ? null : {
@@ -176,12 +178,17 @@ export async function readBulkSyncSnapshot(git: GitExec, cwd: string): Promise<B
 
 /** One Git invocation for branch tips, tracking, ancestry and checkout owners.
  * trackshort is machine-readable; the long tracking sentence is translated. */
-export async function readBulkSyncRefs(git: GitExec, cwd: string): Promise<Pick<BulkSyncSnapshot, "refs" | "checkouts"> | null> {
+export async function readBulkSyncRefs(
+  git: GitExec, cwd: string, purpose: "sync" | "dependencies" = "sync"
+): Promise<Pick<BulkSyncSnapshot, "refs" | "checkouts"> | null> {
+  // Post-merge refresh needs ownership and routes, never an ancestry walk.
+  const trackFormat = purpose === "sync" ? "%(upstream:trackshort)" : "";
   const raw = await git([
-    "for-each-ref", "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream:trackshort)%00%(worktreepath)%00%(symref)",
+    "for-each-ref", `--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)%00${trackFormat}%00%(worktreepath)%00%(symref)`,
     "refs/heads", "refs/remotes", "refs/tags"
   ], cwd, NO_OPTIONAL_LOCKS);
   if (!raw.ok || raw.value.exitCode !== 0) return null;
+  if (purpose === "dependencies" && raw.value.stderr !== "") return null;
   const refs = new Map<string, BulkSyncRef>();
   const checkouts = new Map<string, BulkSyncRef>();
   for (const line of raw.value.stdout.split("\n")) {

@@ -155,7 +155,10 @@ describe("scheduled bulk sync, with real Git", () => {
     expect(f.calls.filter(c => ["push", "merge", "rev-list"].includes(c.args[0]!))).toEqual([]);
   });
 
-  it.each(["remote base", "local base", "worktree config"])(
+  it.each([
+    "remote base", "local base", "worktree config", "folded local", "folded worktree",
+    "changed while queued", "failed dependency read", "symbolic alias"
+  ])(
     "refreshes only dependents of a local fast-forward (%s)", async (scenario) => {
     const f = fixture();
     const db = openDatabase(":memory:");
@@ -169,32 +172,62 @@ describe("scheduled bulk sync, with real Git", () => {
         git(f.path, "worktree", "add", "--track", "-b", branch, path, branch === "dependent" ? "main" : "origin/main");
         add.run(branch, path, branch, 0);
       }
-      if (scenario === "worktree config") {
+      const other = join(f.root, "other");
+      if (scenario === "symbolic alias") {
+        git(f.path, "symbolic-ref", "refs/heads/alias", f.foldsRefCase ? "refs/heads/MAIN" : "refs/heads/main");
+      }
+      if (scenario === "folded local") {
+        git(other, "config", "branch.other.remote", ".");
+        git(other, "config", "branch.other.merge", "refs/heads/MAIN");
+      }
+      if (scenario === "worktree config" || scenario === "folded worktree") {
         git(f.path, "config", "extensions.worktreeConfig", "true");
-        const other = join(f.root, "other");
         git(other, "config", "--worktree", "branch.other.remote", ".");
         git(f.path, "config", "--unset", "branch.other.merge");
-        git(other, "config", "--worktree", "branch.other.merge", "refs/heads/main");
+        git(other, "config", "--worktree", "branch.other.merge", scenario === "folded worktree" ? "refs/heads/MAIN" : "refs/heads/main");
       }
       db.prepare("INSERT INTO app_meta(key,value) VALUES (?,?)").run(`profile:${id}:navigation`, JSON.stringify({ selectedWorktreeId: "main", visits: {} }));
       tagAutoChecksFor(db).afterSyncWhen(() => false);
       const tip = f.advance();
       git(f.path, "fetch", "origin");
-      vi.mocked(execGit).mockImplementation(f.exec);
+      let postMergeReads = 0;
+      vi.mocked(execGit).mockImplementation(async (args, cwd, options) => {
+        if (cwd === f.path && args[0] === "for-each-ref" && f.calls.some(c => c.args[0] === "merge")) {
+          postMergeReads++;
+          if (scenario === "failed dependency read") return err({ kind: "git", code: "spawn_failed", message: "unavailable" });
+        }
+        return f.exec(args, cwd, options);
+      });
+      const queue = new WorktreeOperationQueue();
       const bus = new CommandBus();
       const refreshed: string[] = [];
+      let full = false;
       registerBulkSyncHandlers(bus, db, {
         refreshWorktree: vi.fn(),
         defaultRef: async () => scenario === "local base" ? "main" : "origin/main",
-        refreshRepoWorktrees: () => { refreshed.push("main", "dependent", "other"); },
+        refreshRepoWorktrees: () => { full = true; refreshed.push("main", "dependent", "other"); },
         refreshWorktrees: async (_, rows) => { refreshed.push(...rows.map(r => r.id)); }
-      }, new WorktreeOperationQueue());
+      }, queue);
+      if (scenario === "changed while queued") {
+        const run = queue.run.bind(queue);
+        queue.run = (key, operation) => {
+          // Another operation owns main until it changes the sibling's route.
+          const change = run(key, async () => { git(other, "branch", "--set-upstream-to=main"); });
+          const pull = run(key, operation);
+          return Promise.all([change, pull]).then(([, result]) => result);
+        };
+      }
       const result = await bus.dispatch("remote:bulkSync", { profileId: id, repoIds: ["r"], mode: "soft-pull", operationId: "local" });
       expect(result.ok && result.value.counts.worktrees.updated).toBe(1);
       expect(git(f.path, "rev-parse", "HEAD")).toBe(tip);
       expect(git(join(f.root, "dependent"), "rev-parse", "@{u}")).toBe(tip);
+      if (scenario === "changed while queued" || (scenario.startsWith("folded") && f.foldsRefCase)) {
+        expect(git(other, "rev-parse", "@{u}")).toBe(tip);
+      }
       expect(refreshed.sort()).toEqual(scenario === "remote base"
         ? ["dependent", "main"] : ["dependent", "main", "other"]);
+      expect(full).toBe(["local base", "symbolic alias", "failed dependency read"].includes(scenario));
+      expect(postMergeReads).toBe(1);
     } finally {
       db.close();
     }
