@@ -36,6 +36,14 @@ describe("emailIconDomain", () => {
     );
   });
 
+  it("never answers an address whose last label is still being typed", () => {
+    fc.assert(
+      fc.property(fc.array(label, { minLength: 1, maxLength: 3 }), fc.stringMatching(/^[a-z0-9]$/), (labels, tld) => {
+        expect(emailIconDomain(`me@${[...labels, tld].join(".")}`)).toBeNull();
+      })
+    );
+  });
+
   it("is null without a local part or an @", () => {
     expect(emailIconDomain("pwrdrvr.com")).toBeNull();
     expect(emailIconDomain("@pwrdrvr.com")).toBeNull();

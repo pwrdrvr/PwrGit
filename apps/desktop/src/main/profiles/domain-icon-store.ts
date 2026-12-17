@@ -109,7 +109,13 @@ export class DomainIconStore {
         )
         .all(domain) as IconRow[]
     ).map(toDomainIcon);
-    return { domain, state: row.state, icons, checkedAt: row.checked_at };
+    return {
+      domain,
+      state: row.state,
+      icons,
+      checkedAt: row.checked_at,
+      ...(row.state === "unreachable" && row.next_retry_at !== null ? { nextRetryAt: row.next_retry_at } : {})
+    };
   }
 
   private lookupRow(domain: string): LookupRow | undefined {

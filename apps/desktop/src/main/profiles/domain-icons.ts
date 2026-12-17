@@ -153,7 +153,20 @@ export async function discoverDomainIcons(
     label: "mail icon",
     expected: 96
   }));
-  let answered = false;
+  // Any request that got no definitive answer (offline, timeout, 5xx, 429)
+  // makes an empty result a non-answer: "this domain has no icon" is cached
+  // for good, so it may only be concluded from definitive answers.
+  let uncertain = false;
+  const fetchDefinitive = async (url: string, kind: "page" | "icon", maxBytes: number): Promise<IconFetchResult | null> => {
+    try {
+      const result = await transport.get(url, kind, maxBytes);
+      if (isDefinitiveStatus(result.status)) return result;
+    } catch {
+      // Falls through: no answer.
+    }
+    uncertain = true;
+    return null;
+  };
 
   const pages =
     known?.pages ??
@@ -161,13 +174,8 @@ export async function discoverDomainIcons(
       ? []
       : [`https://${domain}/`, ...(domain.startsWith("www.") ? [] : [`https://www.${domain}/`])]);
   for (const page of pages) {
-    let result: IconFetchResult;
-    try {
-      result = await transport.get(page, "page", DOMAIN_ICON_MAX_HTML_BYTES);
-    } catch {
-      continue;
-    }
-    answered = true;
+    const result = await fetchDefinitive(page, "page", DOMAIN_ICON_MAX_HTML_BYTES);
+    if (result === null) continue;
     if (result.status >= 200 && result.status < 300) {
       const html = new TextDecoder().decode(result.bytes);
       candidates.push(...parseIconLinks(html, result.url));
@@ -180,22 +188,22 @@ export async function discoverDomainIcons(
   const ordered = uniqueByUrl(candidates)
     .sort((a, b) => b.expected - a.expected)
     .slice(0, DOMAIN_ICON_MAX_DOWNLOADS);
+  // Downloaded together: a slow or dead icon URL costs one timeout, not one
+  // per candidate. Results are read back in candidate order, so ranking and
+  // duplicate removal do not depend on which answered first.
+  const results = await Promise.all(
+    ordered.map((candidate) => fetchDefinitive(candidate.url, "icon", DOMAIN_ICON_MAX_BYTES))
+  );
   const icons: FoundIcon[] = [];
   const seen = new Set<string>();
-  for (const candidate of ordered) {
-    let result: IconFetchResult;
-    try {
-      result = await transport.get(candidate.url, "icon", DOMAIN_ICON_MAX_BYTES);
-    } catch {
-      continue;
-    }
-    answered = true;
-    if (result.status < 200 || result.status >= 300) continue;
+  ordered.forEach((candidate, index) => {
+    const result = results[index];
+    if (result === null || result === undefined || result.status < 200 || result.status >= 300) return;
     const sniffed = sniffIcon(result.bytes);
-    if (sniffed === null) continue;
-    if (sniffed.width !== undefined && sniffed.width < 16) continue;
+    if (sniffed === null) return;
+    if (sniffed.width !== undefined && sniffed.width < 16) return;
     const id = createHash("sha256").update(result.bytes).digest("hex").slice(0, 24);
-    if (seen.has(id)) continue;
+    if (seen.has(id)) return;
     seen.add(id);
     icons.push({
       id,
@@ -204,10 +212,17 @@ export async function discoverDomainIcons(
       ...(sniffed.width === undefined ? {} : { width: sniffed.width }),
       bytes: result.bytes
     });
-  }
-  if (!answered) return { answered: false };
+  });
+  if (icons.length === 0 && uncertain) return { answered: false };
+  // A stable sort keeps candidate order among equal scores.
   icons.sort((a, b) => iconScore(b) - iconScore(a));
   return { answered: true, icons: icons.slice(0, DOMAIN_ICON_MAX_KEPT) };
+}
+
+/** A status that says what the URL holds: anything but a server failure or
+ *  rate limiting, which say only "not now". */
+function isDefinitiveStatus(status: number): boolean {
+  return status < 500 && status !== 429 && status !== 408;
 }
 
 const SVG_SCORE = 1024;

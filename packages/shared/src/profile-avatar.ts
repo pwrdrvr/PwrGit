@@ -37,6 +37,9 @@ export type DomainIconSet = {
   icons: DomainIcon[];
   /** Epoch milliseconds the cached answer was taken, when there is one. */
   checkedAt?: number;
+  /** For `unreachable`: when main will ask the domain again. A window still
+   *  drawing the domain asks main then, since main retries only when read. */
+  nextRetryAt?: number;
 };
 
 /**
@@ -57,6 +60,9 @@ export function emailIconDomain(email: string): string | null {
   // An all-digit last label is an IPv4 literal, and these never name a
   // public site: asking them would probe the user's own network.
   if (/^\d+$/.test(tld)) return null;
+  // Every top-level domain has at least two letters, so "me@acme.c" is an
+  // address still being typed, not one to look up.
+  if (tld.length < 2 || !/[a-z]/.test(tld)) return null;
   if (["localhost", "local", "internal", "lan", "home", "test", "invalid", "example"].includes(tld)) {
     return null;
   }

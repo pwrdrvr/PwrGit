@@ -125,3 +125,39 @@ describe("discoverDomainIcons", () => {
     expect(await discoverDomainIcons("acme.dev", tableTransport({}))).toEqual({ answered: false });
   });
 });
+
+describe("discoverDomainIcons › concurrent downloads", () => {
+  it("ranks and de-duplicates the same way whatever order the downloads answer in", async () => {
+    const files: Record<string, Uint8Array> = {
+      "https://pwrdrvr.com/favicon.ico": ico([16, 32, 48]),
+      "https://pwrdrvr.com/favicon.svg": SVG,
+      "https://pwrdrvr.com/favicon-48x48.png": png(48),
+      "https://pwrdrvr.com/favicon-32x32.png": png(48),
+      "https://pwrdrvr.com/apple-touch-icon.png": png(180)
+    };
+    const page = { "https://pwrdrvr.com/": { bytes: text(PWRDRVR_HEAD) } };
+    await fc.assert(
+      fc.asyncProperty(fc.scheduler(), fc.subarray(Object.keys(files)), async (s, failing) => {
+        // Oracle: the same site, answered one request at a time in order.
+        const answering = Object.fromEntries(
+          Object.entries(files)
+            .filter(([url]) => !failing.includes(url))
+            .map(([url, bytes]) => [url, { bytes }])
+        );
+        const expected = await discoverDomainIcons("pwrdrvr.com", tableTransport({ ...page, ...answering }));
+        const transport = {
+          get: s.scheduleFunction(async (url: string) => {
+            if (url === "https://pwrdrvr.com/") return { url, status: 200, bytes: text(PWRDRVR_HEAD) };
+            if (failing.includes(url)) throw new Error("offline");
+            return { url, status: 200, bytes: files[url]! };
+          })
+        };
+        const found = discoverDomainIcons("pwrdrvr.com", transport);
+        await s.waitFor(found);
+        const ids = (r: Awaited<typeof found>) => (r.answered ? r.icons.map((icon) => [icon.id, icon.label]) : null);
+        expect(ids(await found)).toEqual(ids(expected));
+      }),
+      { numRuns: Number(process.env["MBT_RUNS"] ?? 100) }
+    );
+  });
+});

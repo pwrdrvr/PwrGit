@@ -15,9 +15,15 @@ afterEach(() => {
   for (const db of databases.splice(0)) db.close();
 });
 
-type Network = "icons" | "no-icons" | "down";
+/**
+ * How acme.dev answers. `icons` and `no-icons` are definitive answers. The
+ * rest are outages a lookup can meet: nothing reachable, the page up but the
+ * icon host down, the server failing (5xx), or rate limiting (429).
+ */
+type Network = "icons" | "no-icons" | "down" | "icon-host-down" | "server-error" | "rate-limited";
+const DEFINITIVE = new Set<Network>(["icons", "no-icons"]);
 
-/** acme.dev's site, switchable between having an icon, having none, and being unreachable. */
+/** acme.dev's site, switchable between having an icon, having none, and the outages above. */
 function switchableSite() {
   let network: Network = "icons";
   let lookups = 0;
@@ -25,9 +31,12 @@ function switchableSite() {
     get: async (url) => {
       if (url === "https://acme.dev/") lookups += 1;
       if (network === "down") throw new Error("offline");
+      if (network === "server-error") return { url, status: 503, bytes: text("unavailable") };
+      if (network === "rate-limited") return { url, status: 429, bytes: text("slow down") };
       if (url === "https://acme.dev/") {
         return { url, status: 200, bytes: text('<link rel="apple-touch-icon" href="/touch.png">') };
       }
+      if (network === "icon-host-down") throw new Error("icon host offline");
       if (url === "https://acme.dev/touch.png" && network === "icons") {
         return { url, status: 200, bytes: png(180) };
       }
@@ -66,7 +75,7 @@ type Op =
 
 const op: fc.Arbitrary<Op> = fc.oneof(
   { weight: 4, arbitrary: fc.nat(3).map((n) => ({ kind: "read" as const, refresh: n === 0 })) },
-  { weight: 2, arbitrary: fc.constantFrom<Network>("icons", "no-icons", "down").map((to) => ({ kind: "network" as const, to })) },
+  { weight: 2, arbitrary: fc.constantFrom<Network>("icons", "no-icons", "down", "icon-host-down", "server-error", "rate-limited").map((to) => ({ kind: "network" as const, to })) },
   {
     weight: 2,
     arbitrary: fc
@@ -75,62 +84,88 @@ const op: fc.Arbitrary<Op> = fc.oneof(
   }
 );
 
+/**
+ * Replays operations against a fresh store and a reference model. The model:
+ * a domain is asked when it has no answer, on refresh, or when an unreachable
+ * answer's retry time has come; a definitive answer replaces what was held;
+ * anything else keeps a held answer, or backs off from no answer.
+ */
+async function replay(ops: Op[]): Promise<void> {
+  const site = switchableSite();
+  const clock = { now: 1_000_000 };
+  const s = store(site, clock);
+  let network: Network = "icons";
+  let model = null as ModelAnswer | null;
+  let lookups = 0;
+
+  for (const step of ops) {
+    if (step.kind === "network") {
+      network = step.to;
+      site.setNetwork(step.to);
+      continue;
+    }
+    if (step.kind === "wait") {
+      clock.now += step.ms;
+      continue;
+    }
+    const due =
+      step.refresh ||
+      model === null ||
+      (model.state === "unreachable" && model.retryAt <= clock.now);
+    const answer = s.read("acme.dev", { refresh: step.refresh });
+    if (!due) {
+      expect(answer.state).toBe(model!.state);
+      expect(answer.icons.length > 0).toBe(model!.state === "ready");
+      // A window re-asks at this time; main must say when it is.
+      expect(answer.nextRetryAt).toBe(model!.state === "unreachable" ? model!.retryAt : undefined);
+      continue;
+    }
+    expect(answer.state).toBe("checking");
+    lookups += 1;
+    await settle(s);
+    if (!DEFINITIVE.has(network)) {
+      // An answer already held survives a failed look.
+      const held: ModelAnswer | null = model;
+      if (held === null || held.state === "unreachable") {
+        const failures: number = (held?.failures ?? 0) + 1;
+        model = {
+          state: "unreachable",
+          failures,
+          retryAt:
+            clock.now +
+            Math.min(DOMAIN_ICON_MAX_BACKOFF_MS, DOMAIN_ICON_INITIAL_BACKOFF_MS * 2 ** (failures - 1))
+        };
+      }
+    } else {
+      model = { state: network === "icons" ? "ready" : "none", failures: 0, retryAt: 0 };
+    }
+    expect(site.lookups()).toBe(lookups);
+  }
+  expect(site.lookups()).toBe(lookups);
+}
+
+const read = (refresh = false): Op => ({ kind: "read", refresh });
+const net = (to: Network): Op => ({ kind: "network", to });
+
 describe("DomainIconStore (model)", () => {
   it("asks a domain once, keeps the answer, and retries only an unreachable domain on its backoff", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.array(op, { maxLength: 30 }), async (ops) => {
-        const site = switchableSite();
-        const clock = { now: 1_000_000 };
-        const s = store(site, clock);
-        let network: Network = "icons";
-        let model = null as ModelAnswer | null;
-        let lookups = 0;
-
-        for (const step of ops) {
-          if (step.kind === "network") {
-            network = step.to;
-            site.setNetwork(step.to);
-            continue;
-          }
-          if (step.kind === "wait") {
-            clock.now += step.ms;
-            continue;
-          }
-          const due =
-            step.refresh ||
-            model === null ||
-            (model.state === "unreachable" && model.retryAt <= clock.now);
-          const answer = s.read("acme.dev", { refresh: step.refresh });
-          if (!due) {
-            expect(answer.state).toBe(model!.state);
-            expect(answer.icons.length > 0).toBe(model!.state === "ready");
-            continue;
-          }
-          expect(answer.state).toBe("checking");
-          lookups += 1;
-          await settle(s);
-          if (network === "down") {
-            // An answer already held survives a failed look.
-            const held: ModelAnswer | null = model;
-            if (held === null || held.state === "unreachable") {
-              const failures: number = (held?.failures ?? 0) + 1;
-              model = {
-                state: "unreachable",
-                failures,
-                retryAt:
-                  clock.now +
-                  Math.min(DOMAIN_ICON_MAX_BACKOFF_MS, DOMAIN_ICON_INITIAL_BACKOFF_MS * 2 ** (failures - 1))
-              };
-            }
-          } else {
-            model = { state: network === "icons" ? "ready" : "none", failures: 0, retryAt: 0 };
-          }
-          expect(site.lookups()).toBe(lookups);
-        }
-        expect(site.lookups()).toBe(lookups);
-      }),
-      { numRuns: 150 }
+      fc.asyncProperty(fc.array(op, { maxLength: 30 }), replay),
+      { numRuns: Number(process.env["MBT_RUNS"] ?? 150) }
     );
+  }, 600_000);
+
+  // Shrunk counterexamples from the sweep above, each a broken promise.
+  it("a server error is not an answer: the domain is retried, never marked iconless", async () => {
+    await replay([net("server-error"), read(true), read()]);
+  });
+
+  it("rate limiting is not an answer: the domain is retried, never marked iconless", async () => {
+    await replay([net("rate-limited"), read(), read()]);
+  });
+
+  it("the icon host being down keeps the icons a domain already had", async () => {
+    await replay([read(), net("icon-host-down"), read(true), read()]);
   });
 
   it("joins one lookup however many windows ask while it runs", async () => {

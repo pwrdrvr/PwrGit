@@ -7,6 +7,12 @@ import { dispatch, subscribe } from "./pwrgit";
 // than once per domain, however many tiles draw the same profile.
 
 const sets = new Map<string, DomainIconSet>();
+/** How many mounted hooks draw each domain; a retry is for these only. */
+const wanted = new Map<string, number>();
+/** One pending retry per unreachable domain. */
+const retries = new Map<string, ReturnType<typeof setTimeout>>();
+/** Past main's own retry time, so main finds the domain due. */
+const RETRY_SLACK_MS = 1000;
 const asked = new Set<string>();
 const listeners = new Set<() => void>();
 let stopEvents: (() => void) | null = null;
@@ -20,7 +26,29 @@ const landed = new Map<string, number>();
 
 function remember(set: DomainIconSet): void {
   sets.set(set.domain, set);
+  scheduleRetry(set);
   notify();
+}
+
+/**
+ * Main retries an unreachable domain only when it is read, and this window
+ * reads each domain once. So while a tile still draws an unreachable domain,
+ * ask main again when its retry time comes; main still decides whether the
+ * domain is due.
+ */
+function scheduleRetry(set: DomainIconSet): void {
+  const pending = retries.get(set.domain);
+  if (pending !== undefined) clearTimeout(pending);
+  retries.delete(set.domain);
+  if (set.state !== "unreachable" || set.nextRetryAt === undefined) return;
+  const delay = Math.max(0, set.nextRetryAt - Date.now()) + RETRY_SLACK_MS;
+  retries.set(
+    set.domain,
+    setTimeout(() => {
+      retries.delete(set.domain);
+      if ((wanted.get(set.domain) ?? 0) > 0) ask(set.domain, false, true);
+    }, delay)
+  );
 }
 
 function finished(set: DomainIconSet): void {
@@ -38,8 +66,8 @@ function listen(listener: () => void): () => void {
   };
 }
 
-function ask(domain: string, refresh: boolean): void {
-  if (!refresh && asked.has(domain)) return;
+function ask(domain: string, refresh: boolean, again = false): void {
+  if (!refresh && !again && asked.has(domain)) return;
   asked.add(domain);
   const before = landed.get(domain) ?? 0;
   void dispatch("profile:domainIcons", { domain, ...(refresh ? { refresh: true } : {}) })
@@ -66,7 +94,14 @@ export function useDomainIcons(email: string): {
     () => (domain === null ? null : sets.get(domain) ?? null)
   );
   useEffect(() => {
-    if (domain !== null) ask(domain, false);
+    if (domain === null) return;
+    wanted.set(domain, (wanted.get(domain) ?? 0) + 1);
+    ask(domain, false);
+    return () => {
+      const left = (wanted.get(domain) ?? 1) - 1;
+      if (left > 0) wanted.set(domain, left);
+      else wanted.delete(domain);
+    };
   }, [domain]);
   const refresh = useCallback(() => {
     if (domain !== null) ask(domain, true);
@@ -79,6 +114,9 @@ export function resetDomainIconsForTests(): void {
   sets.clear();
   asked.clear();
   landed.clear();
+  wanted.clear();
+  for (const timer of retries.values()) clearTimeout(timer);
+  retries.clear();
   stopEvents?.();
   stopEvents = null;
 }
