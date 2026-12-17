@@ -15,6 +15,7 @@ import {
   err,
   findRootOverlaps,
   foldsPathCase,
+  isProfileAvatar,
   ok
 } from "@pwrgit/shared";
 import type { DB } from "../persistence/db";
@@ -30,6 +31,7 @@ type ProfileRow = {
   theme: "dark" | "light" | null;
   roots: string;
   forge_hosts?: string | null;
+  avatar?: string | null;
   last_used_at: string | null;
   sort_order: number;
   onboarding_completed: number;
@@ -68,6 +70,14 @@ function rowToProfile(r: ProfileRow): Profile {
       }
     } catch {
       // Malformed JSON falls back to inheriting all enabled forges.
+    }
+  }
+  if (r.avatar !== undefined && r.avatar !== null) {
+    try {
+      const parsed: unknown = JSON.parse(r.avatar);
+      if (isProfileAvatar(parsed)) p.avatar = parsed;
+    } catch {
+      // Malformed JSON falls back to the automatic avatar.
     }
   }
   if (r.last_used_at !== null) p.lastUsedAt = r.last_used_at;
@@ -159,6 +169,11 @@ export class ProfileService {
         onboarding_completed: (opts.onboardingCompleted ?? true) ? 1 : 0
       });
 
+    if (input.avatar !== undefined) {
+      this.db
+        .prepare("UPDATE profiles SET avatar = ? WHERE id = ?")
+        .run(JSON.stringify(input.avatar), id);
+    }
     if (this.getActiveId() === null) this.setActiveId(id);
     const created = this.get(id);
     if (created === null) throw new Error("profile insert did not persist");
@@ -212,6 +227,10 @@ export class ProfileService {
         patch.forgeHosts === null
           ? null
           : JSON.stringify(canonicalForgeHostList(patch.forgeHosts));
+    }
+    if (patch.avatar !== undefined) {
+      sets.push("avatar = @avatar");
+      args.avatar = patch.avatar === null ? null : JSON.stringify(patch.avatar);
     }
     if (sets.length > 0) {
       this.db

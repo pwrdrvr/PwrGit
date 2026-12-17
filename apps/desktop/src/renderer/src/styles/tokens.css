@@ -89,6 +89,8 @@
   --bg-panel: #0a0a0a;
   --bg-input: #080808;
   --bg-panel-elevated: #101010;
+  /* Behind a profile's domain icon: favicons are drawn for light tab strips. */
+  --profile-icon-plate: #ececec;
   --bg-panel-hover: #14110d;
   /* PwrGit-only: one step past --bg-panel-hover, for rows and controls that
      need a distinctly "grabbed" surface rather than a hover wash. */
@@ -235,6 +237,7 @@
   --bg-panel: #fdfcfa;
   --bg-input: #ffffff;
   --bg-panel-elevated: #ffffff;
+  --profile-icon-plate: #ffffff;
   --bg-panel-hover: #f4f0e8;
   --bg-hover-strong: #ebe5da;
 

@@ -1,0 +1,84 @@
+import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { emailIconDomain, type DomainIconSet } from "@pwrgit/shared";
+import { dispatch, subscribe } from "./pwrgit";
+
+// One window-wide cache of each email domain's icons. Main keeps the durable
+// cache and asks each domain once; this keeps a window from asking main more
+// than once per domain, however many tiles draw the same profile.
+
+const sets = new Map<string, DomainIconSet>();
+const asked = new Set<string>();
+const listeners = new Set<() => void>();
+let stopEvents: (() => void) | null = null;
+
+function notify(): void {
+  for (const listener of listeners) listener();
+}
+
+/** Counts finished lookups per domain, so a reply can tell it is stale. */
+const landed = new Map<string, number>();
+
+function remember(set: DomainIconSet): void {
+  sets.set(set.domain, set);
+  notify();
+}
+
+function finished(set: DomainIconSet): void {
+  landed.set(set.domain, (landed.get(set.domain) ?? 0) + 1);
+  remember(set);
+}
+
+function listen(listener: () => void): () => void {
+  if (stopEvents === null) {
+    stopEvents = subscribe("profile:domainIconsChanged", finished);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function ask(domain: string, refresh: boolean): void {
+  if (!refresh && asked.has(domain)) return;
+  asked.add(domain);
+  const before = landed.get(domain) ?? 0;
+  void dispatch("profile:domainIcons", { domain, ...(refresh ? { refresh: true } : {}) })
+    .then((result) => {
+      // A lookup that finished while this request was in flight already
+      // landed through the event; its answer is newer than this reply.
+      if (!result.ok || result.value === null || (landed.get(domain) ?? 0) !== before) return;
+      remember(result.value);
+    })
+    .catch(() => undefined);
+}
+
+/**
+ * The icons for an email's domain, or null while unknown (or for an email
+ * with no usable domain). `refresh` asks the domain again.
+ */
+export function useDomainIcons(email: string): {
+  set: DomainIconSet | null;
+  refresh: () => void;
+} {
+  const domain = emailIconDomain(email);
+  const set = useSyncExternalStore(
+    listen,
+    () => (domain === null ? null : sets.get(domain) ?? null)
+  );
+  useEffect(() => {
+    if (domain !== null) ask(domain, false);
+  }, [domain]);
+  const refresh = useCallback(() => {
+    if (domain !== null) ask(domain, true);
+  }, [domain]);
+  return { set, refresh };
+}
+
+/** Tests only: forget every cached answer. */
+export function resetDomainIconsForTests(): void {
+  sets.clear();
+  asked.clear();
+  landed.clear();
+  stopEvents?.();
+  stopEvents = null;
+}

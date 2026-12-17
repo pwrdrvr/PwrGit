@@ -700,6 +700,23 @@ textarea,
   background: var(--bg-panel);
   color: var(--text-secondary);
 }
+/* The email domain's icon in place of the monogram. A vendor's mark is drawn
+   as its own file in a square contain box, never recolored. */
+.mono-tile.profile-avatar--icon,
+.settings-profile-row__mono.profile-avatar--icon,
+.profile-menu__item.is-active .mono-tile.profile-avatar--icon {
+  background: var(--profile-icon-plate);
+  border: 1px solid var(--border-subtle);
+  padding: 3px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.profile-avatar--icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
 
 .profile-chip {
   width: 100%;
@@ -23954,6 +23971,64 @@ button.agent-auth-node:focus-visible,
 .profile-modal__git-note strong {
   color: var(--text-secondary);
   font-weight: 600;
+}
+/* Profile editor › Icon: the monogram and the email domain's icons. */
+.profile-icon-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.profile-icon-picker__tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.profile-icon-picker__tile {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 11px;
+  background: transparent;
+  cursor: pointer;
+}
+.profile-icon-picker__tile:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+.profile-icon-picker__tile.is-chosen {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.profile-icon-picker__tile:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.profile-icon-picker__tile:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.profile-icon-picker__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font: 450 11px/1.4 var(--font-sans);
+  color: var(--text-subtle);
+}
+.profile-icon-picker__link {
+  padding: 0;
+  border: 0;
+  border-bottom: 1px dotted var(--accent-border);
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.profile-icon-picker__link:hover:not(:disabled) {
+  border-bottom-style: solid;
+}
+.profile-icon-picker__link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 .rootlist__item.is-overlap {
   border-color: var(--status-error);

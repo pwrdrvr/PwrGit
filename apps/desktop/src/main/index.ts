@@ -161,6 +161,7 @@ import { ensureMacKeychainAccess } from "./mac-keychain-access";
 import { openDatabase } from "./persistence/db";
 import { readSeedIdentity } from "./profiles/git-identity";
 import { registerProfileHandlers } from "./profiles/profile-handlers";
+import { DomainIconStore } from "./profiles/domain-icon-store";
 import { readEffectiveGitIdentity } from "./profiles/git-identity-read";
 import {
   ProfileScanCoordinator,
@@ -1297,6 +1298,17 @@ if (!gotSingleInstanceLock) {
         pendingReveals.delete(profileId);
         return reveal;
       }
+    });
+
+    // Profile avatars: the email domain's icon, asked once and cached.
+    const domainIcons = new DomainIconStore(db, {
+      onChanged: (set) => emitEvent("profile:domainIconsChanged", set)
+    });
+    bus.register("profile:domainIcons", (req) => {
+      if (typeof req?.domain !== "string") {
+        return err({ kind: "validation", code: "domain_invalid", message: "A domain is required" });
+      }
+      return ok(domainIcons.read(req.domain, { refresh: req.refresh === true }));
     });
     registerRepoHandlers(
       bus,

@@ -1,5 +1,6 @@
 import type { PrMergeQueue } from "./merge-queue";
 import type { ShallowHistory } from "./shallow-history";
+import type { ProfileAvatar } from "./profile-avatar";
 // Domain types shared across processes. Modeled on the design prototype's
 // data shapes (design/PwrGit.dc.html): profiles own repos, repos own
 // worktrees, worktrees carry dirty/ahead/behind counts.
@@ -39,6 +40,8 @@ export type Profile = {
   authorName?: string;
   /** Avatar monogram derived from the current profile name. */
   mono: string;
+  /** What the avatar tile draws; absent is automatic (domain icon, else `mono`). */
+  avatar?: ProfileAvatar;
   /** Free-form label, e.g. "Work", "Personal org", "Side". */
   kind?: string;
   /** Default GitHub org/owner for new repos under this profile, e.g. "pwrdrvr". */

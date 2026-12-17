@@ -8,9 +8,9 @@ import { ok, type Profile } from "@pwrgit/shared";
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
 
-const mocks = vi.hoisted(() => ({ dispatch: vi.fn() }));
+const mocks = vi.hoisted(() => ({ dispatch: vi.fn(), subscribe: vi.fn(() => () => undefined) }));
 
-vi.mock("../../lib/pwrgit", () => ({ dispatch: mocks.dispatch }));
+vi.mock("../../lib/pwrgit", () => ({ dispatch: mocks.dispatch, subscribe: mocks.subscribe }));
 
 import { ProfileModal } from "./ProfileModal";
 
@@ -173,5 +173,34 @@ describe("ProfileModal — folders and Git identity", () => {
         forgeHosts: null
       })
     );
+  });
+});
+
+describe("ProfileModal — icon", () => {
+  it("saves the chosen monogram, and returns a profile to automatic", async () => {
+    const onUpdate = vi.fn(async () => null);
+    await act(async () => {
+      root.render(
+        <ProfileModal
+          mode="edit"
+          profile={{ ...ACME, avatar: { kind: "domain-icon", iconId: "0123456789abcdef01234567" } }}
+          onCreate={async () => null}
+          onUpdate={onUpdate}
+          onSetRoots={async () => null}
+          pickDirectories={async () => []}
+          onClose={() => {}}
+        />
+      );
+    });
+    const button = (text: string) =>
+      [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
+    const monogram = container.querySelector<HTMLButtonElement>('[role=radio][aria-label="Monogram"]')!;
+    await act(async () => monogram.click());
+    await act(async () => button("Save").click());
+    expect(onUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ avatar: { kind: "monogram" } }));
+
+    await act(async () => button("Use automatic").click());
+    await act(async () => button("Save").click());
+    expect(onUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ avatar: null }));
   });
 });
