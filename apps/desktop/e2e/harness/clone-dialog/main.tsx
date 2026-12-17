@@ -87,6 +87,10 @@ let holdFork = false;
 /** An SSH clone failure and what main's host-key check answers, for the SSH
  *  card's shots. `null`: clones never settle, as before. */
 let ssh: { gitError: string; proposal: unknown } | null = null;
+/** Forks the signed-in account already holds, as `source>fork` slugs (any
+ *  case). `repo:forkPreflight` answers one as `existing` only for its own
+ *  source, the way main's lookup does. */
+let existingForks = new Set<string>();
 const listeners = new Map<string, Set<(event: unknown) => void>>();
 
 function statuses(): ForgeStatus[] {
@@ -105,16 +109,27 @@ function statuses(): ForgeStatus[] {
   });
 }
 
-function preflight(request: { source: string; hostname?: string; targetOwner: string }): ForkPreflight {
-  const source = repository(request.source, request.hostname ?? "github.com", {
+type PreflightRequest = { source: string; hostname?: string; targetOwner: string; targetName?: string };
+
+function preflight(request: PreflightRequest): ForkPreflight {
+  const hostname = request.hostname ?? "github.com";
+  const source = repository(request.source, hostname, {
     viewerCanPush: false
   });
+  const name = request.targetName ?? source.name;
   const target = {
     owner: request.targetOwner,
-    name: source.name,
-    nameWithOwner: `${request.targetOwner}/${source.name}`
+    name,
+    nameWithOwner: `${request.targetOwner}/${name}`
   };
-  return { source, target, upstreamChoices: [] };
+  const existing = existingForks.has(`${source.nameWithOwner}>${target.nameWithOwner}`.toLowerCase())
+    ? repository(target.nameWithOwner, hostname, {
+        viewerCanPush: true,
+        isFork: true,
+        parent: { nameWithOwner: source.nameWithOwner, url: `https://${hostname}/${source.nameWithOwner}` }
+      })
+    : undefined;
+  return { source, target, ...(existing === undefined ? {} : { existing }), upstreamChoices: [] };
 }
 
 const profile: Profile = {
@@ -151,7 +166,7 @@ const bridge = {
         return ok(owners);
       case "repo:forkPreflight":
         if (holdFork) await hold<void>(name, request);
-        return ok(preflight(request as { source: string; hostname?: string; targetOwner: string }));
+        return ok(preflight(request as PreflightRequest));
       case "repo:clone":
         return ssh === null ? new Promise(() => undefined) : err({ code: "git_failed", message: ssh.gitError });
       case "forge:inspectSshHost":
@@ -196,6 +211,7 @@ const harness = {
   mount(options: {
     theme?: "light" | "dark"; extraOrgs?: number; lateDiscovery?: boolean; holdFork?: boolean;
     ssh?: { gitError: string; proposal: unknown };
+    existingForks?: { source: string; fork: string }[];
   } = {}): void {
     const theme = options.theme ?? "light";
     root?.unmount();
@@ -203,6 +219,7 @@ const harness = {
     enterpriseKnown = options.lateDiscovery !== true;
     holdFork = options.holdFork === true;
     ssh = options.ssh ?? null;
+    existingForks = new Set((options.existingForks ?? []).map(({ source, fork }) => `${source}>${fork}`.toLowerCase()));
     owners = [
       ...BASE_OWNERS,
       ...MORE_ORGS.slice(0, options.extraOrgs ?? 0).map(
