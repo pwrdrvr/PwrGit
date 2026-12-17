@@ -256,3 +256,25 @@ describe("ProfileService", () => {
     expect(s.addedRootOverlaps(work.id, ["/home/rowan/Work", "/home/rowan"])[0]?.relation).toBe("contains");
   });
 });
+
+describe("ProfileService › avatar", () => {
+  it("keeps a chosen avatar, returns to automatic on null, and ignores a malformed one", () => {
+    const db = openDatabase(":memory:");
+    databases.push(db);
+    const s = new ProfileService(db);
+    const work = s.create({ name: "Work", email: "me@acme.dev", roots: [], avatar: { kind: "monogram" } });
+    const home = s.create({ name: "Home", email: "me@gmail.com", roots: [] });
+    expect(work.avatar).toEqual({ kind: "monogram" });
+    expect(home.avatar).toBeUndefined();
+
+    const chosen = { kind: "domain-icon", iconId: "0123456789abcdef01234567" } as const;
+    expect(s.update({ profileId: home.id, avatar: chosen })?.avatar).toEqual(chosen);
+    // One profile's choice is not another's.
+    expect(s.get(work.id)?.avatar).toEqual({ kind: "monogram" });
+    expect(s.update({ profileId: home.id, name: "Home 2" })?.avatar).toEqual(chosen);
+    expect(s.update({ profileId: home.id, avatar: null })?.avatar).toBeUndefined();
+
+    db.prepare("UPDATE profiles SET avatar = ? WHERE id = ?").run('{"kind":"url","src":"https://x"}', work.id);
+    expect(s.get(work.id)?.avatar).toBeUndefined();
+  });
+});

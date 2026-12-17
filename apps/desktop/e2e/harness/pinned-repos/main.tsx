@@ -75,6 +75,8 @@ function View({ grouped }: { grouped: boolean }) {
   const profile = {
     id: "demo",
     name: "Demo",
+    email: "demo@example.com",
+    mono: "D",
     roots: grouped ? ["/Users/demo/code", "/Users/demo/oss"] : ["/Users/demo"]
   } as Profile;
   return (

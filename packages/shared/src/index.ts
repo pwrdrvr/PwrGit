@@ -13,6 +13,7 @@ export * from "./fork-route";
 export * from "./fork-sync";
 export * from "./fork-tracking";
 export * from "./image";
+export * from "./profile-avatar";
 export * from "./protocol";
 export * from "./ipc";
 export * from "./maintenance";

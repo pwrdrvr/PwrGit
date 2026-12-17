@@ -1,6 +1,7 @@
 import {
   canonicalForgeHostname,
   err,
+  isProfileAvatar,
   isProfileThemeOverride,
   ok,
   rootOverlapMessage,
@@ -126,6 +127,13 @@ export function registerProfileHandlers(
         });
       }
     }
+    if (req.avatar !== undefined && req.avatar !== null && !isProfileAvatar(req.avatar)) {
+      return err({
+        kind: "validation",
+        code: "avatar_invalid",
+        message: "Profile icon must be the monogram or one of the domain's icons"
+      });
+    }
     const profile = profiles.update(req);
     if (profile === null) {
       return err({
@@ -207,6 +215,13 @@ export function registerProfileHandlers(
           message: problem
         });
       }
+    }
+    if (req.avatar !== undefined && !isProfileAvatar(req.avatar)) {
+      return err({
+        kind: "validation",
+        code: "avatar_invalid",
+        message: "Profile icon must be the monogram or one of the domain's icons"
+      });
     }
     const overlap = profiles.addedRootOverlaps(null, req.roots ?? [])[0];
     if (overlap !== undefined) {

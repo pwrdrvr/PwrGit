@@ -6,6 +6,7 @@ import { SettingsGlyph } from "../../lib/SettingsGlyph";
 import { PlusGlyph } from "../../lib/PlusGlyph";
 import { ChevronGlyph } from "../../lib/ChevronGlyph";
 import { TerminalGlyph } from "../../lib/TerminalGlyph";
+import { ProfileAvatar } from "../../lib/ProfileAvatar";
 import { folderRowView } from "../identity/folder-view";
 import { useFolderIdentity } from "../identity/useCommitIdentity";
 
@@ -60,10 +61,8 @@ export function ProfileChip({
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        {/* The monogram and caret are decorative. */}
-        <span className="mono-tile" aria-hidden="true">
-          {activeProfile.mono}
-        </span>
+        {/* The avatar and caret are decorative. */}
+        <ProfileAvatar profile={activeProfile} />
         <span className="profile-chip__text">
           <span className="profile-chip__name">{activeProfile.name}</span>
           <span className="profile-chip__email">
@@ -104,9 +103,7 @@ export function ProfileChip({
                   setOpen(false);
                 }}
               >
-                <span className="mono-tile mono-tile--sm" aria-hidden="true">
-                  {p.mono}
-                </span>
+                <ProfileAvatar profile={p} small />
                 <span className="profile-chip__text">
                   <span className="profile-menu__name">{p.name}</span>
                   <span className="profile-chip__email">

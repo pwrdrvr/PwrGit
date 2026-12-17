@@ -9,6 +9,7 @@ import {
   type CreateProfileRequest,
   type ForgeHostRow,
   type Profile,
+  type ProfileAvatar,
   type ProfileThemeOverride,
   type UpdateProfileRequest
 } from "@pwrgit/shared";
@@ -22,6 +23,7 @@ import {
   useViewportTooltip
 } from "../../lib/useViewportTooltip";
 import { CloseGlyph } from "../../lib/CloseGlyph";
+import { ProfileIconPicker } from "./ProfileIconPicker";
 
 type ProfileThemeChoice = "inherit" | ProfileThemeOverride;
 type ProfileForgeScope = "all" | "selected";
@@ -67,6 +69,8 @@ export function ProfileModal({
   const tip = useViewportTooltip();
   const [name, setName] = useState(profile?.name ?? "");
   const [email, setEmail] = useState(profile?.email ?? "");
+  // The icon picker looks up only a committed email (blur or Enter).
+  const [committedEmail, setCommittedEmail] = useState(email);
   const [authorName, setAuthorName] = useState(profile?.authorName ?? "");
   const [org, setOrg] = useState(profile?.org ?? "");
   const [theme, setTheme] = useState<ProfileThemeChoice>(
@@ -81,6 +85,8 @@ export function ProfileModal({
   const forgeSelectionTouched = useRef(profile?.forgeHosts !== undefined);
   const [discoveredHosts, setDiscoveredHosts] = useState<ForgeHostRow[]>([]);
   const [roots, setRoots] = useState<string[]>(profile?.roots ?? []);
+  // Absent is automatic: the email domain's best icon, else the monogram.
+  const [avatar, setAvatar] = useState<ProfileAvatar | undefined>(profile?.avatar);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -186,6 +192,7 @@ export function ProfileModal({
       if (org.trim() !== "") req.org = org.trim();
       if (theme !== "inherit") req.theme = theme;
       if (forgeScope === "selected") req.forgeHosts = selectedForgeHosts;
+      if (avatar !== undefined) req.avatar = avatar;
       const msg = await onCreate(req);
       setBusy(false);
       if (msg === null) onClose();
@@ -205,7 +212,8 @@ export function ProfileModal({
       authorName: authorName.trim(),
       org: org.trim(),
       theme: theme === "inherit" ? null : theme,
-      forgeHosts: forgeScope === "all" ? null : selectedForgeHosts
+      forgeHosts: forgeScope === "all" ? null : selectedForgeHosts,
+      avatar: avatar ?? null
     });
     if (msg !== null) {
       setBusy(false);
@@ -277,9 +285,20 @@ export function ProfileModal({
             className="modal__input"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+            onBlur={() => setCommittedEmail(email)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") setCommittedEmail(email);
+            }}
             placeholder="you@company.com"
           />
         </label>
+        <ProfileIconPicker
+          email={committedEmail}
+          name={name}
+          avatar={avatar}
+          disabled={busy}
+          onChange={setAvatar}
+        />
         {folderSync && (
           <p className="profile-modal__git-note">
             <strong>Git outside PwrGit follows this profile.</strong>{" "}

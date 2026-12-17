@@ -5,6 +5,8 @@
 // include and environment variable in force. These types carry the
 // resolution, so a surface never has to promise a value Git might not write.
 
+import type { ProfileAvatar } from "./profile-avatar";
+
 /** A Git identity: the `Name <email>` half of an ident line. */
 export type GitPerson = { name: string; email: string };
 
@@ -213,6 +215,8 @@ export type FolderProfileIdentity = {
   profileId: string;
   name: string;
   mono: string;
+  /** The profile's avatar choice, so this row draws the same tile. */
+  avatar?: ProfileAvatar;
   email: string;
   authorName: string | null;
   roots: string[];

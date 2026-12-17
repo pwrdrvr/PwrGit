@@ -148,6 +148,7 @@ import type {
   MachineGitIdentity
 } from "./commit-identity";
 import type { ImagePreview, ImageRevision } from "./image";
+import type { DomainIconSet, ProfileAvatar } from "./profile-avatar";
 import type {
   AgentAccessSnapshot,
   AgentConsentPrompt,
@@ -240,6 +241,8 @@ export type CreateProfileRequest = {
   roots?: string[];
   /** Canonical forge hostnames shown in this profile; omit for all enabled forges. */
   forgeHosts?: string[];
+  /** What the avatar tile draws; omit for automatic. */
+  avatar?: ProfileAvatar;
 };
 
 export type UpdateProfileRequest = {
@@ -254,6 +257,8 @@ export type UpdateProfileRequest = {
   showInMenu?: boolean;
   /** Canonical forge hostnames shown in this profile; null returns to all enabled forges. */
   forgeHosts?: string[] | null;
+  /** What the avatar tile draws; null returns to automatic. */
+  avatar?: ProfileAvatar | null;
 };
 
 /** Destructive profile operations require the current name as a race-safe,
@@ -1075,6 +1080,16 @@ export interface Commands {
   "profile:completeOnboarding": {
     req: { profileId: ProfileId };
     res: Profile;
+  };
+  /**
+   * The icons an email domain offers for a profile's avatar. Main asks the
+   * domain once and caches the answer; later calls read the cache and never
+   * wait on the network. `refresh` asks again now (the picker's Look again).
+   * A first call answers `checking` and `profile:domainIconsChanged` follows.
+   */
+  "profile:domainIcons": {
+    req: { domain: string; refresh?: boolean };
+    res: DomainIconSet;
   };
   /**
    * The git identity a commit would actually carry, asked of git itself.
@@ -2974,6 +2989,8 @@ export type Res<C extends CommandName> = Commands[C]["res"];
 /** Server → renderer push events. */
 export interface Events {
   "profile:changed": ProfileList;
+  /** A domain's icon lookup finished (see `profile:domainIcons`). */
+  "profile:domainIconsChanged": DomainIconSet;
   /**
    * Something about the profile's repositories changed. With `repoIds`, only
    * those repositories changed, in place: the list and its order did not, so

@@ -19,6 +19,7 @@ import { FolderIdentitySection } from "./FolderIdentitySettings";
 import type { FolderIdentityState } from "../identity/useCommitIdentity";
 import type { AppSettingsState } from "./useAppSettings";
 import { useModal } from "../../lib/useModal";
+import { ProfileAvatar } from "../../lib/ProfileAvatar";
 import {
   hoverTooltip,
   useViewportTooltip
@@ -328,9 +329,7 @@ function ProfileRow(props: {
           </svg>
         </button>
       ) : null}
-      <span className="settings-profile-row__mono" aria-hidden="true">
-        {profile.mono}
-      </span>
+      <ProfileAvatar profile={profile} tileClassName="settings-profile-row__mono" />
       <div className="settings-profile-row__body">
         <span className="settings-profile-row__name">
           <span className="settings-profile-row__name-text">{profile.name}</span>

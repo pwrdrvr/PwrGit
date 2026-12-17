@@ -1,9 +1,11 @@
 import {
   err,
+  isProfileAvatar,
   ok,
   type CommitIdentityInspection,
   type FolderIdentityReport,
-  type MachineGitIdentity
+  type MachineGitIdentity,
+  type ProfileAvatar
 } from "@pwrgit/shared";
 import type { CommandBus } from "../command-bus";
 import type { DB } from "../persistence/db";
@@ -156,7 +158,7 @@ export function registerCommitIdentityHandlers(
     (
       db
         .prepare(
-          `SELECT id, name, email, author_name, roots FROM profiles
+          `SELECT id, name, email, author_name, roots, avatar FROM profiles
            ORDER BY sort_order, created_at`
         )
         .all() as {
@@ -165,10 +167,12 @@ export function registerCommitIdentityHandlers(
         email: string;
         author_name: string | null;
         roots: string;
+        avatar: string | null;
       }[]
     ).map((row) => ({
       id: row.id,
       name: row.name,
+      ...parseAvatar(row.avatar),
       email: row.email,
       authorName: row.author_name,
       roots: parseRoots(row.roots)
@@ -292,5 +296,16 @@ function parseRoots(raw: string): string[] {
     return Array.isArray(parsed) ? parsed.filter((root): root is string => typeof root === "string") : [];
   } catch {
     return [];
+  }
+}
+
+/** The stored avatar choice, or nothing (automatic) when absent or malformed. */
+function parseAvatar(raw: string | null): { avatar?: ProfileAvatar } {
+  if (raw === null) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return isProfileAvatar(parsed) ? { avatar: parsed } : {};
+  } catch {
+    return {};
   }
 }
