@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.81.0 - 2026-12-17
+
+- Clone - Open search results directly on the forge and find your existing GitHub forks, including renamed forks and forks owned by organizations, from the result menu.
+- Profiles - Use the website icon for your commit email domain as the default profile avatar. You can change it in the profile editor.
+- Avatars - Load profile icons and GitHub avatars through the system proxy and bypass the HTTP cache when refreshing them.
+
 ## v0.80.0 - 2026-12-16
 
 - Sync - Watch remote branches from the Watched tab to keep their latest fetched commits available offline, even without a checkout. Eligible clean worktrees can fast-forward automatically.
