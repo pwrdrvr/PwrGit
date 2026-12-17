@@ -7,6 +7,7 @@ import {
   dialog,
   nativeImage,
   nativeTheme,
+  net,
   powerMonitor,
   protocol,
   safeStorage,
@@ -126,6 +127,7 @@ import {
 import { createVanishedWorktreeRefresh } from "./git/vanished-worktrees";
 import { WorktreeStateService } from "./git/worktree-state";
 import {
+  FetchGitHubAvatarThumbnailTransport,
   GITHUB_AVATAR_THUMBNAIL_PROTOCOL_SCHEME,
   GitHubAvatarThumbnailCache
 } from "./github/avatar-thumbnail-cache";
@@ -161,7 +163,8 @@ import { ensureMacKeychainAccess } from "./mac-keychain-access";
 import { openDatabase } from "./persistence/db";
 import { readSeedIdentity } from "./profiles/git-identity";
 import { registerProfileHandlers } from "./profiles/profile-handlers";
-import { DomainIconStore } from "./profiles/domain-icon-store";
+import { createImageFetch } from "./image-fetch";
+import { DomainIconStore, FetchIconTransport } from "./profiles/domain-icon-store";
 import { readEffectiveGitIdentity } from "./profiles/git-identity-read";
 import {
   ProfileScanCoordinator,
@@ -930,7 +933,9 @@ if (!gotSingleInstanceLock) {
         await refresher.refreshRepoWorktrees(repo.id);
       },
     });
+    const fetchImage = createImageFetch(net);
     const avatarThumbnails = new GitHubAvatarThumbnailCache(db, {
+      transport: new FetchGitHubAvatarThumbnailTransport(fetchImage),
       cacheDir: join(app.getPath("userData"), "cache", "github-avatar-thumbnails")
     });
     protocol.handle(GITHUB_AVATAR_THUMBNAIL_PROTOCOL_SCHEME, (request) =>
@@ -1302,6 +1307,7 @@ if (!gotSingleInstanceLock) {
 
     // Profile avatars: the email domain's icon, asked once and cached.
     const domainIcons = new DomainIconStore(db, {
+      transport: new FetchIconTransport(fetchImage),
       onChanged: (set) => emitEvent("profile:domainIconsChanged", set)
     });
     bus.register("profile:domainIcons", (req) => {

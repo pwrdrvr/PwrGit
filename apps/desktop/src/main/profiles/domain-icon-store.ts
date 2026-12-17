@@ -1,3 +1,4 @@
+import type { ImageFetch } from "../image-fetch";
 import { emailIconDomain, type DomainIcon, type DomainIconSet } from "@pwrgit/shared";
 import type { DB } from "../persistence/db";
 import {
@@ -190,12 +191,14 @@ function toDomainIcon(row: IconRow): DomainIcon {
  * address or plain http.
  */
 export class FetchIconTransport implements IconTransport {
+  constructor(private readonly fetchImage: ImageFetch = fetch) {}
+
   async get(url: string, kind: "page" | "icon", maxBytes: number): Promise<IconFetchResult> {
     const first = safeIconUrl(url);
     if (first === null) throw new Error("Unsupported icon URL");
     let current: string = first;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-      const response: Response = await fetch(current, {
+      const response: Response = await this.fetchImage(current, {
         redirect: "manual",
         credentials: "omit",
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
