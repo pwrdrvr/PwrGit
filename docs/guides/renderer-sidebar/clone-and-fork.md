@@ -86,17 +86,19 @@ searches multiply it). `viewer-forks-fanout.property.test.ts` holds the
 ceiling. Answers
 are cached five minutes per repository in `ViewerForkReads`
 (`main/git/viewer-forks.ts`), cleared by a fork or a sign-in change, and the
-search waits at most 2s; it never fails a search. Only the drawn exact-name
-check asks too (`viewerForks: true` on `repo:checkCloneSource`): the lineage
-lookup and a clone's upstream check never wait on it. Absent is "not asked",
+search waits at most 2s; it never fails a search. Every lookup is opt-in
+(`viewerForks: true`): Clone's search and its drawn exact-name check ask;
+Fork…'s search, the lineage lookup and a clone's upstream check draw no forks
+and never wait on them. Absent is "not asked",
 never "no fork". Because the answer comes with the rows, the "your fork" chip and the
 ranking bonus (`VIEWER_FORK_BONUS`, below an exact name or slug) are final
 when the rows are drawn. The row's open button is a sibling laid over a slot
 every forge row reserves (a button cannot hold a button), out of the Tab
 order; the row's menu (`cloneSourceMenuItems`, right-click, menu key or
 Shift+F10) opens the original or each fork and copies. A pick whose forks are
-known starts "Fork into" on an account holding one (`cloneForkTarget`) and
-asks preflight about the fork's real name, so a renamed fork is found.
+known starts "Fork into" on an account holding one (`cloneForkTarget`); a
+"Fork into" choice holds only for the source it was made on. It also asks
+preflight about the fork's real name, so a renamed fork is found.
 `clone-source-row.property.test.ts` and `viewer-forks.property.test.ts` hold
 these. Design: `design/Clone Results You Can Tell Apart - UX Review.dc.html`.
 

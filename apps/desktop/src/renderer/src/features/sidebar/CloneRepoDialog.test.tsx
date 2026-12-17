@@ -1474,6 +1474,11 @@ describe("results you can tell apart", () => {
     await openAndPick();
 
     expect(container.querySelector(".clone-chip--fork")?.textContent).toBe("your fork · lumen-co");
+    // Clone draws the forks, so its search asks for them; Fork… does not.
+    expect(dispatchMock).toHaveBeenCalledWith("repo:searchCloneSources", expect.objectContaining({
+      query: "octo-labs/sparkline",
+      viewerForks: true
+    }));
     const into = container.querySelector<HTMLSelectElement>("#clone-fork-into")!;
     expect(into.value).toBe("lumen-co");
     expect([...into.options].map((option) => option.textContent)).toEqual([
@@ -1494,6 +1499,44 @@ describe("results you can tell apart", () => {
     const last = dispatchMock.mock.calls.filter(([channel]) => channel === "repo:forkPreflight").at(-1)?.[1];
     expect(last).toMatchObject({ targetOwner: "riverbend" });
     expect(last).not.toHaveProperty("targetName");
+  });
+
+  // A pick belongs to the source it was made for: the next row's own fork
+  // must still lead its Fork into, or Fork would make a second one.
+  it("starts Fork into at the next result's fork after an account was chosen for another", async () => {
+    const other: CloneRepository = {
+      ...source,
+      name: "sparkline-two",
+      nameWithOwner: "octo-labs/sparkline-two",
+      sshUrl: "git@github.com:octo-labs/sparkline-two.git",
+      httpsUrl: "https://github.com/octo-labs/sparkline-two.git",
+      viewerForks: [{ nameWithOwner: "riverbend/sparkline-two", url: "https://github.com/riverbend/sparkline-two" }]
+    };
+    mockForge(preflight());
+    const base = dispatchMock.getMockImplementation()!;
+    dispatchMock.mockImplementation((channel: string, req: unknown) => {
+      if (channel === "repo:searchCloneSources") return Promise.resolve(ok({ repositories: [other], skipped: [] }));
+      return base(channel, req);
+    });
+    await openAndPick();
+    const into = (): HTMLSelectElement => container.querySelector<HTMLSelectElement>("#clone-fork-into")!;
+    expect(into().value).toBe("riverbend");
+    await act(async () => {
+      into().value = "lumen-co";
+      into().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await advance(0);
+    expect(into().value).toBe("lumen-co");
+
+    const row = [...container.querySelectorAll<HTMLButtonElement>(".clone-source-row")].find(
+      (button) => button.textContent?.includes("sparkline-two")
+    )!;
+    await act(async () => row.click());
+    await advance(0);
+    await advance(0);
+    expect(into().value).toBe("riverbend");
+    const last = dispatchMock.mock.calls.filter(([channel]) => channel === "repo:forkPreflight").at(-1)?.[1];
+    expect(last).toMatchObject({ source: "octo-labs/sparkline-two", targetOwner: "riverbend", targetName: "sparkline-two" });
   });
 
   it("opens a result, or your fork of it, from its menu and from its button", async () => {

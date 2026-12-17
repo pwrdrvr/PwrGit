@@ -742,12 +742,17 @@ export function CloneRepoDialog({
    *  than appearing and then vanishing for a repository the user owns. */
   const forkOwners: ForgeOwner[] | null =
     ownersAnswer === undefined ? null : ownersAnswer === "failed" ? [] : ownersAnswer;
-  const [forkTargetPick, setForkTargetPick] = useState<ForgeOwner | null>(null);
+  /** The account the user chose for THIS source: another source may hold a
+   *  fork elsewhere, and a pick made for the last one must not hide it. */
+  const [forkTargetPick, setForkTargetPick] = useState<{ source: string | null; owner: ForgeOwner } | null>(null);
   const [forkPreflight, setForkPreflight] = useState<ForkPreflight | null>(null);
   const [forkCheckError, setForkCheckError] = useState<string | null>(null);
   /** The user's own choice; null follows `cloneFromDefault`. */
   const [cloneFromPick, setCloneFromPick] = useState<CloneFrom | null>(null);
 
+  // Keyed on strings, for the reason ForkRepoDialog's preflight is: the
+  // source object is replaced by every pick, the slug it names is not.
+  const forkSourceKey = forgeSource === null ? null : forgeRepoKey(forgeSource);
   const forkTargetList = useMemo(
     () => (forkOwners === null ? null : forkTargets(forkOwners, forgeSource)),
     [forkOwners, forgeSource]
@@ -756,8 +761,9 @@ export function CloneRepoDialog({
     forkTargetList === null
       ? null
       : forkTargetPick !== null &&
-          forkTargetList.some((owner) => owner.login === forkTargetPick.login)
-        ? forkTargetPick
+          forkTargetPick.source === forkSourceKey &&
+          forkTargetList.some((owner) => owner.login === forkTargetPick.owner.login)
+        ? forkTargetPick.owner
         : cloneForkTarget(forkTargetList, forgeSource?.viewerForks, defaultForkTarget);
   // A failed lookup leaves nothing to fork into AND nothing to tell whether
   // the repository is the user's own, so the pair would only ever offer a
@@ -770,10 +776,7 @@ export function CloneRepoDialog({
       preflight: forkPreflight
     });
 
-  // Keyed on strings, for the reason ForkRepoDialog's preflight is: the
-  // source object is replaced by every pick, the slug it names is not.
   const userPicked = pickedBy === "user";
-  const forkSourceKey = forgeSource === null ? null : forgeRepoKey(forgeSource);
   const forkTargetLogin = forkTarget?.login ?? null;
   // The fork's own name when the search found one in this account: a fork
   // renamed on the forge is not at `account/<source name>`, and asking about
@@ -983,7 +986,9 @@ export function CloneRepoDialog({
     enabled: searchEnabled,
     // Only a manual pick holds the list across its box rewrite; an automatic
     // pick keeps the typed query intact, so late discovery can still re-search.
-    hold: pickedBy === "user"
+    hold: pickedBy === "user",
+    // Clone draws where you already forked each row, and ranks those first.
+    viewerForks: true
   });
   const searchSettled =
     searchEnabled && !search.searching && search.answeredKey === currentSearchKey;
@@ -1863,7 +1868,7 @@ export function CloneRepoDialog({
               forkUpstream={forkUpstream}
               defaultBranchOnly={offerScope ? defaultBranchOnly : undefined}
               setDefaultBranchOnly={setDefaultBranchOnly}
-              onSelectTarget={setForkTargetPick}
+              onSelectTarget={(owner) => setForkTargetPick({ source: forkSourceKey, owner })}
               onSelectFrom={(choice) => {
                 setCloneFromPick(choice);
                 clearSubmitError();

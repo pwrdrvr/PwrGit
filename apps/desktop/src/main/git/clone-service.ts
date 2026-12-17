@@ -592,7 +592,8 @@ export class CloneService {
     profileId: string,
     input: string,
     host: ForgeHost | "all" = "github",
-    hostname?: string
+    hostname?: string,
+    options: { viewerForks?: boolean } = {}
   ): Promise<Result<CloneSearchResult>> {
     const profile = this.profiles.get(profileId);
     if (profile === null) {
@@ -640,8 +641,11 @@ export class CloneService {
         );
         // In the same answer as the rows, so the dialog ranks and draws them
         // once: a fork chip or reorder arriving later would move rows under
-        // the pointer. Bounded, and never a reason the search fails.
-        const found = await this.viewerForkReads().annotate(provider, searched);
+        // the pointer. Bounded, and never a reason the search fails. Only a
+        // caller that draws the forks asks: Fork… would wait for nothing.
+        const found = options.viewerForks === true
+          ? await this.viewerForkReads().annotate(provider, searched)
+          : searched;
         return ok(found.map((repository) => ({
           ...repository,
           localPaths: local.pathsByRepo.get(repoKey(repository.hostname, repository.nameWithOwner)) ?? []

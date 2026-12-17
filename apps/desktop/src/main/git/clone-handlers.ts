@@ -23,7 +23,9 @@ export function registerCloneHandlers(
     clones.destinations(req.profileId, req.includeNested)
   );
   bus.register("repo:searchCloneSources", (req) =>
-    clones.searchSources(req.profileId, req.query, req.host, req.hostname)
+    clones.searchSources(req.profileId, req.query, req.host, req.hostname, {
+      viewerForks: req.viewerForks === true
+    })
   );
   bus.register("repo:checkCloneSource", (req) =>
     clones.checkSource(req.profileId, req.nameWithOwner, req.host, req.hostname, {

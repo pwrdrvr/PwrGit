@@ -1610,7 +1610,7 @@ describe("search rows carry where you have forked them", () => {
         r1: { forks: { nodes: [] } }
       }
     }));
-    const result = await clones.searchSources(profile.id, "telegram-ios");
+    const result = await clones.searchSources(profile.id, "telegram-ios", "github", undefined, { viewerForks: true });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.repositories.map((row) => row.viewerForks)).toEqual([
@@ -1620,11 +1620,11 @@ describe("search rows carry where you have forked them", () => {
     const graphqlCalls = () => gh.mock.calls.filter(([args]) => args[1] === "graphql");
     expect(graphqlCalls()).toHaveLength(1);
     // Retyping the same query asks the forge for rows, not forks again.
-    await clones.searchSources(profile.id, "telegram-ios");
+    await clones.searchSources(profile.id, "telegram-ios", "github", undefined, { viewerForks: true });
     expect(graphqlCalls()).toHaveLength(1);
     // A new fork is a reason to ask again.
     clones.invalidateViewerForks();
-    await clones.searchSources(profile.id, "telegram-ios");
+    await clones.searchSources(profile.id, "telegram-ios", "github", undefined, { viewerForks: true });
     expect(graphqlCalls()).toHaveLength(2);
   });
 
@@ -1632,11 +1632,23 @@ describe("search rows carry where you have forked them", () => {
     const { profile, clones } = service(async () => {
       throw Object.assign(new Error("HTTP 502"), { stdout: "" });
     });
+    const result = await clones.searchSources(profile.id, "telegram-ios", "github", undefined, { viewerForks: true });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.repositories).toHaveLength(2);
+    for (const row of result.value.repositories) expect(row).not.toHaveProperty("viewerForks");
+  });
+
+  // Fork… searches the same way and draws no fork chips: its rows must not
+  // wait up to the lookup's budget for an answer nobody shows.
+  it("searches without asking about forks unless the caller draws them", async () => {
+    const { gh, profile, clones } = service(async () => JSON.stringify({ data: { r0: { forks: { nodes: [] } } } }));
     const result = await clones.searchSources(profile.id, "telegram-ios");
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.repositories).toHaveLength(2);
     for (const row of result.value.repositories) expect(row).not.toHaveProperty("viewerForks");
+    expect(gh.mock.calls.filter(([args]) => args[1] === "graphql")).toHaveLength(0);
   });
 
   // The lineage lookup gates the Clone button, and a clone's upstream check
