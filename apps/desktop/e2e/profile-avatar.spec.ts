@@ -98,6 +98,11 @@ test("a domain icon fills the monogram's box and is drawn whole", async () => {
           await page.waitForTimeout(100);
           await page.locator(".harness-sidebar").screenshot({ path: join(shots, `profile-chip-${tag}.png`) });
           await openMenu();
+          // The menu fades in (pg-fade); shoot it settled, images decoded.
+          await page.locator(".profile-menu").evaluate(async (menu) => {
+            await Promise.all(menu.getAnimations({ subtree: true }).map((a) => a.finished));
+            await Promise.all([...menu.querySelectorAll("img")].map((img) => img.decode().catch(() => undefined)));
+          });
           const chip = await box(".harness-sidebar");
           const menu = await box(".profile-menu");
           await page.screenshot({
