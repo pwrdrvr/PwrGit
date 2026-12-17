@@ -92,6 +92,23 @@ describe("Chromium image fetch", () => {
     if (received) request.emit("response", response);
     controller.abort();
     await expect(result).rejects.toThrow();
-    expect(request.abort).toHaveBeenCalled();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(request.abort).toHaveBeenCalledTimes(1);
   });
+});
+
+it.each([4, 8, 16])("bounds read-ahead with %i chunks while the consumer is paused", async (count) => {
+  const { request, response, fetchImage } = session();
+  const pending = fetchImage(origin, {
+    signal: AbortSignal.timeout(5000), credentials: "omit", redirect: "manual", headers: { Accept: "image/png" }
+  });
+  request.emit("response", response);
+  const result = await pending;
+  const chunk = Buffer.alloc(4096);
+  let transferred = 0;
+  response.on("data", () => transferred++);
+  for (let i = 0; i < count; i++) response.write(chunk);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await result.body?.cancel();
+  expect(transferred).toBe(1);
 });

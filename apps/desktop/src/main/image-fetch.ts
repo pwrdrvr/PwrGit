@@ -54,9 +54,13 @@ export function createImageFetch(net: Pick<Electron.Net, "request">): ImageFetch
         if (!(response instanceof Readable)) throw new Error("Invalid image response stream");
         response.once("close", () => {
           cleanup();
-          if (!response.readableEnded) request.abort();
+          if (!signal.aborted && !response.readableEnded) request.abort();
         });
-        const body = Readable.toWeb(response) as ReadableStream<Uint8Array>;
+        // The default adapter treats the Node byte watermark as a chunk
+        // count. Queue only one chunk ahead of the byte-limited readers.
+        const body = Readable.toWeb(response, {
+          strategy: { highWaterMark: 1 }
+        }) as ReadableStream<Uint8Array>;
         resolve(new Response(body, { status, headers }));
       } catch (error) {
         cleanup();
