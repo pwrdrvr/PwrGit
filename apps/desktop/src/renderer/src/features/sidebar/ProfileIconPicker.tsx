@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import {
   chooseProfileIcon,
   emailIconDomain,
@@ -8,21 +7,20 @@ import {
 import { useDomainIcons } from "../../lib/useDomainIcons";
 import { hoverTooltip, useViewportTooltip } from "../../lib/useViewportTooltip";
 
-/** Typing an email asks its domain only once the typing stops. */
-const EMAIL_SETTLE_MS = 600;
-
 /**
  * The profile editor's Icon field: the monogram and every icon the commit
  * email's domain offers. Nothing chosen is automatic — the domain's best
  * icon — and the tile it resolves to shows as chosen.
  */
 export function ProfileIconPicker({
-  email,
+  email: committedEmail,
   name,
   avatar,
   disabled,
   onChange
 }: {
+  /** The email as last committed (blur or Enter), never mid-typing: a pause
+   *  at "me@acme.co" on the way to acme.com must not ask acme.co. */
   email: string;
   name: string;
   avatar: ProfileAvatar | undefined;
@@ -30,13 +28,8 @@ export function ProfileIconPicker({
   onChange: (avatar: ProfileAvatar | undefined) => void;
 }) {
   const tip = useViewportTooltip();
-  const [settledEmail, setSettledEmail] = useState(email);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettledEmail(email), EMAIL_SETTLE_MS);
-    return () => clearTimeout(timer);
-  }, [email]);
-  const domain = emailIconDomain(settledEmail);
-  const { set, refresh } = useDomainIcons(settledEmail);
+  const domain = emailIconDomain(committedEmail);
+  const { set, refresh } = useDomainIcons(committedEmail);
   const shown = chooseProfileIcon(avatar, set);
   const icons = set?.icons ?? [];
 
@@ -59,11 +52,10 @@ export function ProfileIconPicker({
         Icon <span className="field__hint">· from your commit email’s domain</span>
       </span>
       <div className="profile-icon-picker">
-        <div className="profile-icon-picker__tiles" role="radiogroup" aria-label="Profile icon">
+        <div className="profile-icon-picker__tiles" role="group" aria-label="Profile icon">
           <button
             type="button"
-            role="radio"
-            aria-checked={shown === null}
+            aria-pressed={shown === null}
             aria-label="Monogram"
             className={`profile-icon-picker__tile${shown === null ? " is-chosen" : ""}`}
             disabled={disabled}
@@ -81,8 +73,7 @@ export function ProfileIconPicker({
               <button
                 key={icon.id}
                 type="button"
-                role="radio"
-                aria-checked={chosen}
+                aria-pressed={chosen}
                 aria-label={`${domain ?? "Domain"} icon: ${label}`}
                 className={`profile-icon-picker__tile${chosen ? " is-chosen" : ""}`}
                 disabled={disabled}

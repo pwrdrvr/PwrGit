@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({ dispatch: vi.fn(), subscribe: vi.fn(() => () =
 vi.mock("../../lib/pwrgit", () => ({ dispatch: mocks.dispatch, subscribe: mocks.subscribe }));
 
 import { ProfileModal } from "./ProfileModal";
+import { resetDomainIconsForTests } from "../../lib/useDomainIcons";
 
 const ACME: Profile = {
   id: "acme",
@@ -29,6 +30,7 @@ let root: Root;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetDomainIconsForTests();
   mocks.dispatch.mockResolvedValue(ok(null));
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -194,7 +196,7 @@ describe("ProfileModal — icon", () => {
     });
     const button = (text: string) =>
       [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
-    const monogram = container.querySelector<HTMLButtonElement>('[role=radio][aria-label="Monogram"]')!;
+    const monogram = container.querySelector<HTMLButtonElement>('.profile-icon-picker__tile[aria-label="Monogram"]')!;
     await act(async () => monogram.click());
     await act(async () => button("Save").click());
     expect(onUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ avatar: { kind: "monogram" } }));
@@ -202,5 +204,46 @@ describe("ProfileModal — icon", () => {
     await act(async () => button("Use automatic").click());
     await act(async () => button("Save").click());
     expect(onUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ avatar: null }));
+  });
+});
+
+describe("ProfileModal — icon lookup", () => {
+  it("never asks about a domain the user is still typing, only the email they commit", async () => {
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        root.render(
+          <ProfileModal
+            mode="create"
+            onCreate={async () => null}
+            onUpdate={async () => null}
+            onSetRoots={async () => null}
+            pickDirectories={async () => []}
+            onClose={() => {}}
+          />
+        );
+      });
+      const input = container.querySelector<HTMLInputElement>('input[placeholder="you@company.com"]')!;
+      const type = async (value: string) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        await act(async () => {
+          setter.call(input, value);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+      };
+      const asked = () =>
+        mocks.dispatch.mock.calls.filter(([name]) => name === "profile:domainIcons").map(([, req]) => req);
+
+      // A long pause at "pwrdrvr.co", a real domain someone else owns.
+      await type("harold@pwrdrvr.co");
+      await act(async () => vi.advanceTimersByTime(5000));
+      expect(asked()).toEqual([]);
+
+      await type("harold@pwrdrvr.com");
+      await act(async () => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+      expect(asked()).toEqual([{ domain: "pwrdrvr.com" }]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -44,6 +44,11 @@ describe("emailIconDomain", () => {
     );
   });
 
+  it("looks up an internationalized domain by its ASCII form", () => {
+    expect(emailIconDomain("anna@Bücher.de")).toBe("xn--bcher-kva.de");
+    expect(emailIconDomain("me@0x7f.1")).toBeNull();
+  });
+
   it("is null without a local part or an @", () => {
     expect(emailIconDomain("pwrdrvr.com")).toBeNull();
     expect(emailIconDomain("@pwrdrvr.com")).toBeNull();

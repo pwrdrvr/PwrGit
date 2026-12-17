@@ -72,12 +72,19 @@ function ask(domain: string, refresh: boolean, again = false): void {
   const before = landed.get(domain) ?? 0;
   void dispatch("profile:domainIcons", { domain, ...(refresh ? { refresh: true } : {}) })
     .then((result) => {
+      if (!result.ok || result.value === null) {
+        // No answer: let the next tile that mounts ask again.
+        asked.delete(domain);
+        return;
+      }
       // A lookup that finished while this request was in flight already
       // landed through the event; its answer is newer than this reply.
-      if (!result.ok || result.value === null || (landed.get(domain) ?? 0) !== before) return;
+      if ((landed.get(domain) ?? 0) !== before) return;
       remember(result.value);
     })
-    .catch(() => undefined);
+    .catch(() => {
+      asked.delete(domain);
+    });
 }
 
 /**

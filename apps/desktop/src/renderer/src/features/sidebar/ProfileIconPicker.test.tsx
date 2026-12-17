@@ -62,8 +62,8 @@ function Harness({ initial, onSave }: { initial?: ProfileAvatar; onSave: (a: Pro
   return <ProfileIconPicker email="harold@pwrdrvr.com" name="PwrDrvr" avatar={avatar} disabled={false} onChange={setAvatar} />;
 }
 
-const tiles = () => [...container.querySelectorAll<HTMLButtonElement>("[role=radio]")];
-const chosen = () => tiles().filter((tile) => tile.getAttribute("aria-checked") === "true").map((tile) => tile.getAttribute("aria-label"));
+const tiles = () => [...container.querySelectorAll<HTMLButtonElement>(".profile-icon-picker__tile")];
+const chosen = () => tiles().filter((tile) => tile.getAttribute("aria-pressed") === "true").map((tile) => tile.getAttribute("aria-label"));
 
 describe("ProfileIconPicker", () => {
   it("defaults to the domain's best icon, and lets the user pick another or the monogram", async () => {
@@ -89,26 +89,16 @@ describe("ProfileIconPicker", () => {
     expect(seen.at(-1)).toBeUndefined();
   });
 
-  it("asks main once per domain, only after typing stops, and again on Look again", async () => {
-    function Typing() {
-      const [email, setEmail] = useState("harold@pwr");
-      return (
+  it("asks main once for the committed email's domain, shared with the live tile, and again on Look again", async () => {
+    await act(async () =>
+      root.render(
         <>
-          <input onChange={(e) => setEmail(e.target.value)} value={email} />
-          <button type="button" id="type" onClick={() => setEmail("harold@pwrdrvr.com")} />
-          <ProfileIconPicker email={email} name="P" avatar={undefined} disabled={false} onChange={() => undefined} />
-          <AvatarTile profile={{ email, mono: "P" }} />
+          <ProfileIconPicker email="harold@pwrdrvr.com" name="P" avatar={undefined} disabled={false} onChange={() => undefined} />
+          <AvatarTile profile={{ email: "harold@pwrdrvr.com", mono: "P" }} />
         </>
-      );
-    }
-    await act(async () => root.render(<Typing />));
-    await act(async () => container.querySelector<HTMLButtonElement>("#type")!.click());
-    await act(async () => vi.advanceTimersByTime(300));
-    // "pwrdrvr.com" is complete, but the picker waits for typing to stop.
-    expect(mocks.dispatch.mock.calls.filter(([name]) => name === "profile:domainIcons")).toHaveLength(1);
-    await act(async () => vi.advanceTimersByTime(600));
+      )
+    );
     const asks = () => mocks.dispatch.mock.calls.filter(([name]) => name === "profile:domainIcons");
-    // The live tile and the picker share one ask.
     expect(asks()).toEqual([["profile:domainIcons", { domain: "pwrdrvr.com" }]]);
 
     await lookupFinishes(READY);

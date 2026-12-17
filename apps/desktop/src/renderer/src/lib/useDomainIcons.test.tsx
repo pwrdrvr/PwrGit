@@ -77,6 +77,15 @@ describe("useDomainIcons", () => {
     expect(asks().slice(before).filter(([, req]) => (req as { domain: string }).domain === "acme.dev")).toEqual([]);
   });
 
+  it("asks again when a tile mounts after an ask that got no answer", async () => {
+    mocks.dispatch.mockRejectedValueOnce(new Error("main busy"));
+    await act(async () => root.render(<Tile email="me@acme.dev" />));
+    mocks.dispatch.mockResolvedValue(ok({ domain: "acme.dev", state: "checking", icons: [] }));
+    await act(async () => root.render(<></>));
+    await act(async () => root.render(<Tile email="me@acme.dev" />));
+    expect(asks()).toHaveLength(2);
+  });
+
   it("asks once per domain however many tiles draw it", async () => {
     mocks.dispatch.mockResolvedValue(ok({ domain: "acme.dev", state: "checking", icons: [] }));
     await act(async () =>

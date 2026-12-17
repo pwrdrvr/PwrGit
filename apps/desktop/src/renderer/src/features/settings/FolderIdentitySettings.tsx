@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ProfileAvatar } from "../../lib/ProfileAvatar";
 import type {
   FolderProfileIdentity,
   FolderRepoIdentity,
@@ -167,9 +168,7 @@ function FolderProfileRow({
 
   return (
     <div className="folder-identity__row" data-profile-id={profile.profileId}>
-      <span className="settings-profile-row__mono" aria-hidden="true">
-        {profile.mono}
-      </span>
+      <ProfileAvatar profile={profile} tileClassName="settings-profile-row__mono" />
       <div className="folder-identity__main">
         <span className="folder-identity__name">{profile.name}</span>
         <span className="folder-identity__who">{profile.email !== "" ? profile.email : "no commit email"}</span>

@@ -43,6 +43,21 @@ describe("parseIconLinks", () => {
   });
 });
 
+describe("parseIconLinks › <base href>", () => {
+  it("resolves relative icon links against the page's base, not its address", () => {
+    const html = '<base href="https://cdn.acme.dev/site/"><link rel="icon" href="icon.png"><link rel="icon" href="/root.png">';
+    expect(parseIconLinks(html, "https://acme.dev/").map((c) => c.url)).toEqual([
+      "https://cdn.acme.dev/site/icon.png",
+      "https://cdn.acme.dev/root.png"
+    ]);
+  });
+
+  it("ignores a base that a lookup may not follow", () => {
+    const html = '<base href="http://10.0.0.1/"><link rel="icon" href="icon.png">';
+    expect(parseIconLinks(html, "https://acme.dev/").map((c) => c.url)).toEqual(["https://acme.dev/icon.png"]);
+  });
+});
+
 describe("safeIconUrl", () => {
   it("only ever answers https on a public name with no credentials or port", () => {
     const host = fc.oneof(

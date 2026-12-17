@@ -72,7 +72,10 @@ export class DomainIconStore {
       row === undefined ||
       (row.state === "unreachable" && (row.next_retry_at ?? 0) <= this.now());
     if (!due) return cached!;
-    void this.lookup(domain);
+    this.lookup(domain).catch((error: unknown) => {
+      // The answer could not be stored; the next read asks again.
+      console.warn(`[domain-icons] lookup for ${domain} failed`, error);
+    });
     return { ...(cached ?? emptySet(domain)), state: "checking" };
   }
 

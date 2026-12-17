@@ -16,6 +16,7 @@ import {
   type FolderSyncPlan,
   type IdentityConfigEntry,
   type OutsideGitIdentity,
+  type ProfileAvatar,
   type Result
 } from "@pwrgit/shared";
 import { profileMonogram } from "../profiles/profile-monogram";
@@ -45,6 +46,7 @@ const REPO_IDENTITY_KEYS = "^(user|author)\\.(name|email)$";
 export type FolderProfileRow = {
   id: string;
   name: string;
+  avatar?: ProfileAvatar;
   email: string;
   authorName: string | null;
   roots: string[];
@@ -457,6 +459,7 @@ export async function inspectFolderIdentity(
     profileId: profile.id,
     name: profile.name,
     mono: profileMonogram(profile.name),
+    ...(profile.avatar === undefined ? {} : { avatar: profile.avatar }),
     email: profile.email,
     authorName: profile.authorName,
     roots: profile.roots,

@@ -50,7 +50,17 @@ export type DomainIconSet = {
 export function emailIconDomain(email: string): string | null {
   const at = email.lastIndexOf("@");
   if (at < 1) return null;
-  const domain = email.slice(at + 1).trim().toLowerCase().replace(/\.$/, "");
+  const typed = email.slice(at + 1).trim().replace(/\.$/, "");
+  // Only a bare name: anything URL syntax would read as a port, path,
+  // credentials or escape is refused before parsing.
+  if (typed === "" || /[\s:/?#@[\]\\%]/.test(typed)) return null;
+  let domain: string;
+  try {
+    // The ASCII (punycode) form, lowercased: "bücher.de" → "xn--bcher-kva.de".
+    domain = new URL(`https://${typed}/`).hostname;
+  } catch {
+    return null;
+  }
   if (domain.length > 253 || !domain.includes(".")) return null;
   const labels = domain.split(".");
   if (labels.some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) {

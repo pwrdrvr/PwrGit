@@ -116,6 +116,10 @@ export function safeIconUrl(raw: string, base?: string): string | null {
  */
 export function parseIconLinks(html: string, baseUrl: string): Candidate[] {
   const found: Candidate[] = [];
+  // Relative hrefs resolve against the page's <base href> when it has one.
+  const baseTag = /<base\b[^>]*>/i.exec(html)?.[0];
+  const baseHref = baseTag === undefined ? undefined : parseAttributes(baseTag.replace(/^<base\b/i, "<link")).get("href");
+  const base = baseHref === undefined ? baseUrl : safeIconUrl(decodeEntities(baseHref.trim()), baseUrl) ?? baseUrl;
   const tags = html.match(/<link\b[^>]*>/gi) ?? [];
   for (const tag of tags) {
     const attrs = parseAttributes(tag);
@@ -125,7 +129,7 @@ export function parseIconLinks(html: string, baseUrl: string): Candidate[] {
     if (kind === undefined) continue;
     const href = attrs.get("href");
     if (href === undefined || href.trim() === "") continue;
-    const url = safeIconUrl(decodeEntities(href.trim()), baseUrl);
+    const url = safeIconUrl(decodeEntities(href.trim()), base);
     if (url === null) continue;
     const type = (attrs.get("type") ?? "").toLowerCase();
     const declared = largestDeclaredSize(attrs.get("sizes") ?? "");

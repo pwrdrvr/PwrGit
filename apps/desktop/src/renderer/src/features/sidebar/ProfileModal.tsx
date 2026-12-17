@@ -69,6 +69,8 @@ export function ProfileModal({
   const tip = useViewportTooltip();
   const [name, setName] = useState(profile?.name ?? "");
   const [email, setEmail] = useState(profile?.email ?? "");
+  // The icon picker looks up only a committed email (blur or Enter).
+  const [committedEmail, setCommittedEmail] = useState(email);
   const [authorName, setAuthorName] = useState(profile?.authorName ?? "");
   const [org, setOrg] = useState(profile?.org ?? "");
   const [theme, setTheme] = useState<ProfileThemeChoice>(
@@ -283,11 +285,15 @@ export function ProfileModal({
             className="modal__input"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+            onBlur={() => setCommittedEmail(email)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") setCommittedEmail(email);
+            }}
             placeholder="you@company.com"
           />
         </label>
         <ProfileIconPicker
-          email={email}
+          email={committedEmail}
           name={name}
           avatar={avatar}
           disabled={busy}
