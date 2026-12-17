@@ -171,6 +171,8 @@ export class ForkService {
 
   invalidateDialogReads(): void {
     this.reads = new ForkDialogReads();
+    // A new fork changes where the clone dialog says your forks are.
+    this.clones.invalidateViewerForks();
   }
 
   private dialogReads(): ForkDialogReads {

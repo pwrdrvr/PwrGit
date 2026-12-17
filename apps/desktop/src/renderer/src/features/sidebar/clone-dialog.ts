@@ -186,13 +186,20 @@ export function defaultHostname(host: ForgeHost): string {
   return forgeSaasHost(host);
 }
 
+/** What a row you have already forked gains. Less than the 40 points that
+ *  separate an exact name (110) from the best partial match (70), so a fork
+ *  leads among rows that match equally well and never jumps an exact name or
+ *  an exact slug. `clone-dialog.property.test.ts` holds both promises. */
+export const VIEWER_FORK_BONUS = 35;
+
 /**
  * Order search results for display. Ranks, never filters.
  *
  * The forge did the matching — it can hit a description or a topic this
  * scoring knows nothing about — so a row that survived the search always
  * survives this. All this decides is what lands under the cursor: an exact
- * slug first, then a name that starts with what was typed.
+ * slug first, then a name that starts with what was typed. A repository you
+ * have forked (`viewerForks`, answered with the rows) leads among equals.
  */
 export function rankCloneRepositories(
   repositories: CloneRepository[],
@@ -209,7 +216,8 @@ export function rankCloneRepositories(
         (name === exact ? 60 : 0) +
         (name.startsWith(exact) ? 40 : 0) +
         (full.startsWith(exact) ? 20 : 0) +
-        (name.includes(exact) ? 10 : 0);
+        (name.includes(exact) ? 10 : 0) +
+        ((repository.viewerForks?.length ?? 0) > 0 ? VIEWER_FORK_BONUS : 0);
       return { repository, score };
     })
     .sort(

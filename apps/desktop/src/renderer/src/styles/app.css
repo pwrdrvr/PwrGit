@@ -4234,6 +4234,17 @@ a.forge-chip:focus-visible {
   border-color: var(--border-default);
   color: var(--text-muted);
 }
+/* Where you have already forked a result: the account, filled, so it reads
+   before the visibility chip beside it. */
+.clone-chip--fork {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+  line-height: 17px;
+  background: var(--accent-tint);
+}
 /* Identity chips carry a glyph beside their label, so they need a gap the
    original single-word chip did not. */
 .clone-chip--vis,
@@ -5445,6 +5456,51 @@ a.forge-chip:focus-visible {
   flex: 0 0 auto;
   min-height: var(--clone-source-row-height);
   transition: opacity 120ms ease;
+}
+/* A row and its open button. The button is the row's sibling (a button
+   cannot hold one) laid over the row's end, in a slot every forge row
+   reserves, so hovering never moves the chips. */
+.clone-source-item {
+  position: relative;
+  flex: 0 0 auto;
+}
+.clone-source-row.has-open {
+  padding-right: 36px;
+}
+.clone-source-row__open {
+  position: absolute;
+  top: 50%;
+  right: 7px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-subtle);
+  opacity: 0.6;
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+.clone-source-item:hover .clone-source-row__open,
+.clone-source-row.is-selected + .clone-source-row__open {
+  opacity: 1;
+  color: var(--text-primary);
+}
+.clone-source-row__open:hover {
+  border-color: var(--accent-border);
+  background: var(--bg-panel-elevated);
+  color: var(--accent);
+}
+.clone-source-row__open:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.clone-source-results.is-stale .clone-source-item:has(.clone-source-row:not(.is-picked)) .clone-source-row__open {
+  opacity: 0.3;
 }
 /* Rows held while the next answer is on its way. */
 .clone-source-results.is-stale .clone-source-row:not(.is-picked) {

@@ -1289,7 +1289,16 @@ export interface Commands {
    * something instead of only 404-ing the exact check.
    */
   "repo:searchCloneSources": {
-    req: { profileId: ProfileId; query: string; host?: ForgeHost | "all"; hostname?: string };
+    req: {
+      profileId: ProfileId;
+      query: string;
+      host?: ForgeHost | "all";
+      hostname?: string;
+      /** Mark each row with the viewer's forks of it (`CloneRepository.viewerForks`).
+       *  Opt-in: the lookup can hold the answer up to its budget, so only a
+       *  dialog that draws the forks asks for them. */
+      viewerForks?: boolean;
+    };
     /** `skipped` names every instance an All search asked that failed, also
      *  when another instance returned rows. A scoped search that fails is an
      *  error instead: there is no other instance's rows to show beside it. */
@@ -1310,6 +1319,9 @@ export interface Commands {
        *  resolves to the forge's SaaS provider, which answers about a
        *  different repository that happens to share the slug. */
       hostname?: string;
+      /** Also answer `viewerForks`, for a row the dialog draws. Only the
+       *  exact-name check asks: the lineage lookup never reads it. */
+      viewerForks?: boolean;
     };
     res: CloneRepository;
   };

@@ -434,6 +434,12 @@ it("reads the lineage once more for a search row, and waits for it before clonin
 
   // Not known yet: Clone waits rather than sending no upstream.
   expect(checks).toBe(2);
+  // Only the drawn exact-name check asks about your forks; the lineage
+  // lookup Clone waits on does not, so it never waits on them either.
+  const checkRequests = dispatchMock.mock.calls
+    .filter(([channel]) => channel === "repo:checkCloneSource")
+    .map(([, req]) => (req as { viewerForks?: boolean }).viewerForks);
+  expect(checkRequests).toEqual([true, undefined]);
   expect(upstreamOption()).toBeNull();
   expect(submit().disabled).toBe(true);
   await act(async () => submit().click());
@@ -1233,7 +1239,8 @@ it("resolves a bare owner/name to the sole signed-out self-hosted instance inste
     profileId: "northwind",
     nameWithOwner: "platform/tools/iris",
     host: "gitlab",
-    hostname: "gitlab.northwind-labs.net"
+    hostname: "gitlab.northwind-labs.net",
+    viewerForks: true
   });
   expect(container.querySelector(".clone-source-row__host")?.textContent).toBe("gitlab.northwind-labs.net");
 });
@@ -1438,4 +1445,123 @@ it("auto-picking and arrow-stepping search rows does not dispatch redundant chec
   expect(rankSpy).toHaveBeenCalledTimes(0);
   expect(dispatchMock.mock.calls.filter(([c]) => c === "repo:checkCloneSource")).toHaveLength(0);
   rankSpy.mockRestore();
+});
+
+// design/Clone Results You Can Tell Apart - UX Review.dc.html
+describe("results you can tell apart", () => {
+  const forked: CloneRepository = {
+    ...source,
+    viewerForks: [{ nameWithOwner: "lumen-co/sparkline-mine", url: "https://github.com/lumen-co/sparkline-mine" }]
+  };
+
+  function mockForkedSource(): void {
+    mockForge(preflight());
+    const base = dispatchMock.getMockImplementation()!;
+    dispatchMock.mockImplementation((channel: string, req: unknown) => {
+      if (channel === "repo:checkCloneSource") return Promise.resolve(ok(forked));
+      if (channel === "shell:openExternal") return Promise.resolve(ok(null));
+      return base(channel, req);
+    });
+  }
+
+  const menuItem = (label: string): HTMLElement =>
+    [...document.querySelectorAll<HTMLElement>('[role="menu"] [role^="menuitem"]')].find(
+      (item) => item.textContent?.startsWith(label)
+    )!;
+
+  it("marks where you forked it, starts Fork into there, and asks about the fork's real name", async () => {
+    mockForkedSource();
+    await openAndPick();
+
+    expect(container.querySelector(".clone-chip--fork")?.textContent).toBe("your fork · lumen-co");
+    // Clone draws the forks, so its search asks for them; Fork… does not.
+    expect(dispatchMock).toHaveBeenCalledWith("repo:searchCloneSources", expect.objectContaining({
+      query: "octo-labs/sparkline",
+      viewerForks: true
+    }));
+    const into = container.querySelector<HTMLSelectElement>("#clone-fork-into")!;
+    expect(into.value).toBe("lumen-co");
+    expect([...into.options].map((option) => option.textContent)).toEqual([
+      "riverbend",
+      "lumen-co · has fork"
+    ]);
+    expect(dispatchMock).toHaveBeenCalledWith("repo:forkPreflight", expect.objectContaining({
+      source: "octo-labs/sparkline",
+      targetOwner: "lumen-co",
+      targetName: "sparkline-mine"
+    }));
+    // Choosing an account with no fork asks about the source's name again.
+    await act(async () => {
+      into.value = "riverbend";
+      into.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await advance(0);
+    const last = dispatchMock.mock.calls.filter(([channel]) => channel === "repo:forkPreflight").at(-1)?.[1];
+    expect(last).toMatchObject({ targetOwner: "riverbend" });
+    expect(last).not.toHaveProperty("targetName");
+  });
+
+  // A pick belongs to the source it was made for: the next row's own fork
+  // must still lead its Fork into, or Fork would make a second one.
+  it("starts Fork into at the next result's fork after an account was chosen for another", async () => {
+    const other: CloneRepository = {
+      ...source,
+      name: "sparkline-two",
+      nameWithOwner: "octo-labs/sparkline-two",
+      sshUrl: "git@github.com:octo-labs/sparkline-two.git",
+      httpsUrl: "https://github.com/octo-labs/sparkline-two.git",
+      viewerForks: [{ nameWithOwner: "riverbend/sparkline-two", url: "https://github.com/riverbend/sparkline-two" }]
+    };
+    mockForge(preflight());
+    const base = dispatchMock.getMockImplementation()!;
+    dispatchMock.mockImplementation((channel: string, req: unknown) => {
+      if (channel === "repo:searchCloneSources") return Promise.resolve(ok({ repositories: [other], skipped: [] }));
+      return base(channel, req);
+    });
+    await openAndPick();
+    const into = (): HTMLSelectElement => container.querySelector<HTMLSelectElement>("#clone-fork-into")!;
+    expect(into().value).toBe("riverbend");
+    await act(async () => {
+      into().value = "lumen-co";
+      into().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await advance(0);
+    expect(into().value).toBe("lumen-co");
+
+    const row = [...container.querySelectorAll<HTMLButtonElement>(".clone-source-row")].find(
+      (button) => button.textContent?.includes("sparkline-two")
+    )!;
+    await act(async () => row.click());
+    await advance(0);
+    await advance(0);
+    expect(into().value).toBe("riverbend");
+    const last = dispatchMock.mock.calls.filter(([channel]) => channel === "repo:forkPreflight").at(-1)?.[1];
+    expect(last).toMatchObject({ source: "octo-labs/sparkline-two", targetOwner: "riverbend", targetName: "sparkline-two" });
+  });
+
+  it("opens a result, or your fork of it, from its menu and from its button", async () => {
+    mockForkedSource();
+    await openAndPick();
+    const row = container.querySelector<HTMLButtonElement>(".clone-source-row")!;
+
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 60 }));
+    });
+    expect(document.querySelector('[role="menu"]')?.getAttribute("aria-label")).toBe("Actions for octo-labs/sparkline");
+    await act(async () => menuItem("Open lumen-co/sparkline-mine").click());
+    expect(dispatchMock).toHaveBeenCalledWith("shell:openExternal", { url: "https://github.com/lumen-co/sparkline-mine" });
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+
+    const open = container.querySelector<HTMLButtonElement>(".clone-source-row__open")!;
+    expect(open.getAttribute("aria-label")).toBe("Open on GitHub: octo-labs/sparkline");
+    expect(open.tabIndex).toBe(-1);
+    await act(async () => open.click());
+    expect(dispatchMock).toHaveBeenCalledWith("shell:openExternal", { url: "https://github.com/octo-labs/sparkline" });
+
+    // The keyboard reaches the same menu from the focused row.
+    await act(async () => {
+      row.dispatchEvent(new KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(menuItem("Open on GitHub")).toBeDefined();
+  });
 });

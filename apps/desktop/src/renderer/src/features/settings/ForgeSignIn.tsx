@@ -11,6 +11,7 @@ import {
 } from "@pwrgit/shared";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { copyText } from "../../lib/copyText";
+import { ExternalGlyph } from "../../lib/ExternalGlyph";
 
 /**
  * The sign-in door for one forge host — Forge Sign-In - UX Review, 3a and 4.
@@ -691,20 +692,5 @@ export function ForgeTerminalLine(props: { command: string; copied: boolean; onC
       </button>
       — this card updates when you come back.
     </p>
-  );
-}
-
-function ExternalGlyph() {
-  return (
-    <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
-      <path
-        d="M4.5 2.5h-2v7h7v-2M7 2.5h2.5V5M9.5 2.5 5.5 6.5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.3"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
   );
 }

@@ -5,7 +5,11 @@ import {
   parseGhOrgLogins,
   parseGhRestRepo,
   parseGhSearchRepos,
-  SEARCH_JSON_FIELDS
+  parseViewerForks,
+  SEARCH_JSON_FIELDS,
+  VIEWER_FORKS_BATCH,
+  VIEWER_FORKS_CONCURRENCY,
+  viewerForksQuery
 } from "./repo-provider";
 
 describe("parseGhSearchRepos", () => {
@@ -417,5 +421,116 @@ describe("GitHubRepoProvider", () => {
       (call) => call[0][0] === "api" && call[0][1] === "repos/huntharo/react"
     );
     expect(readBack?.[1]?.signal).toBe(controller.signal);
+  });
+});
+
+describe("viewerForks", () => {
+  // The shape `gh api graphql` prints when one alias cannot be resolved: the
+  // other answers in `data`, the miss as `null` beside an `errors` entry, and
+  // a non-zero exit.
+  const partial = JSON.stringify({
+    data: {
+      r0: { forks: { nodes: [{ nameWithOwner: "octodev/Telegram-iOS", url: "https://github.com/octodev/Telegram-iOS" }] } },
+      r1: null,
+      r2: { forks: { nodes: [] } }
+    },
+    errors: [{ type: "NOT_FOUND", path: ["r1"], message: "Could not resolve to a Repository" }]
+  });
+
+  it("asks for the viewer's forks only, with every slug as a variable", () => {
+    const { query, variables } = viewerForksQuery([
+      { owner: "TelegramMessenger", name: "Telegram-iOS" },
+      { owner: "a\"b", name: "x){y" }
+    ]);
+    expect(query).toContain("affiliations: [OWNER, ORGANIZATION_MEMBER]");
+    expect(query).not.toContain("ownerAffiliations");
+    expect(query).not.toContain("TelegramMessenger");
+    expect(query).not.toContain("x){y");
+    expect(variables).toEqual({ o0: "TelegramMessenger", n0: "Telegram-iOS", o1: "a\"b", n1: "x){y" });
+  });
+
+  it("keys answers by slug, and leaves an unresolved repository unanswered rather than fork-less", () => {
+    const answers = parseViewerForks(partial, ["TelegramMessenger/Telegram-iOS", "gone/repo", "dracula/telegram-ios"]);
+    expect(answers).toEqual(new Map([
+      ["TelegramMessenger/Telegram-iOS", [{ nameWithOwner: "octodev/Telegram-iOS", url: "https://github.com/octodev/Telegram-iOS" }]],
+      ["dracula/telegram-ios", []]
+    ]));
+    expect(parseViewerForks("not json", ["a/b"])).toBeNull();
+    expect(parseViewerForks(JSON.stringify({ errors: [] }), ["a/b"])).toBeNull();
+  });
+
+  it("builds fork URLs on the instance asked, never from the payload", () => {
+    const answers = parseViewerForks(
+      JSON.stringify({ data: { r0: { forks: { nodes: [{ nameWithOwner: "me/x", url: "https://evil.example/me/x" }] } } } }),
+      ["org/x"],
+      "ghe.acme.example"
+    );
+    expect(answers?.get("org/x")).toEqual([{ nameWithOwner: "me/x", url: "https://ghe.acme.example/me/x" }]);
+  });
+
+  it("keeps the answered slugs when gh exits non-zero over one it could not resolve", async () => {
+    const gh = vi.fn(async (_args: string[]): Promise<string> => {
+      throw Object.assign(new Error("gh: Could not resolve"), { stdout: partial });
+    });
+    const answers = await new GitHubRepoProvider(gh).viewerForks([
+      "TelegramMessenger/Telegram-iOS", "gone/repo", "dracula/telegram-ios"
+    ]);
+    expect([...answers.keys()]).toEqual(["TelegramMessenger/Telegram-iOS", "dracula/telegram-ios"]);
+    const args = gh.mock.calls[0]![0];
+    expect(args.slice(0, 2)).toEqual(["api", "graphql"]);
+    expect(args).toContain("o1=gone");
+  });
+
+  it("rethrows a failure with no answer in it", async () => {
+    const gh = vi.fn(async (_args: string[]): Promise<string> => {
+      throw Object.assign(new Error("HTTP 401"), { stdout: "" });
+    });
+    await expect(new GitHubRepoProvider(gh).viewerForks(["a/b"])).rejects.toThrow("HTTP 401");
+  });
+
+  it("keeps the batches that answered when another fails, and runs at most four at once", async () => {
+    let running = 0;
+    let peak = 0;
+    const gh = vi.fn(async (args: string[]) => {
+      running += 1;
+      peak = Math.max(peak, running);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      running -= 1;
+      const count = args.filter((arg) => /^o\d+=/.test(arg)).length;
+      if (args.includes("o0=o") && args.includes("n0=r10")) {
+        throw Object.assign(new Error("HTTP 502"), { stdout: "" });
+      }
+      const data = Object.fromEntries(Array.from({ length: count }, (_, i) => [`r${i}`, { forks: { nodes: [] } }]));
+      return JSON.stringify({ data });
+    });
+    const slugs = Array.from({ length: VIEWER_FORKS_BATCH * 6 }, (_, i) => `o/r${i}`);
+    const answers = await new GitHubRepoProvider(gh).viewerForks(slugs);
+    expect(gh).toHaveBeenCalledTimes(6);
+    expect(peak).toBeLessThanOrEqual(VIEWER_FORKS_CONCURRENCY);
+    // The second batch (r10…r19) is unanswered; the rest are answered.
+    expect(answers.size).toBe(slugs.length - VIEWER_FORKS_BATCH);
+    expect(answers.has("o/r10")).toBe(false);
+    expect(answers.get("o/r20")).toEqual([]);
+  });
+
+  it("fails when no batch answered", async () => {
+    const gh = vi.fn(async (_args: string[]): Promise<string> => {
+      throw Object.assign(new Error("HTTP 401"), { stdout: "" });
+    });
+    await expect(
+      new GitHubRepoProvider(gh).viewerForks(Array.from({ length: 25 }, (_, i) => `o/r${i}`))
+    ).rejects.toThrow("HTTP 401");
+  });
+
+  it("splits a long list into bounded requests", async () => {
+    const gh = vi.fn(async (args: string[]) => {
+      const count = args.filter((arg) => /^o\d+=/.test(arg)).length;
+      const data = Object.fromEntries(Array.from({ length: count }, (_, i) => [`r${i}`, { forks: { nodes: [] } }]));
+      return JSON.stringify({ data });
+    });
+    const slugs = Array.from({ length: VIEWER_FORKS_BATCH + 3 }, (_, i) => `o/r${i}`);
+    const answers = await new GitHubRepoProvider(gh).viewerForks(slugs);
+    expect(gh).toHaveBeenCalledTimes(2);
+    expect(answers.size).toBe(slugs.length);
   });
 });

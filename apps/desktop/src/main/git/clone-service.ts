@@ -64,6 +64,7 @@ import { inaccessibleRepositoryMessage } from "./clone-messages";
 import { keepForkOriginal } from "./fork-remotes";
 import { shallowUnsupportedError } from "./shallow-history";
 import type { RepoIndexer } from "./repo-indexer";
+import { ViewerForkReads } from "./viewer-forks";
 
 /** How many repositories one search asks the forge for. A search result the
  *  user scrolls past 40 rows of is a query that needs narrowing, not a longer
@@ -519,8 +520,28 @@ export class CloneService {
      *  remotes a forge CLI already wrote — on a self-managed instance too. */
     private readonly hosts: () => ForgeHostMap = () => ({}),
     /** The clock a "last N days" clone counts back from. */
-    private readonly now: () => number = Date.now
-  ) {}
+    private readonly now: () => number = Date.now,
+    /** Where the signed-in account has forked each search row. */
+    private readonly viewerForkCache: ViewerForkReads = new ViewerForkReads()
+  ) {
+    this.viewerForkRevision = forgeStatus.readRevision;
+  }
+
+  private viewerForkRevision: number;
+
+  /** Forget what is known about the account's forks: one was just made. */
+  invalidateViewerForks(): void {
+    this.viewerForkCache.invalidate();
+  }
+
+  /** The fork answers, dropped whenever a forge sign-in changes. */
+  private viewerForkReads(): ViewerForkReads {
+    if (this.viewerForkRevision !== this.forgeStatus.readRevision) {
+      this.viewerForkCache.invalidate();
+      this.viewerForkRevision = this.forgeStatus.readRevision;
+    }
+    return this.viewerForkCache;
+  }
 
   /**
    * What the dialogs need to open: which accounts to scope a search to, and
@@ -571,7 +592,8 @@ export class CloneService {
     profileId: string,
     input: string,
     host: ForgeHost | "all" = "github",
-    hostname?: string
+    hostname?: string,
+    options: { viewerForks?: boolean } = {}
   ): Promise<Result<CloneSearchResult>> {
     const profile = this.profiles.get(profileId);
     if (profile === null) {
@@ -610,13 +632,20 @@ export class CloneService {
         return err({ kind: "remote", code: "unsupported_host", message: unsupportedHostMessage("search") });
       }
       try {
-        const found = await searchForProfile(
+        const searched = await searchForProfile(
           provider,
           parsed,
           profile,
           local,
           exact
         );
+        // In the same answer as the rows, so the dialog ranks and draws them
+        // once: a fork chip or reorder arriving later would move rows under
+        // the pointer. Bounded, and never a reason the search fails. Only a
+        // caller that draws the forks asks: Fork… would wait for nothing.
+        const found = options.viewerForks === true
+          ? await this.viewerForkReads().annotate(provider, searched)
+          : searched;
         return ok(found.map((repository) => ({
           ...repository,
           localPaths: local.pathsByRepo.get(repoKey(repository.hostname, repository.nameWithOwner)) ?? []
@@ -674,7 +703,12 @@ export class CloneService {
     /** The instance the slug was named on. Omitted means the SaaS instance;
      *  passing it is what stops a self-managed project being confirmed against
      *  github.com/gitlab.com's repository of the same name. */
-    hostname?: string
+    hostname?: string,
+    /** `viewerForks: true` also asks where the account has forked it, for a
+     *  row the dialog draws. Off for every other caller: the lineage lookup
+     *  that gates Clone and a clone's upstream check never read the answer
+     *  and must not wait on it. */
+    options: { viewerForks?: boolean } = {}
   ): Promise<Result<CloneRepository>> {
     const profile = this.profiles.get(profileId);
     if (profile === null) {
@@ -721,7 +755,10 @@ export class CloneService {
     );
     if (unavailable !== null) return unavailable;
     try {
-      const repository = await provider.viewRepo(nameWithOwner);
+      const viewed = await provider.viewRepo(nameWithOwner);
+      const repository = options.viewerForks === true
+        ? ((await this.viewerForkReads().annotate(provider, [viewed]))[0] ?? viewed)
+        : viewed;
       const local = localForgeState(this.indexer.listRepos(profileId, { includeHidden: true }));
       repository.localPaths =
         local.pathsByRepo.get(

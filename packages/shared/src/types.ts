@@ -1755,6 +1755,12 @@ export type CloneRepository = {
   isFork?: boolean;
   /** Fork-network root, when it differs from `parent`. */
   root?: ForgeRepoRef;
+  /** The signed-in account's forks of this repository: in the user's own
+   *  account or an organization they belong to. Three states, like
+   *  `viewerCanPush`: absent is "not asked" (a forge that cannot say, a lookup
+   *  that failed or ran out of time), `[]` is "asked, none", and a list is
+   *  where they are. Only a list may draw anything. */
+  viewerForks?: ForgeRepoRef[];
   sshUrl: string;
   httpsUrl: string;
   updatedAt?: string;

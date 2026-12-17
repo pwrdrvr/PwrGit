@@ -126,8 +126,10 @@ export function useCloneSearch(input: {
   instanceSet?: string | undefined;
   enabled: boolean;
   hold?: boolean;
+  /** Ask main to mark rows with the viewer's forks (Clone draws them). */
+  viewerForks?: boolean;
 }): CloneSearch {
-  const { profileId, query, host, hostname, instanceSet, enabled, hold = false } = input;
+  const { profileId, query, host, hostname, instanceSet, enabled, hold = false, viewerForks = false } = input;
   const trimmed = query.trim();
   const requestKey = cloneSearchKey({ query: trimmed, host, hostname, instanceSet });
   const scopedKey = `${profileId}|${requestKey}`;
@@ -182,7 +184,8 @@ export function useCloneSearch(input: {
         profileId,
         query: trimmed,
         host,
-        ...(hostname === undefined ? {} : { hostname })
+        ...(hostname === undefined ? {} : { hostname }),
+        ...(viewerForks ? { viewerForks: true } : {})
       }).then((result) => {
         if (!active) return;
         answeredScopedKeyRef.current = scopedKey;
@@ -213,7 +216,7 @@ export function useCloneSearch(input: {
       active = false;
       window.clearTimeout(timeout);
     };
-  }, [profileId, trimmed, requestKey, scopedKey, host, hostname, instanceSet, enabled, hold]);
+  }, [profileId, trimmed, requestKey, scopedKey, host, hostname, instanceSet, enabled, hold, viewerForks]);
 
   return state;
 }

@@ -57,6 +57,7 @@ import {
 } from "./fork-dialog";
 import {
   canPushOriginal,
+  cloneForkTarget,
   cloneFromDefault,
   cloneLineageSource,
   cloneUpstream,
@@ -69,8 +70,18 @@ import {
   offersCloneFrom,
   originalCardDetail,
   type CloneFrom,
-  type ForkCardState
+  type ForkCardState,
+  viewerForkIn
 } from "./clone-from";
+import {
+  cloneSourceMenuItems,
+  cloneSourceOpenLabel,
+  cloneSourceWebUrl,
+  viewerForkChip
+} from "./clone-source-row";
+import { ContextMenu, type MenuItem } from "../shell/ContextMenu";
+import { copyText } from "../../lib/copyText";
+import { ExternalGlyph } from "../../lib/ExternalGlyph";
 import { useForgeHostMap } from "../../lib/useForgeHostMap";
 import { useModal } from "../../lib/useModal";
 import { cloneSearchKey, FORGE_UNASKED_CODES, useCloneCatalog, useCloneSearch } from "./useCloneSearch";
@@ -288,7 +299,9 @@ function CloneFromSection({
             >
               {forkTargetList.map((owner) => (
                 <option key={owner.login} value={owner.login}>
-                  {owner.login}
+                  {viewerForkIn(selectedRepository.viewerForks, owner.login) === null
+                    ? owner.login
+                    : `${owner.login} · has fork`}
                 </option>
               ))}
             </select>
@@ -729,12 +742,17 @@ export function CloneRepoDialog({
    *  than appearing and then vanishing for a repository the user owns. */
   const forkOwners: ForgeOwner[] | null =
     ownersAnswer === undefined ? null : ownersAnswer === "failed" ? [] : ownersAnswer;
-  const [forkTargetPick, setForkTargetPick] = useState<ForgeOwner | null>(null);
+  /** The account the user chose for THIS source: another source may hold a
+   *  fork elsewhere, and a pick made for the last one must not hide it. */
+  const [forkTargetPick, setForkTargetPick] = useState<{ source: string | null; owner: ForgeOwner } | null>(null);
   const [forkPreflight, setForkPreflight] = useState<ForkPreflight | null>(null);
   const [forkCheckError, setForkCheckError] = useState<string | null>(null);
   /** The user's own choice; null follows `cloneFromDefault`. */
   const [cloneFromPick, setCloneFromPick] = useState<CloneFrom | null>(null);
 
+  // Keyed on strings, for the reason ForkRepoDialog's preflight is: the
+  // source object is replaced by every pick, the slug it names is not.
+  const forkSourceKey = forgeSource === null ? null : forgeRepoKey(forgeSource);
   const forkTargetList = useMemo(
     () => (forkOwners === null ? null : forkTargets(forkOwners, forgeSource)),
     [forkOwners, forgeSource]
@@ -743,9 +761,10 @@ export function CloneRepoDialog({
     forkTargetList === null
       ? null
       : forkTargetPick !== null &&
-          forkTargetList.some((owner) => owner.login === forkTargetPick.login)
-        ? forkTargetPick
-        : defaultForkTarget(forkTargetList);
+          forkTargetPick.source === forkSourceKey &&
+          forkTargetList.some((owner) => owner.login === forkTargetPick.owner.login)
+        ? forkTargetPick.owner
+        : cloneForkTarget(forkTargetList, forgeSource?.viewerForks, defaultForkTarget);
   // A failed lookup leaves nothing to fork into AND nothing to tell whether
   // the repository is the user's own, so the pair would only ever offer a
   // dead card — on their own repositories too. It stays away instead.
@@ -757,16 +776,18 @@ export function CloneRepoDialog({
       preflight: forkPreflight
     });
 
-  // Keyed on strings, for the reason ForkRepoDialog's preflight is: the
-  // source object is replaced by every pick, the slug it names is not.
   const userPicked = pickedBy === "user";
-  const forkSourceKey = forgeSource === null ? null : forgeRepoKey(forgeSource);
   const forkTargetLogin = forkTarget?.login ?? null;
+  // The fork's own name when the search found one in this account: a fork
+  // renamed on the forge is not at `account/<source name>`, and asking about
+  // that name would offer to create a second one.
+  const forkTargetName =
+    forkTargetLogin === null ? null : (viewerForkIn(forgeSource?.viewerForks, forkTargetLogin)?.name ?? null);
   const forkOwnersLoaded = forkOwners !== null;
   const preflightKey =
     forgeSource === null || !forkOwnersLoaded || forkTargetLogin === null
       ? null
-      : `${forkSourceKey}|${forkTargetLogin}`;
+      : `${forkSourceKey}|${forkTargetLogin}|${forkTargetName ?? ""}`;
   const preflightDispatchedKeyRef = useRef<string | null>(null);
   useEffect(() => {
     preflightDispatchedKeyRef.current = null;
@@ -790,7 +811,8 @@ export function CloneRepoDialog({
         source: forgeSource.nameWithOwner,
         host: forgeSource.host,
         hostname: forgeSource.hostname,
-        targetOwner: forkTargetLogin
+        targetOwner: forkTargetLogin,
+        ...(forkTargetName === null ? {} : { targetName: forkTargetName })
       }).then((result) => {
         if (!mountedRef.current || preflightDispatchedKeyRef.current !== key) return;
         if (result.ok) setForkPreflight(result.value);
@@ -964,7 +986,9 @@ export function CloneRepoDialog({
     enabled: searchEnabled,
     // Only a manual pick holds the list across its box rewrite; an automatic
     // pick keeps the typed query intact, so late discovery can still re-search.
-    hold: pickedBy === "user"
+    hold: pickedBy === "user",
+    // Clone draws where you already forked each row, and ranks those first.
+    viewerForks: true
   });
   const searchSettled =
     searchEnabled && !search.searching && search.answeredKey === currentSearchKey;
@@ -993,7 +1017,9 @@ export function CloneRepoDialog({
               // main answer from github.com/gitlab.com, so a self-managed
               // project was confirmed — and then cloned — as whatever repo
               // shares its slug on the SaaS instance.
-              ...(exactHostname === null ? {} : { hostname: exactHostname })
+              ...(exactHostname === null ? {} : { hostname: exactHostname }),
+              // This row is drawn, so it says where you forked it.
+              viewerForks: true
             })
           : dispatch("repo:checkLocalCloneSource", {
               profileId: profile.id,
@@ -1264,6 +1290,33 @@ export function CloneRepoDialog({
     selectRepository(repository, "user");
     setSourceQuery(repository.localPath ?? repository.nameWithOwner);
     window.requestAnimationFrame(() => destinationInputRef.current?.focus());
+  };
+
+  // A result row's own menu: open it (or your fork of it) on the forge, or
+  // copy it. Opening a page never picks the row.
+  const [rowMenu, setRowMenu] = useState<
+    { x: number; y: number; label: string; items: MenuItem[] } | null
+  >(null);
+  const rowMenuReturnRef = useRef<HTMLElement | null>(null);
+  const openExternal = (url: string): void => {
+    void dispatch("shell:openExternal", { url }).catch(() => {});
+  };
+  const openRowMenu = (
+    repository: CloneRepository,
+    x: number,
+    y: number,
+    row: HTMLElement
+  ): void => {
+    rowMenuReturnRef.current = row;
+    setRowMenu({
+      x,
+      y,
+      label: `Actions for ${repository.localPath ?? repository.nameWithOwner}`,
+      items: cloneSourceMenuItems(repository, {
+        open: openExternal,
+        copy: (text) => { void copyText(text).catch(() => {}); }
+      })
+    });
   };
 
   // A settled search or exact-name / local-path check that found something
@@ -1636,54 +1689,106 @@ export function CloneRepoDialog({
               aria-label="Repositories"
               aria-busy={search.searching}
             >
-              {sourceResults.map((repository, index) => (
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={index === sourceSelection}
-                  key={repository.localPath ?? forgeRepoKey(repository)}
-                  className={`clone-source-row${
-                    index === sourceSelection ? " is-selected" : ""
-                  }${
-                    selectedRepository !== null && forgeRepoKey(selectedRepository) === forgeRepoKey(repository)
-                      ? " is-picked"
-                      : ""
-                  }`}
-                  disabled={busy}
-                  onMouseEnter={() => setHighlightKey(sourceRowKey(repository))}
-                  onClick={() => chooseRepository(repository)}
-                >
-                  <span className="clone-source-row__mark" />
-                  <span className="clone-source-row__copy">
-                    <strong>{repository.localPath ?? repository.nameWithOwner}</strong>
-                    <small>
-                      {repository.localPath === undefined && (
-                        <span
-                          className={`clone-source-row__host${
-                            ambiguousSlugs.has(repository.nameWithOwner.toLowerCase()) ? " is-ambiguous" : ""
-                          }`}
-                        >
-                          {repository.hostname}
+              {sourceResults.map((repository, index) => {
+                const webUrl = cloneSourceWebUrl(repository);
+                const forkChip = viewerForkChip(repository.viewerForks);
+                return (
+                  // The open button is the row's sibling, not its child: a
+                  // button cannot hold a button. Its slot is always drawn on
+                  // a forge row, so hover never moves the chips.
+                  <div
+                    key={repository.localPath ?? forgeRepoKey(repository)}
+                    className="clone-source-item"
+                    role="none"
+                  >
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={index === sourceSelection}
+                      className={`clone-source-row${
+                        index === sourceSelection ? " is-selected" : ""
+                      }${
+                        selectedRepository !== null && forgeRepoKey(selectedRepository) === forgeRepoKey(repository)
+                          ? " is-picked"
+                          : ""
+                      }${webUrl === null ? "" : " has-open"}`}
+                      disabled={busy}
+                      onMouseEnter={() => setHighlightKey(sourceRowKey(repository))}
+                      onClick={() => chooseRepository(repository)}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        // The keyboard's menu key reports no pointer; open at
+                        // the row instead of the window's corner.
+                        const keyboard = event.clientX === 0 && event.clientY === 0;
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        openRowMenu(
+                          repository,
+                          keyboard ? rect.left + 24 : event.clientX,
+                          keyboard ? rect.bottom : event.clientY,
+                          event.currentTarget
+                        );
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key !== "F10" || !event.shiftKey) return;
+                        event.preventDefault();
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        openRowMenu(repository, rect.left + 24, rect.bottom, event.currentTarget);
+                      }}
+                    >
+                      <span className="clone-source-row__mark" />
+                      <span className="clone-source-row__copy">
+                        <strong>{repository.localPath ?? repository.nameWithOwner}</strong>
+                        <small>
+                          {repository.localPath === undefined && (
+                            <span
+                              className={`clone-source-row__host${
+                                ambiguousSlugs.has(repository.nameWithOwner.toLowerCase()) ? " is-ambiguous" : ""
+                              }`}
+                            >
+                              {repository.hostname}
+                            </span>
+                          )}
+                          <span className="clone-source-row__description">
+                            {repository.description ?? "Forge repository"}
+                          </span>
+                        </small>
+                      </span>
+                      {forkChip !== null && (
+                        <span className="clone-chip clone-chip--fork" {...hoverTooltip(tip, forkChip.tooltip)}>
+                          {forkChip.label}
                         </span>
                       )}
-                      <span className="clone-source-row__description">
-                        {repository.description ?? "Forge repository"}
-                      </span>
-                    </small>
-                  </span>
-                  {repository.localPath === undefined && (
-                    <RepoIdentityChips repository={repository} showHost={false} />
-                  )}
-                  {repository.localPaths.length > 0 && (
-                    <span
-                      className="clone-chip clone-chip--muted"
-                      {...hoverTooltip(tip, repository.localPaths.join("\n"))}
-                    >
-                      cloned
-                    </span>
-                  )}
-                </button>
-              ))}
+                      {repository.localPath === undefined && (
+                        <RepoIdentityChips repository={repository} showHost={false} />
+                      )}
+                      {repository.localPaths.length > 0 && (
+                        <span
+                          className="clone-chip clone-chip--muted"
+                          {...hoverTooltip(tip, repository.localPaths.join("\n"))}
+                        >
+                          cloned
+                        </span>
+                      )}
+                    </button>
+                    {webUrl !== null && (
+                      <button
+                        type="button"
+                        className="clone-source-row__open"
+                        // Out of the Tab order: focus lives in the source box,
+                        // and the row's menu (menu key, Shift+F10) opens the
+                        // same page from the keyboard.
+                        tabIndex={-1}
+                        aria-label={`${cloneSourceOpenLabel(repository)}: ${repository.nameWithOwner}`}
+                        {...hoverTooltip(tip, cloneSourceOpenLabel(repository))}
+                        onMouseEnter={() => setHighlightKey(sourceRowKey(repository))}
+                        onClick={() => openExternal(webUrl)}
+                      >
+                        <ExternalGlyph />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
               {/* The box keeps one height whatever it holds — the instance
                   list, a prompt, the check in flight, a 404, one row or many
                   — so nothing below it moves when the forge answers. A message
@@ -1737,6 +1842,16 @@ export function CloneRepoDialog({
                 </div>
               )}
             </div>
+            {rowMenu !== null && (
+              <ContextMenu
+                x={rowMenu.x}
+                y={rowMenu.y}
+                label={rowMenu.label}
+                items={rowMenu.items}
+                focusReturnRef={rowMenuReturnRef}
+                onClose={() => setRowMenu(null)}
+              />
+            )}
           </section>
 
           {offerPair && selectedRepository !== null && (
@@ -1753,7 +1868,7 @@ export function CloneRepoDialog({
               forkUpstream={forkUpstream}
               defaultBranchOnly={offerScope ? defaultBranchOnly : undefined}
               setDefaultBranchOnly={setDefaultBranchOnly}
-              onSelectTarget={setForkTargetPick}
+              onSelectTarget={(owner) => setForkTargetPick({ source: forkSourceKey, owner })}
               onSelectFrom={(choice) => {
                 setCloneFromPick(choice);
                 clearSubmitError();

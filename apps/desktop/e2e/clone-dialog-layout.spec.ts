@@ -478,7 +478,7 @@ test.describe("Clone dialog layout", () => {
     expect(await waitForPending(page, "repo:searchCloneSources", true)).toBe(true);
     const requests = await harness(page, (h) => h.pending());
     expect(requests).toEqual([{ name: "repo:searchCloneSources", request: {
-      profileId: "demo", query: slug, host: "all"
+      profileId: "demo", query: slug, host: "all", viewerForks: true
     } }]);
     await harness(page, (h, host) => h.settle("repo:searchCloneSources", [
       h.repository("paper/kite", "github.com", { description: "Public flight simulator" }),
@@ -520,7 +520,7 @@ test.describe("Clone dialog layout", () => {
     expect(await waitForPending(page, "repo:searchCloneSources", true)).toBe(true);
     expect(await harness(page, (h) => h.pending())).toContainEqual({
       name: "repo:searchCloneSources",
-      request: { profileId: "demo", query: slug, host: "github", hostname: "github.com" }
+      request: { profileId: "demo", query: slug, host: "github", hostname: "github.com", viewerForks: true }
     });
   });
 
