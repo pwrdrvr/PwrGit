@@ -16,7 +16,8 @@ export type ImageFetch = (url: string, init: {
 export function createImageFetch(net: Pick<Electron.Net, "request">): ImageFetch {
   return (url, { headers, credentials, redirect, signal }) => new Promise((resolve, reject) => {
     signal.throwIfAborted();
-    const request = net.request({ url, credentials, redirect });
+    // PwrGit's image caches decide when to refresh, including explicit retries.
+    const request = net.request({ url, credentials, redirect, cache: "no-store" });
     request.setHeader("Accept", headers.Accept);
 
     const cleanup = () => signal.removeEventListener("abort", abort);

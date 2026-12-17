@@ -56,21 +56,31 @@ function session() {
 }
 
 describe("Chromium image fetch", () => {
-  it("returns the manual target for validation and streams the next response", async () => {
+  it.each(["icon", "thumbnail"])("bypasses the HTTP cache on every %s redirect hop", async (kind) => {
     const { request, net, fetchImage } = session();
     const next = session();
+    next.request.end.mockImplementation(() => {
+      next.request.emit("response", next.response);
+      next.response.end(Buffer.from("abc"));
+    });
     net.request.mockReturnValueOnce(request as unknown as Electron.ClientRequest)
       .mockReturnValueOnce(next.request as unknown as Electron.ClientRequest);
-    const result = new FetchGitHubAvatarThumbnailTransport(fetchImage).fetchAvatar(origin + "/0");
+    const start = origin + "/0";
+    const result = kind === "icon"
+      ? new FetchIconTransport(fetchImage).get(start, "icon", 128)
+      : new FetchGitHubAvatarThumbnailTransport(fetchImage).fetchAvatar(start);
     request.emit("redirect", 302, "GET", origin + "/1?secret=discard");
     expect(request.abort).toHaveBeenCalled();
-    await Promise.resolve();
-    expect(net.request.mock.calls).toEqual([0, 1].map((hop) => [{
-      url: `${origin}/${hop}?s=64`, credentials: "omit", redirect: "manual"
+    const bytes = Uint8Array.from(Buffer.from("abc"));
+    await expect(result).resolves.toEqual(kind === "icon"
+      ? { url: origin + "/1?secret=discard", status: 200, bytes }
+      : { contentType: "image/png", bytes });
+    const urls = kind === "icon"
+      ? [start, origin + "/1?secret=discard"]
+      : [start + "?s=64", origin + "/1?s=64"];
+    expect(net.request.mock.calls).toEqual(urls.map((url) => [{
+      url, credentials: "omit", redirect: "manual", cache: "no-store"
     }]));
-    next.request.emit("response", next.response);
-    next.response.end(Buffer.from("abc"));
-    await expect(result).resolves.toEqual({ contentType: "image/png", bytes: Uint8Array.from(Buffer.from("abc")) });
   });
 
   it("stops the request when the icon exceeds its byte cap", async () => {
