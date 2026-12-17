@@ -1,3 +1,4 @@
+import type { ImageFetch } from "../image-fetch";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -431,13 +432,15 @@ export class GitHubAvatarThumbnailCache implements GitHubAvatarThumbnailStore {
 
 /** Public avatar fetcher: no auth header, token, cookie, or IPC data involved. */
 export class FetchGitHubAvatarThumbnailTransport implements GitHubAvatarThumbnailTransport {
+  constructor(private readonly fetchImage: ImageFetch = fetch) {}
+
   async fetchAvatar(sourceUrl: string): Promise<{ contentType: string; bytes: Uint8Array }> {
     const initial = normalizeGitHubAvatarSourceUrl(sourceUrl);
     if (initial === undefined) throw new Error("Unsupported GitHub avatar URL");
     let current: string = initial;
 
     for (let redirects = 0; redirects <= 3; redirects += 1) {
-      const response: Response = await fetch(current, {
+      const response: Response = await this.fetchImage(current, {
         redirect: "manual",
         credentials: "omit",
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
@@ -455,11 +458,15 @@ export class FetchGitHubAvatarThumbnailTransport implements GitHubAvatarThumbnai
         current = redirected;
         continue;
       }
-      if (!response.ok) throw new Error(`GitHub avatar request failed (${response.status})`);
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error(`GitHub avatar request failed (${response.status})`);
+      }
 
       const contentType = response.headers.get("content-type") ?? "";
       const declaredBytes = Number(response.headers.get("content-length"));
       if (Number.isFinite(declaredBytes) && declaredBytes > GITHUB_AVATAR_THUMBNAIL_MAX_BYTES) {
+        await response.body?.cancel();
         throw new Error("GitHub avatar thumbnail exceeds the cache size limit");
       }
       return { contentType, bytes: await readLimitedBody(response, GITHUB_AVATAR_THUMBNAIL_MAX_BYTES) };
@@ -602,7 +609,10 @@ async function readLimitedBody(response: Response, maxBytes: number): Promise<Ui
       const next = await reader.read();
       if (next.done) break;
       size += next.value.byteLength;
-      if (size > maxBytes) throw new Error("GitHub avatar thumbnail exceeds the cache size limit");
+      if (size > maxBytes) {
+        await reader.cancel();
+        throw new Error("GitHub avatar thumbnail exceeds the cache size limit");
+      }
       chunks.push(next.value);
     }
   } finally {
