@@ -151,7 +151,7 @@ import {
   subscribeLogEntries
 } from "./logs";
 import { closeContributionsWindow, contributionWindowProfile, openContributionsWindow } from "./contributions-window";
-import { openLogsWindow } from "./logs-window";
+import { forwardLogEntry, openLogsWindow } from "./logs-window";
 import {
   createRendererErrorLog,
   sanitizeRendererErrorReport
@@ -483,7 +483,7 @@ if (!gotSingleInstanceLock) {
     // userData where nobody goes looking for a log.
     const legacyLogPath = join(app.getPath("userData"), "pwrgit-main.log");
     await initLogFile(appLogFilePath(legacyLogPath), legacyLogPath);
-    subscribeLogEntries((entry) => emitEvent("logs:entry", entry));
+    subscribeLogEntries(forwardLogEntry);
     // Process ids ride on the log itself: the main one here, the helpers as
     // watchProcessIds sees them appear, so a copied log identifies its own
     // processes without a trip to Activity Monitor or Task Manager.

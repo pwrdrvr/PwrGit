@@ -1,11 +1,12 @@
 import { showWindowWhenReady } from "./show-window-when-ready";
 import { join } from "node:path";
 import { BrowserWindow } from "electron";
-import { serializeAppearanceArg, type AppAppearance } from "@pwrgit/shared";
+import { serializeAppearanceArg, type AppAppearance, type LogEntry } from "@pwrgit/shared";
 import {
   auxiliaryWindowChromeOptions,
   hideAuxiliaryWindowMenuBar
 } from "./auxiliary-window-chrome";
+import { emitEvent } from "./ipc";
 import { windowChrome } from "./window-chrome";
 import { applyWindowSecurityHardening } from "./window-security";
 
@@ -15,6 +16,10 @@ import { applyWindowSecurityHardening } from "./window-security";
  * app shell. Not profile-bound — it shows the one main-process log.
  */
 let logsWindow: BrowserWindow | undefined;
+
+export function forwardLogEntry(entry: LogEntry): void {
+  emitEvent("logs:entry", entry);
+}
 
 export function openLogsWindow(appearance: AppAppearance): BrowserWindow {
   if (logsWindow !== undefined && !logsWindow.isDestroyed()) {
