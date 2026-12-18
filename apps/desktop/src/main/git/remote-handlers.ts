@@ -860,7 +860,7 @@ export function registerRemoteHandlers(
       origin: "reset-to-remote" | "add-fork-parent" | undefined;
       path: string;
       scope: "active" | "default" | "named" | "all";
-      remotes: () => string[];
+      remotes: () => { requested: string[] } | { fetched: string[]; failed: string[] };
     },
     run: () => Promise<Result<void>>
   ): Promise<Result<void>> => {
@@ -874,8 +874,10 @@ export function registerRemoteHandlers(
       return result;
     } finally {
       const outcome = result?.ok ? "finished" : result?.error.code === "canceled" ? "canceled" : "failed";
-      const names = remotes();
-      const detail = names.length ? ` remotes=${sanitizeGitLogDetail(names.join(", "))}` : "";
+      const detail = Object.entries(remotes())
+        .filter(([, names]) => names.length > 0)
+        .map(([key, names]) => ` ${key}=${sanitizeGitLogDetail(names.join(", "))}`)
+        .join("");
       logMain(outcome === "failed" ? "warn" : "info", "remote",
         `fetch ${outcome} ${path} (${label}${detail} ${seconds(startedAt)})`);
     }
@@ -889,6 +891,7 @@ export function registerRemoteHandlers(
     // The remotes asked, for the receipt ("Fetched origin + upstream"). Empty
     // when a bare fetch let Git choose its own remote.
     let asked: string[] = [];
+    let failedRemotes: string[] = [];
     const bounded = req.activeBranches && req.remotes === undefined;
     let unavailable: string[] = [];
     let selected: ButtonFetch["selected"] = [];
@@ -911,6 +914,7 @@ export function registerRemoteHandlers(
           if (!batch.ok) return batch;
           unavailable = batch.value.unavailable;
           asked = batch.value.remotes;
+          failedRemotes = batch.value.failedRemotes;
           selected = batch.value.selected;
           fetched = batch.value.failure ? err(batch.value.failure) : ok(undefined);
         } else {
@@ -942,7 +946,7 @@ export function registerRemoteHandlers(
       origin: req.origin === "reset-to-remote" ? req.origin : undefined,
       path: worktree.path,
       scope,
-      remotes: () => asked
+      remotes: () => bounded ? { fetched: asked, failed: failedRemotes } : { requested: asked }
     }, run);
     if (!result.ok && !(bounded && asked.length)) return err(sanitizeRemoteError(classifyAuthFailure(result.error)));
     refreshIdentity?.(worktree.repoId);
@@ -992,7 +996,7 @@ export function registerRemoteHandlers(
       origin: req.origin === "add-fork-parent" ? req.origin : undefined,
       path: repo.path,
       scope,
-      remotes: () => req.remote === undefined ? [] : [req.remote]
+      remotes: () => ({ requested: req.remote === undefined ? [] : [req.remote] })
     }, run);
     if (!result.ok) return err(sanitizeRemoteError(classifyAuthFailure(result.error)));
     refreshIdentity?.(req.repoId);

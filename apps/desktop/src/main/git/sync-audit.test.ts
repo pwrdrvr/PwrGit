@@ -48,12 +48,48 @@ function fixture() {
   };
 }
 
+async function setup(args: string[], cwd: string) {
+  expect(await execGit(args, cwd)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+}
+
+async function initSource(f: ReturnType<typeof fixture>) {
+  await setup(["init", "-b", "main", f.other], f.root);
+  await setup(["-c", "user.email=t@example.com", "-c", "user.name=test",
+    "commit", "--allow-empty", "--no-gpg-sign", "-m", "base"], f.other);
+}
+
 const lines = () => vi.mocked(logMain).mock.calls.map(([, , text]) => String(text))
   .filter(text => text.startsWith("sync paused:"));
 
 afterEach(() => { vi.clearAllMocks(); });
 
 describe("paused repository sync audit", () => {
+  it.each(["origin", "upstream"])("separates successful transfers from a failed %s in the Fetch log", async failed => {
+    const f = fixture();
+    const bus = new CommandBus();
+    const { tipChecker } = registerRemoteHandlers(bus, f.db, {
+      refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn()
+    }, new WorktreeOperationQueue());
+    try {
+      await initSource(f);
+      await setup(["init", "-b", "main", f.linked], f.root);
+      const fetched = failed === "origin" ? "upstream" : "origin";
+      for (const remote of ["origin", "upstream"]) {
+        await setup(["remote", "add", remote, remote === failed ? join(f.root, "missing") : f.other], f.linked);
+        f.db.prepare("INSERT INTO tracked_branches VALUES ('one', ?, 'main')").run(remote);
+      }
+      const result = await bus.dispatch("remote:fetch", { worktreeId: "wt", activeBranches: true });
+      expect(result.ok).toBe(false);
+      const refs = await execGit(["for-each-ref", "--format=%(refname)", "refs/remotes"], f.linked);
+      expect(refs.ok && refs.value.stdout.trim()).toBe(`refs/remotes/${fetched}/main`);
+      expect(logMain).toHaveBeenCalledWith("warn", "remote",
+        expect.stringContaining(`scope=active fetched=${fetched} failed=${failed} `));
+    } finally {
+      tipChecker.stop();
+      f.close();
+    }
+  });
+
   it("keeps manual Pull and bulk fetches distinct from skipped ticks and resumed work", async () => {
     const f = fixture();
     const bus = new CommandBus();
@@ -62,12 +98,7 @@ describe("paused repository sync audit", () => {
     const { tipChecker } = registerRemoteHandlers(bus, f.db, refresher, queue);
     registerBulkSyncHandlers(bus, f.db, refresher, queue);
     try {
-      const setup = async (args: string[], cwd: string) => {
-        expect(await execGit(args, cwd)).toMatchObject({ ok: true, value: { exitCode: 0 } });
-      };
-      await setup(["init", "-b", "main", f.other], f.root);
-      await setup(["-c", "user.email=t@example.com", "-c", "user.name=test",
-        "commit", "--allow-empty", "--no-gpg-sign", "-m", "base"], f.other);
+      await initSource(f);
       await setup(["clone", f.other, f.primary], f.root);
       await setup(["clone", f.other, f.linked], f.root);
       const bulk = { operationId: "test", profileId: f.profileId, mode: "fetch" as const };
