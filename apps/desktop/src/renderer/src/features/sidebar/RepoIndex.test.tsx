@@ -486,5 +486,38 @@ describe("RepoIndex", () => {
       expect(active.getAttribute("aria-label")).toBeNull();
       expect(active.querySelector(".repo-index__paused")).toBeNull();
     });
+
+    // The duplicate hint: a quiet text count for the eye, said in words to a
+    // screen reader, and nothing on a project checked out once.
+    it("counts a project checked out twice and says so in the name", () => {
+      const nav = render(() => undefined, undefined, [
+        {
+          key: "__all",
+          label: null,
+          entries: [
+            { id: "gh", name: "PwrGit", containsSelection: false, pinned: false, otherCheckouts: 1, syncPaused: true },
+            { id: "gl", name: "PwrGit-gitlab", containsSelection: false, pinned: false, otherCheckouts: 2 },
+            { id: "solo", name: "solo", containsSelection: false, pinned: false }
+          ]
+        }
+      ]);
+      // The count is in the button's text, so find names by the name span.
+      const named = (name: string): HTMLButtonElement =>
+        [...nav.querySelectorAll<HTMLButtonElement>("button")].find(
+          (b) => b.querySelector(".repo-index__name")?.textContent === name
+        )!;
+      const twice = named("PwrGit");
+      expect(twice.querySelector(".repo-index__copies")?.textContent).toBe("×2");
+      expect(twice.querySelector(".repo-index__copies")?.getAttribute("aria-hidden")).toBe("true");
+      expect(twice.getAttribute("aria-label")).toBe(
+        "PwrGit, scheduled sync paused, also checked out in 1 other place"
+      );
+      expect(named("PwrGit-gitlab").querySelector(".repo-index__copies")?.textContent).toBe("×3");
+      expect(named("PwrGit-gitlab").getAttribute("aria-label")).toBe(
+        "PwrGit-gitlab, also checked out in 2 other places"
+      );
+      expect(named("solo").querySelector(".repo-index__copies")).toBeNull();
+      expect(named("solo").getAttribute("aria-label")).toBeNull();
+    });
   });
 });

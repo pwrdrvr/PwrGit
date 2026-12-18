@@ -404,3 +404,26 @@ Design: `design/SSH First Connection - UX Review.dc.html`.
   (Ed25519, ECDSA P-256/P-384/P-521, RSA) is post-quantum.
 - Keep the terminal fallback for custom SSH commands, proxy routing, aliases
   and trust files. Do not bypass those settings to make a clone succeed.
+
+## A mirror is declared, follows the default branch, and never forces
+
+A mirror is a remote that PwrGit keeps level with `origin`'s default branch:
+a copy of the project on another forge, which neither forge calls a fork.
+Rules (`mirror-remotes.ts` in `@pwrgit/shared`, `resolveForkStatus`):
+
+- **Declared, never inferred.** `remote:setMirror` sets
+  `fork_sync_remote_prefs.mirror`; nothing guesses one from a URL or a
+  history. It refuses `origin` itself, a remote whose push URL differs from
+  its fetch URL, one that is not on a forge, and an alias of the source repo
+  (`mirrorRefusal`).
+- **It rides fork sync.** A mirror is one more `syncTarget` of the existing
+  `remote:syncFork` executor, tagged `mirror: true`: the same leased push and
+  the same `verifiedForkPushUrl` binding. With no fork source, the tracked
+  remote becomes the source (`source.mirror: true`) when its default branch
+  is the branch's upstream.
+- **Default branch only, no tags, no deletions.** A mirror target is added
+  only on the default branch. Never `git push --mirror`: that deletes what
+  only the mirror has.
+- **Never force.** A mirror with commits origin lacks is reported diverged
+  and skipped. Held by `mirror-sync.test.ts` against real Git.
+- Bulk sync syncs a repository with mirrors (`repoMaySyncFork`).

@@ -21,6 +21,7 @@ import {
   isMergeQueueBranchName,
   isMergeQueueRemoteRef,
   matchesForkSyncRepository,
+  mirrorSyncRemotes,
   remoteFetchForgeMetadata,
   type ChangeSet,
   CHANGE_LIST_LIMIT,
@@ -2755,6 +2756,8 @@ async function forkDrift(
 export type ForkStatusOptions = {
   remoteIdentities?: readonly RemoteForgeIdentity[];
   forkSyncPrefs?: ReadonlyMap<string, boolean>;
+  /** Remotes declared mirrors of the source (`readMirrorRemotes`). */
+  mirrorRemotes?: ReadonlySet<string>;
   hosts?: ForgeHostMap;
   includeMissingSiblings?: boolean;
 };
@@ -3053,11 +3056,27 @@ export async function resolveForkStatus(
     }
   }
 
-  const source = forkSourceRemote(
+  const mirrors = options.mirrorRemotes ?? new Set<string>();
+  const forkSource = forkSourceRemote(
     endpoints.value,
     tracked?.remote ?? null,
     effectiveParent
   );
+  // No fork, but declared mirrors follow the branch's own remote: read that
+  // remote as the source, so the sync that keeps a fork's siblings level
+  // keeps the mirrors level too. Only on the remote's default branch, the one
+  // thing a mirror follows.
+  const mirrorSource =
+    forkSource === null && tracked !== null && upstreamRef !== null &&
+    mirrorSyncRemotes(endpoints.value, mirrors, {
+      sourceRemote: tracked.remote,
+      trackedRemote: tracked.remote,
+      hosts
+    }).length > 0 &&
+    await remoteDefaultRef(git, cwd, tracked.remote) === upstreamRef;
+  const source = mirrorSource
+    ? { remote: tracked!.remote, confirmed: false }
+    : forkSource;
   if (source === null) {
     const repair = forkTrackingRepair(identity, endpoints.value, {
       name: checkout.value.branch,
@@ -3100,7 +3119,9 @@ export async function resolveForkStatus(
       effectiveParent,
       tracked?.name ?? checkout.value.branch,
       tracksDefault,
-      new Set(upstreamRef === null ? [] : [upstreamRef])
+      // The tracked branch is never its own fork source; for mirrors it is
+      // the source by declaration.
+      new Set(upstreamRef === null || mirrorSource ? [] : [upstreamRef])
     ),
     upstreamRef === null || tracked === null
       ? Promise.resolve(null)
@@ -3131,7 +3152,7 @@ export async function resolveForkStatus(
     const targets: ForkSyncTarget[] = [];
     const targetBranch =
       pushBack?.branch ?? tracked?.name ?? checkout.value.branch;
-    if (trackedTarget !== null) {
+    if (trackedTarget !== null && !mirrorSource) {
       const trackedEndpoint = endpoints.value.find(
         (entry) => entry.name === trackedTarget.remote
       );
@@ -3185,6 +3206,37 @@ export async function resolveForkStatus(
         if (item !== null) targets.push(item);
       }
     }
+    // Declared mirrors follow the source's default branch and nothing else:
+    // on any other branch they are not a destination at all.
+    const onDefault = tracksDefault && target.ref === sourceDefaultRef;
+    const listed = new Set(targets.map((entry) => entry.remote));
+    const mirrorTargets = onDefault
+      ? mirrorSyncRemotes(endpoints.value, mirrors, {
+          sourceRemote: source.remote,
+          trackedRemote: mirrorSource ? null : tracked?.remote ?? null,
+          hosts
+        }).filter((entry) => !listed.has(entry.remote))
+      : [];
+    if (mirrorTargets.length > 0) {
+      const resolvedMirrors = await Promise.all(
+        mirrorTargets.map((mirror) =>
+          siblingForkSyncTarget(
+            git,
+            cwd,
+            mirror,
+            targetBranch,
+            true,
+            target.head,
+            isForkSyncRemoteEnabled(mirror.remote, prefs, endpoints.value, hosts),
+            options.includeMissingSiblings === true,
+            true
+          )
+        )
+      );
+      for (const item of resolvedMirrors) {
+        if (item !== null) targets.push({ ...item, mirror: true });
+      }
+    }
     syncTargets = targets;
   }
 
@@ -3197,7 +3249,8 @@ export async function resolveForkStatus(
         : {
             ...target,
             pushBack,
-            ...(syncTargets === undefined ? {} : { syncTargets })
+            ...(syncTargets === undefined ? {} : { syncTargets }),
+            ...(mirrorSource ? { mirror: true as const } : {})
           },
     tracked: trackedTarget,
     drift
@@ -3273,7 +3326,17 @@ export async function forkFetchRemotes(
     }
   }
   const source = forkSourceRemote(endpoints.value, tracked.remote, effectiveParent);
-  if (source === null) return null;
+  const mirrors = mirrorSyncRemotes(endpoints.value, options.mirrorRemotes ?? new Set(), {
+    sourceRemote: source?.remote ?? tracked.remote,
+    trackedRemote: tracked.remote,
+    hosts
+  }).filter((mirror) => isForkSyncRemoteEnabled(mirror.remote, prefs, endpoints.value, hosts))
+    .map((mirror) => mirror.remote);
+  if (source === null) {
+    // No fork: a plain fetch reads the tracked remote alone, and a mirror's
+    // state would never move. Ask the mirrors too.
+    return mirrors.length === 0 ? null : [tracked.remote, ...mirrors];
+  }
   const remotes = [tracked.remote];
   const siblings = eligibleSiblingForkRemotes(endpoints.value, {
     sourceRemote: source.remote,
@@ -3290,8 +3353,21 @@ export async function forkFetchRemotes(
       remotes.push(sibling.remote);
     }
   }
+  for (const mirror of mirrors) if (!remotes.includes(mirror)) remotes.push(mirror);
   if (!remotes.includes(source.remote)) remotes.push(source.remote);
   return remotes;
+}
+
+/** `refs/remotes/<remote>/HEAD`'s target, or null when the remote has none. */
+async function remoteDefaultRef(
+  git: GitExec,
+  cwd: string,
+  remote: string
+): Promise<string | null> {
+  const raw = await git(["symbolic-ref", "--quiet", `refs/remotes/${remote}/HEAD`], cwd);
+  if (!raw.ok || raw.value.exitCode !== 0) return null;
+  const ref = raw.value.stdout.trim();
+  return ref.startsWith(`refs/remotes/${remote}/`) ? ref : null;
 }
 
 /**

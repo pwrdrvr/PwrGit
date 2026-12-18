@@ -24,6 +24,7 @@ import { dispatch } from "../../lib/pwrgit";
 import { ContextMenu, type MenuItem } from "../shell/ContextMenu";
 import { forkMenuLabel } from "../shell/worktree-menu-items";
 import { repoMenuItems } from "./repo-menu-items";
+import type { ProjectCardTrigger } from "./ProjectCard";
 import { SyncPauseBadge } from "./SyncPauseBadge";
 import {
   currentPlatform,
@@ -155,6 +156,9 @@ export function RepoRow({
   onPruneWorktrees,
   onHideRepo,
   onRemoveRepo,
+  otherCheckouts,
+  onConsolidate,
+  projectCard,
   syncPause,
   onPauseScheduledSync,
   onResumeScheduledSync,
@@ -239,6 +243,12 @@ export function RepoRow({
   onResumeScheduledSync?: (() => void) | undefined;
   /** Open the guided removal review for this repository. */
   onRemoveRepo?: (() => void) | undefined;
+  /** Other checkouts of this project in the profile (same root commit). */
+  otherCheckouts?: readonly string[] | undefined;
+  /** Open the consolidate dialog with those checkouts. */
+  onConsolidate?: (() => void) | undefined;
+  /** The sidebar's one project card, opened from the name. */
+  projectCard?: ProjectCardTrigger | undefined;
   /** The repository is pinned, so it has a place in the hand order: it
    *  draws the grip and moves by ⌘⇧↑/↓, in every lens. */
   arrangeable: boolean;
@@ -378,6 +388,7 @@ export function RepoRow({
       arrangeable,
       moveRoom,
       syncPause: syncPause ?? null,
+      otherCheckouts: otherCheckouts?.length ?? 0,
       actions: {
         onTogglePin: keepingFocus(onToggleRepoPin),
         onMove: (direction) => keepingFocus(() => void onMoveRepo?.(direction))(),
@@ -391,6 +402,7 @@ export function RepoRow({
           setRefsBrowserRequest({ tab: "watched" });
         },
         onOpenSetup: () => onOpenSetup?.(),
+        onConsolidate: () => onConsolidate?.(),
         // Forced: this is the manual trigger for a row whose identity never
         // landed, which is exactly the row the TTL and backoff would skip.
         onRefreshForgeInfo: () =>
@@ -406,6 +418,24 @@ export function RepoRow({
       }
     });
   };
+  // The name opens the project card after a rest; a cut name still shows
+  // in full at once, and the card replaces that tooltip when it opens.
+  const cutName = truncatedTooltip(tip, repo.name);
+  const card = projectCard?.(repo.id, tip.hide);
+  const nameTooltip =
+    card === undefined
+      ? cutName
+      : {
+          ...cutName,
+          onMouseEnter: (event: ReactMouseEvent<HTMLElement>) => {
+            cutName.onMouseEnter(event);
+            card.onMouseEnter(event);
+          },
+          onMouseLeave: (event: ReactMouseEvent<HTMLElement>) => {
+            cutName.onMouseLeave(event);
+            card.onMouseLeave(event);
+          }
+        };
   const navigation = groupWorktreesForNavigation(
     repo.worktrees,
     sort,
@@ -902,7 +932,7 @@ export function RepoRow({
         <span
           ref={nameRef}
           className={`repo-row__name${containsSelection ? " is-active" : ""}`}
-          {...truncatedTooltip(tip, repo.name)}
+          {...nameTooltip}
         >
           {repo.name}
         </span>

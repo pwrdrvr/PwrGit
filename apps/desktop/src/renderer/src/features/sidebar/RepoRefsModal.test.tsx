@@ -966,6 +966,99 @@ describe("parity with the sidebar's rows", () => {
     });
     expect(onRefresh).toHaveBeenCalledOnce();
   });
+
+  // Design: Project Card, Mirrors and Consolidation, 2b and 2c. A copy of
+  // the project on another forge is no fork of it, so fork sync never offers
+  // it; the mirror toggle does, and only there.
+  it("offers Mirror origin only on a pushable remote no fork route claims, and marks a mirror", async () => {
+    const onRefresh = vi.fn();
+    const mirrorRefs: RepoRefs = {
+      ...refs,
+      remotes: [
+        {
+          name: "origin",
+          fetchUrl: "git@github.com:me/app.git",
+          pushUrl: "git@github.com:me/app.git",
+          defaultBranch: "main",
+          skipFetchAll: false,
+          previewBranches: [],
+          branchCount: 1
+        },
+        {
+          name: "gitlab",
+          fetchUrl: "git@gitlab.com:me/app.git",
+          pushUrl: "git@gitlab.com:me/app.git",
+          defaultBranch: "main",
+          skipFetchAll: false,
+          previewBranches: [],
+          branchCount: 1
+        },
+        {
+          name: "readonly",
+          fetchUrl: "git@gitlab.com:them/app.git",
+          pushUrl: "git@gitlab.com:them/app.git",
+          defaultBranch: "main",
+          skipFetchAll: false,
+          previewBranches: [],
+          branchCount: 1,
+          viewerCanPush: false
+        },
+        {
+          name: "backup",
+          fetchUrl: "git@bitbucket.org:me/app.git",
+          pushUrl: "git@bitbucket.org:me/app.git",
+          defaultBranch: "main",
+          skipFetchAll: false,
+          previewBranches: [],
+          branchCount: 1,
+          mirror: true
+        }
+      ]
+    };
+    const previous = dispatchMock.getMockImplementation()!;
+    dispatchMock.mockImplementation((channel, request) =>
+      channel === "remote:setMirror"
+        ? Promise.resolve(ok({ remote: "gitlab", mirror: true }))
+        : previous(channel, request)
+    );
+    await act(async () =>
+      root.render(
+        <RepoRefsModal
+          repo={repo}
+          refs={mirrorRefs}
+          now={0}
+          initialTab="remotes"
+          focusedWorktree={null}
+          onRefresh={onRefresh}
+          onRevealWorktree={() => undefined}
+          onCreateWorktree={() => undefined}
+          onClose={() => undefined}
+        />
+      )
+    );
+    const card = (name: string): HTMLElement =>
+      [...container.querySelectorAll<HTMLElement>(".refs-remote-card")].find(
+        (el) => el.querySelector("strong")?.textContent === name
+      )!;
+    const toggle = (name: string) =>
+      card(name).querySelector<HTMLInputElement>(".refs-remote-card__sync input");
+    expect(toggle("origin")).toBeNull();
+    expect(toggle("readonly")).toBeNull();
+    expect(toggle("gitlab")?.checked).toBe(false);
+    expect(toggle("backup")?.checked).toBe(true);
+    expect(card("backup").querySelector(".refs-remote-card__mirror")?.textContent).toBe("mirror");
+    expect(card("gitlab").querySelector(".refs-remote-card__mirror")).toBeNull();
+
+    await act(async () => {
+      toggle("gitlab")!.click();
+    });
+    expect(dispatchMock).toHaveBeenCalledWith("remote:setMirror", {
+      repoId: repo.id,
+      remote: "gitlab",
+      mirror: true
+    });
+    expect(onRefresh).toHaveBeenCalledOnce();
+  });
 });
 
 it.each(["tracked", "inferred", "busy", "read-only"] as const)("offers sidebar stack verbs in the refs menu only for writable tracked members (%s)", async mode => {

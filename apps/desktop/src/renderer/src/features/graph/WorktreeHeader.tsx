@@ -399,6 +399,12 @@ function pullMenuRows(
 ): { note?: ReactNode; actions: PullMenuRow[]; choices: PullMenuRow[] } {
   const { branch, source, tracked } = fork;
   const own = hasOwnCommits(fork);
+  // No fork, but declared mirrors: the source is the tracked remote itself
+  // (origin), so there is no "tracked only" route, nothing to move on from,
+  // and the targets are mirrors. Design: Project Card, Mirrors and
+  // Consolidation, 3d.
+  const mirror = source.mirror === true;
+  const targetWord = mirror ? "mirror" : "fork";
   // A fork that went its own way pulls from itself; the original's work comes
   // in some other way (ported PR by PR), so the menu leads with the fork and,
   // once that was the answer, offers nothing that rewrites onto the original.
@@ -426,7 +432,7 @@ function pullMenuRows(
   // menu reflows and the checkbox jumps out from under the pointer: every
   // listed fork stays in the route (struck through when off), and the
   // detail names "the forks checked below" rather than listing them.
-  const listed = (syncTargets?.length ?? 0) >= 2;
+  const listed = (syncTargets?.length ?? 0) >= (mirror ? 1 : 2);
   const routeTargets: Array<{ text: string; off?: boolean }> =
     syncTargets === undefined
       ? [{ text: repos.fork }]
@@ -461,20 +467,20 @@ function pullMenuRows(
           ? (
               <>
                 Fast-forward <code>{branch}</code> {commits(source.behind)}, then
-                push them to each fork checked below.
+                push them to each {targetWord} checked below.
               </>
             )
           : (
               <>
                 <code>{branch}</code> already has <code>{source.label}</code>; push
-                it to each fork checked below.
+                it to each {targetWord} checked below.
               </>
             )
       : enabledRemotes.length === 0
         ? (
             <>
               Fast-forward <code>{branch}</code>
-              {source.behind > 0 ? ` ${commits(source.behind)}` : ""}. No fork
+              {source.behind > 0 ? ` ${commits(source.behind)}` : ""}. No {targetWord}{" "}
               remotes are enabled for push.
             </>
           )
@@ -500,7 +506,11 @@ function pullMenuRows(
   const choices: PullMenuRow[] = [
     {
       key: "sync",
-      title: (
+      title: mirror ? (
+        <>
+          Pull <code>{source.label}</code>, then update mirrors
+        </>
+      ) : (
         <>
           Sync with <code>{source.label}</code>
         </>
@@ -527,6 +537,10 @@ function pullMenuRows(
       ),
       detail: own ? (
         stops
+      ) : mirror ? (
+        <>
+          Fast-forward <code>{branch}</code>. Mirrors wait for the next sync.
+        </>
       ) : (
         <>
           Fast-forward <code>{branch}</code>. Your fork waits until you push.
@@ -557,13 +571,16 @@ function pullMenuRows(
       onSelect: () => on.pick("tracked")
     }
   ];
-  if (ownProject || movedOn.now) {
+  // The tracked remote is the source: "Pull origin/main only" is already
+  // the second row.
+  if (mirror) choices.pop();
+  if (!mirror && (ownProject || movedOn.now)) {
     const [sync, src, mine] = choices;
     if (sync !== undefined && src !== undefined && mine !== undefined) {
       choices.splice(0, 3, mine, sync, src);
     }
   }
-  if (ownProject) {
+  if (ownProject && !mirror) {
     return {
       note: (
         <>
@@ -580,7 +597,7 @@ function pullMenuRows(
   // Undecided: Pull already reads the fork, so its row carries the check, and
   // without words that check reads as a choice the user made. Say it is not
   // one yet, and that a pick here is the answer.
-  if (movedOn.now && movedOn.answer === null) {
+  if (!mirror && movedOn.now && movedOn.answer === null) {
     return {
       note: (
         <>
@@ -1770,10 +1787,17 @@ export function WorktreeHeader({
   const split = sourceSplit || trackingRepair !== null;
   // A repair-only dropdown has no source operation. Keep plain Pull usable
   // without discarding the repository's saved choice for after repair.
-  const choice: PullChoice = sourceSplit ? pullChoice : "tracked";
+  // A mirror source is the tracked remote, so a stored "tracked" choice is
+  // the same pull as "source".
+  const mirrorSource = forkChoice?.source.mirror === true;
+  const choice: PullChoice = !sourceSplit
+    ? "tracked"
+    : mirrorSource && pullChoice === "tracked"
+      ? "source"
+      : pullChoice;
   const shownSource = forkChoice?.source ?? forkStatus?.source ?? seed;
   const siblingBehind =
-    choice === "sync" && movedOnAnswer !== "tracked"
+    choice === "sync" && (mirrorSource || movedOnAnswer !== "tracked")
       ? behindSiblingSyncTargets(forkChoice?.source.syncTargets)
       : [];
   const rawLocalChip = baseChip(state, worktree, shownSource);
@@ -1969,7 +1993,8 @@ export function WorktreeHeader({
   // A fork that moved on from the original has nothing to sync from it, so
   // Pull reads the fork's own branch until the user says to keep syncing.
   // Design: `design/Tracking Another Remote - UX Review.dc.html`, turn 4.
-  const movedOn = forkChoice !== null && forkMovedOn(forkChoice.source);
+  const movedOn =
+    forkChoice !== null && !mirrorSource && forkMovedOn(forkChoice.source);
   /** Moved on and never answered: Pull reads the fork until the user says
    *  otherwise, so the stored (or built-in) choice is not what Pull does. */
   const movedOnUndecided = movedOn && movedOnAnswer === null;
@@ -2192,8 +2217,8 @@ export function WorktreeHeader({
   };
   const pullMenuSyncTargets: PullMenuSyncTarget[] | undefined =
     forkChoice !== null &&
-    (forkChoice.source.syncTargets?.length ?? 0) >= 2 &&
-    movedOnAnswer !== "tracked"
+    (forkChoice.source.syncTargets?.length ?? 0) >= (mirrorSource ? 1 : 2) &&
+    (mirrorSource || movedOnAnswer !== "tracked")
       ? forkChoice.source.syncTargets!.map((target) => ({
           remote: target.remote,
           branch: target.branch,
@@ -2207,6 +2232,7 @@ export function WorktreeHeader({
               ? target.pushBack.adds
               : 0,
           diverged: (target.pushBack?.overwrites ?? 0) > 0,
+          ...(target.mirror === true ? { mirror: true } : {}),
           onToggle: () => toggleSyncTarget(target)
         }))
       : undefined;

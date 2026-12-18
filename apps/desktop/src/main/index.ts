@@ -142,6 +142,8 @@ import { StackHistoryService } from "./github/stack-history-service";
 import { registerChangeRequestHandlers } from "./github/change-request-handlers";
 import { PrService } from "./github/pr-service";
 import { emitEvent, emitEventToWindow, observeEvent, registerIpc } from "./ipc";
+import { RepoRootIndex } from "./git/repo-roots";
+import { registerConsolidationHandlers } from "./git/consolidation-handlers";
 import { registerCommitIdentityHandlers } from "./git/commit-identity-handlers";
 import {
   initLogFile,
@@ -657,6 +659,24 @@ if (!gotSingleInstanceLock) {
       }
     );
     const indexer = new RepoIndexer(db, execGit);
+    // Root commits pair two checkouts of one project (duplicate-checkouts.ts).
+    // Read once per repository, in the background, after a list-wide change
+    // (a scan, a clone, an add) may have brought a new one. A change that
+    // names its repositories is a row update and brings none.
+    const repoRoots = new RepoRootIndex(db, execGit, (profileId, repoIds) =>
+      emitEvent("repo:changed", { profileId, repoIds })
+    );
+    const rootFills = new Map<string, ReturnType<typeof setTimeout>>();
+    observeEvent("repo:changed", (payload) => {
+      if (payload.repoIds !== undefined) return;
+      clearTimeout(rootFills.get(payload.profileId));
+      rootFills.set(payload.profileId, setTimeout(() => {
+        rootFills.delete(payload.profileId);
+        void withResourceSource("other", () => repoRoots.fill(payload.profileId)).catch(
+          (cause: unknown) => logMain("warn", "scan", "root commit read failed:", cause)
+        );
+      }, 1_500));
+    });
     // Both forges are registered unconditionally. A provider whose CLI is
     // missing reports that through `status()`, which is what the dialogs
     // render — registering conditionally would instead make GitLab look like
@@ -1405,6 +1425,10 @@ if (!gotSingleInstanceLock) {
     const e2eTrashDir = app.isPackaged
       ? undefined
       : process.env["PWRGIT_E2E_TRASH_DIR"];
+    const trashFolder =
+      e2eTrashDir === undefined || e2eTrashDir === ""
+        ? (path: string) => shell.trashItem(path)
+        : trashIntoDirectory(e2eTrashDir);
     const repoRemovalHandlers = registerRepoRemovalHandlers(bus, {
       db,
       git: execGit,
@@ -1413,10 +1437,16 @@ if (!gotSingleInstanceLock) {
       lockRepoForRemoval: (repoId) => remoteTipChecker.lockForRemoval(repoId),
       operations: worktreeOperations,
       sizeWorkerModule: pruneSizeWorker,
-      trash:
-        e2eTrashDir === undefined || e2eTrashDir === ""
-          ? (path) => shell.trashItem(path)
-          : trashIntoDirectory(e2eTrashDir)
+      trash: trashFolder
+    });
+    registerConsolidationHandlers(bus, {
+      db,
+      git: execGit,
+      indexer,
+      operations: worktreeOperations,
+      trash: trashFolder,
+      hostsForRemotes: () => forgeHosts.overrides(),
+      lockRepoForRemoval: (repoId) => remoteTipChecker.lockForRemoval(repoId)
     });
     registerBranchHandlers(
       bus,

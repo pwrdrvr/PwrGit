@@ -156,6 +156,7 @@ first.
 | `support.js` | Generated `dc-runtime` bundle every `.dc.html` loads. |
 | `github.md` | Provenance note for the icon asset set (matched to PwrSnap's). |
 | `Stacks You Can Read - UX Review.dc.html`, `assets/stacks-as-built/*.png` | Stacked PR review board and its as-built reference captures, copied from the Claude Design canvas on 2026-11-23. |
+| `Project Card, Mirrors and Consolidation - UX Review.dc.html` | One project checked out twice (a GitHub repository and its GitLab copy) with no way to keep the copy level or merge the checkouts. Turn 0: the round brief (asks quoted, what exists, assumptions). Turn 1: PwrAgent's `ProjectHeaderCard` recipe ported to the index rail and the repo header, with a Remotes section and ⋮-menu parity. Turns 2–3: mirror remotes: nudge, remote menu, MIRROR chip, settings, state ladder, diverged handling, Pull-menu list. Turn 4: root-commit pairing and direction rules on each side's card. Turn 5: the Consolidate plan, diverged choice, blockers and receipt. Turn 6: open questions and build order. Published to the claude.ai canvas on 2026-12-18. Contrived paths and counts. |
 | `assets/logo-pwrgit.svg` | The lineage mark. |
 | `assets/tag-locate-{before,after}.png` | Shipped-app captures for the tag chip artboard, from the Playwright tag scenario on contrived fixture repos. |
 | `assets/palette-glyph-raster-before.png` | The three shipped palette glyphs rasterised at their true 15&nbsp;px and magnified with nearest-neighbour sampling &mdash; the evidence for the review's first finding. Generated, not a capture. |

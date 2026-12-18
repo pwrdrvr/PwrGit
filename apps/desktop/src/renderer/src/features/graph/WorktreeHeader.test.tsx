@@ -3199,6 +3199,57 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
     expect(showErrorToast).not.toHaveBeenCalled();
   });
 
+  // Design: Project Card, Mirrors and Consolidation, 3d. With no fork, a
+  // declared mirror makes origin the source: Pull reads origin either way, so
+  // the menu offers sync and source only, and lists the one mirror.
+  it("offers a mirror source's two routes and lists its single mirror", async () => {
+    const mirrorStatus: ForkStatus = {
+      ...behindSource(),
+      source: {
+        ref: "refs/remotes/origin/main",
+        label: "origin/main",
+        remote: "origin",
+        head: "3".repeat(40),
+        mirror: true,
+        ahead: 0,
+        behind: 3,
+        pushBack: null,
+        syncTargets: [
+          {
+            remote: "gitlab",
+            branch: "main",
+            nameWithOwner: "me/sparkline",
+            tracked: false,
+            enabled: true,
+            mirror: true,
+            pushBack: {
+              remote: "gitlab",
+              branch: "main",
+              ref: "refs/remotes/gitlab/main",
+              head: "1".repeat(40),
+              overwrites: 0,
+              adds: 3
+            }
+          }
+        ]
+      }
+    };
+    answer(mirrorStatus);
+    await remount();
+
+    const caret = container.querySelector<HTMLButtonElement>(".wt-split__caret")!;
+    await act(async () => caret.click());
+    const radios = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+    expect(radios).toHaveLength(2);
+    expect(radios[0]?.textContent).toContain("Pull origin/main, then update mirrors");
+    expect(radios[1]?.textContent).toContain("Pull origin/main only");
+    expect(document.querySelector(".pull-menu")?.textContent).not.toContain("Sync with");
+    const targets = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')];
+    expect(targets).toHaveLength(1);
+    expect(targets[0]?.textContent).toContain("gitlab");
+    expect(targets[0]?.getAttribute("aria-checked")).toBe("true");
+  });
+
   it("shows multi-fork push targets in PullMenu and lets the user toggle individual remotes", async () => {
     const multiForkStatus: ForkStatus = {
       ...behindSource(),

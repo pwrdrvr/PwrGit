@@ -154,14 +154,53 @@ export function renameForkSyncRemotePref(
   }
   const existing = lookup.get(repoId, fromRemote) as { enabled: number } | undefined;
   if (existing === undefined) return;
+  const mirror = (db.prepare(
+    `SELECT mirror FROM fork_sync_remote_prefs WHERE repo_id = ? AND remote = ?`
+  ).get(repoId, fromRemote) as { mirror: number } | undefined)?.mirror ?? 0;
   db.transaction(() => {
     db.prepare(
       `DELETE FROM fork_sync_remote_prefs WHERE repo_id = ? AND remote = ?`
     ).run(repoId, fromRemote);
     db.prepare(
-      `INSERT INTO fork_sync_remote_prefs (repo_id, remote, enabled)
-       VALUES (?, ?, ?)
-       ON CONFLICT(repo_id, remote) DO UPDATE SET enabled = excluded.enabled`
-    ).run(repoId, toRemote, existing.enabled);
+      `INSERT INTO fork_sync_remote_prefs (repo_id, remote, enabled, mirror)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(repo_id, remote) DO UPDATE SET enabled = excluded.enabled, mirror = excluded.mirror`
+    ).run(repoId, toRemote, existing.enabled, mirror);
   })();
+}
+
+/**
+ * The remotes declared mirrors of the repository's source. A mirror is never
+ * inferred (`mirror-remotes.ts`); this is the only place one comes from.
+ */
+export function readMirrorRemotes(db: DB, repoId: string): Set<string> {
+  const stmt = db.prepare(
+    `SELECT remote FROM fork_sync_remote_prefs WHERE repo_id = ? AND mirror = 1`
+  );
+  if (typeof stmt?.all !== "function") return new Set();
+  return new Set((stmt.all(repoId) as { remote: string }[]).map((row) => row.remote));
+}
+
+/**
+ * Declare `remote` a mirror, or stop. Declaring one also enables pushing to it:
+ * a mirror turned on and then skipped by an old opt-out would read as broken.
+ * Stopping leaves no row behind, so a later fork relationship starts clean.
+ */
+export function setMirrorRemote(
+  db: DB,
+  repoId: string,
+  remote: string,
+  mirror: boolean
+): void {
+  if (mirror) {
+    db.prepare(
+      `INSERT INTO fork_sync_remote_prefs (repo_id, remote, enabled, mirror)
+       VALUES (?, ?, 1, 1)
+       ON CONFLICT(repo_id, remote) DO UPDATE SET enabled = 1, mirror = 1`
+    ).run(repoId, remote);
+  } else {
+    db.prepare(
+      `DELETE FROM fork_sync_remote_prefs WHERE repo_id = ? AND remote = ? AND mirror = 1`
+    ).run(repoId, remote);
+  }
 }

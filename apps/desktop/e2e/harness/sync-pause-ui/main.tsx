@@ -205,6 +205,7 @@ function MenuStage({ paused }: { paused: boolean }) {
       onManageRemotes: noop,
       onWatchedBranches: noop,
       onOpenSetup: noop,
+      onConsolidate: noop,
       onRefreshForgeInfo: noop,
       onPauseScheduledSync: noop,
       onResumeScheduledSync: noop,

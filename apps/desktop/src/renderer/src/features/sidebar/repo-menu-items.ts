@@ -17,6 +17,8 @@ export type RepoMenuActions = {
    *  fetched whichever branch is focused. */
   onWatchedBranches: () => void;
   onOpenSetup: () => void;
+  /** Consolidate this checkout with another checkout of the same project. */
+  onConsolidate: () => void;
   onRefreshForgeInfo: () => void;
   /** Manually pause scheduled fetch and pull for this repository. */
   onPauseScheduledSync: () => void;
@@ -71,6 +73,7 @@ export function repoMenuItems({
   arrangeable,
   moveRoom,
   syncPause = null,
+  otherCheckouts = 0,
   actions
 }: {
   repo: Pick<Repo, "name" | "path" | "pinned" | "identity">;
@@ -81,6 +84,8 @@ export function repoMenuItems({
   moveRoom: { up: boolean; down: boolean };
   /** Main paused scheduled fetch and pull for this repository. */
   syncPause?: AutomaticSyncPause | null;
+  /** Other checkouts of this project (same root commit) in the profile. */
+  otherCheckouts?: number;
   actions: RepoMenuActions;
 }): MenuItem[] {
   const move = (direction: "up" | "down"): MenuItem => {
@@ -118,6 +123,16 @@ export function repoMenuItems({
       onSelect: actions.onWatchedBranches
     },
     { type: "item", label: "Repository setup…", onSelect: actions.onOpenSetup },
+    // The card's consolidate row, reachable from the keyboard. Kept when there
+    // is nothing to consolidate, disabled, so the verb is findable before it
+    // is needed (design 1c).
+    {
+      type: "item",
+      label: "Consolidate checkouts…",
+      disabled: otherCheckouts === 0,
+      ...(otherCheckouts === 0 ? { hint: "No other checkout of this project" } : {}),
+      onSelect: actions.onConsolidate
+    },
     { type: "sep" },
     {
       type: "item",

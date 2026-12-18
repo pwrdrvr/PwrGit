@@ -1,6 +1,8 @@
 import { dispatch } from "../../lib/pwrgit";
 import {
+  lazy,
   memo,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -23,7 +25,20 @@ import type {
   Worktree,
   WorktreeSort
 } from "@pwrgit/shared";
+import { duplicateCheckouts } from "@pwrgit/shared";
 import { announce, mountLiveRegion, movedMessage } from "../../lib/announce";
+import { useProjectCard, type ConsolidateRequest, type ProjectCardTrigger } from "./ProjectCard";
+// Opened rarely, so these load on first use: their code stays out of the
+// renderer's entry chunk, whose top-level bytecode has a budget
+// (docs/renderer-bytecode.md).
+const ConsolidateDialog = lazy(() =>
+  import("./ConsolidateDialog").then((module) => ({ default: module.ConsolidateDialog }))
+);
+const RemoveRepositoryDialog = lazy(() =>
+  import("./RemoveRepositoryDialog").then((module) => ({
+    default: module.RemoveRepositoryDialog
+  }))
+);
 import type { ReadState } from "../../state/readState";
 import type {
   RemoveWorktreesOptions,
@@ -96,7 +111,6 @@ import { useReopenMaintenanceAfterReload } from "./maintenance-attach";
 import { useClonesOffer } from "./clones-offer";
 import { CLONES_ONLY_PLAN } from "./MaintenancePlan";
 import { HiddenReposButton } from "./HiddenReposButton";
-import { RemoveRepositoryDialog } from "./RemoveRepositoryDialog";
 import { hiddenToast } from "./remove-repo-view";
 import { showErrorToast, showInfoToast } from "../../lib/toast";
 import { unhideRepo } from "../../state/useHiddenRepos";
@@ -391,6 +405,23 @@ export function Sidebar({
   useClonesOffer(activeProfile?.id, () => setMaintenance((old) => old ?? { clonesOnly: true }));
   /** The repository the Remove review is open on. */
   const [removing, setRemoving] = useState<Repo | null>(null);
+  /** The consolidate dialog's request: from the project card or the menu. */
+  const [consolidating, setConsolidating] = useState<ConsolidateRequest | null>(null);
+  // Other checkouts of each project, by root commit: one pass over the list
+  // the sidebar already holds, and a row's array only changes when its own
+  // pairing does, so the memoized rows stay put (`duplicateCheckouts`).
+  const duplicatesRef = useRef<ReadonlyMap<string, readonly string[]>>(new Map());
+  const duplicates = useMemo(() => {
+    const next = duplicateCheckouts(repos, duplicatesRef.current);
+    duplicatesRef.current = next;
+    return next;
+  }, [repos]);
+  const projectCard = useProjectCard({
+    repos,
+    platform,
+    onJump: (repoId) => jumpToCheckout(repoId),
+    onConsolidate: setConsolidating
+  });
   const changeRequestKey = useChangeRequestSelection().selectedKey;
   // ⌘/Shift-click batch: see worktree-batch.ts.
   const batch = useWorktreeBatch({ repos, selectedWorktreeId, changeRequestKey });
@@ -581,6 +612,17 @@ export function Sidebar({
     window.requestAnimationFrame(() => {
       if (list.scrollTop === landed) place();
     });
+  };
+  /** The card's "Also checked out at" row: jump when the lens lists that
+   *  checkout, otherwise select its primary worktree, which brings it in. */
+  const jumpToCheckout = (repoId: string): void => {
+    if (filtered.some((r) => r.id === repoId)) {
+      jumpToRepo(repoId);
+      return;
+    }
+    const repo = repos.find((r) => r.id === repoId);
+    const primary = repo?.worktrees.find((w) => w.isPrimary) ?? repo?.worktrees[0];
+    if (repo !== undefined && primary !== undefined) onSelectWorktree(repo, primary);
   };
   const jumpToRepo = (repoId: string): void => {
     const repo = filtered.find((r) => r.id === repoId);
@@ -877,7 +919,10 @@ export function Sidebar({
           name: repo.name,
           containsSelection: repo.id === holderRepoId,
           pinned: shownPinIds.has(repo.id),
-          ...(syncPauses.pauses.has(repo.id) ? { syncPaused: true } : {})
+          ...(syncPauses.pauses.has(repo.id) ? { syncPaused: true } : {}),
+          ...(duplicates.has(repo.id)
+            ? { otherCheckouts: duplicates.get(repo.id)?.length ?? 0 }
+            : {})
         }))
       }));
 
@@ -1349,6 +1394,12 @@ export function Sidebar({
     pauseScheduledSync: (repo) => syncPauses.pause(repo.id),
     resumeScheduledSync: (repo) => syncPauses.resume(repo.id),
     openRemoveRepo: (repo) => setRemoving(repo),
+    openConsolidate: (repo) =>
+      setConsolidating({
+        repoId: repo.id,
+        others: duplicatesRef.current.get(repo.id) ?? [],
+        keptId: null
+      }),
     revealWorktree: (repo, worktreeId) => {
       const worktree = repo.worktrees.find(
         (candidate) => candidate.id === worktreeId
@@ -1412,6 +1463,8 @@ export function Sidebar({
         dropPosition={lineTarget?.id === repo.id ? lineTarget.position : null}
         focusable={repoTabStopId === repo.id}
         syncPause={syncPauses.pauses.get(repo.id)}
+        otherCheckouts={duplicates.get(repo.id)}
+        projectCard={projectCard.trigger}
         platform={platform}
         callbacksRef={repoRowCallbacksRef}
       />
@@ -1586,6 +1639,7 @@ export function Sidebar({
               setIndexMenu({ repoId, ...point, trigger })
             }
             reorder={indexReorder}
+            projectCard={projectCard.trigger}
           />
         )}
         <div className="sidebar__tree-pane">
@@ -1747,7 +1801,30 @@ export function Sidebar({
         />
       )}
 
+      {consolidating !== null &&
+        (() => {
+          const from = repos.find((r) => r.id === consolidating.repoId);
+          if (from === undefined) return null;
+          return (
+            <Suspense fallback={null}>
+            <ConsolidateDialog
+              repo={from}
+              others={consolidating.others}
+              keptId={consolidating.keptId}
+              platform={platform}
+              onClose={() => setConsolidating(null)}
+              onDone={(keptRepoId) => {
+                setConsolidating(null);
+                jumpToCheckout(keptRepoId);
+              }}
+            />
+            </Suspense>
+          );
+        })()}
+      {projectCard.tooltipNode}
+
       {removing !== null && (
+        <Suspense fallback={null}>
         <RemoveRepositoryDialog
           repo={removing}
           platform={platform}
@@ -1758,6 +1835,7 @@ export function Sidebar({
             if (worktree !== undefined) onSelectWorktree(removing, worktree);
           }}
         />
+        </Suspense>
       )}
 
       {ctx !== null && (
@@ -1845,6 +1923,7 @@ type SidebarRepoRowCallbacks = {
   pauseScheduledSync: (repo: Repo) => void;
   resumeScheduledSync: (repo: Repo) => void;
   openRemoveRepo: (repo: Repo) => void;
+  openConsolidate: (repo: Repo) => void;
   revealWorktree: (repo: Repo, worktreeId: string) => void;
   createWorktreeFromRef: (
     repo: Repo,
@@ -1885,6 +1964,8 @@ type MemoizedRepoRowProps = {
   dropPosition: RepoRowProps["dropPosition"];
   focusable: boolean;
   syncPause: RepoRowProps["syncPause"];
+  otherCheckouts: readonly string[] | undefined;
+  projectCard: ProjectCardTrigger;
   platform: string | undefined;
   callbacksRef: RefObject<SidebarRepoRowCallbacks>;
 };
@@ -1932,6 +2013,8 @@ function areMemoizedRepoRowPropsEqual(
     prev.dropPosition === next.dropPosition &&
     prev.focusable === next.focusable &&
     prev.syncPause === next.syncPause &&
+    prev.otherCheckouts === next.otherCheckouts &&
+    prev.projectCard === next.projectCard &&
     prev.platform === next.platform
   );
 }
@@ -1960,6 +2043,8 @@ const MemoizedRepoRow = memo(function MemoizedRepoRow({
   dropPosition,
   focusable,
   syncPause,
+  otherCheckouts,
+  projectCard,
   platform,
   callbacksRef
 }: MemoizedRepoRowProps) {
@@ -2019,6 +2104,9 @@ const MemoizedRepoRow = memo(function MemoizedRepoRow({
       onPruneWorktrees={() => cb.current.openPruneWorktrees()}
       onHideRepo={() => cb.current.hideRepo(repo)}
       onRemoveRepo={() => cb.current.openRemoveRepo(repo)}
+      otherCheckouts={otherCheckouts}
+      onConsolidate={() => cb.current.openConsolidate(repo)}
+      projectCard={projectCard}
       syncPause={syncPause}
       onPauseScheduledSync={() => cb.current.pauseScheduledSync(repo)}
       onResumeScheduledSync={() => cb.current.resumeScheduledSync(repo)}

@@ -27,6 +27,7 @@ import {
   type RepoBlockBox,
   type RepoSpy
 } from "./repo-index";
+import type { ProjectCardTrigger } from "./ProjectCard";
 import { PauseGlyph } from "./SyncPauseBadge";
 import type { ListReorder, ReorderTarget } from "./useListReorder";
 import { PinIcon } from "./WorktreeRow";
@@ -42,6 +43,10 @@ export type RepoIndexEntry = {
   /** Scheduled sync is paused for this repository (draws a quiet `||` mark on
    *  the rail, matching PwrAgnt's project index). */
   syncPaused?: boolean;
+  /** Other checkouts of the same project (same root commit). Draws a quiet
+   *  count, so a duplicate checkout is noticed where repositories are listed;
+   *  the project card names them. */
+  otherCheckouts?: number;
 };
 
 export type RepoIndexGroup = {
@@ -118,7 +123,8 @@ export function RepoIndex({
   treeId,
   onJump,
   onOpenMenu,
-  reorder
+  reorder,
+  projectCard
 }: {
   groups: RepoIndexGroup[];
   /** The tree's scrollport. */
@@ -136,6 +142,8 @@ export function RepoIndex({
     trigger: HTMLElement | null
   ) => void;
   reorder?: RepoIndexReorder;
+  /** The sidebar's project card, opened from a name after a rest. */
+  projectCard?: ProjectCardTrigger;
 }) {
   const tip = useViewportTooltip();
   const navRef = useRef<HTMLElement | null>(null);
@@ -421,6 +429,8 @@ export function RepoIndex({
                       el.querySelector<HTMLElement>(".repo-index__name") ?? el
                     )
                   );
+              const copies = entry.otherCheckouts ?? 0;
+              const card = projectCard?.(entry.id, tip.hide);
               const drop =
                 reorder?.target?.id === entry.id ? reorder.target.position : null;
               const row = (
@@ -440,8 +450,20 @@ export function RepoIndex({
                     data-index-id={entry.id}
                     tabIndex={entry.id === tabStop ? 0 : -1}
                     aria-controls={treeId}
-                    {...(paused
-                      ? { "aria-label": `${entry.name}, scheduled sync paused` }
+                    {...(paused || copies > 0
+                      ? {
+                          "aria-label": [
+                            entry.name,
+                            ...(paused ? ["scheduled sync paused"] : []),
+                            ...(copies > 0
+                              ? [
+                                  `also checked out in ${copies} other ${
+                                    copies === 1 ? "place" : "places"
+                                  }`
+                                ]
+                              : [])
+                          ].join(", ")
+                        }
                       : {})}
                     {...(current ? { "aria-current": "location" as const } : {})}
                     onClick={() => {
@@ -462,8 +484,14 @@ export function RepoIndex({
                             );
                           }
                         })}
-                    onMouseEnter={cut.onMouseEnter}
-                    onMouseLeave={cut.onMouseLeave}
+                    onMouseEnter={(event) => {
+                      cut.onMouseEnter(event);
+                      card?.onMouseEnter(event);
+                    }}
+                    onMouseLeave={(event) => {
+                      cut.onMouseLeave(event);
+                      card?.onMouseLeave(event);
+                    }}
                     onFocus={(event) => {
                       setFocusedId(entry.id);
                       cut.onFocus(event);
@@ -471,6 +499,13 @@ export function RepoIndex({
                     onBlur={cut.onBlur}
                   >
                     <span className="repo-index__name">{entry.name}</span>
+                    {copies > 0 && (
+                      // A count, not a picture: "×2" is this checkout and one
+                      // more. The card says where the others are.
+                      <span className="repo-index__copies" aria-hidden="true">
+                        ×{copies + 1}
+                      </span>
+                    )}
                     {paused && (
                       <span className="repo-index__paused" aria-hidden="true">
                         <PauseGlyph size={10} />
