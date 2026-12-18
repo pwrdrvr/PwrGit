@@ -917,7 +917,11 @@ it("searches the latest CLI inventory even when discovery finishes after the dia
   };
   await publish([...initial, "lab.example"]);
   const scope = container.querySelector<HTMLSelectElement>(".clone-search-scope select")!;
-  expect([...scope.options].map((option) => option.value)).toEqual(["", ...hosts]);
+  // The scopes only: the Settings → Forges group after them is held by
+  // clone-scope-settings.property.test.tsx.
+  expect(
+    [...scope.options].filter((option) => option.parentElement === scope).map((option) => option.value)
+  ).toEqual(["", ...hosts]);
   expect(searches()).toHaveLength(2);
   await setValue(scope, "lab.example");
   await settle();

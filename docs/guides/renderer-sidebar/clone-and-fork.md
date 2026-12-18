@@ -110,6 +110,15 @@ test), skipped ones muted with the reason. In All, the highlighted row's
 instance stands in for the scope when asking for fork accounts, so the pair is
 drawn at the pick. The body reserves its scrollbar gutter.
 
+**"Search in" is never disabled for having one instance or none.** It ends
+with a Settings → Forges group, one entry per product
+(`cloneScopeSettingsValue`), that opens Settings on that product's card
+and leaves the scope as it was. A `repository_not_found` check adds a
+**Check sign-in** button under main's sentence; main's text stays, since MCP
+clients read it too. `clone-scope-settings.property.test.tsx` holds both, and
+`e2e/clone-scope-settings.spec.ts` checks that nothing below moves. Design:
+`design/Search In Goes Somewhere - UX Review.dc.html`.
+
 **The body never scrolls sideways**; "Fork into" is a bounded select because a
 pill per account overflowed for an account in a dozen organizations.
 `e2e/clone-dialog-layout.spec.ts` models all of this against the real dialog,

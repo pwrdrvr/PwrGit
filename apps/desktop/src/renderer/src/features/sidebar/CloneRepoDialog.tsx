@@ -92,6 +92,7 @@ import { CloseGlyph } from "../../lib/CloseGlyph";
 import { prefersReducedMotion } from "../../lib/reducedMotion";
 import { cloneHistoryChoice, INITIAL_CLONE_HISTORY } from "./clone-history";
 import { CloneHistoryRow } from "./CloneHistoryRow";
+import { CloneScopeSelect } from "./CloneScopeSelect";
 
 const PROTOCOL_IDS = ["ssh", "https", "cli"] as const;
 
@@ -465,6 +466,8 @@ export function CloneRepoDialog({
     target: string;
     repository: CloneRepository | null;
     error: string | null;
+    /** The failure's code, so a 404 can offer the forge's sign-in. */
+    errorCode?: string;
   } | null>(null);
   /** Exact-check answer for what is typed in the box, kept independent of any
    *  follow-up check triggered by stepping across `selectedRepository` rows. */
@@ -691,6 +694,18 @@ export function CloneRepoDialog({
   const checkError =
     checkTarget !== null && checkedAnswer?.target === checkTarget
       ? checkedAnswer.error
+      : null;
+  /** The product whose sign-in a "no repository your account can see" answer
+   *  points at. A 404 is also what a private repository answers to an account
+   *  that cannot see it, so the answer offers Settings → Forges, where
+   *  sign-in is shown and fixed. Main's sentence stays as it is: MCP clients
+   *  read it too, and for them `gh auth status` is the right advice. */
+  const notFoundKind =
+    checkError !== null &&
+    checkedAnswer?.errorCode === "repository_not_found" &&
+    exactHost !== null &&
+    isForgeKind(exactHost)
+      ? exactHost
       : null;
   useEffect(() => {
     setInputCheckedAnswer(null);
@@ -1045,7 +1060,12 @@ export function CloneRepoDialog({
           setCheckedAnswer({ target, repository: unverified, error: null });
           if (answersInput) setInputCheckedAnswer({ target, repository: unverified });
         } else {
-          setCheckedAnswer({ target, repository: null, error: result.error.message });
+          setCheckedAnswer({
+            target,
+            repository: null,
+            error: result.error.message,
+            errorCode: result.error.code
+          });
           if (answersInput) setInputCheckedAnswer({ target, repository: null });
         }
       });
@@ -1300,6 +1320,11 @@ export function CloneRepoDialog({
   const rowMenuReturnRef = useRef<HTMLElement | null>(null);
   const openExternal = (url: string): void => {
     void dispatch("shell:openExternal", { url }).catch(() => {});
+  };
+  /** Settings → Forges, on one product's card: where a host is added and its
+   *  sign-in shown. The dialog stays open behind it. */
+  const openForgeSettings = (kind: ForgeKind): void => {
+    void dispatch("settings:open", { page: "forges", sub: kind }).catch(() => {});
   };
   const openRowMenu = (
     repository: CloneRepository,
@@ -1588,28 +1613,22 @@ export function CloneRepoDialog({
                   open changes its options, never the field under it. It
                   appeared with the second instance and pushed the focused
                   search field down 12px. */}
-              <label className="clone-search-scope">
-                Search in
-                <select
-                  data-clone-scope=""
-                  value={scopeHostname ?? ""}
-                  disabled={busy || (instances.length <= 1 && !scopeUnavailable)}
-                  onChange={(event) => {
-                    setScopeHostname(event.target.value || null);
-                    setSelectedRepository(null);
-                    setPickedBy(null);
-                    setHighlightKey(null);
-                    setArrowedKey(null);
-                    clearSubmitError();
-                  }}
-                >
-                  <option value="">{allLabel}</option>
-                  {scopeUnavailable && <option value={scopeHostname} disabled>{scopeHostname} (unavailable)</option>}
-                  {instances.length > 1 && instances.map(({ host: kind, hostname }) => (
-                    <option key={hostname} value={hostname}>{forgeLabel(kind)} · {hostname}</option>
-                  ))}
-                </select>
-              </label>
+              <CloneScopeSelect
+                value={scopeHostname}
+                disabled={busy}
+                allLabel={allLabel}
+                unavailable={scopeUnavailable}
+                instances={instances}
+                onScope={(hostname) => {
+                  setScopeHostname(hostname);
+                  setSelectedRepository(null);
+                  setPickedBy(null);
+                  setHighlightKey(null);
+                  setArrowedKey(null);
+                  clearSubmitError();
+                }}
+                onSettings={openForgeSettings}
+              />
             </div>
             <div className="clone-input-wrap">
               <CloneIcon />
@@ -1832,6 +1851,15 @@ export function CloneRepoDialog({
                   {...clampedTooltip(tip, slotMessage)}
                 >
                   <span>{slotMessage}</span>
+                  {!checking && notFoundKind !== null && (
+                    <button
+                      type="button"
+                      className="clone-empty__action"
+                      onClick={() => openForgeSettings(notFoundKind)}
+                    >
+                      Check sign-in in Settings → Forges
+                    </button>
+                  )}
                 </div>
               )}
               {/* Pinned to the box's foot inside its fixed height, so it
