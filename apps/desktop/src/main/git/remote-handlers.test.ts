@@ -1125,6 +1125,9 @@ describe("remote handlers", () => {
     await expect(
       bus.dispatch("remote:pull", { worktreeId: "worktree-1" })
     ).resolves.toMatchObject({ ok: true });
+    expect(logMain).toHaveBeenCalledWith(
+      "info", "remote", expect.stringContaining("pull finished /repos/project: already up to date")
+    );
     expect(tagCheck).not.toHaveBeenCalled();
     expect(emitEvent).toHaveBeenCalledWith("graph:changed", { repoId: "repo-1" });
   });

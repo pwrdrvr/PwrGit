@@ -1701,6 +1701,8 @@ export async function removeRemote(
 }
 
 export type PullOutcome = {
+  /** Merge succeeded, but the final HEAD could not be confirmed. */
+  headUnverified?: true;
   trackingWarning?: string;
   fastForwarded: boolean;
   /** Commit used as the merge target for a pull to an explicit ref. */
@@ -3946,10 +3948,22 @@ export async function pullFastForward(
     });
   }
 
+  // A successful --ff-only merge also accepts an equal or older target.
+  // Verify differing tips without parsing localized Git output or walking
+  // history again. A failed diagnostic must never prevent stash recovery.
+  let headUnverified = false;
+  let fastForwarded = originalHeadOid === undefined;
+  if (originalHeadOid !== undefined && originalHeadOid !== upstream.value.head) {
+    const head = await pullGit(originalHeadArgs, cwd).catch(() => undefined);
+    const oid = head?.ok && head.value.exitCode === 0 ? head.value.stdout.trim() : undefined;
+    fastForwarded = oid === upstream.value.head;
+    headUnverified = !fastForwarded && oid !== originalHeadOid;
+  }
   const source = target.kind === "ref" ? { sourceHead: upstream.value.head }
     : upstream.value.trackingWarning ? { trackingWarning: upstream.value.trackingWarning } : {};
+  const integration = { ...source, fastForwarded, ...(headUnverified ? { headUnverified: true as const } : {}) };
   if (stashSha === undefined) {
-    return ok({ ...source, fastForwarded: true, stashed: false, reappliedWithConflicts: false });
+    return ok({ ...integration, stashed: false, reappliedWithConflicts: false });
   }
   // Restoring saved work is recovery: cancellation must not strand it after a
   // successful merge. Use the fresh bounded recovery signal, as rollback does.
@@ -3962,13 +3976,12 @@ export async function pullFastForward(
     if (!restored.ok) return err({
       ...restored.error,
       code: isPullTimeout(restored.error) ? restored.error.code : "stash_reapply_failed",
-      message: `Pull fast-forwarded, but your saved changes could not be fully restored. ${recoveryNote()} ${restored.error.message}`,
+      message: `Pull succeeded, but your saved changes could not be fully restored. ${recoveryNote()} ${restored.error.message}`,
       detail: restored.error.detail ?? restored.error.message
     });
     succeeded = true;
     return ok({
-      ...source,
-      fastForwarded: true,
+      ...integration,
       stashed: true,
       reappliedWithConflicts: restored.value.conflicts,
       recoveryStash: stashSha

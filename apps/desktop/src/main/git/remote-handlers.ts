@@ -1647,11 +1647,14 @@ export function registerRemoteHandlers(
       }
 
       const { stashed, reappliedWithConflicts, recoveryStash } = result.value;
+      const integration = result.value.headUnverified
+        ? "merge succeeded, HEAD unverified"
+        : result.value.fastForwarded ? "fast-forwarded" : "already up to date";
       const outcome = reappliedWithConflicts
-        ? "fast-forwarded, stash reapplied WITH CONFLICTS"
+        ? `${integration}, stash reapplied WITH CONFLICTS`
         : stashed
-          ? "fast-forwarded, stashed changes reapplied"
-          : "fast-forwarded";
+          ? `${integration}, stashed changes reapplied`
+          : integration;
       reportPhase("refresh");
       try {
         const refresh = await waitForRefresh(
