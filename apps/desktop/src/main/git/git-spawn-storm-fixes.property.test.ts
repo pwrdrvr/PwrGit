@@ -1224,11 +1224,11 @@ describe("Git spawn storm & cache-bypass regression oracles", () => {
     }
   });
 
-  it("bulkSyncRepositories mode=fetch keeps non-network config/URL spawns O(1) across many remotes", async () => {
+  it.each([2, 4, 8])("bulkSyncRepositories mode=fetch keeps non-network config/URL spawns O(1) across %i remotes", async (count) => {
     const f = buildFleetFixture(0);
-    for (let r = 1; r <= 6; r++) {
+    for (let r = 1; r < count; r++) {
       const bare = join(f.root, `remote-${r}.git`);
-      runGitSync(f.root, f.env, "init", "--bare", bare);
+      runGitSync(f.root, f.env, "init", "--bare", "-b", "main", bare);
       runGitSync(f.primary, f.env, "remote", "add", `r${r}`, bare);
       runGitSync(f.primary, f.env, "push", `r${r}`, "main");
     }
@@ -1238,11 +1238,14 @@ describe("Git spawn storm & cache-bypass regression oracles", () => {
       [{ id: "r1", name: "repo", path: f.primary, worktrees: [{ id: "wt-main", branch: "main", path: f.primary }] }],
       { operationId: "op-fetch", mode: "fetch" }
     );
-    expect(summary.results[0]?.remotes).toHaveLength(7);
+    expect(summary.results[0]?.remotes).toHaveLength(count);
     const configAndRemoteCalls = f.calls.filter(
       (c) => c.args[0] === "config" || c.args[0] === "remote"
     ).length;
-    // Previously 1 + 3 * 7 = 22 config/remote spawns for 7 remotes; now O(1) (<= 4).
+    // Every remote advertises a default branch. Updating its HEAD alias
+    // must reuse the scoped config even on a case-folding ref store.
+    expect(f.calls.filter(c => c.args[0] === "fetch")).toHaveLength(count);
+    expect(summary.results[0]?.remotes.every(remote => remote.outcome === "fetched")).toBe(true);
     expect(configAndRemoteCalls).toBeLessThanOrEqual(4);
   });
 

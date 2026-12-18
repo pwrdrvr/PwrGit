@@ -2166,14 +2166,14 @@ export interface Commands {
    * fetch leaves a fork's source untouched.
    */
   "remote:fetch": {
-    req: { worktreeId: string; remotes?: string[]; activeBranches?: boolean };
+    req: { worktreeId: string; remotes?: string[]; activeBranches?: boolean; origin?: "reset-to-remote" };
     /** The remotes the fetch asked, so the receipt can name them; empty when
      *  a bare fetch let Git choose. */
     res: { remotes: string[]; trackingWarning?: string };
   };
   /** Fetch one named remote, or every non-skipped remote when omitted. */
   "remote:fetchRepo": {
-    req: { repoId: string; remote?: string };
+    req: { repoId: string; remote?: string; origin?: "add-fork-parent" };
     res: null;
   };
   /**

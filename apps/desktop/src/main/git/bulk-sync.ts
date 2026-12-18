@@ -39,7 +39,7 @@ import {
 import { listRemoteEndpoints, type PullTracking } from "./git-service";
 import {
   caseFoldingRefStore, foldRefName, followReviewedRemoteHead, includeUnresolvedTrackingRefs, parseRemoteBranchTips, parseTrackingRefs,
-  reviewedFetchBlock, planReviewedRemoteFetch,
+  remoteHeadMode, reviewedFetchBlock, planReviewedRemoteFetch,
   standardFetchMapping, tagFollowingRefspecs, type LocalTrackingRef, type ReviewedRemoteFetch
 } from "./bulk-fetch-collisions";
 import {
@@ -250,6 +250,7 @@ type ConfiguredRemote = {
   skipFetchAll: boolean;
   configError: boolean;
   standardMapping?: boolean;
+  followRemoteHead?: string;
   noTags?: boolean;
   fetchUrl?: string;
 };
@@ -338,6 +339,7 @@ async function configuredRemotes(
       skipFetchAll,
       configError,
       ...(standardMapping === undefined ? {} : { standardMapping }),
+      ...(config === null ? {} : { followRemoteHead: remoteHeadMode(config, name) }),
       ...(noTags === undefined ? {} : { noTags }),
       ...(fetchUrl === undefined ? {} : { fetchUrl })
     });
@@ -1007,7 +1009,7 @@ async function fetchConfiguredRemotes(
     }
     if (reviewed !== null) {
       reviewedFetches.set(remote.name, reviewed);
-      await followReviewedRemoteHead(git, repo.path, remote.name, remoteDefault, reviewed, local);
+      await followReviewedRemoteHead(git, repo.path, remote.name, remoteDefault, reviewed, local, remote.followRemoteHead);
       if (foldingStore !== null && fetchedUrl) {
         await recordReviewedFetch(foldingStore.gitDir, remote.name, fetchedUrl).catch(() => {
           logMain("warn", "remote", "Could not record bulk fetch freshness for Reset to Remote.");
@@ -2299,6 +2301,7 @@ export async function bulkSyncRepositories(
 export type ButtonFetch = {
   /** Some refs changed, but a header Fetch must still report the failed remote. */
   failure?: PwrGitError;
+  failedRemotes: string[];
   unavailable: string[];
   remotes: string[];
   selected: BulkSyncRepoInput["worktrees"];
@@ -2348,7 +2351,8 @@ export async function fetchButtonBranches(
   const results = await fetchConfiguredRemotes(git, repo, snapshot.remotes, signal, () => {},
     snapshot, plans, reviewed, undefined);
   if (signal.aborted) return stopped();
-  const failedRow = results.find(row => row.outcome === "failed" && (!required || row.remote === required.remote));
+  const failures = results.filter(row => row.outcome === "failed");
+  const failedRow = required ? failures.find(row => row.remote === required.remote) : failures[0];
   const failure: PwrGitError | undefined = failedRow && {
     kind: "remote", code: failedRow.reason === "authentication" ? "authentication_required" : "fetch_failed",
     message: failedRow.message ?? "Could not fetch selected branches."
@@ -2389,6 +2393,6 @@ export async function fetchButtonBranches(
     }
     return updates;
   };
-  return ok({ remotes, selected, pullTracked, ...(failure ? { failure } : {}),
+  return ok({ remotes, failedRemotes: failures.map(row => row.remote), selected, pullTracked, ...(failure ? { failure } : {}),
     unavailable: [...unavailable].map(key => key.replace("\0refs/heads/", "/")) });
 }

@@ -7,7 +7,7 @@ import {
   parseGitBoolean,
   readScopedConfiguration
 } from "./checkout-config-variance";
-import { reviewedFetchBlock, standardFetchMapping, type ReviewedRemoteFetch } from "./bulk-fetch-collisions";
+import { remoteHeadMode, reviewedFetchBlock, standardFetchMapping, type ReviewedRemoteFetch } from "./bulk-fetch-collisions";
 import type { BranchSelection } from "./sync-selection";
 import { listRemoteEndpoints } from "./git-service";
 import { parseStatus } from "./worktree-state";
@@ -66,6 +66,7 @@ export type BulkSyncRemote = {
   skipFetchAll: boolean;
   configError: boolean;
   standardMapping: boolean;
+  followRemoteHead?: string;
   fetchSpecs?: string[];
   noTags: boolean;
   fetchUrl: string;
@@ -140,6 +141,7 @@ export async function readBulkSyncSnapshot(
     const pushUrls = (config.get(`remote.${name}.pushurl`) ?? []).filter((value): value is string => value !== null && value !== "");
     remotes.push({
       name, skipFetchAll, configError: false,
+      followRemoteHead: remoteHeadMode(config, name),
       fetchSpecs: mappings.filter((value): value is string => value !== null),
       standardMapping: mappings.length === 1 && mappings[0] === standardFetchMapping(name),
       noTags: config.get(`remote.${name}.tagopt`)?.at(-1) === "--no-tags" &&

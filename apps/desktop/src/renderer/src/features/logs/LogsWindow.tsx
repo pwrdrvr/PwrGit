@@ -51,16 +51,27 @@ type LogLinePartTone =
   | "level-warn"
   | "scope";
 
+type LogTail = { entries: LogEntry[]; truncated: boolean };
+
+// Both sources are sequence ordered. The snapshot can overlap a live batch
+// whether the batch reaches the screen before or after the snapshot reply.
+function appendLogTail(base: LogTail, live: LogEntry[]): LogTail {
+  const last = base.entries.at(-1)?.sequence ?? 0;
+  const entries = base.entries.concat(live.filter(entry => entry.sequence > last));
+  return {
+    entries: entries.slice(-MAX_RENDERED_LOG_ENTRIES),
+    truncated: base.truncated || entries.length > MAX_RENDERED_LOG_ENTRIES
+  };
+}
+
 export function LogsWindow() {
   const tip = useViewportTooltip();
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const activeMatchRef = useRef<HTMLElement | null>(null);
   const followingRef = useRef(true);
-  const entriesRef = useRef<LogEntry[]>([]);
-  const lastSequenceRef = useRef(0);
+  const snapshotRequest = useRef(0);
   const copyResetTimerRef = useRef<number | undefined>(undefined);
-  const [renderVersion, setRenderVersion] = useState(0);
-  const [truncated, setTruncated] = useState(false);
+  const [{ entries, truncated }, setTail] = useState<LogTail>({ entries: [], truncated: false });
   const [logFilePath, setLogFilePath] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState(false);
   const [error, setError] = useState<string | undefined>();
@@ -90,66 +101,64 @@ export function LogsWindow() {
   }, []);
 
   const loadSnapshot = useCallback(async () => {
+    const request = ++snapshotRequest.current;
     setLoading(true);
     const result = await dispatch("logs:read", undefined);
+    if (snapshotRequest.current !== request) return;
     setLoading(false);
     if (!result.ok) {
       setError(result.error.message);
       return;
     }
     const value = result.value;
-    entriesRef.current = value.entries.slice(-MAX_RENDERED_LOG_ENTRIES);
-    lastSequenceRef.current =
-      entriesRef.current[entriesRef.current.length - 1]?.sequence ?? 0;
+    setTail(current => appendLogTail(value, current.entries));
     setLogFilePath(value.logFilePath);
-    setTruncated(
-      value.truncated || value.entries.length > MAX_RENDERED_LOG_ENTRIES
-    );
     setError(undefined);
-    setRenderVersion((v) => v + 1);
   }, []);
 
   useEffect(() => {
-    void loadSnapshot();
-  }, [loadSnapshot]);
-
-  useEffect(() => {
-    return subscribe("logs:entry", (entry) => {
-      // Paused (scrolled up / searching): drop live entries; re-following
-      // reloads the snapshot, so nothing is lost.
-      if (!followingRef.current) return;
-      if (entry.sequence <= lastSequenceRef.current) return;
-      lastSequenceRef.current = entry.sequence;
-      entriesRef.current.push(entry);
-      if (entriesRef.current.length > MAX_RENDERED_LOG_ENTRIES) {
-        entriesRef.current.splice(
-          0,
-          entriesRef.current.length - MAX_RENDERED_LOG_ENTRIES
-        );
-        setTruncated(true);
+    let frame: number | undefined;
+    let pending: LogEntry[] = [];
+    const unsubscribe = subscribe("logs:entry", (entry) => {
+      // Re-following reloads the snapshot, so paused views need no queue.
+      if (!followingRef.current || entry.sequence <= (pending.at(-1)?.sequence ?? 0)) return;
+      pending.push(entry);
+      // A minimized window can go indefinitely without a frame. Trim in
+      // chunks instead of shifting the whole buffer on every delivery.
+      if (pending.length >= 2 * MAX_RENDERED_LOG_ENTRIES) {
+        pending = pending.slice(-MAX_RENDERED_LOG_ENTRIES - 1);
       }
-      setRenderVersion((v) => v + 1);
+      frame ??= window.requestAnimationFrame(() => {
+        frame = undefined;
+        const batch = pending;
+        pending = [];
+        setTail(current => appendLogTail(current, batch));
+      });
     });
-  }, []);
+    void loadSnapshot();
+    return () => {
+      snapshotRequest.current++;
+      unsubscribe();
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+    };
+  }, [loadSnapshot]);
 
   useEffect(() => {
     if (!following) return;
     const element = viewportRef.current;
     if (element === null) return;
     element.scrollTop = element.scrollHeight;
-  }, [following, renderVersion]);
+  }, [following, entries]);
 
   const rendered = useMemo(() => {
-    const visible = entriesRef.current.filter((entry) =>
+    const visible = entries.filter((entry) =>
       selectedLevels.includes(entry.level)
     );
     return buildRenderedLogLines(
       visible.map((entry) => entry.line).join("\n"),
       query
     );
-    // renderVersion is the invalidation signal for the mutable entries buffer.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, renderVersion, selectedLevels]);
+  }, [query, entries, selectedLevels]);
 
   useEffect(() => {
     setActiveMatchIndex(0);

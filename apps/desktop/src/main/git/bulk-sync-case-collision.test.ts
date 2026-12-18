@@ -349,6 +349,25 @@ describe("bulk sync with case-distinct refs, with Git as the oracle", () => {
     expect(git(path, "symbolic-ref", tracked("HEAD"))).toBe(tracked(setting === "never" ? "stale" : "main"));
   });
 
+  it.each(["fetch", "soft-pull"] as const)("uses the last remote override before the fetch default during full %s", async mode => {
+    if (!caseInsensitive) return;
+    const single = join(root, `inherited-${mode}.git`);
+    git(root, "clone", "--bare", "--single-branch", "--branch", "main", remote, single);
+    const { path, input } = checkout(single);
+    git(path, "remote", "add", "second", single);
+    git(path, "update-ref", "refs/remotes/second/stale", base);
+    git(path, "config", "fetch.followRemoteHEAD", "always");
+    git(path, "config", "remote.second.followRemoteHEAD", "always");
+    git(path, "config", "--add", "remote.second.followRemoteHEAD", "never");
+    for (const name of ["upstream", "second"]) {
+      git(path, "symbolic-ref", `refs/remotes/${name}/HEAD`, `refs/remotes/${name}/stale`);
+    }
+    const result = await bulkSyncRepositories(systemGit, [input], { operationId: mode, mode, fetchScope: "full" });
+    expect(result.results[0]?.remotes.map(row => row.outcome)).toEqual(["fetched", "fetched"]);
+    expect(git(path, "symbolic-ref", tracked("HEAD"))).toBe(tracked("main"));
+    expect(git(path, "symbolic-ref", "refs/remotes/second/HEAD")).toBe("refs/remotes/second/stale");
+  });
+
   it("creates no default alias when the advertised default was held back", async () => {
     if (!caseInsensitive) return;
     const single = join(root, "blocked-default.git");

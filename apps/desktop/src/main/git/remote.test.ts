@@ -688,6 +688,44 @@ describe("remote ops (bare-remote fixture)", () => {
     expect(existsSync(join(cloneA, "g.txt"))).toBe(true);
   });
 
+  it.each(["equal", "ahead", "behind"] as const)(
+    "reports a fast-forward exactly when Git moves HEAD (%s)",
+    async (relation) => {
+      const { local, remote } = makeDivergedFixture();
+      if (relation === "ahead") commit(local, "mine.txt", "mine");
+      if (relation === "behind") {
+        commit(remote, "theirs.txt", "theirs");
+        git(remote, ["push"]);
+      }
+      for (const dirty of [false, true]) {
+        if (dirty) writeFileSync(join(local, "base.txt"), "edited");
+        const before = gitOut(local, ["rev-parse", "HEAD"]);
+        const result = await pullFastForward(systemGit, local);
+        const after = gitOut(local, ["rev-parse", "HEAD"]);
+        expect(result).toMatchObject({
+          ok: true, value: { fastForwarded: before !== after }
+        });
+      }
+    }
+  );
+
+  it("restores saved work when the post-merge HEAD cannot be verified", async () => {
+    const { local, remote } = makeDivergedFixture();
+    commit(remote, "theirs.txt", "theirs");
+    git(remote, ["push"]);
+    writeFileSync(join(local, "base.txt"), "edited");
+    let merged = false;
+    const result = await pullFastForward(async (args, cwd, options) => {
+      if (merged && args.join(" ") === "rev-parse --verify HEAD") {
+        throw new Error("verification unavailable");
+      }
+      if (args[0] === "merge") merged = true;
+      return systemGit(args, cwd, options);
+    }, local);
+    expect(fileText(local, "base.txt")).toBe("edited");
+    expect(result).toMatchObject({ ok: true, value: { headUnverified: true, stashed: true } });
+  });
+
   it.each(["standard", "pattern", "exact"])("tracked Pull moves only Git's upstream (%s mapping)", async (mapping) => {
     const { local, remote } = makeDivergedFixture();
     const custom = mapping !== "standard";

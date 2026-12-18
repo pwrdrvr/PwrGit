@@ -207,6 +207,7 @@ describe("reset to remote — choosing a target", () => {
       (fetchNow as HTMLButtonElement).click();
     });
     expect(dispatchMock).toHaveBeenCalledWith("remote:fetch", {
+      origin: "reset-to-remote",
       worktreeId: "worktree-1"
     });
   });
@@ -625,6 +626,7 @@ describe("reset to remote — a fork and its source", () => {
 
     await click(fetch);
     expect(dispatchMock).toHaveBeenCalledWith("remote:fetch", {
+      origin: "reset-to-remote",
       worktreeId: "worktree-1",
       remotes: ["origin", "upstream"]
     });

@@ -12,6 +12,7 @@ import { resolve } from "node:path";
 import type { CommandBus } from "../command-bus";
 import { emitEvent } from "../ipc";
 import { logMain } from "../logs";
+import { withSyncTrigger } from "./sync-audit";
 import { withResourceSource } from "../diagnostics/resource-usage";
 import type { DB } from "../persistence/db";
 import { loadBranchSelections } from "./sync-selection";
@@ -263,6 +264,7 @@ export function registerBulkSyncHandlers(
       });
     }
     const automatic = req.automatic === true;
+    const trigger = automatic ? "scheduled" : "manual";
     if (active.has(req.operationId) || (automatic && automaticProfiles.has(req.profileId))) {
       return err({
         kind: "remote",
@@ -340,10 +342,12 @@ export function registerBulkSyncHandlers(
     logMain(
       "info",
       "remote",
-      `bulk ${req.mode} started for profile ${req.profileId}: ${repos.length} repositories`
+      `bulk ${req.mode} started for profile ${req.profileId}: ${repos.length} repositories (${trigger})`
     );
     try {
-      const summary = await withResourceSource(req.mode === "fetch" ? "bulk-fetch" : "bulk-pull", () => bulkSyncRepositories(execGit, repos, {
+      const scope = req.repoIds === undefined ? "all" : "recent";
+      const summary = await withSyncTrigger(`${trigger}:bulk-${req.mode}:${scope}`, () =>
+        withResourceSource(req.mode === "fetch" ? "bulk-fetch" : "bulk-pull", () => bulkSyncRepositories(execGit, repos, {
         operationId: req.operationId,
         mode: req.mode,
         ...(bounded ? { fetchScope: "targeted" } : {}),
@@ -461,17 +465,24 @@ export function registerBulkSyncHandlers(
             // the sync menu's switch, hourly at most, a few at a time.
             tagAutoChecksFor(db).afterSync(repo.id);
           }
+          const details = [trigger];
+          if (result.automaticSyncPause) details.push(`paused=${result.automaticSyncPause.source}`);
+          // An "updated" worktree can reflect only a sibling fork push.
+          if (headMoved && result.worktrees.some(({ beforeHead, afterHead }) =>
+            beforeHead !== undefined && afterHead !== undefined && beforeHead !== afterHead
+          )) details.push("HEAD moved");
+          if (pushedFork) details.push("fork pushed");
           logMain(
             result.outcome === "failed" ? "warn" : "info",
             "remote",
-            `bulk ${req.mode} ${result.outcome} for ${repo.path}`
+            `bulk ${req.mode} ${result.outcome} for ${repo.path} (${details.join(", ")})`
           );
         }
-      }));
+      })));
       logMain(
         summary.cancelled ? "warn" : "info",
         "remote",
-        `bulk ${req.mode} finished for profile ${req.profileId}: ${summary.counts.repos.success} succeeded, ${summary.counts.repos.partial} partial, ${summary.counts.repos.skipped} skipped, ${summary.counts.repos.failed} failed, ${summary.counts.repos.cancelled} cancelled`
+        `bulk ${req.mode} finished for profile ${req.profileId}: ${summary.counts.repos.success} succeeded, ${summary.counts.repos.partial} partial, ${summary.counts.repos.skipped} skipped, ${summary.counts.repos.failed} failed, ${summary.counts.repos.cancelled} cancelled (${trigger})`
       );
       return ok(summary);
     } finally {

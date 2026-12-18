@@ -77,6 +77,20 @@ for CPU actually consumed. Sampling can miss commands and helpers that exit betw
 observations, so the reported CPU time is a lower bound. The guard runs
 independently of Troubleshooting’s optional resource recording.
 
+### Reading the sync log
+
+In Help → Logs, search for the checkout path. A manual Fetch or Pull logs
+its start and outcome. Bulk results say whether the run was manual or
+scheduled. A skipped repository with `paused=cpu` or `paused=manual` spent
+that turn paused. A manual action does not resume the schedule.
+
+For a paused checkout, `sync paused: git fetch started` records an actual
+Git process. Match its PID to the exit record. The trigger distinguishes
+a command such as `remote:pull`, a tip check such as `tip-check:selected`,
+and a bulk run such as `manual:bulk-soft-pull:recent`. A successful fetch
+can leave every ref unchanged. Check the Pull result or the branch reflog
+for movement. Git started outside PwrGit is not covered.
+
 ### Winget status investigation, December 2026
 
 A live five-minute soft-pull run for `winget-pkgs` spent at least 121 CPU-seconds
