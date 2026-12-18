@@ -125,6 +125,23 @@ describe("bulk sync and the profile's folders", () => {
       await bus.dispatch("remote:bulkSync", { profileId, operationId: "click", mode: "fetch" });
       expect(paths()).toEqual(new Set(["/repos/cool", "/repos/hot"]));
 
+      // A manual run between ticks must leave the CPU pause intact.
+      for (const automatic of [true, false, true]) {
+        vi.mocked(execGit).mockClear();
+        vi.mocked(logMain).mockClear();
+        const pull = await bus.dispatch("remote:bulkSync", {
+          ...scheduled, mode: "soft-pull", repoIds: ["hot"], automatic
+        });
+        expect(pull.ok).toBe(true);
+        expect(paths()).toEqual(new Set(automatic ? [] : ["/repos/hot"]));
+        expect(logMain).toHaveBeenCalledWith(
+          "info", "remote", expect.stringContaining(
+            automatic ? "for /repos/hot (scheduled, paused=cpu)" : "for /repos/hot (manual)"
+          )
+        );
+      }
+      vi.mocked(execGit).mockClear();
+
       expect(await bus.dispatch("remote:listAutomaticSyncPauses", { profileId })).toEqual(ok({ pauses: [
         { repoId: "hot", repoName: "hot", pausedAtMs: 1000, source: "cpu", mode: "soft-pull", cpuMs: 17_000, command: "status" }
       ] }));
@@ -463,6 +480,12 @@ describe("bulk sync fork wiring and post-sync refreshes", () => {
       mode: "soft-pull"
     });
 
+    expect(logMain).toHaveBeenCalledWith(
+      "warn", "remote", "bulk soft-pull failed for /repos/r-sync (manual, HEAD moved)"
+    );
+    expect(logMain).toHaveBeenCalledWith(
+      "info", "remote", "bulk soft-pull success for /repos/r-source (manual, fork pushed)"
+    );
     expect(refreshRepoWorktrees).toHaveBeenCalledWith("r-sync");
     expect(refreshRepoWorktrees).toHaveBeenCalledWith("r-source");
     expect(refreshRepoRemoteBranches).toHaveBeenCalledWith("r-source");
