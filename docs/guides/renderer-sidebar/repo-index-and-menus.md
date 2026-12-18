@@ -150,10 +150,15 @@ frame (`.pr-status-card.project-card`). Rules in `project-card.ts`, held by
 `project-card.property.test.ts`.
 
 - **One card for both surfaces.** `Sidebar` owns one `useProjectCard` and
-  hands its stable `trigger` to the index names and the tree rows' names, so
-  a sweep swaps cards instead of stacking them. It opens through the shared
-  hover-intent gate, **never on focus**: a keyboard walk down the index would
-  open a card per name. Its buttons skip the Tab order; every verb on it is
+  hands its stable `trigger` to the index names and the tree's repository
+  rows, so a sweep swaps cards instead of stacking them. It opens through the
+  shared hover-intent gate, **never on focus**: a keyboard walk down the index
+  would open a card per name.
+- **It never sits over the rows.** It opens beside its trigger, anchored at
+  the trigger's right edge (a tree row's edge is the sidebar's), and a press
+  on the trigger drops a pending card and closes an open one
+  (`ProjectCard.test.tsx`). Centred over a name, it covered the next row and
+  took every click E2E made after a pause. Its buttons skip the Tab order; every verb on it is
   also on the repository's ⋮ menu (Consolidate checkouts…).
 - **Read on open.** `repo:projectCard` gives the remotes (forge pages, roles,
   each mirror's state from tracking refs) and the other checkouts. Nothing is

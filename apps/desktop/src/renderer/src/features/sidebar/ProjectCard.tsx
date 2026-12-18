@@ -35,6 +35,10 @@ export type ConsolidateRequest = {
 export type ProjectCardTriggers = {
   onMouseEnter: (event: ReactMouseEvent<HTMLElement>) => void;
   onMouseLeave: (event: ReactMouseEvent<HTMLElement>) => void;
+  /** A press is for the trigger's own action (select, expand, drag), never
+   *  for the card: it drops a pending card and closes an open one, so the
+   *  card can't land over the next thing the pointer goes for. */
+  onPointerDown: () => void;
 };
 
 /** Pointer handlers for one repository's trigger: its name in the index
@@ -115,7 +119,12 @@ export function useProjectCard({
   const open = (repoId: string, target: HTMLElement): void => {
     const repo = latest.current.repos.find((candidate) => candidate.id === repoId);
     if (repo === undefined) return;
-    if (!tip.show(target, body(repo, answers.current.get(repoId) ?? null))) return;
+    // Beside the trigger, never over it: anchored at its right edge, the card
+    // opens to the right (over the tree from the index, over the main pane
+    // from a tree row), so it never hides the rows the pointer travels.
+    const rect = target.getBoundingClientRect();
+    const anchor = { x: rect.right, y: rect.top };
+    if (!tip.show(target, body(repo, answers.current.get(repoId) ?? null), anchor)) return;
     shown.current = { repoId, trigger: target };
     void dispatch("repo:projectCard", { repoId }).then((result) => {
       if (!result.ok) return;
@@ -154,7 +163,8 @@ export function useProjectCard({
             handlers().onMouseEnter(target);
           }
         },
-        onMouseLeave: (event) => handlers().onMouseLeave(event)
+        onMouseLeave: (event) => handlers().onMouseLeave(event),
+        onPointerDown: () => handlers().leave()
       };
     },
     []

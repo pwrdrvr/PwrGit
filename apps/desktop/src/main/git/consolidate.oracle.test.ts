@@ -102,8 +102,11 @@ function build(s: Scenario): Built {
   roots.push(root);
   const keptPath = join(root, "kept");
   const outPath = join(root, "outgoing");
-  execFileSync("git", ["clone", "-q", template, keptPath]);
-  execFileSync("git", ["clone", "-q", template, outPath]);
+  // autocrlf is set for the checkout itself: Git for Windows' system config
+  // turns it on, so a clone would write CRLF files that the local
+  // `core.autocrlf false` set afterwards reads as modified.
+  execFileSync("git", ["-c", "core.autocrlf=false", "clone", "-q", template, keptPath]);
+  execFileSync("git", ["-c", "core.autocrlf=false", "clone", "-q", template, outPath]);
   for (const repo of [keptPath, outPath]) configure(repo);
   git(keptPath, "remote", "set-url", "origin", "git@github.com:acme/project.git");
   git(outPath, "remote", "set-url", "origin", "git@gitlab.com:acme/project.git");

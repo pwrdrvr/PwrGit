@@ -418,24 +418,11 @@ export function RepoRow({
       }
     });
   };
-  // The name opens the project card after a rest; a cut name still shows
-  // in full at once, and the card replaces that tooltip when it opens.
-  const cutName = truncatedTooltip(tip, repo.name);
-  const card = projectCard?.(repo.id, tip.hide);
-  const nameTooltip =
-    card === undefined
-      ? cutName
-      : {
-          ...cutName,
-          onMouseEnter: (event: ReactMouseEvent<HTMLElement>) => {
-            cutName.onMouseEnter(event);
-            card.onMouseEnter(event);
-          },
-          onMouseLeave: (event: ReactMouseEvent<HTMLElement>) => {
-            cutName.onMouseLeave(event);
-            card.onMouseLeave(event);
-          }
-        };
+  // The row opens the project card after a rest (design 1b, "anchored to
+  // the row"): the card sits beside the sidebar, past the row's right edge,
+  // so it covers neither the rows below nor the row's own quick tooltips,
+  // which it leaves alone.
+  const card = projectCard?.(repo.id);
   const navigation = groupWorktreesForNavigation(
     repo.worktrees,
     sort,
@@ -856,6 +843,13 @@ export function RepoRow({
         {...(expanded ? { "aria-owns": worktreeGroupId } : {})}
         tabIndex={focusable ? 0 : -1}
         {...dragProps}
+        {...(card === undefined
+          ? {}
+          : {
+              onMouseEnter: card.onMouseEnter,
+              onMouseLeave: card.onMouseLeave,
+              onPointerDownCapture: card.onPointerDown
+            })}
         onClick={() => {
           if (isPostDragClick()) return;
           onToggleExpand();
@@ -932,7 +926,7 @@ export function RepoRow({
         <span
           ref={nameRef}
           className={`repo-row__name${containsSelection ? " is-active" : ""}`}
-          {...nameTooltip}
+          {...truncatedTooltip(tip, repo.name)}
         >
           {repo.name}
         </span>

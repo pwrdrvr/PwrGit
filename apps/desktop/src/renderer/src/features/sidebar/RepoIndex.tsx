@@ -492,6 +492,7 @@ export function RepoIndex({
                       cut.onMouseLeave(event);
                       card?.onMouseLeave(event);
                     }}
+                    onPointerDownCapture={card?.onPointerDown}
                     onFocus={(event) => {
                       setFocusedId(entry.id);
                       cut.onFocus(event);
