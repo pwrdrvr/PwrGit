@@ -150,11 +150,28 @@ export async function includeUnresolvedTrackingRefs(
   return refs;
 }
 
+/** Match config --get, including last-value precedence and bare keys. */
+export function remoteHeadMode(config: ReadonlyMap<string, readonly (string | null)[]>, remote: string): string {
+  const setting = config.get(`remote.${remote}.followremotehead`) ?? config.get("fetch.followremotehead");
+  return setting === undefined ? "create" : (setting.at(-1) ?? "").trim();
+}
+
+/** Only needed if Git could not return the scoped configuration. */
+async function readRemoteHeadMode(git: GitExec, cwd: string, remote: string): Promise<string> {
+  for (const key of [`remote.${remote}.followRemoteHEAD`, "fetch.followRemoteHEAD"]) {
+    const setting = await git(["config", "--get", key], cwd, NO_OPTIONAL_LOCKS);
+    if (!setting.ok) return "";
+    if (setting.value.exitCode === 0) return setting.value.stdout.trim();
+    if (setting.value.exitCode !== 1) return "";
+  }
+  return "create";
+}
+
 /** Create the default alias, or retarget an existing symbol in always mode.
  * Use Git's symref transaction so a concurrently installed ref keeps its name. */
 export async function followReviewedRemoteHead(
   git: GitExec, cwd: string, remote: string, advertised: { source: string; oid: string } | undefined,
-  reviewed: ReviewedRemoteFetch, local: readonly LocalTrackingRef[]
+  reviewed: ReviewedRemoteFetch, local: readonly LocalTrackingRef[], configuredMode?: string
 ): Promise<void> {
   if (advertised === undefined) return;
   const { source, oid } = advertised;
@@ -173,13 +190,7 @@ export async function followReviewedRemoteHead(
   if (existing.length > 0 &&
       (existing.length !== 1 || current?.name !== name || !current.symbolic || current.target === target)) return;
 
-  const setting = await git(["config", "--get", `remote.${remote}.followRemoteHEAD`], cwd, NO_OPTIONAL_LOCKS);
-  if (!setting.ok || ![0, 1].includes(setting.value.exitCode)) return;
-  const effective = setting.value.exitCode === 0
-    ? setting
-    : await git(["config", "--get", "fetch.followRemoteHEAD"], cwd, NO_OPTIONAL_LOCKS);
-  if (!effective.ok || ![0, 1].includes(effective.value.exitCode)) return;
-  const mode = effective.value.exitCode === 1 ? "create" : effective.value.stdout.trim();
+  const mode = configuredMode ?? await readRemoteHeadMode(git, cwd, remote);
   if (mode !== "create" && mode !== "always" && mode !== "warn" && !mode.startsWith("warn-if-not-")) return;
   let update = `symref-create ${name} ${target}`;
   if (current !== undefined) {
