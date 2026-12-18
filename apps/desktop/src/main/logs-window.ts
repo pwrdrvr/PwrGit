@@ -6,7 +6,7 @@ import {
   auxiliaryWindowChromeOptions,
   hideAuxiliaryWindowMenuBar
 } from "./auxiliary-window-chrome";
-import { emitEvent } from "./ipc";
+import { emitEventToWindow } from "./ipc";
 import { windowChrome } from "./window-chrome";
 import { applyWindowSecurityHardening } from "./window-security";
 
@@ -18,7 +18,7 @@ import { applyWindowSecurityHardening } from "./window-security";
 let logsWindow: BrowserWindow | undefined;
 
 export function forwardLogEntry(entry: LogEntry): void {
-  emitEvent("logs:entry", entry);
+  if (logsWindow) emitEventToWindow("logs:entry", entry, logsWindow);
 }
 
 export function openLogsWindow(appearance: AppAppearance): BrowserWindow {
