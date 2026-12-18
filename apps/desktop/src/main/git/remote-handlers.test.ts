@@ -981,6 +981,7 @@ describe("remote handlers", () => {
       ? bus.dispatch("remote:fetch", { worktreeId: "wt-1" })
       : bus.dispatch("remote:fetchRepo", { repoId: "repo-1", ...(scope === "repo" ? { remote: "origin" } : {}) });
 
+    vi.mocked(logMain).mockClear();
     expect((await fetch()).ok).toBe(true);
     expect(emitEvent).toHaveBeenCalledWith("graph:changed", { repoId: "repo-1" });
     vi.mocked(emitEvent).mockClear();
@@ -989,6 +990,12 @@ describe("remote handlers", () => {
     vi.mocked(fetchNamedRemote).mockResolvedValue(offline);
     vi.mocked(fetchAllRemotes).mockResolvedValue(offline);
     expect((await fetch()).ok).toBe(false);
+    const command = scope === "worktree" ? "remote:fetch" : "remote:fetchRepo";
+    const events = vi.mocked(logMain).mock.calls
+      .map(([, , message]) => String(message))
+      .filter(message => message.includes(`manual trigger=${command} `));
+    expect(events.map(message => message.split(" ")[1])).toEqual(["started", "finished", "started", "failed"]);
+    expect(events.every(message => message.includes("/repos/project"))).toBe(true);
     expect(emitEvent).not.toHaveBeenCalledWith("graph:changed", expect.anything());
   });
 
@@ -1061,13 +1068,13 @@ describe("remote handlers", () => {
     const messages = vi.mocked(logMain).mock.calls.map((call) => call[2]);
     expect(messages).toEqual(
       expect.arrayContaining([
-        "pull started /repos/project (0.0s)",
+        "pull started /repos/project (manual trigger=remote:pull 0.0s)",
         "pull phase fetching /repos/project (0.0s)",
         "pull phase inspecting/preparing local changes /repos/project (1.0s)",
         "pull phase fast-forward/checkout /repos/project (2.0s)",
         "pull phase reapplying local changes /repos/project (3.0s)",
         "pull phase refreshing/finish /repos/project (4.0s)",
-        "pull finished /repos/project: fast-forwarded, stashed changes reapplied (4.0s)"
+        "pull finished /repos/project: fast-forwarded, stashed changes reapplied (manual trigger=remote:pull 4.0s)"
       ])
     );
     expect(vi.getTimerCount()).toBe(0);

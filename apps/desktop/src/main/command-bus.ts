@@ -7,6 +7,7 @@ import {
   type Res,
   type Result
 } from "@pwrgit/shared";
+import { withSyncTrigger } from "./git/sync-audit";
 import { logMain } from "./logs";
 
 export type CommandContext = {
@@ -64,7 +65,7 @@ export class CommandBus {
       });
     }
     try {
-      const result = (await handler(req, ctx)) as Result<Res<C>, PwrGitError>;
+      const result = (await withSyncTrigger(name, () => handler(req, ctx))) as Result<Res<C>, PwrGitError>;
       // Every command failure lands in the app log — the renderer may render
       // errors small (or not at all); the Logs window must still have them.
       if (!result.ok) {

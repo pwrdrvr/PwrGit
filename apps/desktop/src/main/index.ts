@@ -93,6 +93,7 @@ import {
 } from "./git/changes-watch";
 import { registerGraphHandlers } from "./git/graph-handlers";
 import { registerRebaseHandlers } from "./git/rebase-handlers";
+import { installSyncAudit } from "./git/sync-audit";
 import { registerRemoteHandlers } from "./git/remote-handlers";
 import { tagAutoChecksFor } from "./git/tag-auto-check";
 import { registerRepoHandlers } from "./git/repo-handlers";
@@ -568,6 +569,7 @@ if (!gotSingleInstanceLock) {
     if (activeGitReflinkProbe() === null) probeReflink();
 
     const db = openDatabase(join(app.getPath("userData"), "pwrgit.db"));
+    installSyncAudit(db);
     const diagnosticsOutputRoot = join(app.getPath("userData"), "diagnostics");
     // Read once and thread it through every snapshot: `settingsSnapshot`
     // defaults this to "" and an empty version re-infers to Stable/Latest, so

@@ -1,6 +1,7 @@
 import { IterableQueueMapperSimple } from "@shutterstock/p-map-iterable";
 import { ok, type Result, type Res } from "@pwrgit/shared";
 import { VISIBLE_REPORT_CAP } from "./visible-refresh";
+import { withSyncTrigger } from "./sync-audit";
 import { withResourceSource } from "../diagnostics/resource-usage";
 
 export const REMOTE_VISIBLE_DEBOUNCE_MS = 500;
@@ -870,7 +871,8 @@ export class RemoteTipChecker {
       try {
         const request = { reason: batch.reason, userAction: batch.reason !== "periodic" };
         rawAnswers = await withResourceSource("remote-check", () =>
-          this.deps.check(entries.map((entry) => entry.id), request)
+          withSyncTrigger(`tip-check:${request.reason}`, () =>
+            this.deps.check(entries.map((entry) => entry.id), request))
         );
       } catch {
         rawAnswers = new Map(entries.map((entry) => [entry.id, ok({ status: "unavailable" })]));

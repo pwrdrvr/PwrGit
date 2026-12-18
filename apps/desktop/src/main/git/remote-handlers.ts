@@ -38,6 +38,7 @@ import { checkRemoteTips, ensureForkParentRemote } from "./auto-remote-check";
 import { fetchButtonBranches, type ButtonFetch } from "./bulk-sync";
 import { classifyAuthFailure } from "./auth-failure";
 import { buttonSelection, reconcileRemoteWatches, watchWrites } from "./sync-selection";
+import { manualSyncLabel } from "./sync-audit";
 import { AutomaticSyncPauses } from "./automatic-sync-pauses";
 import {
   addRemote,
@@ -853,19 +854,42 @@ export function registerRemoteHandlers(
   const trackingWarning = (unavailable: string[]): string =>
     `Could not fetch ${unavailable.slice(0, 3).join(", ")}${unavailable.length > 3 ? ` and ${unavailable.length - 3} more` : ""}.`;
 
+  const manualFetch = async (
+    command: "remote:fetch" | "remote:fetchRepo",
+    path: string,
+    scope: string,
+    run: () => Promise<Result<void>>,
+    remotes: () => string[]
+  ): Promise<Result<void>> => {
+    const startedAt = Date.now();
+    const label = `${manualSyncLabel(command, path)} scope=${scope}`;
+    logMain("info", "remote", `fetch started ${path} (${label})`);
+    let result: Result<void> | undefined;
+    try {
+      result = await run();
+      return result;
+    } finally {
+      const outcome = result?.ok ? "finished" : result?.error.code === "canceled" ? "canceled" : "failed";
+      const names = remotes();
+      const detail = names.length ? ` remotes=${sanitizeGitLogDetail(names.join(", "))}` : "";
+      logMain(outcome === "failed" ? "warn" : "info", "remote",
+        `fetch ${outcome} ${path} (${label}${detail} ${seconds(startedAt)})`);
+    }
+  };
+
   bus.register("remote:fetch", async (req) => {
     const live = worktreeOf(req.worktreeId);
     if (!live.ok) return live;
     const worktree = live.value;
     const repo = repoOf(worktree.repoId);
-    const startedAt = Date.now();
     // The remotes asked, for the receipt ("Fetched origin + upstream"). Empty
     // when a bare fetch let Git choose its own remote.
     let asked: string[] = [];
     const bounded = req.activeBranches && req.remotes === undefined;
     let unavailable: string[] = [];
     let selected: ButtonFetch["selected"] = [];
-    const result = await tracked(
+    const scope = bounded ? "active" : req.remotes === undefined ? "default" : "named";
+    const result = await manualFetch("remote:fetch", worktree.path, scope, () => tracked(
       {
         kind: "fetch",
         profileId: repo?.profileId ?? "",
@@ -908,15 +932,8 @@ export function registerRemoteHandlers(
         }
         return fetched;
       }
-    );
+    ), () => asked);
     if (!result.ok && !(bounded && asked.length)) return err(sanitizeRemoteError(classifyAuthFailure(result.error)));
-    if (result.ok) logMain(
-      "info",
-      "remote",
-      req.remotes === undefined
-        ? `fetched ${worktree.path} (${seconds(startedAt)})`
-        : `fetched ${req.remotes.join(", ")} for ${worktree.path} (${seconds(startedAt)})`
-    );
     refreshIdentity?.(worktree.repoId);
     if (selected.length && refresher.refreshWorktrees) void refresher.refreshWorktrees(worktree.repoId, selected);
     else refresher.refreshWorktree(req.worktreeId);
@@ -938,8 +955,8 @@ export function registerRemoteHandlers(
   bus.register("remote:fetchRepo", async (req) => {
     const repo = repoOf(req.repoId);
     if (repo === null) return err({ ...notFound, message: "repo not found" });
-    const startedAt = Date.now();
-    const result = await tracked(
+    const scope = req.remote === undefined ? "all" : "named";
+    const result = await manualFetch("remote:fetchRepo", repo.path, scope, () => tracked(
       {
         kind: "fetch",
         profileId: repo.profileId,
@@ -958,13 +975,8 @@ export function registerRemoteHandlers(
         }
         return fetched;
       }
-    );
+    ), () => req.remote === undefined ? [] : [req.remote]);
     if (!result.ok) return err(sanitizeRemoteError(classifyAuthFailure(result.error)));
-    logMain(
-      "info",
-      "remote",
-      `fetched ${req.remote ?? "all remotes"} for ${repo.path} (${seconds(startedAt)})`
-    );
     refreshIdentity?.(req.repoId);
     refresher.refreshRepoWorktrees(req.repoId);
     tipChecker.noteRepositoryChecked(req.repoId, {
@@ -1432,13 +1444,14 @@ export function registerRemoteHandlers(
     const path = worktree.path;
     const repo = repoOf(worktree.repoId);
     const startedAt = Date.now();
+    const label = manualSyncLabel(target.kind === "ref" ? "remote:syncFork" : "remote:pull", path);
     let currentPhase: PullWatchdogPhase = "starting";
     let recoveryActive = false;
     let recoveryWatchdog: PullWatchdog | undefined;
     logMain(
       "info",
       "remote",
-      `pull started ${path}${target.kind === "ref" ? ` toward ${target.label}` : ""} (${seconds(startedAt)})`
+      `pull started ${path}${target.kind === "ref" ? ` toward ${target.label}` : ""} (${label} ${seconds(startedAt)})`
     );
     const activity = activities.begin({
       kind: "pull",
@@ -1617,7 +1630,7 @@ export function registerRemoteHandlers(
         logMain(
           "error",
           "remote",
-          `pull failed ${path} during ${pullPhaseDescription(currentPhase)} after ${seconds(startedAt)}: handler exception${detail === "" ? "" : `: ${detail}`}`
+          `pull failed ${path} during ${pullPhaseDescription(currentPhase)} after ${seconds(startedAt)} (${label}): handler exception${detail === "" ? "" : `: ${detail}`}`
         );
         return err({
           kind: "remote",
@@ -1634,7 +1647,7 @@ export function registerRemoteHandlers(
         logMain(
           classified.code === "canceled" ? "info" : "error",
           "remote",
-          `pull ${classified.code === "canceled" ? "canceled" : "failed"} ${path} during ${pullPhaseDescription(currentPhase)} after ${seconds(startedAt)}: ${classified.kind}/${classified.code}${detail === "" ? "" : `: ${detail}`}`
+          `pull ${classified.code === "canceled" ? "canceled" : "failed"} ${path} during ${pullPhaseDescription(currentPhase)} after ${seconds(startedAt)} (${label}): ${classified.kind}/${classified.code}${detail === "" ? "" : `: ${detail}`}`
         );
         return err(
           safePullError(
@@ -1682,7 +1695,7 @@ export function registerRemoteHandlers(
       logMain(
         "info",
         "remote",
-        `pull finished ${path}: ${outcome}${recoveryStash === undefined ? "" : ", recovery stash kept in Stashes"} (${seconds(startedAt)})`
+        `pull finished ${path}: ${outcome}${recoveryStash === undefined ? "" : ", recovery stash kept in Stashes"} (${label} ${seconds(startedAt)})`
       );
       synced = true;
       return result;

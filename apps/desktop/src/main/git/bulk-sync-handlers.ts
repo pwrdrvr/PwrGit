@@ -12,6 +12,7 @@ import { resolve } from "node:path";
 import type { CommandBus } from "../command-bus";
 import { emitEvent } from "../ipc";
 import { logMain } from "../logs";
+import { withSyncTrigger } from "./sync-audit";
 import { withResourceSource } from "../diagnostics/resource-usage";
 import type { DB } from "../persistence/db";
 import { loadBranchSelections } from "./sync-selection";
@@ -344,7 +345,9 @@ export function registerBulkSyncHandlers(
       `bulk ${req.mode} started for profile ${req.profileId}: ${repos.length} repositories (${trigger})`
     );
     try {
-      const summary = await withResourceSource(req.mode === "fetch" ? "bulk-fetch" : "bulk-pull", () => bulkSyncRepositories(execGit, repos, {
+      const scope = req.repoIds === undefined ? "all" : "recent";
+      const summary = await withSyncTrigger(`${trigger}:bulk-${req.mode}:${scope}`, () =>
+        withResourceSource(req.mode === "fetch" ? "bulk-fetch" : "bulk-pull", () => bulkSyncRepositories(execGit, repos, {
         operationId: req.operationId,
         mode: req.mode,
         ...(bounded ? { fetchScope: "targeted" } : {}),
@@ -475,7 +478,7 @@ export function registerBulkSyncHandlers(
             `bulk ${req.mode} ${result.outcome} for ${repo.path} (${details.join(", ")})`
           );
         }
-      }));
+      })));
       logMain(
         summary.cancelled ? "warn" : "info",
         "remote",

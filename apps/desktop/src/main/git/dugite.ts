@@ -10,6 +10,7 @@ import { err, ok, type GitReflinkSupport, type PwrGitError, type Result } from "
 import { cliSearchPath } from "../forge/cli-runner";
 import { logMain } from "../logs";
 import { observeGitResources, currentResourceSource } from "../diagnostics/resource-usage";
+import { observePausedSync } from "./sync-audit";
 import { gitCpuMonitor } from "./git-cpu-monitor";
 import {
   gitLaunchCircuitBreaker,
@@ -415,13 +416,14 @@ function execFileGit(
   gitLaunchCircuitBreaker.admit(site);
   // The Git is picked once the gate opens, not when the command was asked
   // for: a command queued behind the launch check runs the build it chose.
-  return gitReady().then(() => runExecFileGit(gitLaunch(overrides), args, cwd, options));
+  return gitReady().then(() => runExecFileGit(gitLaunch(overrides), args, cwd, site, options));
 }
 
 function runExecFileGit(
   launch: GitLaunch,
   args: string[],
   cwd: string,
+  site: GitLaunchSite,
   options: {
     encoding: "utf8" | "buffer";
     signal?: AbortSignal;
@@ -442,6 +444,7 @@ function runExecFileGit(
     });
     observeGitResources(child, args);
     gitCpuMonitor.observe(child, args);
+    observePausedSync(child, site.args, site.cwd, site.purpose);
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
@@ -749,6 +752,7 @@ const runGitRecords: GitRecordExec = (args, cwd, options) =>
       });
       observeGitResources(child, invocation.args);
       gitCpuMonitor.observe(child, invocation.args);
+      observePausedSync(child, args, cwd, options.purpose);
     } catch (cause) {
       resolveResult(err(gitSpawnFailureError(cause)));
       return;
