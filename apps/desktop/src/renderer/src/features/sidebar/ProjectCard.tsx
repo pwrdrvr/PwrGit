@@ -17,6 +17,7 @@ import { CopyIcon } from "../graph/CommitContextCard";
 import { revealLabel, revealPath } from "../shell/reveal";
 import { ForgeMark } from "./ForgeMark";
 import {
+  cardFitsBeside,
   checkoutStateLabel,
   consolidateOffer,
   remoteStateLabel,
@@ -123,6 +124,7 @@ export function useProjectCard({
     // opens to the right (over the tree from the index, over the main pane
     // from a tree row), so it never hides the rows the pointer travels.
     const rect = target.getBoundingClientRect();
+    if (!cardFitsBeside(rect.right, window.innerWidth)) return;
     const anchor = { x: rect.right, y: rect.top };
     if (!tip.show(target, body(repo, answers.current.get(repoId) ?? null), anchor)) return;
     shown.current = { repoId, trigger: target };

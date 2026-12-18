@@ -1,7 +1,14 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { CheckoutRelation, ProjectCardCheckout } from "@pwrgit/shared";
-import { consolidateOffer, remoteStateLabel, splitCardPath } from "./project-card";
+import { placeViewportTooltip } from "../../lib/useViewportTooltip";
+import {
+  PROJECT_CARD_WIDTH,
+  cardFitsBeside,
+  consolidateOffer,
+  remoteStateLabel,
+  splitCardPath
+} from "./project-card";
 
 const flipped: Record<CheckoutRelation, CheckoutRelation> = {
   contains: "contained",
@@ -90,5 +97,42 @@ describe("splitCardPath", () => {
         }
       )
     );
+  });
+});
+
+describe("the project card opens beside its trigger, never over it", () => {
+  // A card the placement clamps back over its row swallows the row's clicks
+  // (CI: pinned-repos.spec.ts could not press a pin under the card). The
+  // guard and the real placement must agree: whenever the card may open, it
+  // lands wholly to the right of the trigger.
+  it("never opens where placement would cover the trigger", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 1600 }),
+        fc.integer({ min: 1, max: 900 }),
+        fc.integer({ min: 0, max: 800 }),
+        fc.integer({ min: 20, max: 40 }),
+        fc.integer({ min: 320, max: 2400 }),
+        fc.integer({ min: 300, max: 1400 }),
+        fc.integer({ min: 60, max: 600 }),
+        (left, width, top, height, viewportWidth, viewportHeight, cardHeight) => {
+          const target = { left, right: left + width, top, bottom: top + height };
+          if (!cardFitsBeside(target.right, viewportWidth)) return;
+          const placed = placeViewportTooltip({
+            target,
+            tooltip: { width: PROJECT_CARD_WIDTH, height: cardHeight },
+            viewport: { width: viewportWidth, height: viewportHeight },
+            anchor: { x: target.right, y: target.top }
+          });
+          expect(placed.left).toBeGreaterThanOrEqual(target.right);
+        }
+      )
+    );
+  });
+
+  it("opens wherever there is room beside the trigger", () => {
+    expect(cardFitsBeside(560, 1360)).toBe(true);
+    // pinned-repos' harness: the sidebar fills the window.
+    expect(cardFitsBeside(430, 430)).toBe(false);
   });
 });

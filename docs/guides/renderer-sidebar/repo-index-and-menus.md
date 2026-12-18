@@ -158,7 +158,10 @@ frame (`.pr-status-card.project-card`). Rules in `project-card.ts`, held by
   the trigger's right edge (a tree row's edge is the sidebar's), and a press
   on the trigger drops a pending card and closes an open one
   (`ProjectCard.test.tsx`). Centred over a name, it covered the next row and
-  took every click E2E made after a pause. Its buttons skip the Tab order; every verb on it is
+  took every click E2E made after a pause. Where the window has no room to the
+  trigger's right (a sidebar filling it), placement would clamp the card back
+  over the rows, so it stays shut (`cardFitsBeside`, held against
+  `placeViewportTooltip` in `project-card.property.test.ts`). Its buttons skip the Tab order; every verb on it is
   also on the repository's ⋮ menu (Consolidate checkouts…).
 - **Read on open.** `repo:projectCard` gives the remotes (forge pages, roles,
   each mirror's state from tracking refs) and the other checkouts. Nothing is

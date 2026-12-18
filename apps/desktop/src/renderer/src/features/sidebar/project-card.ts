@@ -5,6 +5,20 @@ import {
 } from "@pwrgit/shared";
 import { pathTail } from "../../lib/platform";
 
+/** `.pr-status-card`'s width, and the gap and edge padding
+ *  `placeViewportTooltip` keeps. */
+export const PROJECT_CARD_WIDTH = 272;
+const CARD_GAP = 8;
+const CARD_PADDING = 12;
+
+/** The card opens beside its trigger or not at all. Where the window has no
+ *  room to the trigger's right (a sidebar filling the window), placement
+ *  would clamp the card back over the rows and swallow their clicks, so it
+ *  stays shut; the row's own name tooltip still answers. */
+export function cardFitsBeside(triggerRight: number, viewportWidth: number): boolean {
+  return triggerRight + CARD_GAP + PROJECT_CARD_WIDTH + CARD_PADDING <= viewportWidth;
+}
+
 /** A path split for middle truncation: the head gives way first, so the
  *  folder name stays readable (PwrAgnt's `splitProjectPath`). */
 export function splitCardPath(path: string): { head: string; tail: string } {

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { cp, mkdir, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, open, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import {
   err,
@@ -632,7 +632,7 @@ export async function consolidate(
       if (worktree.renamedTo !== undefined) {
         await writeFile(join(to, "HEAD"), `ref: refs/heads/${worktree.renamedTo}\n`);
       }
-      await writeFile(join(worktree.path, ".git"), `gitdir: ${to.replaceAll("\\", "/")}\n`);
+      await rewriteInPlace(join(worktree.path, ".git"), `gitdir: ${to.replaceAll("\\", "/")}\n`);
       await run(git, ["worktree", "repair", worktree.path], kept.path);
       const arrived = await commonDir(git, worktree.path);
       if (!arrived.ok || arrived.value !== keptCommon) {
@@ -677,4 +677,20 @@ async function clearNamespace(git: GitExec, cwd: string): Promise<void> {
   const refs = await run(git, ["for-each-ref", "--format=delete %(refname)", NAMESPACE], cwd);
   if (!refs.ok || refs.value.code !== 0 || refs.value.stdout.trim() === "") return;
   await run(git, ["update-ref", "--stdin"], cwd, refs.value.stdout);
+}
+
+/**
+ * Overwrite a file that already exists without recreating it. Git for Windows
+ * marks a linked worktree's `.git` file hidden, and Windows refuses to open a
+ * hidden file with CREATE_ALWAYS (`writeFile`'s "w"), so that fails with EPERM.
+ * "r+" opens the existing file, which a hidden attribute does not block.
+ */
+async function rewriteInPlace(path: string, content: string): Promise<void> {
+  const handle = await open(path, "r+");
+  try {
+    await handle.truncate(0);
+    await handle.write(content, 0, "utf8");
+  } finally {
+    await handle.close();
+  }
 }
