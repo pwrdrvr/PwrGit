@@ -1490,6 +1490,7 @@ export function RepoRefsModal({
         return false;
       }
       const fetched = await dispatch("remote:fetchRepo", {
+        origin: "add-fork-parent",
         repoId: repo.id,
         remote: added.value.name
       });

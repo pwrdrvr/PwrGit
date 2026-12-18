@@ -38,7 +38,7 @@ import { checkRemoteTips, ensureForkParentRemote } from "./auto-remote-check";
 import { fetchButtonBranches, type ButtonFetch } from "./bulk-sync";
 import { classifyAuthFailure } from "./auth-failure";
 import { buttonSelection, reconcileRemoteWatches, watchWrites } from "./sync-selection";
-import { manualSyncLabel } from "./sync-audit";
+import { manualSyncLabel, withSyncTrigger } from "./sync-audit";
 import { AutomaticSyncPauses } from "./automatic-sync-pauses";
 import {
   addRemote,
@@ -855,18 +855,22 @@ export function registerRemoteHandlers(
     `Could not fetch ${unavailable.slice(0, 3).join(", ")}${unavailable.length > 3 ? ` and ${unavailable.length - 3} more` : ""}.`;
 
   const manualFetch = async (
-    command: "remote:fetch" | "remote:fetchRepo",
-    path: string,
-    scope: string,
-    run: () => Promise<Result<void>>,
-    remotes: () => string[]
+    { command, origin, path, scope, remotes }: {
+      command: "remote:fetch" | "remote:fetchRepo";
+      origin: "reset-to-remote" | "add-fork-parent" | undefined;
+      path: string;
+      scope: "active" | "default" | "named" | "all";
+      remotes: () => string[];
+    },
+    run: () => Promise<Result<void>>
   ): Promise<Result<void>> => {
     const startedAt = Date.now();
-    const label = `${manualSyncLabel(command, path)} scope=${scope}`;
+    const trigger = origin ? `${command} origin=${origin}` : command;
+    const label = `${manualSyncLabel(trigger, path)} scope=${scope}`;
     logMain("info", "remote", `fetch started ${path} (${label})`);
     let result: Result<void> | undefined;
     try {
-      result = await run();
+      result = await withSyncTrigger(trigger, run);
       return result;
     } finally {
       const outcome = result?.ok ? "finished" : result?.error.code === "canceled" ? "canceled" : "failed";
@@ -889,7 +893,7 @@ export function registerRemoteHandlers(
     let unavailable: string[] = [];
     let selected: ButtonFetch["selected"] = [];
     const scope = bounded ? "active" : req.remotes === undefined ? "default" : "named";
-    const result = await manualFetch("remote:fetch", worktree.path, scope, () => tracked(
+    const run = () => tracked(
       {
         kind: "fetch",
         profileId: repo?.profileId ?? "",
@@ -932,7 +936,14 @@ export function registerRemoteHandlers(
         }
         return fetched;
       }
-    ), () => asked);
+    );
+    const result = await manualFetch({
+      command: "remote:fetch",
+      origin: req.origin === "reset-to-remote" ? req.origin : undefined,
+      path: worktree.path,
+      scope,
+      remotes: () => asked
+    }, run);
     if (!result.ok && !(bounded && asked.length)) return err(sanitizeRemoteError(classifyAuthFailure(result.error)));
     refreshIdentity?.(worktree.repoId);
     if (selected.length && refresher.refreshWorktrees) void refresher.refreshWorktrees(worktree.repoId, selected);
@@ -956,7 +967,7 @@ export function registerRemoteHandlers(
     const repo = repoOf(req.repoId);
     if (repo === null) return err({ ...notFound, message: "repo not found" });
     const scope = req.remote === undefined ? "all" : "named";
-    const result = await manualFetch("remote:fetchRepo", repo.path, scope, () => tracked(
+    const run = () => tracked(
       {
         kind: "fetch",
         profileId: repo.profileId,
@@ -975,7 +986,14 @@ export function registerRemoteHandlers(
         }
         return fetched;
       }
-    ), () => req.remote === undefined ? [] : [req.remote]);
+    );
+    const result = await manualFetch({
+      command: "remote:fetchRepo",
+      origin: req.origin === "add-fork-parent" ? req.origin : undefined,
+      path: repo.path,
+      scope,
+      remotes: () => req.remote === undefined ? [] : [req.remote]
+    }, run);
     if (!result.ok) return err(sanitizeRemoteError(classifyAuthFailure(result.error)));
     refreshIdentity?.(req.repoId);
     refresher.refreshRepoWorktrees(req.repoId);

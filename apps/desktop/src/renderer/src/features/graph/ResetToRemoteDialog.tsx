@@ -352,6 +352,7 @@ export function ResetToRemoteDialog({
     setBusy("fetch");
     setError(null);
     const result = await dispatch("remote:fetch", {
+      origin: "reset-to-remote",
       worktreeId: worktree.id,
       ...(coverage.remotes === undefined ? {} : { remotes: coverage.remotes })
     });

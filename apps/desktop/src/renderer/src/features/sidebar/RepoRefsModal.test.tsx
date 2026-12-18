@@ -173,6 +173,7 @@ describe("fork parent remote offer", () => {
       name: "upstream"
     });
     expect(dispatchMock).toHaveBeenCalledWith("remote:fetchRepo", {
+      origin: "add-fork-parent",
       repoId: "repo-1",
       remote: "upstream"
     });

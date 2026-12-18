@@ -996,6 +996,15 @@ describe("remote handlers", () => {
       .filter(message => message.includes(`manual trigger=${command} `));
     expect(events.map(message => message.split(" ")[1])).toEqual(["started", "finished", "started", "failed"]);
     expect(events.every(message => message.includes("/repos/project"))).toBe(true);
+    if (scope === "worktree") {
+      await bus.dispatch("remote:fetch", { worktreeId: "wt-1", origin: "reset-to-remote" });
+      expect(logMain).toHaveBeenCalledWith("info", "remote",
+        expect.stringContaining("trigger=remote:fetch origin=reset-to-remote"));
+    } else if (scope === "repo") {
+      await bus.dispatch("remote:fetchRepo", { repoId: "repo-1", remote: "origin", origin: "add-fork-parent" });
+      expect(logMain).toHaveBeenCalledWith("info", "remote",
+        expect.stringContaining("trigger=remote:fetchRepo origin=add-fork-parent"));
+    }
     expect(emitEvent).not.toHaveBeenCalledWith("graph:changed", expect.anything());
   });
 
