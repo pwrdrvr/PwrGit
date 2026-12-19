@@ -5,6 +5,7 @@ import { join } from "node:path";
 import fc from "fast-check";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { consolidate, planConsolidation, type ConsolidationSide } from "./consolidate";
+import type { GitExec } from "./dugite";
 import { createSystemGit } from "./test-support/system-git";
 
 // Rule (design/Project Card, Mirrors and Consolidation - UX Review.dc.html,
@@ -309,4 +310,51 @@ it("refuses a stale plan and a dirty outgoing checkout, and changes nothing", as
   expect(refused.ok ? "ok" : refused.error.code).toBe("consolidation_blocked");
   expect(git(built.kept.path, "remote")).toBe("origin");
   expect(existsSync(built.outgoing.path)).toBe(true);
+});
+
+it.each(["worktree list", "refs/heads", "refs/tags", "stash list", "--is-shallow-repository", "--is-bare-repository"])(
+  "refuses an incomplete consolidation inventory when Git fails reading %s", async operation => {
+    const { kept, outgoing } = build({ outgoingMain: "behind", branches: [], worktrees: [], keptHolds: null, stashes: 1 });
+    const plan = await planConsolidation(systemGit, kept, outgoing);
+    if (!plan.ok) throw new Error(plan.error.message);
+    let failed = false;
+    let trashed = false;
+    const faultyGit: GitExec = async (args, cwd, options) => {
+      const matches = operation.startsWith("refs/")
+        ? args[0] === "for-each-ref" && args.includes(operation)
+        : args.join(" ").includes(operation);
+      if (cwd === outgoing.path && matches) {
+        failed = true;
+        return { ok: true, value: { exitCode: 128, stdout: "", stderr: "simulated read failure" } };
+      }
+      return systemGit(args, cwd, options);
+    };
+    const reviewed = await planConsolidation(faultyGit, kept, outgoing);
+    const result = await consolidate(faultyGit, kept, outgoing, plan.value.plan.token,
+      { mirror: false }, { trash: async () => { trashed = true; } });
+    expect(failed).toBe(true);
+    expect(reviewed.ok).toBe(false);
+    expect(result.ok).toBe(false);
+    expect(trashed).toBe(false);
+    expect(git(kept.path, "remote")).toBe("origin");
+  }
+);
+
+it.each(["tag", "stash"])("rejects replacing a %s between review and apply even when counts agree", async kind => {
+  const { kept, outgoing } = build({ outgoingMain: "behind", branches: [], worktrees: [], keptHolds: null, stashes: 1 });
+  git(outgoing.path, "tag", "reviewed");
+  const plan = await planConsolidation(systemGit, kept, outgoing);
+  if (!plan.ok) throw new Error(plan.error.message);
+  if (kind === "tag") git(outgoing.path, "tag", "-f", "reviewed", "HEAD~1");
+  else {
+    git(outgoing.path, "stash", "drop");
+    writeFileSync(join(outgoing.path, "a.txt"), "replacement\n");
+    git(outgoing.path, "stash", "push", "-qm", "replacement");
+  }
+  let trashed = false;
+  const result = await consolidate(systemGit, kept, outgoing, plan.value.plan.token, { mirror: false },
+    { trash: async () => { trashed = true; } });
+  expect(result.ok ? "applied" : result.error.code).toBe("consolidation_stale");
+  expect(trashed).toBe(false);
+  expect(git(kept.path, "remote")).toBe("origin");
 });

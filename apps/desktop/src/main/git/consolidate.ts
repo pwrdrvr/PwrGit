@@ -119,16 +119,16 @@ async function count(git: GitExec, cwd: string, range: string): Promise<number |
 }
 
 /** `name → sha` for every ref under `prefix`, short names stripped of it. */
-async function refMap(git: GitExec, cwd: string, prefix: string): Promise<Map<string, string>> {
-  const out = await run(git, ["for-each-ref", "--format=%(refname)%00%(objectname)", prefix], cwd);
+async function refMap(git: GitExec, cwd: string, prefix: string): Promise<Result<Map<string, string>>> {
+  const out = await must(git, ["for-each-ref", "--format=%(refname)%00%(objectname)", prefix], cwd);
   const map = new Map<string, string>();
-  if (!out.ok || out.value.code !== 0) return map;
-  for (const line of out.value.stdout.split("\n")) {
+  if (!out.ok) return out;
+  for (const line of out.value.split("\n")) {
     const [ref, sha] = line.split("\0");
     if (ref === undefined || sha === undefined || !ref.startsWith(`${prefix}/`)) continue;
     map.set(ref.slice(prefix.length + 1), sha);
   }
-  return map;
+  return ok(map);
 }
 
 /** The checkout's default branch and its tip: origin's HEAD when known, else
@@ -194,12 +194,12 @@ export async function checkoutRelation(
 
 type ListedWorktree = { path: string; head: string; branch: string | null; prunable: boolean };
 
-async function listWorktreeEntries(git: GitExec, cwd: string): Promise<ListedWorktree[]> {
-  const out = await run(git, ["worktree", "list", "--porcelain"], cwd);
-  if (!out.ok || out.value.code !== 0) return [];
+async function listWorktreeEntries(git: GitExec, cwd: string): Promise<Result<ListedWorktree[]>> {
+  const out = await must(git, ["worktree", "list", "--porcelain"], cwd);
+  if (!out.ok) return out;
   const entries: ListedWorktree[] = [];
   let current: ListedWorktree | null = null;
-  for (const line of out.value.stdout.split("\n")) {
+  for (const line of out.value.split("\n")) {
     if (line.startsWith("worktree ")) {
       current = { path: line.slice("worktree ".length), head: "", branch: null, prunable: false };
       entries.push(current);
@@ -211,7 +211,7 @@ async function listWorktreeEntries(git: GitExec, cwd: string): Promise<ListedWor
       current.prunable = true;
     }
   }
-  return entries;
+  return entries.length ? ok(entries) : err(failure("Git returned no worktrees."));
 }
 
 async function inProgress(gitDir: string): Promise<boolean> {
@@ -244,6 +244,7 @@ async function localEmail(git: GitExec, cwd: string): Promise<string | null> {
 }
 
 type PlanDetail = {
+  stashes: Array<{ sha: string; message: string }>;
   endpoints: RemoteEndpoint[];
   plan: ConsolidationPlan;
   keptCommon: string;
@@ -278,8 +279,9 @@ export async function planConsolidation(
       path: outgoing.path
     });
   }
-  const bare = await run(git, ["rev-parse", "--is-bare-repository"], outgoing.path);
-  if (bare.ok && bare.value.stdout.trim() === "true") {
+  const bare = await must(git, ["rev-parse", "--is-bare-repository"], outgoing.path);
+  if (!bare.ok) return bare;
+  if (bare.value.trim() === "true") {
     blockers.push({ code: "bare", message: `${outgoing.path} is a bare repository.` });
   }
 
@@ -327,10 +329,14 @@ export async function planConsolidation(
   const label = mirrorCandidate ?? basename(outgoing.path).toLowerCase().replace(/[^a-z0-9._-]+/g, "-");
 
   // ---- worktrees
-  const [keptTrees, outTrees] = await Promise.all([
+  const [keptTreesRead, outTreesRead] = await Promise.all([
     listWorktreeEntries(git, kept.path),
     listWorktreeEntries(git, outgoing.path)
   ]);
+  if (!keptTreesRead.ok) return keptTreesRead;
+  if (!outTreesRead.ok) return outTreesRead;
+  const keptTrees = keptTreesRead.value;
+  const outTrees = outTreesRead.value;
   const outMain = outTrees[0];
   const moving = outTrees.slice(1).filter((entry) => !entry.prunable);
   const adminDirs = new Map<string, string>();
@@ -352,8 +358,9 @@ export async function planConsolidation(
         path: entry.path
       });
     }
-    const unmerged = await run(git, ["ls-files", "--unmerged"], entry.path);
-    if (unmerged.ok && unmerged.value.stdout.trim() !== "") {
+    const unmerged = await must(git, ["ls-files", "--unmerged"], entry.path);
+    if (!unmerged.ok) return unmerged;
+    if (unmerged.value.trim() !== "") {
       blockers.push({
         code: "unmerged_index",
         message: `${entry.path} has unresolved conflicts.`,
@@ -383,16 +390,21 @@ export async function planConsolidation(
   if (await exists(join(outgoingCommon.value, "modules")) || await exists(join(outgoing.path, ".gitmodules"))) {
     blockers.push({ code: "submodules", message: "Checkouts with submodules are not consolidated yet." });
   }
-  const shallow = await run(git, ["rev-parse", "--is-shallow-repository"], outgoing.path);
-  if (shallow.ok && shallow.value.stdout.trim() === "true") {
+  const shallow = await must(git, ["rev-parse", "--is-shallow-repository"], outgoing.path);
+  if (!shallow.ok) return shallow;
+  if (shallow.value.trim() === "true") {
     blockers.push({ code: "shallow", message: `${outgoing.path} has only recent history. Fetch its full history first.` });
   }
 
   // ---- branches
-  const [keptHeads, outHeads] = await Promise.all([
+  const [keptHeadsRead, outHeadsRead] = await Promise.all([
     refMap(git, kept.path, "refs/heads"),
     refMap(git, outgoing.path, "refs/heads")
   ]);
+  if (!keptHeadsRead.ok) return keptHeadsRead;
+  if (!outHeadsRead.ok) return outHeadsRead;
+  const keptHeads = keptHeadsRead.value;
+  const outHeads = outHeadsRead.value;
   const kin = new Map<string, BranchKinship>();
   for (const [name, sha] of outHeads) {
     const keptSha = keptHeads.get(name);
@@ -425,15 +437,21 @@ export async function planConsolidation(
   });
 
   // ---- tags, stashes, LFS, identity
-  const [keptTags, outTags] = await Promise.all([
+  const [keptTagsRead, outTagsRead] = await Promise.all([
     refMap(git, kept.path, "refs/tags"),
     refMap(git, outgoing.path, "refs/tags")
   ]);
+  if (!keptTagsRead.ok) return keptTagsRead;
+  if (!outTagsRead.ok) return outTagsRead;
+  const keptTags = keptTagsRead.value;
+  const outTags = outTagsRead.value;
   const tags = [...outTags.keys()].filter((name) => !keptTags.has(name));
-  const stashList = await run(git, ["stash", "list", "--format=%H"], outgoing.path);
-  const stashes = stashList.ok && stashList.value.code === 0
-    ? stashList.value.stdout.split("\n").filter((line) => line.trim() !== "").length
-    : 0;
+  const stashList = await must(git, ["stash", "list", "--format=%H%x00%gs"], outgoing.path);
+  if (!stashList.ok) return stashList;
+  const stashes = stashList.value.split("\n").filter(Boolean).map(line => {
+    const [sha, message] = line.split("\0");
+    return { sha: sha!, message: message ?? "" };
+  });
   const lfsObjects = await countFiles(join(outgoingCommon.value, "lfs", "objects"));
   const [keptEmail, outEmail] = await Promise.all([localEmail(git, kept.path), localEmail(git, outgoing.path)]);
 
@@ -445,15 +463,21 @@ export async function planConsolidation(
     remotes,
     branches,
     tags: tags.length,
-    stashes,
+    stashes: stashes.length,
     worktrees,
     lfsObjects,
     ...(keptEmail !== outEmail && outEmail !== null ? { identity: { kept: keptEmail, outgoing: outEmail } } : {}),
     ...(mirrorCandidate === undefined ? {} : { mirrorCandidate }),
     blockers
   };
-  const token = createHash("sha256").update(JSON.stringify([body, keptRemotes.value, outRemotes.value])).digest("hex").slice(0, 32);
+  // Counts are enough for display. Replacements with the same count must
+  // still invalidate a review before anything moves.
+  const token = createHash("sha256").update(JSON.stringify([
+    body, keptRemotes.value, outRemotes.value, [...remoteHeads],
+    tags.map(name => [name, outTags.get(name)]), stashes.map(stash => stash.sha)
+  ])).digest("hex").slice(0, 32);
   return ok({
+    stashes,
     endpoints: outRemotes.value,
     plan: { token, ...body },
     keptCommon: keptCommon.value,
@@ -552,13 +576,7 @@ export async function consolidate(
       outRefs.push(`update ${NAMESPACE}/head/${worktree.id} ${worktree.head}`);
     }
   }
-  const stashList = await run(git, ["stash", "list", "--format=%H%x00%gs"], outgoing.path);
-  const stashes = stashList.ok && stashList.value.code === 0
-    ? stashList.value.stdout.split("\n").filter((line) => line !== "").map((line) => {
-        const [sha, message] = line.split("\0");
-        return { sha: sha!, message: message ?? "" };
-      })
-    : [];
+  const { stashes } = planned.value;
   stashes.forEach((stash, index) => outRefs.push(`update ${NAMESPACE}/stash/${index} ${stash.sha}`));
   if (outRefs.length > 0) {
     const wrote = await must(git, ["update-ref", "--stdin"], outgoing.path, `${outRefs.join("\n")}\n`);
