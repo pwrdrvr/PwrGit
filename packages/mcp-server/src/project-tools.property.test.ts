@@ -49,6 +49,16 @@ it("every project mutation needs its own grant, even with all other grants", asy
       expect(mutate).toHaveBeenCalledOnce();
       mutate.mockClear();
     }
+    // A plan read cannot be reused across sessions, or to enable a
+    // mirror with only consolidation access.
+    await call("consolidation_plan", pair);
+    const sessionId = auth.sessionId;
+    auth.sessionId = "other";
+    expect((await call("consolidate", writes[0][2])).isError).toBe(true);
+    auth.sessionId = sessionId;
+    auth.capabilities = ["repository.metadata.read", "repository.consolidate"];
+    expect(JSON.stringify(await call("consolidate", { ...writes[0][2], mirror: true }))).toContain("repository.remote.mirror");
+    auth.capabilities = MCP_AGENT_CAPABILITIES;
     for (const url of ["https://user:secret@host/repo", "ssh://git:secret@host/repo", "https://host/repo?token=secret", "ext::command"]) {
       for (const key of ["fetchUrl", "pushUrl"]) {
         const response = await call("remote_add", { ...add, [key]: url });

@@ -66,13 +66,17 @@ export function registerConsolidationHandlers(bus: CommandBus, deps: Consolidati
     const mirrors = readMirrorRemotes(db, repo.id);
     const prefs = readForkSyncPrefs(db, repo.id);
     const tags = readTagVisibility(db, repo.id);
+    const forgeHosts = hosts();
     const eligibility = repoForkSyncEligibility(endpoints.value, {
-      identity: deps.readIdentity?.(repo.id), remoteIdentities: readRemoteIdentities(db, repo.id), prefs, hosts: hosts()
+      identity: deps.readIdentity?.(repo.id),
+      remoteIdentities: readRemoteIdentities(db, repo.id),
+      prefs,
+      hosts: forgeHosts
     });
     const sourceHead = await symref(git, repo.path, "origin");
     const remotes: ProjectCardRemote[] = [];
     for (const endpoint of endpoints.value) {
-      const parsed = parseForgeRemote(endpoint.fetchUrl, hosts());
+      const parsed = parseForgeRemote(endpoint.fetchUrl, forgeHosts);
       const role: ProjectCardRemote["role"] = endpoint.name === "origin"
         ? "origin"
         : mirrors.has(endpoint.name)
@@ -86,7 +90,7 @@ export function registerConsolidationHandlers(bus: CommandBus, deps: Consolidati
           pushUrls: endpoint.pushUrls ?? [endpoint.pushUrl],
           fork: sync?.parent !== undefined || sync?.root !== undefined,
           forkSyncEligible: sync?.eligible === true || role === "mirror",
-          forkSyncEnabled: sync?.eligible ? sync.enabled : prefs.get(endpoint.name) ?? role === "mirror",
+          forkSyncEnabled: sync?.eligible ? sync.enabled : (prefs.get(endpoint.name) ?? role === "mirror"),
           tagMode: tags.get(endpoint.name)?.mode ?? "show"
         },
         name: endpoint.name,

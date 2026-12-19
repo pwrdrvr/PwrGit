@@ -12,6 +12,7 @@ import { ProfileService } from "../profiles/profile-service";
 import { registerConsolidationHandlers } from "../git/consolidation-handlers";
 import { registerRemoteHandlers } from "../git/remote-handlers";
 import { hashId, RepoIndexer } from "../git/repo-indexer";
+import { writeRemoteIdentity } from "../git/fork-sync-remotes";
 import { duplicateProjects, indexDuplicateRelations } from "../git/duplicate-index";
 import { WorktreeOperationQueue } from "../git/worktree-operation-queue";
 import { createSystemGit } from "../git/test-support/system-git";
@@ -95,7 +96,7 @@ it("MCP uses live Git for plans, changes nothing on stale or blocked attempts, a
     }
     await indexDuplicateRelations(db, exec, profileId);
     expect(await call("duplicate_checkouts", { profileId })).toMatchObject({
-      projects: [{ preferredKeeper: "a", checkouts: [{ worktrees: 1 }, { repoId: "b", relation: "contained" }] }]
+      projects: [{ preferredKeeper: "a", checkouts: [{ worktrees: 1, relation: "contains" }, { repoId: "b", relation: "contained" }] }]
     });
     const repoId = "a";
     const pair = { keptRepoId: "a", outgoingRepoId: "b" };
@@ -117,6 +118,12 @@ it("MCP uses live Git for plans, changes nothing on stale or blocked attempts, a
     expect(blocked.blockers).toMatchObject([{ code: "dirty_checkout" }]);
     await refuse(blocked.token);
     rmSync(join(b, "dirty"));
+    const beforePushChange = await plan();
+    await git(b, "remote", "set-url", "--push", "origin", "https://github.com/team/another");
+    await refuse(beforePushChange.token);
+    await git(b, "remote", "set-url", "--push", "origin", "https://secret@github.com/team/another");
+    expect((await plan()).blockers).toMatchObject([{ code: "unsupported_remote_url" }]);
+    await git(b, "config", "--unset-all", "remote.origin.pushurl");
     const ready = await plan();
     expect(await call("consolidate", { ...pair, token: ready.token, mirror: true })).toMatchObject({ trashed: true, mirror: "gitlab" });
     expect(existsSync(b)).toBe(false);
@@ -126,7 +133,14 @@ it("MCP uses live Git for plans, changes nothing on stale or blocked attempts, a
     const config = { repoId, remote: "gitlab" };
     const remotes = async () => (await call("remotes", { repoId })).remotes;
     expect(await remotes()).toContainEqual(expect.objectContaining({ role: "mirror", mirrorState: { kind: "unfetched" } }));
+    await git(a, "update-ref", "refs/remotes/origin/main", "HEAD");
+    await git(a, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    expect(await remotes()).toContainEqual(expect.objectContaining({ mirrorState: { kind: "behind", behind: 1 } }));
+    await git(a, "update-ref", "refs/remotes/gitlab/main", "HEAD");
+    expect(await remotes()).toContainEqual(expect.objectContaining({ mirrorState: { kind: "in_sync" } }));
+    writeRemoteIdentity(db, repoId, { hostname: "gitlab.com", nameWithOwner: "team/project", parent: "other/project" });
     await call("remote_set_mirror", { ...config, mirror: false });
+    expect(await remotes()).toContainEqual(expect.objectContaining({ name: "gitlab", role: "fork" }));
     await call("remote_set_mirror", { ...config, mirror: true });
     await call("remote_set_fork_sync", { ...config, enabled: false });
     await call("remote_set_tag_visibility", { ...config, mode: "hide" });

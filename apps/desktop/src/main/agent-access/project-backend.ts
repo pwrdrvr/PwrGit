@@ -43,8 +43,18 @@ export function createProjectBackend(db: DB, bus: CommandBus): NonNullable<AppBa
     async plan(input) {
       const { token, kept, outgoing, relation, counts, remotes, branches, tags, stashes,
         worktrees, lfsObjects, mirrorCandidate, blockers } = unwrap(await bus.dispatch("repo:planConsolidation", input));
-      return { token, kept, outgoing, relation, counts, branches, tags, stashes, worktrees,
-        lfsObjects, mirrorCandidate, blockers, remotes: remotes.map(r => ({ ...r, fetchUrl: redact(r.fetchUrl) })) };
+      const unsafe = remotes.some(r => r.kind === "add" &&
+        ![r.fetchUrl, ...(r.pushUrls ?? [])].every(safeProjectUrl));
+      return {
+        token, kept, outgoing, relation, counts, branches, tags, stashes, worktrees, lfsObjects, mirrorCandidate,
+        blockers: unsafe ? [...blockers, {
+          code: "unsupported_remote_url",
+          message: "Use credential-free HTTPS or Git SSH URLs for all fetch and push destinations before consolidating."
+        }] : blockers,
+        remotes: remotes.map(r => ({
+          name: r.name, as: r.as, kind: r.kind, fetchUrl: redact(r.fetchUrl), pushUrls: r.pushUrls?.map(redact)
+        }))
+      };
     },
     async consolidate(input, check) {
       return unwrap(await bus.dispatch("repo:consolidate", input, {

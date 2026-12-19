@@ -12,8 +12,9 @@ import { logMain } from "./logs";
 
 export type CommandContext = {
   signal?: AbortSignal;
-  /** Desktop-only MCP grant check immediately before a remote fork write. */
+  /** Recheck the MCP grant inside both repository locks, before any write. */
   authorizeConsolidation?: (paths: string[], urls: string[]) => Promise<void>;
+  /** Desktop-only MCP grant check immediately before a remote fork write. */
   authorizeFork?: () => Promise<void>;
   /** Desktop-only MCP grant check immediately before a sparse-checkout apply. */
   authorizeSparseApply?: (

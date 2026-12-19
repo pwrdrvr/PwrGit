@@ -50,17 +50,23 @@ export function registerProjectTools(mcp: McpServer, backend: AppProjects, auth:
     return auth.authorize({ capabilities, repositoryPaths });
   };
   mcp.registerTool("pwrgit_app_duplicate_checkouts", {
-    description: "List visible duplicate projects in one profile. Relations compare each checkout to referenceRepoId from background indexing. Review a live plan before acting.",
+    description: "List visible duplicate projects in one profile. Relations compare each checkout to comparedToRepoId from background indexing. Null means no comparison is available. Review a live plan before acting.",
     inputSchema: { profileId: id }, annotations: readonly
   }, async ({ profileId }) => {
-    await auth.authorize({ capabilities: [read] });
+    const session = await auth.authorize({ capabilities: [read] });
+    const paths: string[] = [];
     const projects = await backend.duplicates(profileId, async path => {
-      try { await auth.authorize({ capabilities: [read], repositoryPaths: [path] }); return true; }
+      try {
+        if (session.repositoryRoots !== null) await auth.authorize({ capabilities: [read], repositoryPaths: [path] });
+        paths.push(path);
+        return true;
+      }
       catch (error) {
         if (error instanceof McpAccessError && error.code === "repository_outside_scope") return false;
         throw error;
       }
     });
+    await auth.authorize({ capabilities: [read], repositoryPaths: paths });
     return result({ profileId, projects });
   });
   mcp.registerTool("pwrgit_app_remotes", {

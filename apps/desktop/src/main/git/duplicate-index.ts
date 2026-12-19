@@ -73,7 +73,17 @@ export async function duplicateProjects(db: DB, profileId: string, permitted: (p
       else if (keeper && preferredKeeper(relation, row, keeper) === row.id) keeper = row;
       checkouts.push({ repoId: row.id, path: row.path, worktrees: row.worktrees, relation });
     }
-    projects.push({ rootCommit, referenceRepoId: reference.id, preferredKeeper: keeper?.id ?? null, checkouts });
+    // Give the reference a meaningful comparison too, against its first
+    // visible peer. Each row names the checkout it is compared to.
+    const peer = checkouts.find(row => row.repoId !== reference.id)!;
+    const inverse = peer.relation === "contained" ? "contains"
+      : peer.relation === "contains" ? "contained" : peer.relation;
+    projects.push({
+      rootCommit, preferredKeeper: keeper?.id ?? null,
+      checkouts: checkouts.map(row => row.repoId === reference.id
+        ? { ...row, relation: inverse, comparedToRepoId: peer.repoId }
+        : { ...row, comparedToRepoId: reference.id })
+    });
   }
   return projects;
 }

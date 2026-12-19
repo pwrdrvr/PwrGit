@@ -97,6 +97,7 @@ export type ConsolidationRemote = {
   /** Its name in the kept checkout. */
   as: string;
   fetchUrl: string;
+  pushUrls?: string[];
   /** `exists`: the kept checkout already has a remote for that URL. */
   kind: "add" | "exists";
 };

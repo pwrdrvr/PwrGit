@@ -308,7 +308,10 @@ export async function planConsolidation(
     }
     const as = taken.has(remote.name) ? remoteNameForHost(remote.fetchUrl, taken, hosts) : remote.name;
     taken.add(as);
-    remotes.push({ name: remote.name, as, fetchUrl: remote.fetchUrl, kind: "add" });
+    remotes.push({
+      name: remote.name, as, fetchUrl: remote.fetchUrl, kind: "add",
+      pushUrls: remote.pushUrls ?? [remote.pushUrl]
+    });
     const head = await run(git, ["symbolic-ref", "--quiet", `refs/remotes/${remote.name}/HEAD`], outgoing.path);
     const target = head.ok && head.value.code === 0 ? head.value.stdout.trim() : "";
     if (target.startsWith(`refs/remotes/${remote.name}/`)) {
