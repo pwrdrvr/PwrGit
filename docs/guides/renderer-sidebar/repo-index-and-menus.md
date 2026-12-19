@@ -142,3 +142,40 @@ Design: `design/Pinned Repos Lead Every Lens - UX Review.dc.html` (1c, turn 3,
   `repo:search`.
 
 Design: `design/Remove and Hide Repository - UX Review.dc.html`.
+
+## The project card, and a project checked out twice
+
+`ProjectCard.tsx` is PwrAgnt's `ProjectHeaderCard` recipe in the PR card's
+frame (`.pr-status-card.project-card`). Rules in `project-card.ts`, held by
+`project-card.property.test.ts`.
+
+- **One card for both surfaces.** `Sidebar` owns one `useProjectCard` and
+  hands its stable `trigger` to the index names and the tree's repository
+  rows, so a sweep swaps cards instead of stacking them. It opens through the
+  shared hover-intent gate, **never on focus**: a keyboard walk down the index
+  would open a card per name.
+- **It never sits over the rows.** It opens beside its trigger, anchored at
+  the trigger's right edge (a tree row's edge is the sidebar's), and a press
+  on the trigger drops a pending card and closes an open one
+  (`ProjectCard.test.tsx`). Centred over a name, it covered the next row and
+  took every click E2E made after a pause. Where the window has no room to the
+  trigger's right (a sidebar filling it), placement would clamp the card back
+  over the rows, so it stays shut (`cardFitsBeside`, held against
+  `placeViewportTooltip` in `project-card.property.test.ts`). Its buttons skip the Tab order; every verb on it is
+  also on the repository's ⋮ menu (Consolidate checkouts…).
+- **Read on open.** `repo:projectCard` gives the remotes (forge pages, roles,
+  each mirror's state from tracking refs) and the other checkouts. Nothing is
+  asked per row.
+- **Duplicates come from the list the sidebar already holds.**
+  `duplicateCheckouts` pairs repositories by `rootCommit` in one pass and
+  reuses each row's array when its pairing is unchanged, so memoized rows do
+  not re-render. Never compute it per row, and never ask main for it.
+- **The index hint is text, not a picture**: `×2` (`.repo-index__copies`),
+  `aria-hidden`, with the count said in the name's `aria-label`.
+- **Both cards of a pair offer the same direction.** `consolidateOffer` and
+  `preferredKeeper` give one answer whichever checkout asks (ties break by
+  id); only diverged default branches ask, in `ConsolidateDialog`.
+- **The dialog acts on main's plan only.** Blockers come from main and keep
+  Consolidate disabled; a stale token re-plans and says why.
+
+Design: `design/Project Card, Mirrors and Consolidation - UX Review.dc.html`.

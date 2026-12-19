@@ -24,6 +24,7 @@ import type { CloneHistoryLimit, DeepenHistoryMode, DeepenHistoryResult } from "
 import { DEFAULT_HOT_CPU_RULES, type HotCpuCaptureRules, type HotCpuRuleOverride } from "./hot-cpu-rules";
 import type { StartupCpuProfileCapturedEvent } from "./startup-cpu-profile";
 import type { ForgeHostMap } from "./forge-remote";
+import type { ConsolidationPlan, ConsolidationResult } from "./consolidation";
 import type { ForgeSignInEvent, ForgeSignInMode } from "./forge-sign-in";
 import type { ContributionAccountScope, ContributionCoverage, ContributionIdentity, ContributionLedger, ContributionProgress, ContributionSyncMode } from "./contributions";
 import type { GhDefaultRepository, HookRun, IgnoreDestination, IgnoreOptions, IgnorePatternChoice, IgnoredSummary, RepositorySetup, SetupIgnoreTest } from "./git-discovery";
@@ -119,6 +120,7 @@ import type {
   RepoId,
   RepoRefs,
   RemoteEndpoint,
+  ProjectCardInfo,
   ResetTargets,
   ResolvedCommit,
   RemoteTagMode,
@@ -2002,6 +2004,30 @@ export interface Commands {
    */
   "repo:remotes": { req: { repoId: string }; res: RemoteEndpoint[] };
   /**
+   * What the project card shows beyond the row: each remote with its forge
+   * page and, for a mirror, its default branch against the source; and every
+   * other checkout of the same project (same root commit), with how its
+   * default branch relates. Read when the card opens, never per row.
+   */
+  "repo:projectCard": { req: { repoId: string }; res: ProjectCardInfo };
+  /**
+   * The plan for folding `outgoingRepoId` into `keptRepoId`: what moves, what
+   * is renamed on the way, and anything that blocks it. Changes nothing.
+   */
+  "repo:planConsolidation": {
+    req: { keptRepoId: string; outgoingRepoId: string };
+    res: ConsolidationPlan;
+  };
+  /**
+   * Run a plan from `repo:planConsolidation`. Refused with
+   * `consolidation_stale` when a fresh plan differs from `token`. `mirror`
+   * declares the plan's `mirrorCandidate` a mirror once it is added.
+   */
+  "repo:consolidate": {
+    req: { keptRepoId: string; outgoingRepoId: string; token: string; mirror: boolean };
+    res: ConsolidationResult;
+  };
+  /**
    * One page of a remote's branches, newest commit first. `repo:refs` carries
    * only a preview per remote; every surface that browses or picks from the
    * full set pages through here so a fork network's thousands of
@@ -2557,6 +2583,16 @@ export interface Commands {
    * remote on a repository. Writable fork remotes are enabled by default;
    * disabling one opts it out of future fork sync pushes until re-enabled.
    */
+  /**
+   * Declare `remote` a mirror of the repository's source, or stop. A mirror
+   * receives the source's default branch on every fork sync, as a confirmed
+   * sibling fork does; it is never inferred. Refused for the source itself
+   * and for a remote that does not name one forge repository.
+   */
+  "remote:setMirror": {
+    req: { repoId: string; remote: string; mirror: boolean };
+    res: { remote: string; mirror: boolean };
+  };
   "remote:setForkSyncRemote": {
     req: { repoId: string; remote: string; enabled: boolean };
     res: { remote: string; enabled: boolean };

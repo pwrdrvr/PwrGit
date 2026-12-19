@@ -19,7 +19,7 @@ import { loadBranchSelections } from "./sync-selection";
 import { foldRefName } from "./bulk-fetch-collisions";
 import { bulkSyncRepositories, type BulkSyncRepoInput } from "./bulk-sync";
 import { execGit, sanitizeGitLogDetail } from "./dugite";
-import { readForkSyncPrefs, readRemoteIdentities } from "./fork-sync-remotes";
+import { readForkSyncPrefs, readMirrorRemotes, readRemoteIdentities } from "./fork-sync-remotes";
 import { listRemoteEndpoints } from "./git-service";
 import type { RepoIndexer } from "./repo-indexer";
 import type { WorktreeRefresher } from "./worktree-handlers";
@@ -309,6 +309,7 @@ export function registerBulkSyncHandlers(
           ...(identity === undefined ? {} : { identity }),
           remoteIdentities: readRemoteIdentities(db, repo.id),
           forkSyncPrefs: readForkSyncPrefs(db, repo.id),
+          mirrorRemotes: readMirrorRemotes(db, repo.id),
           hosts,
           ...(forkSync?.ensureRemoteIdentities === undefined
             ? {}

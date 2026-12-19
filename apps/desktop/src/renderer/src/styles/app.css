@@ -1445,6 +1445,13 @@ textarea,
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Another checkout of the same project: a quiet count, as text. "×2" is this
+   checkout and one more; the project card says where. */
+.repo-index__copies {
+  flex: none;
+  color: var(--text-muted);
+  font: 600 9.5px/1 var(--font-mono);
+}
 .repo-index__paused {
   display: flex;
   flex: none;
@@ -9427,6 +9434,22 @@ a.forge-chip:focus-visible {
   color: var(--text-muted);
   font: 500 10px/1 var(--font-mono);
 }
+/* A declared mirror of origin, on the remote's own row in both views. */
+.refs-remote-card__mirror,
+.ref-remote__mirror {
+  flex: none;
+  margin-left: 6px;
+  padding: 1px 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  color: var(--text-muted);
+  font: 600 9px/1.2 var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.ref-remote__mirror {
+  margin-left: 0;
+}
 .refs-remote-card__actions {
   display: flex;
   flex-wrap: wrap;
@@ -15790,6 +15813,151 @@ body.is-col-resizing {
   text-align: right;
 }
 
+/* ---- Project card ----
+   PwrAgnt's `ProjectHeaderCard` in the PR card's frame: the eyebrow and title
+   above, then a middle-truncated path, the checkout's branch, two pointer
+   shortcuts and `.project-card__target` rows at card density. The numbers are
+   PwrAgnt's (`.project-card__*` in its app.css). Design: `design/Project Card,
+   Mirrors and Consolidation - UX Review.dc.html`, turns 1 and 4. */
+.project-card__path {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  margin-top: 4px;
+  color: var(--text-secondary);
+  font: 500 11px/1.35 var(--font-mono);
+}
+.project-card__path-head {
+  flex: 1 1 12ch;
+  min-width: 0;
+  max-width: max-content;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-card__path-tail {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-card__branch {
+  display: flex;
+  min-width: 0;
+  margin-top: 4px;
+  color: var(--text-secondary);
+  font: 500 11px/1.35 var(--font-mono);
+}
+.project-card__branch-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-card__branch-count {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  white-space: pre;
+}
+.project-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 8px -6px 0;
+}
+.project-card__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: 500 12px/1.2 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.project-card__action:hover {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+.project-card__section {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 10px -6px -4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+.project-card__section-title {
+  padding: 0 6px 4px;
+}
+.project-card__checkout {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.project-card__target {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font: 500 12px/1.2 var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.project-card__target > svg {
+  flex: 0 0 auto;
+  color: var(--text-secondary);
+}
+.project-card__target > img {
+  flex: 0 0 auto;
+}
+.project-card__target:hover {
+  background: var(--accent-soft);
+  color: var(--accent-bright);
+}
+.project-card__target:hover > svg {
+  color: inherit;
+}
+/* The consolidate row sits under its checkout, indented to that row's name,
+   so it reads as that checkout's verb rather than a section of its own. */
+.project-card__target--consolidate {
+  padding-left: 28px;
+  color: var(--accent);
+}
+.project-card__target-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-card__target-state {
+  flex: 0 0 auto;
+  max-width: 50%;
+  margin-left: auto;
+  padding-left: 8px;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-card__target-state--ok {
+  color: var(--success-text);
+}
+.project-card__target-state--warn {
+  color: var(--status-warning);
+}
+
 /* ---- Person hover card ----
    The third of the family: .commit-context-card and .pr-status-card set the
    surface, the eyebrow, the one status line and the row rhythm, and this
@@ -19867,6 +20035,189 @@ button.agent-auth-node:focus-visible,
    of inheriting `.overlay-backdrop`'s `padding-top: 12vh`, which left zero
    bottom clearance against an `88vh` dialog and let `pg-fade`'s 4px entry
    translate push the dialog below the viewport on short windows. */
+/* ---- Consolidate checkouts ----
+   The Maintenance dialog's shape: the two ends, a numbered plan with a count
+   per step, blockers above it, the primary last. Design: `design/Project
+   Card, Mirrors and Consolidation - UX Review.dc.html`, turn 5. */
+.consolidate-backdrop {
+  align-items: center;
+  padding: 16px 0;
+}
+.modal--consolidate {
+  width: min(600px, 94vw);
+  max-height: min(calc(100vh - 32px), 820px);
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.consolidate__eyebrow {
+  margin: 0 0 4px;
+  color: var(--text-muted);
+  font: 600 11px/1.3 var(--font-sans);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.consolidate__lede {
+  margin: 0 0 12px;
+  color: var(--text-secondary);
+  font: 500 12.5px/1.5 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+.consolidate__ends {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.consolidate__end {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+}
+.consolidate__end--goes {
+  border-style: dashed;
+}
+.consolidate__end-title {
+  margin: 0 0 2px;
+  color: var(--text-muted);
+  font: 600 11px/1.3 var(--font-sans);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.consolidate__end-path {
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  font: 500 12px/1.45 var(--font-mono);
+}
+.consolidate__end-meta {
+  margin-top: 2px;
+  color: var(--text-muted);
+  font: 500 11.5px/1.4 var(--font-sans);
+}
+.consolidate__blockers {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.consolidate__blocker {
+  display: flex;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  color: var(--text-primary);
+  font: 500 12px/1.45 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+.consolidate__blocker + .consolidate__blocker {
+  margin-top: 6px;
+}
+.consolidate__blocker-mark {
+  flex: none;
+  color: var(--danger-text);
+  font-weight: 700;
+}
+.consolidate__steps {
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+  counter-reset: consolidate-step;
+}
+.consolidate__step {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-subtle);
+  counter-increment: consolidate-step;
+}
+.consolidate__step::before {
+  content: counter(consolidate-step);
+  flex: none;
+  width: 18px;
+  color: var(--text-muted);
+  font: 600 11px/1.4 var(--font-mono);
+}
+.consolidate__step-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.consolidate__step-title {
+  color: var(--text-primary);
+  font: 600 12.5px/1.4 var(--font-sans);
+}
+.consolidate__step-detail {
+  color: var(--text-secondary);
+  font: 500 12px/1.45 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+.consolidate__step-count {
+  flex: none;
+  color: var(--text-muted);
+  font: 500 11px/1.4 var(--font-mono);
+  white-space: nowrap;
+}
+.consolidate__mirror {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 4px;
+  color: var(--text-secondary);
+  font: 500 12px/1.45 var(--font-sans);
+}
+.consolidate__mirror input {
+  margin: 2px 0 0;
+}
+.consolidate__note {
+  margin: 0 0 4px;
+  color: var(--text-muted);
+  font: 500 11.5px/1.4 var(--font-sans);
+}
+.consolidate__choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.consolidate__choice {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+button.consolidate__choice {
+  grid-template-columns: 1fr;
+}
+.consolidate__choice:hover {
+  border-color: var(--border-strong);
+}
+.consolidate__choice input {
+  grid-row: span 2;
+  margin: 2px 0 0;
+}
+.consolidate__choice-path {
+  overflow-wrap: anywhere;
+  font: 500 12px/1.45 var(--font-mono);
+}
+.consolidate__choice-meta {
+  color: var(--text-muted);
+  font: 500 11.5px/1.4 var(--font-sans);
+}
 .remove-repo-backdrop {
   align-items: center;
   padding: 16px 0;

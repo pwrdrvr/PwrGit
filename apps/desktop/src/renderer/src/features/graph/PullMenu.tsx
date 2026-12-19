@@ -35,6 +35,8 @@ export type PullMenuSyncTarget = {
   enabled: boolean;
   behind: number;
   diverged: boolean;
+  /** A declared mirror of origin, not a fork. */
+  mirror?: boolean;
   onToggle: () => void;
 };
 
@@ -207,7 +209,9 @@ export function PullMenu({
                 {row(item, true)}
               </FragmentWithSep>
             ))}
-            {syncTargets !== undefined && syncTargets.length >= 2 && (
+            {/* The caller decides when the list is worth drawing: two forks,
+                or any mirror (a mirror source has nothing else to show). */}
+            {syncTargets !== undefined && syncTargets.length >= 1 && (
               <>
                 <div className="pop-menu__sep" role="separator" />
                 <div className="pop-menu__heading" role="presentation">
@@ -249,6 +253,8 @@ export function PullMenu({
                         </span>
                       ) : target.tracked ? (
                         <span className="pull-menu__target-badge">tracked</span>
+                      ) : target.mirror === true ? (
+                        <span className="pull-menu__target-badge">mirror</span>
                       ) : null}
                     </span>
                   </button>

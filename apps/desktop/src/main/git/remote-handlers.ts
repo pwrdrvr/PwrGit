@@ -3,6 +3,8 @@ import {
   ok,
   parseForgeRemote,
   forkSyncRemoteAliases,
+  mirrorRefusal,
+  type MirrorRefusal,
   resolveSourceForgeRepo,
   siblingForkCandidates,
   type PullProgressPhase,
@@ -75,6 +77,8 @@ import {
 import {
   forgetForkSyncRemotePref,
   readForkSyncPrefs,
+  readMirrorRemotes,
+  setMirrorRemote,
   readRemoteIdentities,
   renameForkSyncRemotePref,
   setForkSyncRemotePref
@@ -125,6 +129,17 @@ const FORK_CANDIDATE_READS = 3;
 
 const seconds = (startedAt: number): string =>
   `${((Date.now() - startedAt) / 1000).toFixed(1)}s`;
+
+
+/** What `remote:setMirror` says when a remote cannot be a mirror. */
+const MIRROR_REFUSALS: Record<MirrorRefusal, (remote: string) => string> = {
+  is_source: (remote) => `${remote} is what mirrors follow, so it cannot mirror itself.`,
+  not_a_forge: (remote) =>
+    `${remote} does not name a repository on a forge PwrGit knows, so a push there cannot be checked.`,
+  push_url_differs: (remote) =>
+    `${remote} pushes somewhere other than it fetches from. Give it one push URL to mirror to it.`,
+  same_repository: (remote) => `${remote} is the same repository as origin, not a copy of it.`
+};
 
 export const PULL_REFRESH_WAIT_LIMIT_MS = 2 * 60_000;
 
@@ -361,6 +376,7 @@ export function registerRemoteHandlers(
   const forkStatusOptionsOf = (repoId: string): ForkStatusOptions => ({
     remoteIdentities: readRemoteIdentities(db, repoId),
     forkSyncPrefs: readForkSyncPrefs(db, repoId),
+    mirrorRemotes: readMirrorRemotes(db, repoId),
     hosts: hostsForRemotes?.() ?? {}
   });
 
@@ -1977,6 +1993,41 @@ export function registerRemoteHandlers(
     });
     emitEvent("graph:changed", { repoId: req.repoId });
     return ok({ remote, enabled: req.enabled });
+  });
+
+  // ---- Mirrors (mirror-remotes.ts) ----------------------------------------
+  // A mirror follows the source's default branch on every fork sync. It is
+  // declared here and nowhere else: no forge can vouch for a copy on another
+  // forge, so PwrGit never infers one.
+  bus.register("remote:setMirror", async (req) => {
+    const repo = repoOf(req.repoId);
+    if (repo === null) return err({ ...notFound, message: "repo not found" });
+    const remote = req.remote.trim();
+    const saved = await operations.runRepository(req.repoId, async () => {
+      const endpoints = await listRemoteEndpoints(execGit, repo.path);
+      if (!endpoints.ok) return endpoints;
+      if (!endpoints.value.some((entry) => entry.name === remote)) {
+        return err({ ...notFound, message: `There is no remote named ${remote}.` });
+      }
+      if (req.mirror) {
+        const source = endpoints.value.some((entry) => entry.name === "origin") ? "origin" : null;
+        const refusal = mirrorRefusal(remote, endpoints.value, source, hostsForRemotes?.() ?? {});
+        if (refusal !== null) {
+          return err({
+            kind: "validation" as const,
+            code: `mirror_${refusal}`,
+            message: MIRROR_REFUSALS[refusal](remote)
+          });
+        }
+      }
+      setMirrorRemote(db, req.repoId, remote, req.mirror);
+      return ok(null);
+    });
+    if (!saved.ok) return saved;
+    logMain("info", "remote", `${remote} ${req.mirror ? "now mirrors" : "no longer mirrors"} the source of ${repo.path}`);
+    emitEvent("repo:changed", { profileId: repo.profileId, repoIds: [req.repoId] });
+    emitEvent("graph:changed", { repoId: req.repoId });
+    return ok({ remote, mirror: req.mirror });
   });
 
   // ---- A remote's Tags setting (tag-visibility.ts) ------------------------

@@ -19,7 +19,7 @@ import type { OpenPrService } from "../github/open-pr-service";
 import type { DB } from "../persistence/db";
 import type { SettingsService } from "../settings/settings-service";
 import { deleteLocalBranch, renameLocalBranch } from "./branch-lifecycle";
-import { readForkSyncPrefs, readRemoteIdentities } from "./fork-sync-remotes";
+import { readForkSyncPrefs, readMirrorRemotes, readRemoteIdentities } from "./fork-sync-remotes";
 import { applyTagVisibility } from "./hidden-tags";
 import { tagSourcesFor } from "./tag-sources";
 import { execGit } from "./dugite";
@@ -208,10 +208,12 @@ export function registerBranchHandlers(
       prefs: forkSyncPrefs,
       hosts
     });
+    const mirrors = readMirrorRemotes(db, req.repoId);
     const remotes = listed.value.remotes.map((remote) => {
       const info = eligibility.get(remote.name);
-      if (info === undefined) return remote;
+      if (info === undefined) return mirrors.has(remote.name) ? { ...remote, mirror: true } : remote;
       return {
+        ...(mirrors.has(remote.name) ? { mirror: true } : {}),
         ...remote,
         ...(info.viewerCanPush === undefined
           ? {}

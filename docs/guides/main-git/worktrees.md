@@ -154,3 +154,31 @@ its folder was deleted (`worktree-operation-queue.property.test.ts`).
 - "Push first" is the renderer's job, through the tracked push commands,
   before `repo:remove`. Main refuses a decision set that still has one.
 - E2E replaces the Trash with a directory through `PWRGIT_E2E_TRASH_DIR`.
+
+## Consolidating two checkouts moves records, never folders
+
+`consolidate.ts` folds one checkout of a project into another
+(`repo:planConsolidation`, then `repo:consolidate`). Checkouts pair by root
+commit (`repo-roots.ts` reads it once per repository in the background and
+stores it in `repos.root_commit`); the direction comes from the default
+branches (`checkoutRelation`, `preferredKeeper`).
+
+- **Plan, then act on that plan only.** The plan's `token` hashes it. Main
+  re-plans before it moves anything and refuses `consolidation_stale` if the
+  token changed, or `consolidation_blocked` while a blocker stands (dirty main
+  checkout, an operation or conflicts in progress, submodules, shallow
+  history, nested paths, bare or unrelated repositories).
+- **Additive until the end.** Remotes are added, then everything worth keeping
+  is named under `refs/pwrgit-consolidate` (staged trees, detached HEADs,
+  stashes) and fetched in one local-path fetch with `--no-tags --no-prune`.
+  Branches move in one `update-ref` transaction: created, fast-forwarded only
+  when nothing holds them, or kept under `<name>-from-<label>`
+  (`planBranchActions`). Stashes are restored oldest first.
+- **Worktree folders stay put.** Their admin directories move to the kept
+  common dir (`commondir`, the worktree's `.git` file), then
+  `git worktree repair` and a verify. The outgoing folder goes to the Trash
+  last. Never `git worktree prune`.
+- **Locks:** both repository locks, in sorted-id order, plus
+  `lockRepoForRemoval` on the outgoing repository.
+- Held by `consolidate.oracle.test.ts`: generated repository pairs, and an
+  oracle that no tip, staged change, stash or worktree status is lost.

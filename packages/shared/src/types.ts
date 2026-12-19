@@ -1,6 +1,7 @@
 import type { PrMergeQueue } from "./merge-queue";
 import type { ShallowHistory } from "./shallow-history";
 import type { ProfileAvatar } from "./profile-avatar";
+import type { CheckoutRelation } from "./duplicate-checkouts";
 // Domain types shared across processes. Modeled on the design prototype's
 // data shapes (design/PwrGit.dc.html): profiles own repos, repos own
 // worktrees, worktrees carry dirty/ahead/behind counts.
@@ -371,6 +372,9 @@ export type ForkSyncTarget = {
   pushBack: ForkPushBack | null;
   /** True when the remote has no fetched refs locally yet. */
   unfetched?: boolean;
+  /** A declared mirror (`mirror-remotes.ts`) rather than a forge-confirmed
+   *  fork. It follows only the source's default branch. */
+  mirror?: true;
 };
 
 /**
@@ -388,6 +392,10 @@ export type ForkSourceTarget = ResetTargetSuggestion & {
   /** All writable fork remotes eligible for fork sync push (tracked first,
    *  then confirmed writable sibling forks in remote order). */
   syncTargets?: ForkSyncTarget[];
+  /** The source is the branch's own tracked remote, read as a source only
+   *  because declared mirrors follow it. There is no fork: Pull reads the
+   *  tracked branch either way, and a sync pushes only to the mirrors. */
+  mirror?: true;
 };
 
 /**
@@ -602,6 +610,8 @@ export type RemoteSummary = {
   forkSyncEligible?: boolean;
   /** Whether fork sync pushes to this remote (default true when eligible). */
   forkSyncEnabled?: boolean;
+  /** Declared a mirror of the repository's source (`mirror-remotes.ts`). */
+  mirror?: boolean;
   /** This remote's tag setting; absent means Show. */
   tagVisibility?: RemoteTagVisibility;
   /** `remote.<name>.tagOpt` as configured, whoever set it. */
@@ -1572,6 +1582,47 @@ export type Repo = {
    *  means "not looked up yet", which the marks render distinctly from
    *  `visibility: "unknown"` ("looked up, forge would not say"). */
   identity?: RepoIdentity;
+  /** The root commit the checkout's first-parent history reaches, once main
+   *  has read it. Two repositories with the same root are two checkouts of one
+   *  project (`duplicate-checkouts.ts`). Absent until read; empty history has
+   *  none. */
+  rootCommit?: string;
+};
+
+/** One remote as the project card lists it. */
+export type ProjectCardRemote = {
+  name: string;
+  fetchUrl: string;
+  /** The forge repository it names, with its page, when it names one. */
+  forge?: { host: ForgeKind; hostname: string; nameWithOwner: string; url: string };
+  /** `origin` and `upstream` by role; `mirror` for a declared mirror. */
+  role: "origin" | "upstream" | "mirror" | "other";
+  /** A mirror's default branch against its source's, from tracking refs. */
+  mirrorState?:
+    | { kind: "in_sync" }
+    | { kind: "behind"; behind: number }
+    | { kind: "diverged"; ahead: number; behind: number }
+    | { kind: "unfetched" };
+};
+
+/** Another checkout of the same project (same root commit). */
+export type ProjectCardCheckout = {
+  repoId: string;
+  name: string;
+  path: string;
+  worktrees: number;
+  /** This card's checkout against that one: `contains` means this one's
+   *  default branch already has everything the other's has. */
+  relation: CheckoutRelation;
+  /** Commits only this side has, and only the other side has, on the
+   *  default branch; absent when a side could not be read. */
+  counts?: { here: number; there: number };
+};
+
+/** What the project card shows beyond the repository row. Read on open. */
+export type ProjectCardInfo = {
+  remotes: ProjectCardRemote[];
+  checkouts: ProjectCardCheckout[];
 };
 
 /** Effective Git LFS readiness for one checked-out worktree. Repositories that

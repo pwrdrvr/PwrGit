@@ -32,11 +32,11 @@ test("E2E identifies first unexpected outcomes and matches retry results by ID",
 
 test("aggregation preserves missing slices, attempts, and distinct diagnostic samples", () => {
   const expected = expectedSlices();
-  assert.equal(expected.length, 13);
+  assert.equal(expected.length, 15);
   const slice = createSlice({ kind: "e2e", platform: "windows", lane: 1, sample: 1, first: null, retries: [] });
   const report = aggregateSlices({ slices: [slice], samples: 3, runId: "123", attempt: "2" });
   assert.equal(report.slices.length, 1);
-  assert.equal(report.missingSlices.length, 12);
+  assert.equal(report.missingSlices.length, 14);
   assert.equal(report.slices.find((s) => s.key === slice.key).first.available, false);
   assert.equal(report.attempt, 2);
   assert.throws(() => aggregateSlices({ slices: [slice, slice], samples: 3 }), /duplicate/i);
@@ -47,7 +47,7 @@ test("the expected slice inventory follows every configured workflow matrix", as
   const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
   for (const [job, kind, platform, lanes] of [
     ["linux-test", "unit", "linux", [1]], ["windows-test", "unit", "windows", [1, 2]],
-    ["desktop-e2e", "e2e", "linux", [1, 2]], ["macos-e2e", "e2e", "macos", [1, 2, 3, 4]],
+    ["desktop-e2e", "e2e", "linux", [1, 2, 3, 4]], ["macos-e2e", "e2e", "macos", [1, 2, 3, 4]],
     ["windows-e2e", "e2e", "windows", [1, 2, 3, 4]],
   ]) {
     const section = workflow.split(`\n  ${job}:\n`)[1]?.split(/\n  [a-z][a-z0-9-]*:\n/)[0];
@@ -86,8 +86,8 @@ test("the CLI produces a consolidated report including incomplete and absent sli
       const aggregate = spawnSync(process.execPath, [script, "aggregate"], { cwd, env: { ...env, FLAKE_SAMPLES: "1", GITHUB_RUN_ATTEMPT: "1" }, encoding: "utf8" });
       assert.equal(aggregate.status, 0, aggregate.stderr);
       const result = JSON.parse(readFileSync(join(cwd, ".local/ci/flake-report/flake-report.json")));
-      assert.equal(result.expectedSlices, 13);
-      assert.equal(result.missingSlices.length, 12);
+      assert.equal(result.expectedSlices, 15);
+      assert.equal(result.missingSlices.length, 14);
       assert.equal(result.slices[0].first.complete, false);
       assert.equal(result.slices[0].failures[0].retry, "unknown");
     }
@@ -123,7 +123,7 @@ test("the job summary counts every unavailable or incomplete first report even w
       const result = spawnSync(process.execPath, [script, "aggregate"], { cwd, encoding: "utf8", env: { ...process.env, FLAKE_SAMPLES: "1", GITHUB_RUN_ATTEMPT: "1", GITHUB_STEP_SUMMARY: summary } });
       assert.equal(result.status, 0, result.stderr);
       const content = readFileSync(summary, "utf8");
-      assert.match(content, /Slices received: 13\/13; missing: 0/);
+      assert.match(content, /Slices received: 15\/15; missing: 0/);
       assert.match(content, new RegExp(`First reports unavailable or incomplete: ${incomplete}\\.`));
       if (incomplete > 0) assert.match(content, /failure counts may be incomplete/i);
     }

@@ -1014,6 +1014,31 @@ export function RepoRefsModal({
       setTogglingSyncRemote(null);
     }
   };
+  /** A mirror follows origin's default branch: PwrGit fast-forwards it when
+   *  origin's moves, through fork sync's own push (design turn 2). Declared,
+   *  never inferred; main refuses origin itself and an alias of it. */
+  const toggleMirror = async (remoteName: string, mirror: boolean): Promise<void> => {
+    if (togglingSyncRemote !== null) return;
+    setTogglingSyncRemote(remoteName);
+    try {
+      const result = await dispatch("remote:setMirror", {
+        repoId: repo.id,
+        remote: remoteName,
+        mirror
+      });
+      if (!result.ok) {
+        showErrorToast({
+          title: `Couldn't make ${remoteName} a mirror`,
+          message: result.error.message,
+          subject: { repoId: repo.id }
+        });
+        return;
+      }
+      await onRefresh();
+    } finally {
+      setTogglingSyncRemote(null);
+    }
+  };
   /** The remote whose Tags setting is being written. */
   const [pickingTags, setPickingTags] = useState<string | null>(null);
   const pickRemoteTags = async (remoteName: string, mode: RemoteTagMode): Promise<void> => {
@@ -2341,6 +2366,9 @@ export function RepoRefsModal({
                       <strong>{remote.name}</strong>
                       <RemoteRoleTag role={remoteRoles.get(remote.name)} name={remote.name}
                         forkKnown={forkKnown} />
+                      {remote.mirror === true && (
+                        <span className="refs-remote-card__mirror">mirror</span>
+                      )}
                     </div>
                     <div className="refs-remote-card__actions">
                       <span>{remote.branchCount} branches</span>
@@ -2385,6 +2413,32 @@ export function RepoRefsModal({
                         <span>
                           Sync in the Pull menu also fast-forwards{" "}
                           <code>{remote.name}</code> to the original&apos;s new commits.
+                        </span>
+                      </span>
+                    </label>
+                  )}
+                  {/* A mirror is a copy elsewhere that you push to: never origin,
+                      a fork (fork sync's ground) or the original, and never a
+                      remote the forge says you can't push to. One already set
+                      always shows, so it can be turned off. */}
+                  {(remote.mirror === true ||
+                    (remote.name !== "origin" &&
+                      remote.forkSyncEligible !== true &&
+                      remote.viewerCanPush !== false &&
+                      (remoteRoles.get(remote.name)?.role ?? "other") === "other")) && (
+                    <label className="refs-remote-card__sync">
+                      <input
+                        type="checkbox"
+                        checked={remote.mirror === true}
+                        disabled={togglingSyncRemote === remote.name}
+                        onChange={() => void toggleMirror(remote.name, remote.mirror !== true)}
+                      />
+                      <span>
+                        <strong>Mirror origin to {remote.name}</strong>
+                        <span>
+                          Sync in the Pull menu also pushes origin&apos;s default branch to{" "}
+                          <code>{remote.name}</code>. Fast-forward only: a mirror with
+                          commits origin lacks is left alone.
                         </span>
                       </span>
                     </label>

@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Project Card, Mirrors and Consolidation - UX Review</title>
+    <script src="./support.js"></script>
+  </head>
+  <body>
+    <x-dc>
+      <helmet data-dc-atomics>
+        <meta name="design_doc_mode" content="canvas" />
+        <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&amp;family=Geist+Mono:wght@400..700&amp;display=swap" rel="stylesheet" />
+        <style>
+          /* PwrGit tokens.css, DARK (unscoped :root) block, under the app's own names. */
+          :root {
+            --bg-app: #000000; --bg-sidebar: #050505; --bg-panel: #0a0a0a; --bg-panel-elevated: #101010; --bg-menu: #101010;
+            --bg-panel-hover: #14110d; --bg-hover-strong: #1f1a12; --bg-row-active: #120800; --bg-active-strong: #241000;
+            --border-faint: rgba(247, 243, 235, 0.06); --border-subtle: rgba(247, 243, 235, 0.1);
+            --border-default: rgba(247, 243, 235, 0.14); --border-strong: rgba(247, 243, 235, 0.2);
+            --text-primary: #f7f3eb; --text-secondary: #b8b0a5; --text-muted: #8c857a; --text-subtle: rgba(247, 243, 235, 0.54);
+            --accent: #ff8a1f; --accent-bright: #ffb35c; --accent-on: #160a00;
+            --accent-soft: rgba(255, 138, 31, 0.12); --accent-tint: rgba(255, 138, 31, 0.08); --accent-border: rgba(255, 138, 31, 0.42);
+            --status-ok: #5fa969; --status-warning: #d99a3d; --warn-soft: rgba(217, 154, 61, 0.14); --bad: #b94232;
+            --shadow-popover: 0 18px 48px rgba(0, 0, 0, 0.42);
+            --font-sans: "Geist", "SF Pro Text", "Inter", system-ui, sans-serif;
+            --font-mono: "Geist Mono", "SF Mono", "JetBrains Mono", Consolas, monospace;
+          }
+          *, *::before, *::after { box-sizing: border-box; }
+          html, body { margin: 0; background: var(--bg-sidebar); }
+          body { font-family: var(--font-sans); color: var(--text-primary); -webkit-font-smoothing: antialiased; }
+          code { font: 500 10.5px/1.4 var(--font-mono); color: var(--text-secondary); }
+
+          /* ---- review chrome (house convention) ---- */
+          .dv-turn { padding: 40px 44px 32px; border-bottom: 1px solid var(--border-subtle); }
+          .dv-thd { display: flex; align-items: baseline; gap: 10px; margin: 0 0 6px; }
+          .dv-tid { font: 600 10px var(--font-mono); padding: 3px 7px; background: var(--text-primary); color: var(--bg-sidebar); border-radius: 4px; }
+          .dv-tname { margin: 0; font: 600 13px/1.2 var(--font-sans); color: var(--text-primary); }
+          .dv-sub { margin: 0 0 22px; font: 400 11.5px/1.55 var(--font-sans); color: var(--text-muted); max-width: 900px; text-wrap: pretty; }
+          .dv-sub b, .note b { color: var(--text-secondary); font-weight: 600; }
+          .dv-opts { display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start; }
+          .dv-opt { flex: none; display: flex; flex-direction: column; gap: 10px; }
+          .dv-oid { font: 600 10.5px var(--font-mono); padding: 3px 7px; background: rgba(247, 243, 235, 0.08); color: var(--text-primary); border-radius: 5px; }
+          .dv-oid.pick { background: var(--accent); color: var(--accent-on); }
+          .dv-olabel { display: flex; align-items: baseline; gap: 8px; font: 400 11px/1.35 var(--font-sans); color: var(--text-subtle); max-width: 560px; }
+          .note { margin: 0; max-width: 340px; font: 400 10.5px/1.5 var(--font-sans); color: var(--text-muted); text-wrap: pretty; }
+          .note + .note { margin-top: 6px; }
+          .quote { margin: 0 0 14px; padding: 10px 14px; max-width: 900px; border-left: 2px solid var(--accent-border); background: var(--accent-tint); font: italic 400 11.5px/1.55 var(--font-sans); color: var(--text-secondary); }
+          ul.list { margin: 0 0 18px; padding-left: 18px; max-width: 900px; font: 400 11.5px/1.6 var(--font-sans); color: var(--text-muted); }
+          ul.list b { color: var(--text-secondary); font-weight: 600; }
+          h3.sh { margin: 4px 0 8px; font: 650 10px/1 var(--font-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); }
+
+          table.cmp { border-collapse: collapse; width: 960px; background: var(--bg-panel); border: 1px solid var(--border-subtle); border-radius: 9px; overflow: hidden; font: 400 11px/1.45 var(--font-sans); color: var(--text-secondary); }
+          table.cmp th, table.cmp td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--border-subtle); }
+          table.cmp th { font: 600 9.5px/1.3 var(--font-sans); letter-spacing: .04em; text-transform: uppercase; color: var(--text-muted); background: rgba(247, 243, 235, 0.03); }
+          table.cmp td:first-child { font-weight: 650; color: var(--text-primary); width: 200px; }
+          table.cmp tr:last-child td { border-bottom: 0; }
+
+          /* ---- the project card: PrStatusCard frame + PwrAgent's project-card recipe ---- */
+          .card { width: 272px; padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--bg-menu); box-shadow: var(--shadow-popover); color: var(--text-primary); font-family: var(--font-sans); }
+          .eyebrow { color: var(--text-muted); font: 600 10px/1 var(--font-sans); letter-spacing: .08em; text-transform: uppercase; }
+          .eyebrow.warn { color: var(--status-warning); }
+          .ctitle { margin-top: 6px; font: 600 12px/1.35 var(--font-sans); }
+          .cpath { margin-top: 4px; display: flex; min-width: 0; color: var(--text-secondary); font: 400 11px/1.4 var(--font-mono); white-space: nowrap; }
+          .cbranch { margin-top: 3px; display: flex; align-items: center; gap: 5px; color: var(--text-secondary); font: 400 11px/1.4 var(--font-mono); }
+          .cbranch svg { color: var(--text-muted); }
+          .cbranch .ahead { color: var(--text-muted); }
+          .cactions { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px -6px 0; }
+          .cact { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 0; border-radius: 4px; background: transparent; color: var(--text-secondary); font: 500 12px/1.2 var(--font-sans); white-space: nowrap; cursor: pointer; }
+          .cact.hov { background: var(--accent-soft); color: var(--text-primary); }
+          .csec { display: flex; flex-direction: column; gap: 1px; margin: 10px -6px -4px; padding-top: 8px; border-top: 1px solid var(--border-subtle); }
+          .csec + .csec { margin-top: 8px; }
+          .csec-t { display: block; padding: 0 6px 4px; color: var(--text-muted); font: 600 9.5px/1 var(--font-sans); letter-spacing: .08em; text-transform: uppercase; }
+          .tgt { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--text-primary); font: 400 12px/1.2 var(--font-sans); text-align: left; cursor: pointer; }
+          .tgt.hov { background: var(--accent-soft); color: var(--accent-bright); }
+          .tgt > svg { flex: none; color: var(--text-secondary); }
+          .tgt .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+          .tgt .nm.mono { font: 400 11.5px/1.2 var(--font-mono); }
+          .tgt .st { flex: 0 0 auto; max-width: 50%; margin-left: auto; padding-left: 8px; overflow: hidden; color: var(--text-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+          .tgt .st.ok { color: var(--status-ok); }
+          .tgt .st.warn { color: var(--status-warning); }
+          .tgt .st.acc { color: var(--accent-bright); }
+          .tgt.cta { color: var(--accent-bright); }
+          .tgt.cta > svg { color: var(--accent); }
+          .fmk { width: 14px; height: 14px; flex: none; display: block; }
+          .fmk.gh { filter: invert(1); }
+          .cnote { margin-top: 8px; padding: 7px 9px; border: 1px solid rgba(217, 154, 61, 0.42); border-radius: 6px; background: var(--warn-soft); color: var(--text-secondary); font: 400 11px/1.45 var(--font-sans); }
+          .cnote.info { border-color: var(--border-default); background: rgba(247, 243, 235, 0.03); }
+          .ccap { margin-top: 4px; color: var(--text-muted); font: 400 11px/1.4 var(--font-sans); }
+
+          /* ---- sidebar specimen ---- */
+          .shell { position: relative; display: flex; gap: 0; width: 640px; height: 360px; border: 1px solid var(--border-subtle); border-radius: 9px; background: var(--bg-sidebar); overflow: visible; }
+          .rail { flex: none; width: 150px; padding: 8px 0; border-right: 1px solid var(--border-subtle); display: flex; flex-direction: column; }
+          .rail span { padding: 5px 12px; font: 500 13px/1.25 var(--font-sans); color: var(--text-primary); }
+          .rail span.on { background: var(--bg-panel-hover); border-radius: 6px; margin: 0 4px; padding-left: 8px; }
+          .rail span.ptr { box-shadow: inset 0 0 0 1px var(--accent-border); }
+          .tree { flex: 1; min-width: 0; padding: 8px; display: flex; flex-direction: column; gap: 2px; }
+          .rrow { display: flex; align-items: center; gap: 7px; min-height: 26px; padding: 4px 8px 4px 10px; border-radius: 6px; font: 600 13px/1.25 var(--font-sans); color: var(--text-primary); }
+          .rrow.open { color: var(--accent); }
+          .rrow.ptr { box-shadow: inset 0 0 0 1px var(--accent-border); background: var(--bg-panel-hover); }
+          .rrow .chev { color: var(--text-muted); font-size: 9px; width: 10px; }
+          .rrow .sp { flex: 1; }
+          .wt { margin: 2px 0 4px 18px; display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 9px; border: 1px solid var(--accent-border); border-radius: 6px; background: var(--bg-row-active); font: 500 12px var(--font-mono); color: var(--accent-bright); }
+          .wt .sp { flex: 1; }
+          .wt small { font: 700 10px var(--font-mono); letter-spacing: .04em; color: var(--accent); }
+          .sec { margin-left: 18px; display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px; border-bottom: 1px solid var(--border-faint); font: 600 10px/1 var(--font-sans); letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); }
+          .sec .sp { flex: 1; }
+          .rmt { margin-left: 26px; display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 8px; border-radius: 6px; font: 500 12px var(--font-mono); color: var(--text-primary); }
+          .rmt.hov { background: var(--bg-panel-hover); }
+          .rmt .sp { flex: 1; }
+          .rmt small { font: 600 9.5px/1 var(--font-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); }
+          .chip { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--border-default); font: 600 9.5px/1 var(--font-mono); color: var(--text-secondary); background: var(--bg-panel); white-space: nowrap; }
+          .chip.acc { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-bright); }
+          .chip.warn { border-color: rgba(217, 154, 61, 0.5); background: var(--warn-soft); color: var(--status-warning); }
+          .chip.ok { border-color: rgba(95, 169, 105, 0.45); background: rgba(95, 169, 105, 0.12); color: #9ce5b3; }
+          .floating { position: absolute; z-index: 2; }
+
+          /* ---- menus, sheets, dialogs ---- */
+          .menu { width: 300px; padding: 4px; border-radius: 9px; background: var(--bg-menu); border: 1px solid var(--border-strong); box-shadow: var(--shadow-popover); display: flex; flex-direction: column; }
+          .mi { display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 6px; font: 500 12px/1.2 var(--font-sans); color: var(--text-primary); }
+          .mi small { margin-left: auto; font: 400 10.5px/1.2 var(--font-mono); color: var(--text-muted); }
+          .mi.on { background: var(--accent-soft); }
+          .mi.dis { color: var(--text-muted); }
+          .mi .bx { width: 13px; height: 13px; flex: none; border: 1px solid var(--border-strong); border-radius: 3px; display: grid; place-items: center; }
+          .mi .bx.on { background: var(--accent); border-color: var(--accent); color: var(--accent-on); }
+          .mhint { padding: 0 9px 6px 30px; font: 400 10.5px/1.4 var(--font-sans); color: var(--text-muted); }
+          .msep { height: 1px; margin: 4px 6px; background: var(--border-subtle); }
+          .mh { padding: 6px 9px 3px; font: 600 9.5px/1 var(--font-sans); letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); }
+
+          .dlg { width: 560px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--bg-panel-elevated); box-shadow: var(--shadow-popover); display: flex; flex-direction: column; overflow: hidden; }
+          .dlg.narrow { width: 440px; }
+          .dlg-h { padding: 16px 18px 6px; }
+          .dlg-h h4 { margin: 0; font: 650 14px/1.3 var(--font-sans); color: var(--text-primary); }
+          .dlg-h p { margin: 4px 0 0; font: 400 11.5px/1.5 var(--font-sans); color: var(--text-muted); }
+          .dlg-b { padding: 10px 18px 14px; display: flex; flex-direction: column; gap: 10px; }
+          .dlg-f { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--border-subtle); background: var(--bg-panel); }
+          .dlg-f .sp { flex: 1; font: 400 10.5px/1.3 var(--font-sans); color: var(--text-muted); }
+          .btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border: 1px solid var(--border-default); border-radius: 7px; background: var(--bg-panel); color: var(--text-primary); font: 550 12px/1 var(--font-sans); cursor: pointer; }
+          .btn.pri { background: var(--accent); border-color: var(--accent); color: var(--accent-on); }
+          .btn.ghost { border-color: transparent; background: transparent; color: var(--text-secondary); }
+          .btn.danger { border-color: rgba(185, 66, 50, 0.6); color: #ffb0a1; }
+
+          .ends { display: grid; grid-template-columns: minmax(0, 1fr) 34px minmax(0, 1fr); align-items: stretch; gap: 0; }
+          .end { padding: 10px 12px; border: 1px solid var(--border-default); border-radius: 9px; background: var(--bg-panel); display: flex; flex-direction: column; gap: 4px; }
+          .end.keep { border-color: var(--accent-border); background: var(--accent-tint); }
+          .end .k { font: 600 9.5px/1 var(--font-sans); letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); }
+          .end.keep .k { color: var(--accent-bright); }
+          .end strong { font: 600 12px/1.3 var(--font-mono); color: var(--text-primary); }
+          .end small { font: 400 10.5px/1.4 var(--font-sans); color: var(--text-muted); }
+          .arrow { display: grid; place-items: center; color: var(--text-muted); }
+          .plan { border: 1px solid var(--border-subtle); border-radius: 9px; background: var(--bg-panel); display: flex; flex-direction: column; }
+          .step { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 9px 12px; border-bottom: 1px solid var(--border-faint); }
+          .step:last-child { border-bottom: 0; }
+          .step .n { width: 18px; height: 18px; border-radius: 999px; display: grid; place-items: center; background: rgba(247, 243, 235, 0.08); color: var(--text-secondary); font: 600 10px/1 var(--font-mono); }
+          .step .n.ok { background: rgba(95, 169, 105, 0.2); color: #9ce5b3; }
+          .step .n.warn { background: var(--warn-soft); color: var(--status-warning); }
+          .step .n.run { background: var(--accent-soft); color: var(--accent-bright); }
+          .step h5 { margin: 0; font: 600 12px/1.35 var(--font-sans); color: var(--text-primary); }
+          .step p { margin: 2px 0 0; font: 400 11px/1.5 var(--font-sans); color: var(--text-muted); }
+          .step p code { color: var(--text-secondary); }
+          .step .r { font: 500 10.5px/1.6 var(--font-mono); color: var(--text-muted); white-space: nowrap; }
+          .rowsel { display: flex; align-items: center; gap: 8px; margin-top: 6px; font: 400 11px/1.3 var(--font-sans); color: var(--text-secondary); }
+          .radio { width: 12px; height: 12px; flex: none; border-radius: 999px; border: 1px solid var(--border-strong); }
+          .radio.on { border: 4px solid var(--accent); }
+          .chk { width: 13px; height: 13px; flex: none; border: 1px solid var(--border-strong); border-radius: 3px; display: grid; place-items: center; }
+          .chk.on { background: var(--accent); border-color: var(--accent); color: var(--accent-on); }
+          .field { display: flex; flex-direction: column; gap: 6px; }
+          .field > label { font: 600 9.5px/1 var(--font-sans); letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); }
+          .opt { display: flex; align-items: flex-start; gap: 8px; font: 500 12px/1.35 var(--font-sans); color: var(--text-primary); }
+          .opt small { display: block; font: 400 10.5px/1.45 var(--font-sans); color: var(--text-muted); }
+          .opt .chk, .opt .radio { margin-top: 2px; }
+          .toast { width: 340px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--bg-menu); box-shadow: var(--shadow-popover); display: flex; gap: 10px; }
+          .toast .ic { flex: none; width: 18px; height: 18px; border-radius: 999px; display: grid; place-items: center; background: rgba(95, 169, 105, 0.2); color: #9ce5b3; }
+          .toast .ic.warn { background: var(--warn-soft); color: var(--status-warning); }
+          .toast h5 { margin: 0; font: 600 12px/1.35 var(--font-sans); }
+          .toast p { margin: 2px 0 6px; font: 400 11px/1.45 var(--font-sans); color: var(--text-muted); }
+          .toast .acts { display: flex; gap: 10px; font: 550 11px var(--font-sans); color: var(--accent-bright); }
+        </style>
+      </helmet>
+
+      <!-- ===================================================== 0 · Brief -->
+      <section class="dv-turn">
+        <div class="dv-thd"><span class="dv-tid">0</span><h2 class="dv-tname">Brief: one checkout per project, a mirror that keeps up, and a card that says so</h2></div>
+        <p class="quote">“We have PwrGit checked out twice in PwrGit because we made a fork on GitLab of the GitHub repo. There is actually no need to have this checked out twice… it can be the same repo locally with two remotes. But I don't think we have a way to designate that GitHub is the primary and the GitLab remote should have its main branch kept in sync.”</p>
+        <p class="quote">“We'd need it to be discoverable and configurable and to have it make sense to the user. We also probably want to give a way to consolidate the two checkouts… an option on that card to consolidate this into the other checkout? Move any other/all worktrees on the one being removed to point to the other one and add the removed one's remotes onto the one we're keeping. Clearly one of them will have more history than the other on the default branch, so… only offer the consolidation in one direction?”</p>
+        <p class="quote">“Oh yeah, we need that [project card] in PwrGit. Peek at the cards in PwrAgent for their design.”</p>
+        <p class="dv-sub">
+          <b>What exists today.</b> Fork sync (#681) pushes synced commits only to remotes that the <b>forge confirms</b> are writable forks <b>on the same host</b> (<code>siblingForkCandidates</code>, <code>isWritableForkOf</code>). A GitLab copy of a GitHub repository is a fork to neither forge, so it never qualifies. PwrGit stores checkouts by path and never compares their histories, so two checkouts of one project look unrelated. PwrGit has no project card: a repository row has tooltips and a ⋮ menu. PwrAgent's <code>ProjectHeaderCard</code> opens on the project list only, not the rail.
+        </p>
+        <table class="cmp">
+          <tr><th>Problem</th><th>Today</th><th>Proposed</th></tr>
+          <tr><td>No project card</td><td>Tooltips and ⋮ only</td><td>PwrAgent's card recipe, opening after a 600ms rest on the index rail <b>and</b> the repo header (turn 1)</td></tr>
+          <tr><td>A second forge can't follow the first</td><td>Fork sync needs a forge-confirmed fork on the same host</td><td>Mark any remote as a <b>mirror of origin</b>. You turn it on yourself; PwrGit fast-forwards its default branch whenever origin's moves (turns 2–3)</td></tr>
+          <tr><td>Two checkouts of one project look unrelated</td><td>Matched by path only</td><td>Matched by root commit. The card says “Also checked out at …” (turn 4)</td></tr>
+          <tr><td>No way back to one checkout</td><td>Do it by hand</td><td><b>Consolidate…</b>: remotes, branches, stashes and worktrees move into the checkout you keep, and the other folder goes to the Trash (turn 5)</td></tr>
+        </table>
+        <h3 class="sh" style="margin-top: 22px">Assumptions to check</h3>
+        <ul class="list">
+          <li><b>“Primary” stays <code>origin</code>.</b> No new primary setting. The remote a mirror follows is the one the repository already treats as default. A checkout whose <code>origin</code> is the GitLab copy is the one that gets consolidated away, not re-pointed.</li>
+          <li><b>A mirror follows the default branch only</b>, plus tags if you tick them. No other branches and no deletions. <code>git push --mirror</code> semantics would delete what only GitLab has.</li>
+          <li><b>Never force.</b> A mirror that has commits origin lacks stops and says so; overwriting it is a separate, confirmed action.</li>
+          <li><b>The card is a pointer affordance</b>, as in PwrAgent: every verb on it is also in the repository's ⋮ menu (<code>repo-menu-items.ts</code>, “one object, one menu”).</li>
+        </ul>
+      </section>
+
+      <!-- ===================================================== 1 · The card -->
+      <section class="dv-turn">
+        <div class="dv-thd"><span class="dv-tid">1</span><h2 class="dv-tname">The project card: PwrAgent's recipe, on the rail and on the repo header</h2></div>
+        <p class="dv-sub">
+          The frame, type and footer buttons are PwrGit's <code>.pr-status-card</code> (272px, 12/14 padding, <code>--border-strong</code>, radius 10). The body is PwrAgent's <code>project-card</code>: a <b>PROJECT</b> eyebrow, the name, a middle-truncated mono path, the checkout's branch, then Show in Finder · Copy Path · Move…. Below that come sections in PwrAgent's <code>.project-card__target</code> rows. PwrAgent's “New thread on” has no PwrGit meaning, so PwrGit's sections are <b>Remotes</b> (each forge page, with its role) and, when one exists, <b>Also checked out at</b>. It opens after a 600ms rest, like PwrAgent's, and shares the hover-card bridge with the PR card, so a sweep down the rail swaps cards instead of stacking them.
+        </p>
+        <div class="dv-opts">
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid pick">1a</span> Resting on a name in the index rail: the card opens beside the rail</div>
+            <div class="shell" style="width: 470px">
+              <div class="rail">
+                <span>PwrAgnt</span><span>PwrDisk</span><span class="on ptr">PwrGit</span><span>PwrSnap</span><span>PwrSuiteLab</span><span>agent-kit</span><span>docs.pwragent.ai</span>
+              </div>
+              <div class="floating" style="left: 158px; top: 58px">
+                <div class="card">
+                  <div class="eyebrow">Project</div>
+                  <div class="ctitle">PwrGit</div>
+                  <div class="cpath"><span>~/github/</span><span>PwrGit</span></div>
+                  <div class="cbranch"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /></svg>main <span class="ahead">· 4 worktrees</span></div>
+                  <div class="cactions">
+                    <button class="cact" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z" /></svg>Show in Finder</button>
+                    <button class="cact" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>Copy Path</button>
+                    <button class="cact" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 17 5-5-5-5" /><path d="M4 18v-2a4 4 0 0 1 4-4h12" /></svg>Move…</button>
+                  </div>
+                  <div class="csec">
+                    <span class="csec-t">Remotes</span>
+                    <button class="tgt" type="button"><img class="fmk gh" src="assets/github-invertocat-black.svg" alt="" /><span class="nm">pwrdrvr/PwrGit</span><span class="st">origin</span></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <p class="note">The simplest card: one remote and no second checkout. The Remotes row opens the forge page, like PwrAgent's “On GitHub” row. Its state column names the remote, because in PwrGit the remote name is what you see everywhere else.</p>
+          </div>
+
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid pick">1b</span> Resting on the repo header in the tree: the same card, anchored to the row</div>
+            <div class="shell" style="width: 560px">
+              <div class="tree">
+                <div class="rrow ptr open"><span class="chev">▼</span>PwrGit<span class="sp"></span><img class="fmk gh" src="assets/github-invertocat-black.svg" alt="" /></div>
+                <div class="wt">main<span class="sp"></span><small>PRIMARY</small></div>
+                <div class="sec">Worktrees 4<span class="sp"></span></div>
+                <div class="sec">Pull requests 3<span class="sp"></span></div>
+                <div class="sec">Remotes 2<span class="sp"></span></div>
+              </div>
+              <div class="floating" style="left: 286px; top: 6px">
+                <div class="card">
+                  <div class="eyebrow">Project</div>
+                  <div class="ctitle">PwrGit</div>
+                  <div class="cpath"><span>~/github/</span><span>PwrGit</span></div>
+                  <div class="cbranch"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /></svg>main <span class="ahead">· 4 worktrees</span></div>
+                  <div class="cactions">
+                    <button class="cact" type="button">Show in Finder</button>
+                    <button class="cact hov" type="button">Copy Path</button>
+                    <button class="cact" type="button">Move…</button>
+                  </div>
+                  <div class="csec">
+                    <span class="csec-t">Remotes</span>
+                    <button class="tgt" type="button"><img class="fmk gh" src="assets/github-invertocat-black.svg" alt="" /><span class="nm">pwrdrvr/PwrGit</span><span class="st">origin</span></button>
+                    <button class="tgt" type="button"><img class="fmk" src="assets/gitlab-tanuki.svg" alt="" /><span class="nm">pwrdrvr/PwrGit</span><span class="st ok">mirror · in sync</span></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <p class="note">Same component and same host, two triggers. The repo header is wide and crossed on the way to every worktree under it, which is why the delay is 600ms and not the chip tooltip's. The trigger gets <code>aria-describedby</code> while the card is up.</p>
+          </div>
+
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid">1c</span> The ⋮ menu carries every verb the card has</div>
+            <div class="menu" role="menu" aria-label="Actions for PwrGit">
+              <div class="mi">Show in Finder</div>
+              <div class="mi">Copy Path</div>
+              <div class="mi">Move…</div>
+              <div class="msep"></div>
+              <div class="mi">Fork…</div>
+              <div class="mi">Mirror settings…</div>
+              <div class="mi dis">Consolidate into…<small>no other checkout</small></div>
+              <div class="msep"></div>
+              <div class="mi">Pin</div>
+              <div class="mi">Hide</div>
+              <div class="mi">Remove…</div>
+            </div>
+            <p class="note">The card's buttons skip the Tab order, as PwrAgent's do. The keyboard reaches the same verbs here. An entry that can't run stays visible, disabled with a hint, per the sidebar's menu rule.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================================================== 2 · Mirror: marking -->
+      <section class="dv-turn">
+        <div class="dv-thd"><span class="dv-tid">2</span><h2 class="dv-tname">Mirror remotes: how you find it and turn it on</h2></div>
+        <p class="dv-sub">
+          A mirror is a remote that PwrGit keeps level with <code>origin</code>'s default branch. No forge can vouch for it, so PwrGit never assumes one, but it can <b>notice a likely one</b>: a remote on another host whose default branch is an ancestor of <code>origin/main</code>. Three places offer it: a one-time nudge on the Remotes section, the remote row's menu, and Mirror settings… on the repository menu. The <b>MIRROR</b> chip is then drawn wherever the remote is.
+        </p>
+        <div class="dv-opts">
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid pick">2a</span> Remotes section: the nudge, once per remote, dismissible</div>
+            <div class="shell" style="width: 460px; height: auto; padding-bottom: 8px">
+              <div class="tree">
+                <div class="sec">Remotes 2<span class="sp"></span></div>
+                <div class="rmt"><img class="fmk gh" src="assets/github-invertocat-black.svg" alt="" />origin<span class="sp"></span><small>default</small></div>
+                <div class="rmt"><img class="fmk" src="assets/gitlab-tanuki.svg" alt="" />gitlab<span class="sp"></span><span class="chip warn">214 behind</span></div>
+                <div class="cnote info" style="margin: 6px 4px 0 26px">
+                  <b style="color: var(--text-primary); font-weight: 600">gitlab/main is 214 commits behind origin/main</b> and shares its history. Keep it in sync whenever origin moves?
+                  <div style="display: flex; gap: 12px; margin-top: 6px; font: 550 11px var(--font-sans); color: var(--accent-bright)"><span>Mirror origin to gitlab…</span><span style="color: var(--text-muted)">Not now</span></div>
+                </div>
+              </div>
+            </div>
+            <p class="note"><b>When the nudge shows:</b> the remote is on a different host from origin, you can push to it (or PwrGit hasn't checked yet), and its default branch is <b>strictly behind</b> origin's. A remote that has diverged, or one on the same host (fork sync's ground), never gets it.</p>
+          </div>
+
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid">2b</span> Right-click a remote</div>
+            <div class="menu" role="menu" aria-label="Actions for remote gitlab">
+              <div class="mi">Fetch gitlab</div>
+              <div class="mi">Open on GitLab<small>gitlab.com/pwrdrvr/PwrGit</small></div>
+              <div class="msep"></div>
+              <div class="mi on"><span class="bx"></span>Mirror origin to gitlab</div>
+              <div class="mhint">Push origin's main here whenever it moves</div>
+              <div class="msep"></div>
+              <div class="mi">Edit remote…</div>
+              <div class="mi">Remove remote…</div>
+            </div>
+            <p class="note">The entry is a checkbox. Ticking it opens 3a (what to sync) the first time, then toggles directly. On <code>origin</code> itself the entry is disabled: “origin is what mirrors follow”.</p>
+          </div>
+
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid pick">2c</span> After: the chip and its state, everywhere the remote is drawn</div>
+            <div class="shell" style="width: 400px; height: auto; padding-bottom: 8px">
+              <div class="tree">
+                <div class="sec">Remotes 2<span class="sp"></span></div>
+                <div class="rmt"><img class="fmk gh" src="assets/github-invertocat-black.svg" alt="" />origin<span class="sp"></span><small>default</small></div>
+                <div class="rmt hov"><img class="fmk" src="assets/gitlab-tanuki.svg" alt="" />gitlab<span class="sp"></span><span class="chip acc">mirror</span><span class="chip ok">in sync</span></div>
+                <div class="rmt"><img class="fmk" src="assets/gitlab-tanuki.svg" alt="" />gitlab<span class="sp"></span><span class="chip acc">mirror</span><span class="chip warn">diverged</span></div>
+              </div>
+            </div>
+            <p class="note">Two rows show the two ends of the state ladder (turn 3). The card's Remotes row (1b) reads the same state as words: “mirror · in sync”.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================================================== 3 · Mirror: behaviour -->
+      <section class="dv-turn">
+        <div class="dv-thd"><span class="dv-tid">3</span><h2 class="dv-tname">Mirror remotes: what it does, and what it refuses to do</h2></div>
+        <p class="dv-sub">
+          The trigger is <code>origin/main</code> moving, however PwrGit saw it: a fetch, a pull, bulk sync, or your own push to origin. PwrGit runs <code>git push gitlab &lt;origin/main sha&gt;:refs/heads/main</code> with no force, plus tags if you ticked them. It reuses fork sync's machinery: the per-remote preference table, the receipt, and the Pull menu's “Push synced commits to” list.
+        </p>
+        <div class="dv-opts">
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid pick">3a</span> Mirror settings (first tick, or from the repository menu)</div>
+            <div class="dlg narrow">
+              <div class="dlg-h"><h4>Mirror origin to gitlab</h4><p>gitlab.com/pwrdrvr/PwrGit follows github.com/pwrdrvr/PwrGit. PwrGit pushes only fast-forwards and never deletes anything on gitlab.</p></div>
+              <div class="dlg-b">
+                <div class="field">
+                  <label>What to keep in sync</label>
+                  <div class="opt"><span class="chk on"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg></span><span>Default branch (main)<small>Required. It is what makes this a mirror.</small></span></div>
+                  <div class="opt"><span class="chk on"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg></span><span>Release tags<small>New tags on origin are pushed. A tag that already exists on gitlab is never moved.</small></span></div>
+                </div>
+                <div class="field">
+                  <label>When</label>
+                  <div class="opt"><span class="radio on"></span><span>Whenever origin's main moves<small>After a fetch, pull, bulk sync, or your own push to origin</small></span></div>
+                  <div class="opt"><span class="radio"></span><span>Only when I choose Sync mirrors<small>From the Pull menu</small></span></div>
+                </div>
+              </div>
+              <div class="dlg-f"><span class="sp">gitlab is 214 behind; the first push sends them all.</span><button class="btn ghost" type="button">Cancel</button><button class="btn pri" type="button">Mirror and push now</button></div>
+            </div>
+          </div>
+
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid">3b</span> States: one ladder, read by the chip, the card and the receipt</div>
+            <table class="cmp" style="width: 560px">
+              <tr><th>State</th><th>Means</th><th>Shown as</th></tr>
+              <tr><td>in sync</td><td><code>gitlab/main</code> = <code>origin/main</code></td><td>green chip; card “mirror · in sync”</td></tr>
+              <tr><td>behind · pushing</td><td>origin moved; the push is running or queued</td><td>neutral chip “3 behind”, then a spinner on the remote row</td></tr>
+              <tr><td>diverged</td><td>gitlab has commits origin lacks; PwrGit stopped</td><td>amber chip; the card names the count; 3c</td></tr>
+              <tr><td>can't push</td><td>auth, network, protected branch</td><td>amber chip “can't push”; the reason in the remote's tooltip; retried at the next move</td></tr>
+              <tr><td>not checked</td><td>gitlab not fetched since the mirror was set</td><td>no state chip; never “in sync” by assumption</td></tr>
+            </table>
+            <p class="note">“Not checked” is drawn as an absence, as the clone dialog's fork chip is. Nothing claims the mirror is level until a fetch has proven it.</p>
+          </div>
+
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid pick">3c</span> Diverged: stop, show, and let you choose</div>
+            <div class="toast">
+              <span class="ic warn"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v5" /><path d="M12 16h.01" /></svg></span>
+              <div>
+                <h5>gitlab/main has 2 commits origin doesn't</h5>
+                <p>Mirroring stopped. Nothing was pushed or overwritten.</p>
+                <div class="acts"><span>Show the 2 commits</span><span>Bring them to origin…</span><span style="color: #ffb0a1">Overwrite gitlab…</span></div>
+              </div>
+            </div>
+            <p class="note"><b>Bring them to origin…</b> opens a branch from <code>gitlab/main</code> so they can go through a PR. <b>Overwrite gitlab…</b> is a confirmed <code>--force-with-lease</code> naming the commits that would be lost. Neither runs by itself.</p>
+          </div>
+
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid">3d</span> The Pull menu's fork-sync list gains mirrors</div>
+            <div class="menu" style="width: 280px">
+              <div class="mh">Push synced commits to</div>
+              <div class="mi"><span class="bx on"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg></span>gitlab<small>mirror</small></div>
+              <div class="msep"></div>
+              <div class="mi">Sync mirrors now</div>
+            </div>
+            <p class="note">One list for “other places origin's work should land”: forge-confirmed forks and declared mirrors. The fork sync receipt names every mirror it pushed, and one it skipped and why.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================================================== 4 · Consolidation: discovery + direction -->
+      <section class="dv-turn">
+        <div class="dv-thd"><span class="dv-tid">4</span><h2 class="dv-tname">Two checkouts, one project: what the card says on each side</h2></div>
+        <p class="dv-sub">
+          PwrGit pairs checkouts that share a <b>root commit</b> (<code>git rev-list --max-parents=0</code>, cached per repository, refreshed when HEAD's history is rewritten). Unlike a remote URL, the root survives a fork onto another forge. The direction comes from the default branches. If one contains the other, the one that contains it is kept, and the card offers consolidation in that direction only. If they have diverged, neither side guesses (4c).
+        </p>
+        <div class="dv-opts">
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid pick">4a</span> On the checkout PwrGit would keep</div>
+            <div class="card">
+              <div class="eyebrow">Project</div>
+              <div class="ctitle">PwrGit</div>
+              <div class="cpath"><span>~/github/</span><span>PwrGit</span></div>
+              <div class="cbranch"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /></svg>main <span class="ahead">· 4 worktrees</span></div>
+              <div class="cactions"><button class="cact" type="button">Show in Finder</button><button class="cact" type="button">Copy Path</button><button class="cact" type="button">Move…</button></div>
+              <div class="csec">
+                <span class="csec-t">Remotes</span>
+                <button class="tgt" type="button"><img class="fmk gh" src="assets/github-invertocat-black.svg" alt="" /><span class="nm">pwrdrvr/PwrGit</span><span class="st">origin</span></button>
+              </div>
+              <div class="csec">
+                <span class="csec-t">Also checked out at</span>
+                <button class="tgt" type="button"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z" /></svg><span class="nm mono">~/gitlab/PwrGit</span><span class="st">214 behind</span></button>
+                <button class="tgt cta hov" type="button"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="18" r="3" /><circle cx="6" cy="6" r="3" /><path d="M6 21V9a9 9 0 0 0 9 9" /></svg><span class="nm">Bring it into this checkout…</span></button>
+              </div>
+            </div>
+            <p class="note">The folder row selects that checkout in the tree. The action row opens 5a with this checkout as the keeper. “Behind” is measured default branch to default branch.</p>
+          </div>
+
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid pick">4b</span> On the checkout that would go</div>
+            <div class="card">
+              <div class="eyebrow">Project</div>
+              <div class="ctitle">PwrGit</div>
+              <div class="cpath"><span>~/gitlab/</span><span>PwrGit</span></div>
+              <div class="cbranch"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /></svg>main <span class="ahead">· 2 worktrees</span></div>
+              <div class="cactions"><button class="cact" type="button">Show in Finder</button><button class="cact" type="button">Copy Path</button><button class="cact" type="button">Move…</button></div>
+              <div class="csec">
+                <span class="csec-t">Remotes</span>
+                <button class="tgt" type="button"><img class="fmk" src="assets/gitlab-tanuki.svg" alt="" /><span class="nm">pwrdrvr/PwrGit</span><span class="st">origin</span></button>
+              </div>
+              <div class="csec">
+                <span class="csec-t">Also checked out at</span>
+                <button class="tgt" type="button"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z" /></svg><span class="nm mono">~/github/PwrGit</span><span class="st acc">newer</span></button>
+                <button class="tgt cta hov" type="button"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 17 5-5-5-5" /><path d="M4 18v-2a4 4 0 0 1 4-4h12" /></svg><span class="nm">Consolidate into ~/github/PwrGit…</span></button>
+              </div>
+            </div>
+            <p class="note">Same dialog, opened from the other side. The wording says which way things move, so neither card needs a direction picker.</p>
+          </div>
+
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid">4c</span> Diverged: both default branches have commits the other lacks</div>
+            <div class="card">
+              <div class="eyebrow">Project</div>
+              <div class="ctitle">PwrGit</div>
+              <div class="cpath"><span>~/gitlab/</span><span>PwrGit</span></div>
+              <div class="csec">
+                <span class="csec-t">Also checked out at</span>
+                <button class="tgt" type="button"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z" /></svg><span class="nm mono">~/github/PwrGit</span><span class="st warn">diverged ↑2 ↓214</span></button>
+                <button class="tgt cta" type="button"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="18" r="3" /><circle cx="6" cy="6" r="3" /><path d="M6 21V9a9 9 0 0 0 9 9" /></svg><span class="nm">Consolidate…</span></button>
+              </div>
+            </div>
+            <p class="note">The label drops the target, and the dialog asks which to keep (5b). Nothing is lost either way: the default branch that goes is kept as <code>main-from-gitlab</code>.</p>
+          </div>
+
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid">4d</span> Direction rules</div>
+            <table class="cmp" style="width: 440px">
+              <tr><th>Default branches</th><th>Keep</th><th>Card offers</th></tr>
+              <tr><td>A contains B</td><td>A</td><td>A: “Bring it in”; B: “Consolidate into A”</td></tr>
+              <tr><td>Identical</td><td>more worktrees, then most recently opened</td><td>one direction, as above</td></tr>
+              <tr><td>Diverged</td><td>you choose</td><td>“Consolidate…” on both</td></tr>
+              <tr><td>No shared root</td><td>—</td><td>nothing: not the same project</td></tr>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================================================== 5 · Consolidation dialog -->
+      <section class="dv-turn">
+        <div class="dv-thd"><span class="dv-tid">5</span><h2 class="dv-tname">Consolidate: a plan you read before anything moves</h2></div>
+        <p class="dv-sub">
+          One dialog, the Maintenance dialog's shape: the two ends, then a numbered plan with a count per step, then the primary button last. Every step is checked against the real checkouts when the dialog opens. Anything that would lose work is a <b>blocker</b> with its own way out, never a warning you click past. Worktree folders <b>don't move</b>: only their git records and pointers change (<code>git worktree repair</code>), so editors and terminals open in them keep working.
+        </p>
+        <div class="dv-opts">
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid pick">5a</span> The plan: GitLab checkout into the GitHub one</div>
+            <div class="dlg">
+              <div class="dlg-h"><h4>Consolidate PwrGit into one checkout</h4><p>Everything in ~/gitlab/PwrGit moves into ~/github/PwrGit. Then ~/gitlab/PwrGit goes to the Trash.</p></div>
+              <div class="dlg-b">
+                <div class="ends">
+                  <div class="end"><span class="k">Goes</span><strong>~/gitlab/PwrGit</strong><small>origin → gitlab.com · main 214 behind · 2 worktrees</small></div>
+                  <div class="arrow"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 17 5-5-5-5" /><path d="M4 18v-2a4 4 0 0 1 4-4h12" /></svg></div>
+                  <div class="end keep"><span class="k">Stays</span><strong>~/github/PwrGit</strong><small>origin → github.com · main · 4 worktrees</small></div>
+                </div>
+                <div class="plan">
+                  <div class="step"><span class="n">1</span><div><h5>Add its remote as <code>gitlab</code></h5><p><code>origin</code> is taken here, so it is named after its host. Your SSH URL is kept as written.</p><div class="rowsel"><span class="chk on"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg></span>Then mirror origin to gitlab (turn 3)</div></div><span class="r">1 remote</span></div>
+                  <div class="step"><span class="n">2</span><div><h5>Copy branches</h5><p>3 that only exist there come over as they are. <code>fix/ci-cache</code> exists in both and differs: it comes over as <code>fix/ci-cache-from-gitlab</code>. <code>main</code> is already contained here.</p></div><span class="r">4 branches</span></div>
+                  <div class="step"><span class="n">3</span><div><h5>Copy stashes and staged changes</h5><p>The stash and each worktree's staged-but-uncommitted changes are fetched, so nothing staged is lost.</p></div><span class="r">1 stash</span></div>
+                  <div class="step"><span class="n">4</span><div><h5>Re-home its worktrees</h5><p><code>~/gitlab/PwrGit-wt/mr-review</code> and <code>…/spike-ci</code> stay where they are and now belong to this checkout. Untracked files are untouched.</p></div><span class="r">2 worktrees</span></div>
+                  <div class="step"><span class="n">5</span><div><h5>Move ~/gitlab/PwrGit to the Trash</h5><p>Clean, and its branch is fully contained here. Put it back from the Trash to undo.</p></div><span class="r">1 folder</span></div>
+                  <div class="step"><span class="n">6</span><div><h5>Carry PwrGit's settings</h5><p>Pins, watched branches and hidden tags join this repository's. Its commit identity differs (Work profile here, Personal there): its two worktrees keep Personal through per-worktree config.</p></div><span class="r">3 settings</span></div>
+                </div>
+              </div>
+              <div class="dlg-f"><span class="sp">Nothing is pushed or deleted on either forge.</span><button class="btn ghost" type="button">Cancel</button><button class="btn pri" type="button">Consolidate</button></div>
+            </div>
+          </div>
+
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid">5b</span> Diverged: the dialog asks which to keep, and nothing else changes</div>
+            <div class="dlg narrow">
+              <div class="dlg-h"><h4>Which checkout stays?</h4><p>Their main branches have diverged: ~/gitlab has 2 commits ~/github lacks, and ~/github has 214 that ~/gitlab lacks.</p></div>
+              <div class="dlg-b">
+                <div class="opt"><span class="radio on"></span><span>~/github/PwrGit<small>4 worktrees · opened today · origin on github.com</small></span></div>
+                <div class="opt"><span class="radio"></span><span>~/gitlab/PwrGit<small>2 worktrees · opened 4 months ago · origin on gitlab.com</small></span></div>
+                <div class="cnote info">The other main is kept as <code>main-from-gitlab</code>, so its 2 commits stay reachable.</div>
+              </div>
+              <div class="dlg-f"><button class="btn ghost" type="button">Cancel</button><button class="btn pri" type="button">Continue to plan</button></div>
+            </div>
+          </div>
+
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid">5c</span> Blockers: each with its own way out</div>
+            <div class="plan" style="width: 440px">
+              <div class="step"><span class="n warn">!</span><div><h5>~/gitlab/PwrGit has uncommitted changes on main</h5><p>main is checked out here too, and two worktrees can't hold one branch. <b style="color: var(--text-secondary)">Keep it as a worktree on</b> <code>main-gitlab-wip</code>, or commit/stash first.</p></div><span class="r">choose</span></div>
+              <div class="step"><span class="n warn">!</span><div><h5>A rebase is in progress in …/spike-ci</h5><p>Finish or abort it, then reopen this dialog.</p></div><span class="r">blocked</span></div>
+              <div class="step"><span class="n warn">!</span><div><h5>Submodules with absorbed git folders</h5><p>Not handled yet. Consolidate by hand, or wait for a later release.</p></div><span class="r">blocked</span></div>
+            </div>
+            <p class="note">The primary button is disabled while any step is “blocked”. “Choose” is resolved in place, on its own row.</p>
+          </div>
+
+          <div class="dv-opt">
+            <div class="dv-olabel"><span class="dv-oid pick">5d</span> Receipt</div>
+            <div class="toast">
+              <span class="ic"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg></span>
+              <div>
+                <h5>PwrGit is one checkout now</h5>
+                <p>Added gitlab · 4 branches · 1 stash · 2 worktrees re-homed. ~/gitlab/PwrGit is in the Trash.</p>
+                <div class="acts"><span>Show in Trash</span><span>Mirror settings…</span></div>
+              </div>
+            </div>
+            <p class="note">The removed checkout's sidebar row disappears; its worktrees reappear under the kept one in the same order. The selection moves with whichever worktree you were on.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================================================== 6 · Questions -->
+      <section class="dv-turn">
+        <div class="dv-thd"><span class="dv-tid">6</span><h2 class="dv-tname">Open questions</h2></div>
+        <ul class="list">
+          <li><b>The word.</b> “Mirror” matches what you said, but <code>git push --mirror</code> and GitLab's “repository mirroring” both mean every ref, deletions included. Is “Mirror” right for default branch plus tags, or would “Follows origin” read truer?</li>
+          <li><b>Rail card content.</b> Should the rail's card be the same as the header's (1a/1b), or shorter on the rail (no Remotes section) since the rail is for jumping?</li>
+          <li><b>Pushing mirrors without asking.</b> “Whenever origin's main moves” is the default in 3a. That includes pushes during a bulk sync across all repositories. Is that OK, or should the first automatic push per repository ask once?</li>
+          <li><b>Identity carry-over (5a step 6).</b> Per-worktree identity needs <code>extensions.worktreeConfig</code>, a repository-wide switch. Fine to turn it on, or should consolidation instead stop and ask you to pick one identity?</li>
+          <li><b>Where the duplicate is noticed.</b> Today only the card says “Also checked out at”. Should the repo index mark it too (e.g. a small “2” beside PwrGit), or is that a miniature visualization we don't want in list rows?</li>
+        </ul>
+        <h3 class="sh">Build order once this settles</h3>
+        <ul class="list">
+          <li><b>1. Project card</b> on the rail and the header, with the Remotes section and a ⋮ menu at parity.</li>
+          <li><b>2. Mirror remotes</b>: the preference, the trigger, the state ladder, and the Pull menu list. Property test: a mirror only ever fast-forwards, and its ref never moves to a commit origin hasn't had.</li>
+          <li><b>3. Consolidation</b>: root-commit pairing, the direction rules, the plan, and the blockers. Oracle test: every ref, stash and worktree's <code>git status</code> is identical before and after, on generated repository pairs.</li>
+        </ul>
+      </section>
+    </x-dc>
+  </body>
+</html>

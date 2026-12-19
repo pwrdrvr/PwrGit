@@ -19,6 +19,7 @@ const ACTIONS = {
   onManageRemotes: noop,
   onWatchedBranches: noop,
   onOpenSetup: noop,
+  onConsolidate: noop,
   onRefreshForgeInfo: noop,
   onPauseScheduledSync: noop,
   onResumeScheduledSync: noop,
@@ -40,7 +41,8 @@ const input = fc.record({
   pauseState: fc.constantFrom("none" as const, "cpu" as const, "manual" as const),
   forge: fc.constantFrom("unknown" as const, "other" as const, "repo" as const, "fork" as const),
   hostname: fc.constantFrom("github.com", "gitlab.example.com", "bitbucket.org"),
-  owner: fc.stringMatching(/^[a-z][a-z0-9-]{0,8}$/)
+  owner: fc.stringMatching(/^[a-z][a-z0-9-]{0,8}$/),
+  others: fc.nat({ max: 3 })
 });
 
 type Input = {
@@ -54,6 +56,7 @@ type Input = {
   forge: "unknown" | "other" | "repo" | "fork";
   hostname: string;
   owner: string;
+  others: number;
 };
 
 const PARENT_URL = "https://github.com/upstream-org/project";
@@ -89,6 +92,7 @@ const build = (i: Input, actions = ACTIONS) =>
     platform: i.platform,
     arrangeable: i.arrangeable,
     moveRoom: { up: i.up, down: i.down },
+    otherCheckouts: i.others,
     syncPause:
       i.pauseState === "none"
         ? null
@@ -149,6 +153,7 @@ describe("repoMenuItems", () => {
           "Manage remotes…",
           "Watched branches…",
           "Repository setup…",
+          "Consolidate checkouts…",
           "Refresh forge info",
           "Pause scheduled sync",
           "Hide repository",
@@ -158,9 +163,16 @@ describe("repoMenuItems", () => {
         // No entry carries an explanatory paragraph; Hide and Remove explain
         // themselves in the Hidden list and the review dialog.
         const hinted = entries(items).filter((item) => item.hint !== undefined);
-        expect(hinted.map((item) => item.label)).toEqual(
-          i.pauseState === "cpu" ? ["Pause scheduled sync"] : []
+        // Consolidate stays when there is nothing to consolidate, disabled,
+        // and says why: the menu's rule for an entry that can't run.
+        expect(hinted.map((item) => item.label)).toEqual([
+          ...(i.others === 0 ? ["Consolidate checkouts…"] : []),
+          ...(i.pauseState === "cpu" ? ["Pause scheduled sync"] : [])
+        ]);
+        const consolidate = entries(items).find(
+          (item) => item.label === "Consolidate checkouts…"
         );
+        expect(consolidate?.disabled).toBe(i.others === 0);
         // Separators only between groups: never first, last or doubled.
         expect(items[0]?.type).toBe("item");
         expect(items.at(-1)?.type).toBe("item");

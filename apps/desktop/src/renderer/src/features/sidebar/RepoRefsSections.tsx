@@ -1193,6 +1193,11 @@ export function RepoRefsSections({
                     >
                       <SectionChevron open={open} />
                       <span>{remote.name}</span>
+                      {/* Declared in the refs browser: PwrGit pushes origin's
+                          default branch here when it moves. */}
+                      {remote.mirror === true && (
+                        <span className="ref-remote__mirror">mirror</span>
+                      )}
                       {/* The read-only fact belongs to a REMOTE, and this is
                           the remote it is about — `origin` is what `git push`
                           uses and what the repo row's mark is really saying.

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Project card, mirrors and consolidation harness</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 20px;
+        background: var(--bg-app);
+      }
+      .shot-frame {
+        display: flex;
+        gap: 20px;
+        align-items: flex-start;
+        width: max-content;
+        padding: 16px;
+        background: var(--bg-panel);
+        border: 1px solid var(--border-subtle);
+        border-radius: 10px;
+      }
+      .shot-frame--header {
+        display: block;
+        width: 720px;
+        min-height: 420px;
+        padding: 0;
+        overflow: hidden;
+      }
+      .shot-frame--remotes {
+        display: block;
+        width: 820px;
+        min-height: 640px;
+        padding: 0;
+        position: relative;
+      }
+      .shot-frame--dialog {
+        display: block;
+        width: 680px;
+        height: 760px;
+        padding: 0;
+        position: relative;
+        transform: translateZ(0);
+      }
+      .shot-card {
+        position: static !important;
+      }
+      .shot-label {
+        margin: 0 0 8px;
+        color: var(--text-muted);
+        font: 600 10px/1 var(--font-sans);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      .shot-index {
+        width: 180px;
+        height: 300px;
+        display: flex;
+        --repo-index-max: 200px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

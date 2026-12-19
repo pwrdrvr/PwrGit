@@ -104,6 +104,7 @@ type RepoRow = {
   path: string;
   pinned: number;
   custom_order: number | null;
+  root_commit?: string | null;
 };
 type RepoIdentityRow = {
   repo_id: string;
@@ -301,6 +302,8 @@ type ChangeRequestMatch = {
  */
 export class RepoIndexer {
   private readonly trackedSql: string;
+  /** `repos.root_commit`, or NULL on a database older than 0060. */
+  private readonly rootSql: string;
   private readonly repoDeletedListeners = new Set<(repoId: string) => void>();
   private readonly scans = new Map<ProfileId, ProfileScan>();
   private readonly branchIndexTurns = new Map<string, Promise<void>>();
@@ -323,6 +326,11 @@ export class RepoIndexer {
     this.trackedSql = db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'tracked_branches'").get()
       ? "EXISTS (SELECT 1 FROM tracked_branches t WHERE t.repo_id = r.id)"
       : "0";
+    const columns = db.prepare("PRAGMA table_info(repos)");
+    this.rootSql = typeof columns?.all === "function" &&
+      (columns.all() as { name: string }[]).some((column) => column.name === "root_commit")
+      ? "r.root_commit"
+      : "NULL";
     this.yieldToEventLoop =
       options.yieldToEventLoop ?? defaultYieldToEventLoop;
     this.branchWriteChunkSize = Math.max(
@@ -706,6 +714,7 @@ export class RepoIndexer {
         // A hidden repository is not listed at all (hidden-repos.ts): the
         // sidebar, its lens counts and every bulk action start from this list.
         `SELECT id, profile_id, name, path, pinned, custom_order,
+          ${this.rootSql} AS root_commit,
           ${this.trackedSql} AS tracked FROM repos r
          WHERE profile_id = ?
            ${options.includeHidden === true ? "" : `AND ${visibleRepoSql("r")}`}
@@ -751,7 +760,7 @@ export class RepoIndexer {
   getRepo(repoId: string): Repo | null {
     const row = this.db
       .prepare(
-        `SELECT id, profile_id, name, path, pinned, custom_order, ${this.trackedSql} AS tracked FROM repos r WHERE id = ?`
+        `SELECT id, profile_id, name, path, pinned, custom_order, ${this.rootSql} AS root_commit, ${this.trackedSql} AS tracked FROM repos r WHERE id = ?`
       )
       .get(repoId) as RepoRow | undefined;
     return row === undefined ? null : this.repoFromRow(row);
@@ -1682,6 +1691,7 @@ export class RepoIndexer {
     };
     if (r.tracked === 1) repo.hasTrackedBranches = true;
     if (r.custom_order !== null) repo.order = r.custom_order;
+    if (typeof r.root_commit === "string" && r.root_commit !== "") repo.rootCommit = r.root_commit;
     // Pinned branches nothing has checked out. A held one is already
     // represented by its worktree, which reads as pinned.
     const held = new Set(worktrees.map((wt) => wt.branch));

@@ -43,6 +43,8 @@ export type BulkSyncForkConfig = {
   identity?: RepoIdentity;
   remoteIdentities: readonly RemoteForgeIdentity[];
   forkSyncPrefs: ReadonlyMap<string, boolean>;
+  /** Declared mirrors (`readMirrorRemotes`); absent means none. */
+  mirrorRemotes?: ReadonlySet<string>;
   hosts: ForgeHostMap;
   onDiscoverSiblings?: (trackedRemote: string | null, sourceRemote: string) => void;
 };
@@ -110,6 +112,7 @@ export function repoMaySyncFork(
   if (snapshot === null) return true;
   if (snapshot.remotes.length < 2) return false;
   return (
+    (forkSync.mirrorRemotes?.size ?? 0) > 0 ||
     snapshot.remotes.some((remote) => remote.name === "upstream") ||
     forkSync.parent !== null ||
     forkSync.remoteIdentities.some((entry) => entry.parent !== undefined)
@@ -156,6 +159,7 @@ function statusOptionsOf(forkSync: BulkSyncForkConfig): ForkStatusOptions {
   return {
     remoteIdentities: forkSync.remoteIdentities,
     forkSyncPrefs: forkSync.forkSyncPrefs,
+    ...(forkSync.mirrorRemotes === undefined ? {} : { mirrorRemotes: forkSync.mirrorRemotes }),
     hosts: forkSync.hosts,
     includeMissingSiblings: false
   };

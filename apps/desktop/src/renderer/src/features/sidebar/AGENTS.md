@@ -207,6 +207,17 @@ Read [Repository index, pins and
 menus](../../../../../../../docs/guides/renderer-sidebar/repo-index-and-menus.md#one-object-one-menu)
 before changing any sidebar context menu.
 
+## One project card, opened by pointer, read on open
+
+`useProjectCard` lives once in `Sidebar`; index names and tree rows share
+its stable `trigger`. A press closes it, and it opens beside its trigger,
+never over the rows. Duplicates come from `duplicateCheckouts` over the
+loaded list, never per row.
+Read [Repository index, pins and
+menus](../../../../../../../docs/guides/renderer-sidebar/repo-index-and-menus.md#the-project-card-and-a-project-checked-out-twice)
+before changing the project card, the index's duplicate hint or
+consolidation.
+
 ## Hide and Remove live on the repo row's menu
 
 Both move the selection to the neighbouring repository first. **Do not filter

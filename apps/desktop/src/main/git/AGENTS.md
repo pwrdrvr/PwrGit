@@ -44,6 +44,8 @@ before you touch fetch, pull, push, tags, change events or SSH trust.
   `classifyAuthFailure` maps it to `authentication_required`.
 - **SSH host approval.** The renderer approves an opaque proposal ID, never
   key bytes.
+- **A mirror is declared, follows the default branch, and never forces.**
+  It is a fork-sync target; never `push --mirror`.
 
 ## Clone and fork
 
@@ -78,6 +80,8 @@ you take queue locks, spawn Git per message, or add, drop or remove worktrees.
   queue.
 - **Removing a repository never prunes.** Main re-reviews every checkout and
   removes the main checkout last.
+- **Consolidating two checkouts moves records, never folders.** Act only on
+  the plan's token; trash the outgoing folder last.
 
 ## Scanning, discovery and pruning
 
