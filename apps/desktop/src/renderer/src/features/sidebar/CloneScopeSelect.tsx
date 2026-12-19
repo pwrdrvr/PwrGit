@@ -25,9 +25,14 @@ export function CloneScopeSelect(props: {
   onSettings: (kind: ForgeKind) => void;
 }) {
   const { value, instances } = props;
-  /** The last key on the select stepped it while closed, so the `change` it
-   *  fires is not a pick. Any other key, or the pointer, clears it. */
+  /** The key being handled steps the select while closed, so the `change`
+   *  it fires is not a pick. Chromium fires that `change` inside the key's own
+   *  task, so the flag is cleared on the next one: a later pick that sends no
+   *  key or pointer event (VoiceOver) is never swallowed by a stale flag. */
   const stepped = useRef(false);
+  /** When the last printable key landed; Space continues a typeahead begun
+   *  less than a second before. */
+  const typedAt = useRef(-Infinity);
   return (
     <label className="clone-search-scope">
       Search in
@@ -36,7 +41,12 @@ export function CloneScopeSelect(props: {
         value={value ?? ""}
         disabled={props.disabled}
         onKeyDown={(event) => {
-          stepped.current = stepsClosedSelect(event.key, event.altKey, isMacPlatform());
+          const typing = event.timeStamp - typedAt.current < 1000;
+          if (event.key.length === 1 && (event.key !== " " || typing)) typedAt.current = event.timeStamp;
+          stepped.current = stepsClosedSelect(event.key, event.altKey, isMacPlatform(), typing);
+          window.setTimeout(() => {
+            stepped.current = false;
+          }, 0);
         }}
         onMouseDown={() => {
           stepped.current = false;

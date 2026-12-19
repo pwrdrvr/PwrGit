@@ -24,9 +24,13 @@ import { cloneScopeSettingsKind } from "./clone-dialog";
  *  - A pointer pick or a commit in the open menu fires `change` with no
  *    stepping key on the select just before it.
  *  - A CLOSED select also fires `change` for a keyboard step. Typeahead (a
- *    printable key) does so on every platform. Plain arrows, Home/End and
- *    PageUp/PageDown do so on Windows and Linux; on macOS they open the menu.
+ *    printable key) does so on every platform: keys under a second apart
+ *    build one search, and Space joins it while it is live ("add gitl"),
+ *    where otherwise Space opens the menu. Plain arrows, Home/End and
+ *    PageUp/PageDown step on Windows and Linux; on macOS they open the menu.
  *    `e2e/clone-scope-settings.spec.ts` pins typeahead in real Chromium.
+ *  - Assistive technology (VoiceOver) sets the value and fires `change` with
+ *    no key or pointer event on the select at all.
  *
  * Promises, checked after every step:
  *  M1. Settings opens exactly for a deliberate pick of a Settings entry (a
@@ -56,6 +60,8 @@ type World = {
   typed: string;
   checks: number;
   settings: ForgeKind[];
+  /** Chromium's typeahead search: its text and when its last key landed. */
+  typeahead: { buffer: string; at: number };
 };
 let world: World;
 
@@ -134,19 +140,28 @@ async function browserChange(value: string): Promise<void> {
 }
 const keydown = (key: string, init: KeyboardEventInit = {}) =>
   act(async () => {
-    select().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }));
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+    Object.defineProperty(event, "timeStamp", { value: Date.now() });
+    select().dispatchEvent(event);
   });
+const typeaheadLive = () => Date.now() - world.typeahead.at < 1000;
 
 /** A keyboard step on the CLOSED select: where Chromium moves the value. */
 function browserStep(key: string, platform: Platform): string | null {
   const options = enabledOptions();
   const at = options.findIndex((option) => option.value === select().value);
-  if (key.length === 1 && key !== " ") {
-    // Typeahead: the next option after the current one whose label starts
-    // with the key, wrapping.
-    for (let n = 1; n <= options.length; n++) {
+  if (key.length === 1) {
+    // Space opens the menu unless a typeahead is live; then it searches.
+    if (key === " " && !typeaheadLive()) return null;
+    world.typeahead = { buffer: (typeaheadLive() ? world.typeahead.buffer : "") + key.toLowerCase(), at: Date.now() };
+    // One repeated character cycles through the options it starts, after the
+    // current one; a longer search matches from the current one on. Wraps.
+    const { buffer } = world.typeahead;
+    const cycle = [...buffer].every((ch) => ch === buffer[0]);
+    const prefix = cycle ? buffer[0]! : buffer;
+    for (let n = cycle ? 1 : 0; n < options.length + (cycle ? 1 : 0); n++) {
       const option = options[(at + n) % options.length]!;
-      if (option.text.toLowerCase().startsWith(key.toLowerCase())) return option.value;
+      if (option.text.toLowerCase().startsWith(prefix)) return option.value;
     }
     return null;
   }
@@ -167,6 +182,8 @@ type Cmd =
   | { kind: "pointer"; index: number }
   | { kind: "menu"; index: number }
   | { kind: "step"; key: string }
+  | { kind: "typeahead"; text: string }
+  | { kind: "assistive"; index: number }
   | { kind: "button" }
   | { kind: "wait" };
 
@@ -180,8 +197,10 @@ const cmd: fc.Arbitrary<Cmd> = fc.oneof(
   fc.record({ kind: fc.constant("menu" as const), index: fc.nat(5) }),
   { weight: 3, arbitrary: fc.record({
     kind: fc.constant("step" as const),
-    key: fc.constantFrom("ArrowDown", "ArrowUp", "End", "Home", "PageDown", "a", "A", "g", "x")
+    key: fc.constantFrom("ArrowDown", "ArrowUp", "End", "Home", "PageDown", "a", "A", "g", "x", " ")
   }) },
+  fc.record({ kind: fc.constant("typeahead" as const), text: fc.constantFrom("add gitl", "add gith", "ad", "a g", "x ") }),
+  fc.record({ kind: fc.constant("assistive" as const), index: fc.nat(5) }),
   fc.constant({ kind: "button" as const }),
   fc.constant({ kind: "wait" as const })
 );
@@ -189,7 +208,8 @@ const cmd: fc.Arbitrary<Cmd> = fc.oneof(
 async function replay(platform: Platform, kind: ForgeKind, commands: Cmd[]): Promise<void> {
   await unmount();
   vi.resetAllMocks();
-  world = { platform, kind, pending: [], nextId: 0, latest: new Map(), typed: "", checks: 0, settings: [] };
+  world = { platform, kind, pending: [], nextId: 0, latest: new Map(), typed: "", checks: 0, settings: [],
+    typeahead: { buffer: "", at: -Infinity } };
   (window as unknown as { pwrgit: { platform: string } }).pwrgit = { platform };
   install();
   container = document.createElement("div");
@@ -238,7 +258,8 @@ async function replay(platform: Platform, kind: ForgeKind, commands: Cmd[]): Pro
         if (c.kind === "pointer") {
           await act(async () => { select().dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
         } else if (platform === "darwin") {
-          await keydown(" ");
+          // Space opens the menu, unless it would join a live typeahead.
+          await keydown(typeaheadLive() ? "ArrowDown" : " ");
         } else {
           await keydown("ArrowDown", { altKey: true });
         }
@@ -252,6 +273,24 @@ async function replay(platform: Platform, kind: ForgeKind, commands: Cmd[]): Pro
         await keydown(c.key);
         const next = browserStep(c.key, platform);
         if (next !== null) await browserChange(next);
+        await flush();
+        break;
+      }
+      case "typeahead":
+        // Typed fast: every key lands inside the one-second search.
+        for (const key of c.text) {
+          await keydown(key);
+          const next = browserStep(key, platform);
+          if (next !== null) await browserChange(next);
+          await flush();
+        }
+        break;
+      case "assistive": {
+        const options = enabledOptions();
+        const target = options[c.index % options.length]!;
+        const settingsKind = cloneScopeSettingsKind(target.value);
+        if (settingsKind !== null && target.value !== select().value) expectedSettings.push(settingsKind);
+        await browserChange(target.value);
         await flush();
         break;
       }
@@ -272,7 +311,7 @@ async function replay(platform: Platform, kind: ForgeKind, commands: Cmd[]): Pro
     expect(world.settings, label).toStrictEqual(expectedSettings);
     // M2
     expect(cloneScopeSettingsKind(select().value), label).toBeNull();
-    if (c.kind === "step" || c.kind === "button") expect(select().value, label).toBe(scopeBefore);
+    if (c.kind === "step" || c.kind === "typeahead" || c.kind === "button") expect(select().value, label).toBe(scopeBefore);
     // M3
     const latest = world.typed.includes("/") ? world.latest.get(world.typed) : undefined;
     const settled = latest !== undefined && !world.pending.some((p) => p.id === latest.id);
@@ -306,6 +345,15 @@ it("arrowing past the last scope does not open Settings (Windows)", async () => 
 
 it("a menu commit after an arrow step still opens Settings (Linux)", async () => {
   await replay("linux", "github", [{ kind: "step", key: "ArrowDown" }, { kind: "menu", index: 2 }]);
+});
+
+it("typing a host's name with a space does not open Settings (typeahead continues)", async () => {
+  await replay("darwin", "github", [{ kind: "typeahead", text: "add gitl" }]);
+});
+
+it("a VoiceOver pick after a key that matched nothing still opens Settings", async () => {
+  await replay("darwin", "github", [{ kind: "step", key: "x" }, { kind: "assistive", index: 2 }]);
+  expect(world.settings).toStrictEqual(["gitlab"]);
 });
 
 it("a 404 for what is typed offers that forge's sign-in, and the button opens it", async () => {

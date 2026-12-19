@@ -89,10 +89,14 @@ export function cloneScopeSettingsValue(kind: ForgeKind): string {
  *  `change` on the spot, with no menu shown and nothing picked. Typeahead does
  *  that everywhere; plain arrows, Home/End and PageUp/PageDown do it on Windows
  *  and Linux, where Alt+arrow, F4 and Space open the menu instead. On macOS the
- *  arrows open the menu. A Settings entry reached this way is passed over:
- *  typing "a" on "Search in" opened Settings in real Chromium. */
-export function stepsClosedSelect(key: string, altKey: boolean, mac: boolean): boolean {
-  if (key.length === 1) return key !== " ";
+ *  arrows open the menu. Space opens the menu too, except while a typeahead
+ *  is live (`typing`: a printable key landed under a second ago), when
+ *  Chromium searches with it: "add gitl" steps onto GitLab's entry. A Settings
+ *  entry reached this way is passed over: typing "a" on "Search in" opened
+ *  Settings in real Chromium. */
+export function stepsClosedSelect(key: string, altKey: boolean, mac: boolean, typing: boolean): boolean {
+  if (key === " ") return typing;
+  if (key.length === 1) return true;
   if (mac || altKey) return false;
   return ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(key);
 }

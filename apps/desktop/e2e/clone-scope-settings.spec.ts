@@ -125,4 +125,23 @@ test.describe("Search in goes somewhere", () => {
     await expect(scope).toHaveValue("");
     expect(await harness(page, (h) => h.sent("settings:open"))).toEqual([]);
   });
+
+  test("a space inside a typeahead searches on, and opens nothing", async () => {
+    await harness(page, (h) => h.mount({ lateDiscovery: true }));
+    const scope = page.locator("[data-clone-scope]");
+    await scope.focus();
+    await scope.evaluate((el) => {
+      const seen: string[] = [];
+      (window as unknown as { seenChanges: string[] }).seenChanges = seen;
+      el.addEventListener("change", (event) => seen.push((event.target as HTMLSelectElement).value));
+    });
+    // Typed fast, so Chromium keeps one search and the space joins it.
+    await page.keyboard.type("add gitl");
+    // Proves the browser behaviour the guard is written against: the space
+    // did not open the menu, and the search reached GitLab's entry.
+    expect(await page.evaluate(() => (window as unknown as { seenChanges: string[] }).seenChanges))
+      .toContain("settings/forges/gitlab");
+    await expect(scope).toHaveValue("");
+    expect(await harness(page, (h) => h.sent("settings:open"))).toEqual([]);
+  });
 });

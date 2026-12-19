@@ -116,8 +116,10 @@ with a Settings → Forges group, one entry per product
 and leaves the scope as it was. A `repository_not_found` check adds a
 **Check sign-in** button under main's sentence; main's text stays, since MCP
 clients read it too. A keyboard step on the closed select (typeahead
-everywhere, arrows off macOS) fires `change` with nothing picked, so a
-Settings entry reached that way opens nothing (`stepsClosedSelect`).
+everywhere, including a Space typed within a second of a letter; arrows off
+macOS) fires `change` with nothing picked, so a Settings entry reached that
+way opens nothing (`stepsClosedSelect`). The flag lives only for the key's own
+task, so a VoiceOver pick, which sends no key, still opens Settings.
 `clone-scope-settings.property.test.tsx` and `.model.test.tsx` hold this, and
 `e2e/clone-scope-settings.spec.ts` checks that nothing below moves. Design:
 `design/Search In Goes Somewhere - UX Review.dc.html`.
