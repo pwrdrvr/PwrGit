@@ -51,3 +51,4 @@ export {
   type GitLaunchPurpose,
   type GitLaunchSite
 } from "./git-launch-circuit-breaker.js";
+export { safeProjectUrl } from "./project-tools.js";
