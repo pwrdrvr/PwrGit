@@ -668,18 +668,18 @@ if (!gotSingleInstanceLock) {
     // names its repositories is a row update and brings none.
     const repoRoots = new RepoRootIndex(db, execGit, (profileId, repoIds) =>
       emitEvent("repo:changed", { profileId, repoIds }),
-      profileId => indexDuplicateRelations(db, execGit, profileId)
+      (profileId, changed) => indexDuplicateRelations(db, execGit, profileId, changed)
     );
-    const rootFills = new Map<string, ReturnType<typeof setTimeout>>();
+    let rootFill: ReturnType<typeof setTimeout> | undefined;
     const scheduleRoots = (payload: { profileId: string; repoIds?: string[] }) => {
-      if (payload.repoIds !== undefined) return;
-      clearTimeout(rootFills.get(payload.profileId));
-      rootFills.set(payload.profileId, setTimeout(() => {
-        rootFills.delete(payload.profileId);
-        void withResourceSource("other", () => repoRoots.fill(payload.profileId)).catch(
+      repoRoots.enqueue(payload.profileId, payload.repoIds);
+      if (rootFill) return;
+      rootFill = setTimeout(() => {
+        rootFill = undefined;
+        void withResourceSource("other", () => repoRoots.drain()).catch(
           (cause: unknown) => logMain("warn", "scan", "root commit read failed:", cause)
         );
-      }, 1_500));
+      }, 1_500);
     };
     observeEvent("repo:changed", scheduleRoots);
     for (const profile of profiles.list()) scheduleRoots({ profileId: profile.id });
