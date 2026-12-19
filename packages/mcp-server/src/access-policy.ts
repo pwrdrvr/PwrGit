@@ -588,6 +588,17 @@ function pathInside(root: string, candidate: string): boolean {
   return fromRoot === "" || (!fromRoot.startsWith(`..${sep}`) && fromRoot !== ".." && !isAbsolute(fromRoot));
 }
 
+/** Filter a batch against one policy snapshot, then reauthorize the returned paths together. */
+export function permitsRepositoryPath(roots: readonly string[] | null, path: string): boolean {
+  if (roots === null) return true;
+  try {
+    const candidate = realpathSync.native(path);
+    return roots.some(root => pathInside(root, candidate));
+  } catch {
+    return false;
+  }
+}
+
 export class McpPolicyStore {
   constructor(
     readonly filePath: string,
@@ -773,14 +784,8 @@ export class McpPolicyStore {
     const roots = intersectRepositoryRoots(role.repositoryRoots, session.consent?.repositoryRoots ?? null);
     if (roots !== null) {
       for (const requestedPath of requirement.repositoryPaths ?? []) {
-        let candidate: string;
-        try {
-          candidate = realpathSync.native(requestedPath);
-        } catch {
+        if (!permitsRepositoryPath(roots, requestedPath)) {
           throw new McpAccessError("repository_outside_scope", "repository path is unavailable or outside the assigned role");
-        }
-        if (!roots.some((root) => pathInside(root, candidate))) {
-          throw new McpAccessError("repository_outside_scope", "repository path is outside the assigned role");
         }
       }
     }

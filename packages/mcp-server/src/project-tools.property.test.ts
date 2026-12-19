@@ -69,3 +69,68 @@ it("every project mutation needs its own grant, even with all other grants", asy
     expect(mutate).not.toHaveBeenCalled();
   } finally { await client.close(); await server.mcp.close(); }
 });
+
+type Projects = NonNullable<AppBackend["projects"]>;
+async function exercise(projects: Projects, authorizer: FixedMcpAuthorizer,
+  run: (call: (name: string, args: Record<string, unknown>) => ReturnType<Client["callTool"]>) => Promise<void>) {
+  const server = await createPwrGitMcpServer({ authorizer, appBackend: {
+    catalog: vi.fn(), open: vi.fn(), refresh: vi.fn(), projects
+  } });
+  const client = new Client({ name: "project-model", version: "1" });
+  const [left, right] = InMemoryTransport.createLinkedPair();
+  try {
+    await server.mcp.connect(right);
+    await client.connect(left);
+    await run((name, args) => client.callTool({ name: "pwrgit_app_" + name, arguments: args }));
+  } finally { await client.close(); await server.mcp.close(); }
+}
+
+it.each([false, true])("a late plan cannot supersede a newer review (blocked=%s)", async blocked => {
+  let started!: () => void;
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { started = resolve; });
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  const consolidate = vi.fn(async () => ({}));
+  let reads = 0;
+  await exercise({
+    paths: id => ["/" + id], duplicates: vi.fn(), remotes: vi.fn(), remote: vi.fn(), consolidate,
+    async plan() {
+      if (++reads === 1) {
+        started();
+        await delayed;
+        return { token: "old", blockers: [], worktrees: [] };
+      }
+      return { token: "new", blockers: blocked ? ["dirty"] : [], worktrees: [] };
+    }
+  }, new FixedMcpAuthorizer(fullAccessAuthorization()), async call => {
+    const first = call("consolidation_plan", pair);
+    await ready;
+    const second = await call("consolidation_plan", pair);
+    release();
+    expect((await first).isError).toBe(true);
+    expect(second.isError).toBeFalsy();
+    const attempt = await call("consolidate", { ...pair, token: blocked ? "old" : "new" });
+    expect(Boolean(attempt.isError)).toBe(blocked);
+    expect(consolidate).toHaveBeenCalledTimes(blocked ? 0 : 1);
+  });
+});
+
+it.each([8, 16, 32])("bounds policy reloads for %i scoped checkout candidates", async count => {
+  const auth = new FixedMcpAuthorizer({ ...fullAccessAuthorization(), repositoryRoots: [process.cwd()] });
+  const reads = vi.spyOn(auth, "authorize");
+  await exercise({
+    paths: vi.fn(), remotes: vi.fn(), remote: vi.fn(), plan: vi.fn(), consolidate: vi.fn(),
+    async duplicates(_profile, permitted) {
+      const visible = [];
+      for (let i = 0; i < count; i++) {
+        if (await permitted(i % 2 ? process.cwd() : process.cwd() + "/..")) visible.push(i);
+      }
+      return visible;
+    }
+  }, auth, async call => {
+    reads.mockClear();
+    const result = await call("duplicate_checkouts", { profileId: "p" });
+    expect(result.structuredContent).toEqual({ profileId: "p", projects: Array.from({ length: count / 2 }, (_, i) => i * 2 + 1) });
+    expect(reads.mock.calls.length).toBeLessThanOrEqual(3);
+  });
+});

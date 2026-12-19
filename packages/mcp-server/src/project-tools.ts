@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { McpAccessError, type McpAgentCapability, type McpAuthorizer } from "./access-policy.js";
+import { permitsRepositoryPath, type McpAgentCapability, type McpAuthorizer } from "./access-policy.js";
 
 type Pair = { keptRepoId: string; outgoingRepoId: string };
 type Endpoint = { repoId: string; name: string; fetchUrl: string; pushUrl?: string | undefined };
@@ -56,15 +56,9 @@ export function registerProjectTools(mcp: McpServer, backend: AppProjects, auth:
     const session = await auth.authorize({ capabilities: [read] });
     const paths: string[] = [];
     const projects = await backend.duplicates(profileId, async path => {
-      try {
-        if (session.repositoryRoots !== null) await auth.authorize({ capabilities: [read], repositoryPaths: [path] });
-        paths.push(path);
-        return true;
-      }
-      catch (error) {
-        if (error instanceof McpAccessError && error.code === "repository_outside_scope") return false;
-        throw error;
-      }
+      if (!permitsRepositoryPath(session.repositoryRoots, path)) return false;
+      paths.push(path);
+      return true;
     });
     await auth.authorize({ capabilities: [read], repositoryPaths: paths });
     return result({ profileId, projects });
@@ -78,7 +72,7 @@ export function registerProjectTools(mcp: McpServer, backend: AppProjects, auth:
   });
 
   // Only an explicit, unblocked read on this connection authorizes an attempt.
-  const plans = new Map<string, string>();
+  const plans = new Map<string, { token?: string }>();
   const key = (session: string, input: Pair) => JSON.stringify([session, input.keptRepoId, input.outgoingRepoId]);
   const ids = (input: Pair) => [input.keptRepoId, input.outgoingRepoId];
   mcp.registerTool("pwrgit_app_consolidation_plan", {
@@ -86,15 +80,22 @@ export function registerProjectTools(mcp: McpServer, backend: AppProjects, auth:
     inputSchema: pair, annotations: readonly
   }, async input => {
     const session = await check(ids(input));
-    const plan = await backend.plan(input);
-    await check(ids(input), [], plan.worktrees.map(w => w.path));
+    // Reserve the pair before dispatch. A slow reply cannot undo a later
+    // review, restore a consumed token or clear a newer pending read.
     const k = key(session.sessionId, input);
+    const review: { token?: string } = {};
     plans.delete(k);
-    if (!plan.blockers.length) {
-      if (plans.size >= 64) plans.delete(plans.keys().next().value!);
-      plans.set(k, plan.token);
+    if (plans.size >= 64) plans.delete(plans.keys().next().value!);
+    plans.set(k, review);
+    try {
+      const plan = await backend.plan(input);
+      await check(ids(input), [], plan.worktrees.map(w => w.path));
+      if (plans.get(k) !== review) throw new Error("Plan superseded. Use the latest review.");
+      if (!plan.blockers.length) review.token = plan.token;
+      return result(plan);
+    } finally {
+      if (!review.token && plans.get(k) === review) plans.delete(k);
     }
-    return result(plan);
   });
   mcp.registerTool("pwrgit_app_consolidate", {
     description: "Apply a reviewed, unblocked plan. Moves the outgoing folder to Trash. Requires repository.consolidate and, for mirror=true, repository.remote.mirror.",
@@ -104,7 +105,7 @@ export function registerProjectTools(mcp: McpServer, backend: AppProjects, auth:
     if (input.mirror) scopes.push("repository.remote.mirror");
     const session = await check(ids(input), scopes);
     const k = key(session.sessionId, input);
-    if (plans.get(k) !== input.token) throw new Error("Read an unblocked consolidation plan for this pair first.");
+    if (plans.get(k)?.token !== input.token) throw new Error("Read an unblocked consolidation plan for this pair first.");
     plans.delete(k);
     return result(await backend.consolidate(input, async paths => { await check(ids(input), scopes, paths); }));
   });
