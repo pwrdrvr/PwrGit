@@ -1,0 +1,150 @@
+import { existsSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { createPwrGitMcpServer, FixedMcpAuthorizer, fullAccessAuthorization } from "@pwrgit/mcp-server";
+import { expect, it, vi } from "vitest";
+import { CommandBus } from "../command-bus";
+import { emitEvent } from "../ipc";
+import { openDatabase } from "../persistence/db";
+import { ProfileService } from "../profiles/profile-service";
+import { registerConsolidationHandlers } from "../git/consolidation-handlers";
+import { registerRemoteHandlers } from "../git/remote-handlers";
+import { hashId, RepoIndexer } from "../git/repo-indexer";
+import { duplicateProjects, indexDuplicateRelations } from "../git/duplicate-index";
+import { WorktreeOperationQueue } from "../git/worktree-operation-queue";
+import { createSystemGit } from "../git/test-support/system-git";
+import { createAppBackend } from "./app-backend";
+
+vi.mock("../ipc", () => ({ emitEvent: vi.fn() }));
+vi.mock("../logs", () => ({ logMain: vi.fn() }));
+vi.mock("../git/dugite", async importOriginal => ({
+  ...await importOriginal<typeof import("../git/dugite")>(),
+  execGit: (...args: Parameters<ReturnType<typeof createSystemGit>>) => createSystemGit()(...args)
+}));
+
+it.each([4, 8, 16])("discovers %i indexed copies in one query, excluding other profiles and restricted roots", async count => {
+  const db = openDatabase(":memory:");
+  try {
+    for (const profile of ["one", "two"]) {
+      db.prepare("INSERT INTO profiles(id,name,email) VALUES (?,?,'')").run(profile, profile);
+      for (let i = 0; i < count; i++) {
+        const id = profile + i;
+        db.prepare("INSERT INTO repos(id,profile_id,name,path,root_commit) VALUES (?,?,?,?,?)")
+          .run(id, profile, id, "/" + id, i === 0 ? "singleton" : "shared");
+      }
+    }
+    const prepare = vi.spyOn(db, "prepare");
+    for (const profile of ["one", "two"]) {
+      prepare.mockClear();
+      const result = await duplicateProjects(db, profile, async path => path !== "/" + profile + "1");
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(result).toHaveLength(1);
+      expect(result[0]!.checkouts.map(c => c.repoId).sort()).toEqual(
+        Array.from({ length: count - 2 }, (_, i) => profile + (i + 2)).sort());
+    }
+  } finally { db.close(); }
+});
+
+it("MCP uses live Git for plans, changes nothing on stale or blocked attempts, and applies reviewed changes", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "pwrgit-project-")));
+  const a = join(root, "a"), b = join(root, "b");
+  const db = openDatabase(":memory:");
+  const exec = createSystemGit();
+  const git = async (path: string, ...args: string[]) => {
+    const r = await exec(args, path);
+    if (!r.ok || r.value.exitCode) throw new Error(r.ok ? r.value.stderr : r.error.message);
+    return r.value.stdout.trim();
+  };
+  const bus = new CommandBus();
+  const indexer = new RepoIndexer(db, exec);
+  const profiles = new ProfileService(db);
+  const operations = new WorktreeOperationQueue();
+  const trash = vi.fn(async (path: string) => renameSync(path, join(root, "trash")));
+  registerConsolidationHandlers(bus, { db, git: exec, indexer, operations, trash });
+  registerRemoteHandlers(bus, db, { refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn() }, operations);
+  const server = await createPwrGitMcpServer({ appBackend: createAppBackend(db, profiles, indexer, bus, () => null),
+    authorizer: new FixedMcpAuthorizer(fullAccessAuthorization()) });
+  const client = new Client({ name: "projects", version: "1" });
+  const [left, right] = InMemoryTransport.createLinkedPair();
+  const call = async (name: string, args: Record<string, unknown>, error = false) => {
+    const r = await client.callTool({ name: "pwrgit_app_" + name, arguments: args });
+    expect(JSON.stringify(r)).not.toMatch(/private@|secret|confidential/);
+    expect(Boolean(r.isError), JSON.stringify(r.content)).toBe(error);
+    return r.structuredContent as Record<string, unknown>;
+  };
+  try {
+    await server.mcp.connect(right);
+    await client.connect(left);
+    await git(root, "init", "-q", "-b", "main", a);
+    const commit = () => git(a, "-c", "user.name=Test", "-c", "user.email=private@example.org",
+      "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "confidential");
+    await commit();
+    const base = await git(a, "rev-parse", "HEAD");
+    await git(root, "clone", "-q", a, b);
+    await commit();
+    await git(b, "config", "user.email", "private@example.org");
+    const origin = "https://github.com/team/project.git";
+    await git(a, "remote", "add", "origin", origin);
+    await git(b, "remote", "set-url", "origin", "https://gitlab.com/team/project.git");
+    const profileId = profiles.create({ name: "Test", email: "" }).id;
+    for (const [id, path] of [["a", a], ["b", b]] as const) {
+      db.prepare("INSERT INTO repos(id,profile_id,name,path,root_commit) VALUES (?,?,?,?,?)").run(id, profileId, id, path, base);
+      db.prepare("INSERT INTO worktrees(id,repo_id,branch,path,is_primary) VALUES (?,?,'main',?,1)").run(hashId(path), id, path);
+    }
+    await indexDuplicateRelations(db, exec, profileId);
+    expect(await call("duplicate_checkouts", { profileId })).toMatchObject({
+      projects: [{ preferredKeeper: "a", checkouts: [{ worktrees: 1 }, { repoId: "b", relation: "contained" }] }]
+    });
+    const repoId = "a";
+    const pair = { keptRepoId: "a", outgoingRepoId: "b" };
+    const plan = () => call("consolidation_plan", pair);
+    const snapshot = async () => Promise.all([a, b].flatMap(path => [
+      git(path, "show-ref"), git(path, "remote", "-v"), git(path, "status", "--porcelain")
+    ]));
+    const stale = await plan();
+    await git(b, "branch", "late");
+    const refuse = async (token: unknown) => {
+      const before = await snapshot();
+      await call("consolidate", { ...pair, token }, true);
+      expect(await snapshot()).toEqual(before);
+      expect(trash).not.toHaveBeenCalled();
+    };
+    await refuse(stale.token);
+    writeFileSync(join(b, "dirty"), "work");
+    const blocked = await plan();
+    expect(blocked.blockers).toMatchObject([{ code: "dirty_checkout" }]);
+    await refuse(blocked.token);
+    rmSync(join(b, "dirty"));
+    const ready = await plan();
+    expect(await call("consolidate", { ...pair, token: ready.token, mirror: true })).toMatchObject({ trashed: true, mirror: "gitlab" });
+    expect(existsSync(b)).toBe(false);
+    expect(await git(a, "rev-parse", "late")).toBe(base);
+    expect(emitEvent).toHaveBeenCalledWith("repo:changed", { profileId, repoIds: ["a", "b"] });
+
+    const config = { repoId, remote: "gitlab" };
+    const remotes = async () => (await call("remotes", { repoId })).remotes;
+    expect(await remotes()).toContainEqual(expect.objectContaining({ role: "mirror", mirrorState: { kind: "unfetched" } }));
+    await call("remote_set_mirror", { ...config, mirror: false });
+    await call("remote_set_mirror", { ...config, mirror: true });
+    await call("remote_set_fork_sync", { ...config, enabled: false });
+    await call("remote_set_tag_visibility", { ...config, mode: "hide" });
+    expect(await remotes()).toContainEqual(expect.objectContaining({ name: "gitlab", forkSyncEnabled: false, tagMode: "hide" }));
+    const alias = { repoId, name: "alias", fetchUrl: origin };
+    await call("remote_add", alias);
+    for (const remote of ["origin", "alias"]) await call("remote_set_mirror", { repoId, remote, mirror: true }, true);
+    await call("remote_update", { ...alias, originalName: "alias", fetchUrl: "https://github.com/me/project", pushUrl: origin });
+    await call("remote_set_mirror", { repoId, remote: "alias", mirror: true }, true);
+    expect(await remotes()).toContainEqual(expect.objectContaining({ name: "alias", pushDiffers: true }));
+    await git(a, "remote", "set-url", "alias", "https://secret@github.com/me/project");
+    expect(await remotes()).toContainEqual(expect.objectContaining({ name: "alias", fetchUrl: null }));
+    await call("remote_remove", { repoId, remote: "alias" });
+    expect(await git(a, "remote")).not.toContain("alias");
+  } finally {
+    await client.close();
+    await server.mcp.close();
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

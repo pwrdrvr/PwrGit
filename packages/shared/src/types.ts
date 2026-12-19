@@ -1591,6 +1591,13 @@ export type Repo = {
 
 /** One remote as the project card lists it. */
 export type ProjectCardRemote = {
+  configuration?: {
+    pushUrls: string[];
+    fork: boolean;
+    forkSyncEligible: boolean;
+    forkSyncEnabled: boolean;
+    tagMode: RemoteTagMode;
+  };
   name: string;
   fetchUrl: string;
   /** The forge repository it names, with its page, when it names one. */

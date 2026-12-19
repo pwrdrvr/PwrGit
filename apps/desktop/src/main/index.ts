@@ -143,6 +143,7 @@ import { StackHistoryService } from "./github/stack-history-service";
 import { registerChangeRequestHandlers } from "./github/change-request-handlers";
 import { PrService } from "./github/pr-service";
 import { emitEvent, emitEventToWindow, observeEvent, registerIpc } from "./ipc";
+import { indexDuplicateRelations } from "./git/duplicate-index";
 import { RepoRootIndex } from "./git/repo-roots";
 import { registerConsolidationHandlers } from "./git/consolidation-handlers";
 import { registerCommitIdentityHandlers } from "./git/commit-identity-handlers";
@@ -666,10 +667,11 @@ if (!gotSingleInstanceLock) {
     // (a scan, a clone, an add) may have brought a new one. A change that
     // names its repositories is a row update and brings none.
     const repoRoots = new RepoRootIndex(db, execGit, (profileId, repoIds) =>
-      emitEvent("repo:changed", { profileId, repoIds })
+      emitEvent("repo:changed", { profileId, repoIds }),
+      profileId => indexDuplicateRelations(db, execGit, profileId)
     );
     const rootFills = new Map<string, ReturnType<typeof setTimeout>>();
-    observeEvent("repo:changed", (payload) => {
+    const scheduleRoots = (payload: { profileId: string; repoIds?: string[] }) => {
       if (payload.repoIds !== undefined) return;
       clearTimeout(rootFills.get(payload.profileId));
       rootFills.set(payload.profileId, setTimeout(() => {
@@ -678,7 +680,9 @@ if (!gotSingleInstanceLock) {
           (cause: unknown) => logMain("warn", "scan", "root commit read failed:", cause)
         );
       }, 1_500));
-    });
+    };
+    observeEvent("repo:changed", scheduleRoots);
+    for (const profile of profiles.list()) scheduleRoots({ profileId: profile.id });
     // Both forges are registered unconditionally. A provider whose CLI is
     // missing reports that through `status()`, which is what the dialogs
     // render — registering conditionally would instead make GitLab look like
@@ -1447,6 +1451,7 @@ if (!gotSingleInstanceLock) {
       indexer,
       operations: worktreeOperations,
       trash: trashFolder,
+      readIdentity: (id) => identityService.read([id]).get(id),
       hostsForRemotes: () => forgeHosts.overrides(),
       lockRepoForRemoval: (repoId) => remoteTipChecker.lockForRemoval(repoId)
     });

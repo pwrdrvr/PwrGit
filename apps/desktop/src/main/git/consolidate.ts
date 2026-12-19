@@ -5,6 +5,8 @@ import {
   err,
   ok,
   parseForgeRemote,
+  mirrorRefusal,
+  type RemoteEndpoint,
   planBranchActions,
   remoteNameForHost,
   type BranchKinship,
@@ -242,6 +244,7 @@ async function localEmail(git: GitExec, cwd: string): Promise<string | null> {
 }
 
 type PlanDetail = {
+  endpoints: RemoteEndpoint[];
   plan: ConsolidationPlan;
   keptCommon: string;
   outgoingCommon: string;
@@ -313,7 +316,9 @@ export async function planConsolidation(
     }
   }
   const outgoingOrigin = remotes.find((remote) => remote.name === "origin");
-  const mirrorCandidate = outgoingOrigin !== undefined && outgoingOrigin.as !== "origin"
+  const candidate = outRemotes.value.find(remote => remote.name === "origin");
+  const mirrorCandidate = outgoingOrigin?.kind === "add" && candidate && outgoingOrigin.as !== "origin"
+    && mirrorRefusal(outgoingOrigin.as, [...keptRemotes.value, { ...candidate, name: outgoingOrigin.as }], "origin", hosts) === null
     ? outgoingOrigin.as
     : undefined;
   const label = mirrorCandidate ?? basename(outgoing.path).toLowerCase().replace(/[^a-z0-9._-]+/g, "-");
@@ -444,8 +449,9 @@ export async function planConsolidation(
     ...(mirrorCandidate === undefined ? {} : { mirrorCandidate }),
     blockers
   };
-  const token = createHash("sha256").update(JSON.stringify(body)).digest("hex").slice(0, 32);
+  const token = createHash("sha256").update(JSON.stringify([body, keptRemotes.value, outRemotes.value])).digest("hex").slice(0, 32);
   return ok({
+    endpoints: outRemotes.value,
     plan: { token, ...body },
     keptCommon: keptCommon.value,
     outgoingCommon: outgoingCommon.value,
@@ -456,6 +462,7 @@ export async function planConsolidation(
 }
 
 export type ConsolidationDeps = {
+  authorize?: ((paths: string[], urls: string[]) => Promise<void>) | undefined;
   trash: (path: string) => Promise<void>;
   /** Declare a mirror (`setMirrorRemote`); called only when asked. */
   setMirror?: (remote: string) => void;
@@ -505,13 +512,20 @@ export async function consolidate(
 
   // 1. Remotes.
   const added: string[] = [];
-  const outRemotes = await listRemoteEndpoints(git, outgoing.path);
-  if (!outRemotes.ok) return outRemotes;
+  const endpoints = planned.value.endpoints;
+  if (deps.authorize) {
+    if (options.mirror && !plan.mirrorCandidate) {
+      return err({ kind: "validation", code: "mirror_unavailable", message: "No eligible mirror." });
+    }
+    const adding = new Set(plan.remotes.filter(r => r.kind === "add").map(r => r.name));
+    await deps.authorize(plan.worktrees.map(w => w.path), endpoints.filter(r => adding.has(r.name))
+      .flatMap(r => [r.fetchUrl, ...(r.pushUrls ?? [r.pushUrl])]));
+  }
   for (const remote of plan.remotes.filter((entry) => entry.kind === "add")) {
     const addedRemote = await must(git, ["remote", "add", remote.as, remote.fetchUrl], kept.path);
     if (!addedRemote.ok) return err(failure(`Could not add remote ${remote.as}.`, addedRemote.error));
     added.push(remote.as);
-    const endpoint = outRemotes.value.find((entry) => entry.name === remote.name);
+    const endpoint = endpoints.find((entry) => entry.name === remote.name);
     const pushUrls = endpoint?.pushUrls ?? (endpoint === undefined ? [] : [endpoint.pushUrl]);
     if (pushUrls.some((url) => url !== remote.fetchUrl)) {
       for (const url of pushUrls) {

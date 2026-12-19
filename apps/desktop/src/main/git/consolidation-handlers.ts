@@ -1,6 +1,8 @@
 import {
   err,
   forgeWebUrl,
+  repoForkSyncEligibility,
+  type RepoIdentity,
   isForgeKind,
   ok,
   parseForgeRemote,
@@ -16,7 +18,8 @@ import { logMain } from "../logs";
 import type { DB } from "../persistence/db";
 import { checkoutRelation, consolidate, planConsolidation, type ConsolidationSide } from "./consolidate";
 import { NO_OPTIONAL_LOCKS, type GitExec } from "./dugite";
-import { readMirrorRemotes, setMirrorRemote } from "./fork-sync-remotes";
+import { readTagVisibility } from "./tag-visibility";
+import { readForkSyncPrefs, readRemoteIdentities, readMirrorRemotes, setMirrorRemote } from "./fork-sync-remotes";
 import { listRemoteEndpoints } from "./git-service";
 import { visibleRepoSql } from "./hidden-repos";
 import type { RepoIndexer } from "./repo-indexer";
@@ -28,6 +31,7 @@ export type ConsolidationHandlerDeps = {
   indexer: RepoIndexer;
   operations: WorktreeOperationQueue;
   trash: (path: string) => Promise<void>;
+  readIdentity?: (id: string) => RepoIdentity | undefined;
   hostsForRemotes?: () => ForgeHostMap;
   /** Drain background repository checks before the outgoing one goes. */
   lockRepoForRemoval?: (repoId: string) => Promise<() => void>;
@@ -60,6 +64,11 @@ export function registerConsolidationHandlers(bus: CommandBus, deps: Consolidati
     const endpoints = await listRemoteEndpoints(git, repo.path);
     if (!endpoints.ok) return endpoints;
     const mirrors = readMirrorRemotes(db, repo.id);
+    const prefs = readForkSyncPrefs(db, repo.id);
+    const tags = readTagVisibility(db, repo.id);
+    const eligibility = repoForkSyncEligibility(endpoints.value, {
+      identity: deps.readIdentity?.(repo.id), remoteIdentities: readRemoteIdentities(db, repo.id), prefs, hosts: hosts()
+    });
     const sourceHead = await symref(git, repo.path, "origin");
     const remotes: ProjectCardRemote[] = [];
     for (const endpoint of endpoints.value) {
@@ -71,7 +80,15 @@ export function registerConsolidationHandlers(bus: CommandBus, deps: Consolidati
           : endpoint.name === "upstream"
             ? "upstream"
             : "other";
+      const sync = eligibility.get(endpoint.name);
       const entry: ProjectCardRemote = {
+        configuration: {
+          pushUrls: endpoint.pushUrls ?? [endpoint.pushUrl],
+          fork: sync?.parent !== undefined || sync?.root !== undefined,
+          forkSyncEligible: sync?.eligible === true || role === "mirror",
+          forkSyncEnabled: sync?.eligible ? sync.enabled : prefs.get(endpoint.name) ?? role === "mirror",
+          tagMode: tags.get(endpoint.name)?.mode ?? "show"
+        },
         name: endpoint.name,
         fetchUrl: endpoint.fetchUrl,
         role,
@@ -93,7 +110,7 @@ export function registerConsolidationHandlers(bus: CommandBus, deps: Consolidati
     }
 
     const checkouts: ProjectCardCheckout[] = [];
-    if (repo.rootCommit !== undefined) {
+    if (!req.remotesOnly && repo.rootCommit) {
       const rows = db
         .prepare(
           `SELECT r.id FROM repos r WHERE r.profile_id = ? AND r.root_commit = ? AND r.id <> ?
@@ -124,7 +141,7 @@ export function registerConsolidationHandlers(bus: CommandBus, deps: Consolidati
     return planned.ok ? ok(planned.value.plan) : planned;
   });
 
-  bus.register("repo:consolidate", async (req) => {
+  bus.register("repo:consolidate", async (req, ctx) => {
     const both = pair(req.keptRepoId, req.outgoingRepoId);
     if (!both.ok) return both;
     const { kept, outgoing } = both.value;
@@ -137,6 +154,7 @@ export function registerConsolidationHandlers(bus: CommandBus, deps: Consolidati
         deps.operations.runRepository(second!, () =>
           consolidate(git, side(kept), side(outgoing), req.token, { mirror: req.mirror }, {
             trash: deps.trash,
+            authorize: ctx.authorizeConsolidation,
             hosts: hosts(),
             setMirror: (remote) => setMirrorRemote(db, kept.id, remote, true)
           })
@@ -160,8 +178,7 @@ export function registerConsolidationHandlers(bus: CommandBus, deps: Consolidati
       return result;
     } finally {
       release?.();
-      // A repository left the list: name none, so every window re-reads it.
-      emitEvent("repo:changed", { profileId: kept.profileId });
+      emitEvent("repo:changed", { profileId: kept.profileId, repoIds: [kept.id, outgoing.id] });
       emitEvent("graph:changed", { repoId: kept.id });
     }
   });

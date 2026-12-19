@@ -22,7 +22,8 @@ export class RepoRootIndex {
   constructor(
     private readonly db: DB,
     private readonly git: GitExec,
-    private readonly announce: (profileId: ProfileId, repoIds: string[]) => void
+    private readonly announce: (profileId: ProfileId, repoIds: string[]) => void,
+    private readonly compareDuplicates: (profileId: ProfileId) => Promise<void>
   ) {
     // An empty repository read as '' may have commits now.
     db.prepare("UPDATE repos SET root_commit = NULL WHERE root_commit = ''").run();
@@ -39,6 +40,7 @@ export class RepoRootIndex {
           const [next] = this.again;
           this.again.delete(next!);
           await this.fillProfile(next!);
+          await this.compareDuplicates(next!);
         }
       } finally {
         this.running = null;

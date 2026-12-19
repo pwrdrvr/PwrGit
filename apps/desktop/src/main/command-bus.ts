@@ -13,6 +13,7 @@ import { logMain } from "./logs";
 export type CommandContext = {
   signal?: AbortSignal;
   /** Desktop-only MCP grant check immediately before a remote fork write. */
+  authorizeConsolidation?: (paths: string[], urls: string[]) => Promise<void>;
   authorizeFork?: () => Promise<void>;
   /** Desktop-only MCP grant check immediately before a sparse-checkout apply. */
   authorizeSparseApply?: (
