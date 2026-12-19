@@ -104,6 +104,7 @@ export async function createPwrGitMcpServer(
       instructions:
         "Use pwrgit_app_recent_repositories for recently used repositories and timestamps. Use pwrgit_app_repositories for the full app catalog, selection and cached status. Use pwrgit_app_profiles for profile roots. The running desktop owns these app tools over stdio or IPC HTTP. Filesystem discovery is a fallback, not app history. " +
         (options.appBackend?.checkouts ? `Use pwrgit_app_clone for missing local checkouts and pwrgit_app_fork to create a fork and checkout. The checkout skill is at ${checkoutSkillUri}. ` : "") +
+        (options.appBackend?.projects ? "Use pwrgit_app_duplicate_checkouts and pwrgit_app_remotes to inspect projects. Read pwrgit_app_consolidation_plan before pwrgit_app_consolidate. " : "") +
         (options.appBackend?.sparseCheckout ? "Use pwrgit_app_sparse_checkout_inspect, pwrgit_app_sparse_checkout_list_dirs, and pwrgit_app_sparse_checkout_plan to inspect and review per-worktree sparse-checkout cone changes; apply only with pwrgit_app_sparse_checkout_apply using the plan fingerprint and explicit confirmation. " : "") +
         "PwrGit also provides bounded, read-only discovery of local GitHub and GitLab checkouts. " +
         "Remote credentials and changed-file paths are never returned. For live status, call pwrgit_watch_repository and read its versioned resource. " +

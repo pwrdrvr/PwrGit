@@ -1,3 +1,4 @@
+import { registerProjectTools, type AppProjects } from "./project-tools.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { McpAccessError, type McpAuthorizer } from "./access-policy.js";
@@ -22,6 +23,7 @@ export type AppCatalog = {
 };
 /** App-owned state and explicit actions; never a generic command-bus proxy. */
 export type AppBackend = {
+  projects?: AppProjects;
   checkouts?: AppCheckouts;
   sparseCheckout?: AppSparseCheckout;
   catalog(): AppCatalog | Promise<AppCatalog>;
@@ -35,6 +37,7 @@ export type AppBackend = {
 };
 
 export function registerAppTools(mcp: McpServer, backend: AppBackend, authorizer: McpAuthorizer) {
+  if (backend.projects) registerProjectTools(mcp, backend.projects, authorizer);
   if (backend.checkouts) registerCheckoutTools(mcp, backend.checkouts, authorizer);
   const permitted = async (path: string) => {
     try { await authorizer.authorize({ repositoryPaths: [path] }); return true; }

@@ -16,34 +16,44 @@ import { NO_OPTIONAL_LOCKS, type GitExec } from "./dugite";
  * already holds.
  */
 export class RepoRootIndex {
-  private running: Promise<void> | null = null;
-  private again = new Set<ProfileId>();
+  private running = Promise.resolve();
+  private pending = new Map<ProfileId, Set<string> | null>();
 
   constructor(
     private readonly db: DB,
     private readonly git: GitExec,
-    private readonly announce: (profileId: ProfileId, repoIds: string[]) => void
+    private readonly announce: (profileId: ProfileId, repoIds: string[]) => void,
+    private readonly compareDuplicates: (profileId: ProfileId, changed?: ReadonlySet<string>) => Promise<void>
   ) {
     // An empty repository read as '' may have commits now.
     db.prepare("UPDATE repos SET root_commit = NULL WHERE root_commit = ''").run();
   }
 
-  /** Read every unread root in `profileId`. Coalesces: a call while a pass
-   *  runs queues one more pass for that profile. */
-  fill(profileId: ProfileId): Promise<void> {
-    this.again.add(profileId);
-    if (this.running !== null) return this.running;
-    this.running = (async () => {
-      try {
-        while (this.again.size > 0) {
-          const [next] = this.again;
-          this.again.delete(next!);
-          await this.fillProfile(next!);
-        }
-      } finally {
-        this.running = null;
+  /** Union row updates during a burst. A list change subsumes them. */
+  enqueue(profileId: ProfileId, repoIds?: readonly string[]): void {
+    const pending = this.pending.get(profileId);
+    if (pending === null) return;
+    if (!repoIds) {
+      this.pending.set(profileId, null);
+      return;
+    }
+    const ids = pending ?? new Set<string>();
+    for (const id of repoIds) ids.add(id);
+    this.pending.set(profileId, ids);
+  }
+
+  drain(): Promise<void> {
+    // Snapshot only when our turn starts. Events during a slow comparison
+    // stay in the next timed batch, including when another drain is queued.
+    const run = async () => {
+      const batch = this.pending;
+      this.pending = new Map();
+      for (const [profileId, changed] of batch) {
+        if (!changed) await this.fillProfile(profileId);
+        await this.compareDuplicates(profileId, changed ?? undefined);
       }
-    })();
+    };
+    this.running = this.running.then(run, run);
     return this.running;
   }
 

@@ -97,6 +97,7 @@ export type ConsolidationRemote = {
   /** Its name in the kept checkout. */
   as: string;
   fetchUrl: string;
+  pushUrls?: string[];
   /** `exists`: the kept checkout already has a remote for that URL. */
   kind: "add" | "exists";
 };
@@ -113,6 +114,7 @@ export type ConsolidationWorktree = {
 };
 
 export type ConsolidationBlockerCode =
+  | "detached_primary"
   | "dirty_checkout"
   | "operation_in_progress"
   | "unmerged_index"

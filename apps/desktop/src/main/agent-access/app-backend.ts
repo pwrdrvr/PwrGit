@@ -1,3 +1,4 @@
+import { createProjectBackend } from "./project-backend";
 import { createCheckoutBackend } from "./checkout-backend";
 import { err, ok, type Err, type PwrGitError } from "@pwrgit/shared";
 import { McpAccessError, type AppBackend, type AppCatalog } from "@pwrgit/mcp-server";
@@ -72,6 +73,7 @@ export function createAppBackend(
     return ok(null);
   });
   return {
+    projects: createProjectBackend(db, bus),
     checkouts: createCheckoutBackend(bus, profiles, forgeForHostname),
     catalog(): AppCatalog {
       const snapshot = profiles.snapshot();

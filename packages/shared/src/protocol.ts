@@ -2009,7 +2009,7 @@ export interface Commands {
    * other checkout of the same project (same root commit), with how its
    * default branch relates. Read when the card opens, never per row.
    */
-  "repo:projectCard": { req: { repoId: string }; res: ProjectCardInfo };
+  "repo:projectCard": { req: { repoId: string; remotesOnly?: boolean }; res: ProjectCardInfo };
   /**
    * The plan for folding `outgoingRepoId` into `keptRepoId`: what moves, what
    * is renamed on the way, and anything that blocks it. Changes nothing.
