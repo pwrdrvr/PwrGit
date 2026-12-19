@@ -21,7 +21,7 @@ const docs = (path) => path === ".github/dependabot.yml" || path.startsWith(".ag
 const rustInput = /^(?:\.gitattributes$|\.gitmodules$|crates\/|(?:.*\/)?(?:\.cargo\/|Cargo\.(?:toml|lock)$|(?:rust-toolchain|\.?rustfmt|\.?clippy)(?:\.toml)?$)|\.github\/workflows\/(?:ci|mcp-transport)\.yml$|scripts\/ci\/test-plan\.mjs$)/;
 
 export function fullPlan(reason) {
-  return { reason, code: true, rust: true, windowsUnit: [1, 2], linuxE2e: [1, 2], nativeE2e: [1, 2, 3, 4],
+  return { reason, code: true, rust: true, windowsUnit: [1, 2], linuxE2e: [1, 2, 3, 4], nativeE2e: [1, 2, 3, 4],
     unitFiles: [], linuxSpecs: [], nativeSpecs: [] };
 }
 

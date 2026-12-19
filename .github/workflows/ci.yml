@@ -400,7 +400,7 @@ jobs:
         # PwrAgnt/PwrSnap CI have run Electron E2E this way for months.
         # As on Windows, workers remains 1 within each runner and
         # `--fully-parallel` lets Playwright balance individual tests across
-        # the two shards instead of assigning uneven whole spec files.
+        # the four shards instead of assigning uneven whole spec files.
         env:
           PWRGIT_TEST_PLAN: ${{ needs.changes.outputs.plan }}
           PWRGIT_TEST_LANE: ${{ matrix.shard }}

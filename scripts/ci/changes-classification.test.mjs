@@ -33,8 +33,8 @@ it("matches the lane inventory for every mixed pair, independent of order", () =
     const counts = !kinds.size ? [0, 0, 0]
       : [...kinds].every((kind) => ["gitUnit", "rendererUnit"].includes(kind)) ? [1, 0, 0]
       : kinds.size === 1 && kinds.has("spec") ? [0, 1, 1]
-      : [...kinds].every((kind) => ["rendererUnit", "renderer", "spec"].includes(kind)) ? [kinds.has("rendererUnit") ? 1 : 0, 2, 1]
-      : [2, 2, 4];
+      : [...kinds].every((kind) => ["rendererUnit", "renderer", "spec"].includes(kind)) ? [kinds.has("rendererUnit") ? 1 : 0, 4, 1]
+      : [2, 4, 4];
     expect([result.windowsUnit.length, result.linuxE2e.length, result.nativeE2e.length], [a, b].join(" + ")).toEqual(counts);
     expect(result.code).toBe(kinds.size > 0);
   }
@@ -167,7 +167,7 @@ it("portable view edits spend their unit and desktop lanes on Linux", () => {
   expect(plan(test)).toMatchObject({ unitFiles: [test], windowsUnit: [], linuxE2e: [], nativeE2e: [] });
   expect(plan(test, unit)).toMatchObject({ unitFiles: [test, unit], windowsUnit: [1] });
   const result = plan("apps/desktop/src/renderer/src/features/diff/Hunk.tsx");
-  expect(result).toMatchObject({ windowsUnit: [], nativeE2e: [], linuxE2e: [1, 2], unitFiles: [] });
+  expect(result).toMatchObject({ windowsUnit: [], nativeE2e: [], linuxE2e: [1, 2, 3, 4], unitFiles: [] });
 });
 
 it("validates Git operations on Windows and includes edited specs in the native smoke lane", () => {
@@ -178,7 +178,7 @@ it("validates Git operations on Windows and includes edited specs in the native 
     "apps/desktop/src/preload/index.ts", "pnpm-lock.yaml"]) {
     expect(plan(...inputs, unknown).nativeE2e).toEqual(full.nativeE2e);
   }
-  expect(result).toMatchObject({ windowsUnit: [1, 2], nativeE2e: [1], linuxE2e: [1, 2] });
+  expect(result).toMatchObject({ windowsUnit: [1, 2], nativeE2e: [1], linuxE2e: [1, 2, 3, 4] });
   expect(result.nativeSpecs).toEqual(expect.arrayContaining([spec, "apps/desktop/e2e/git-runtime.spec.ts"]));
 });
 

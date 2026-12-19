@@ -9,7 +9,7 @@ export function expectedSlices(plan) {
   };
   add("unit", "linux", 1);
   add("unit", "windows", plan?.windowsUnit.length ?? 2);
-  add("e2e", "linux", plan?.linuxE2e.length ?? 2);
+  add("e2e", "linux", plan?.linuxE2e.length ?? 4);
   add("e2e", "macos", plan?.nativeE2e.length ?? 4);
   add("e2e", "windows", plan?.nativeE2e.length ?? 4);
   return slices.map((slice) => ({ ...slice, key: keyOf(slice) }));
