@@ -5,6 +5,7 @@ import {
   forgeProduct,
   forgeSaasHost,
   forgeSignInCommand,
+  isForgeKind,
   publishesSshHostKeys,
   searchableForgeInstances,
   isSafeProjectPath,
@@ -69,6 +70,41 @@ export function cloneSearchInstances(statuses: readonly ForgeStatus[]): CloneSea
     }
   }
   return rows;
+}
+
+/**
+ * The "Search in" select's entries that open Settings → Forges on one
+ * product's card, one per product in Settings' order.
+ *
+ * They make the select worth opening with one signed-in instance or none: it
+ * used to be disabled then, while still drawn as live, and nothing in the
+ * dialog said where another forge is added. The value is never a hostname (a
+ * hostname has no `/`), so a pick of one can never be read as a scope.
+ */
+export function cloneScopeSettingsValue(kind: ForgeKind): string {
+  return `settings/forges/${kind}`;
+}
+
+/** Keys that step a CLOSED native select to another option and fire
+ *  `change` on the spot, with no menu shown and nothing picked. Typeahead does
+ *  that everywhere; plain arrows, Home/End and PageUp/PageDown do it on Windows
+ *  and Linux, where Alt+arrow, F4 and Space open the menu instead. On macOS the
+ *  arrows open the menu. Space opens the menu too, except while a typeahead
+ *  is live (`typing`: a printable key landed under a second ago), when
+ *  Chromium searches with it: "add gitl" steps onto GitLab's entry. A Settings
+ *  entry reached this way is passed over: typing "a" on "Search in" opened
+ *  Settings in real Chromium. */
+export function stepsClosedSelect(key: string, altKey: boolean, mac: boolean, typing: boolean): boolean {
+  if (key === " ") return typing;
+  if (key.length === 1) return true;
+  if (mac || altKey) return false;
+  return ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(key);
+}
+
+/** The product a "Search in" value opens in Settings, or null for a scope. */
+export function cloneScopeSettingsKind(value: string): ForgeKind | null {
+  const kind = value.startsWith("settings/forges/") ? value.slice("settings/forges/".length) : null;
+  return isForgeKind(kind) ? kind : null;
 }
 
 /**
