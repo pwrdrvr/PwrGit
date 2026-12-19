@@ -1,4 +1,5 @@
 import { existsSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -48,8 +49,11 @@ it.each([4, 8, 16])("discovers %i indexed copies in one query, excluding other p
   } finally { db.close(); }
 });
 
-it("MCP uses live Git for plans, changes nothing on stale or blocked attempts, and applies reviewed changes", async () => {
+it("MCP uses live Git for plans, changes nothing on stale or blocked attempts, and applies reviewed changes", async ({ onTestFinished }) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "pwrgit-project-")));
+  // Git for Windows can briefly retain handles after a command exits.
+  // Keep bounded cleanup outside the test body so it cannot mask an assertion.
+  onTestFinished(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const a = join(root, "a"), b = join(root, "b");
   const db = openDatabase(":memory:");
   const exec = vi.fn(createSystemGit());
@@ -210,6 +214,5 @@ it("MCP uses live Git for plans, changes nothing on stale or blocked attempts, a
     await client.close();
     await server.mcp.close();
     db.close();
-    rmSync(root, { recursive: true, force: true });
   }
 });
