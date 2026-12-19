@@ -33,6 +33,9 @@ export type CheckOutcome =
   | { kind: "error"; code: string; message: string };
 
 const pending: Pending<unknown>[] = [];
+/** Every request the dialog sent, oldest first, for specs that check what a
+ *  control asked main to do (`settings:open`). */
+const sent: { name: string; request: unknown }[] = [];
 
 function hold<T>(name: string, request: unknown): Promise<T> {
   return new Promise<T>((resolve) => {
@@ -152,6 +155,7 @@ const bridge = {
   readWindowFrameState: async () => null,
   onWindowFrameState: () => () => undefined,
   dispatch: async (name: string, request: unknown): Promise<unknown> => {
+    sent.push({ name, request });
     switch (name) {
       case "repo:cloneCatalog":
         return ok({ owners: owners.map((owner) => ({ ...owner, hostname: "github.com" })), forges: statuses() });
@@ -216,6 +220,7 @@ const harness = {
     const theme = options.theme ?? "light";
     root?.unmount();
     pending.length = 0;
+    sent.length = 0;
     enterpriseKnown = options.lateDiscovery !== true;
     holdFork = options.holdFork === true;
     ssh = options.ssh ?? null;
@@ -232,6 +237,10 @@ const harness = {
     root.render(
       <CloneRepoDialog profile={profile} onCloned={() => undefined} onReveal={() => undefined} onClose={() => undefined} />
     );
+  },
+  /** Requests the dialog sent with this name since the last mount. */
+  sent(name: string): unknown[] {
+    return sent.filter((entry) => entry.name === name).map((entry) => entry.request);
   },
   /** Requests the dialog is waiting on, oldest first. */
   pending(): { name: string; request: unknown }[] {

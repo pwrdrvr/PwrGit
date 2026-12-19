@@ -115,7 +115,10 @@ with a Settings → Forges group, one entry per product
 (`cloneScopeSettingsValue`), that opens Settings on that product's card
 and leaves the scope as it was. A `repository_not_found` check adds a
 **Check sign-in** button under main's sentence; main's text stays, since MCP
-clients read it too. `clone-scope-settings.property.test.tsx` holds both, and
+clients read it too. A keyboard step on the closed select (typeahead
+everywhere, arrows off macOS) fires `change` with nothing picked, so a
+Settings entry reached that way opens nothing (`stepsClosedSelect`).
+`clone-scope-settings.property.test.tsx` and `.model.test.tsx` hold this, and
 `e2e/clone-scope-settings.spec.ts` checks that nothing below moves. Design:
 `design/Search In Goes Somewhere - UX Review.dc.html`.
 

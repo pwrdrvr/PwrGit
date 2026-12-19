@@ -1,5 +1,7 @@
+import { useRef } from "react";
 import { FORGE_KINDS, forgeLabel, type ForgeKind } from "@pwrgit/shared";
-import { cloneScopeSettingsKind, cloneScopeSettingsValue } from "./clone-dialog";
+import { isMacPlatform } from "../../lib/platform";
+import { cloneScopeSettingsKind, cloneScopeSettingsValue, stepsClosedSelect } from "./clone-dialog";
 
 /**
  * The Clone dialog's "Search in" select: where a search looks, then a
@@ -23,6 +25,9 @@ export function CloneScopeSelect(props: {
   onSettings: (kind: ForgeKind) => void;
 }) {
   const { value, instances } = props;
+  /** The last key on the select stepped it while closed, so the `change` it
+   *  fires is not a pick. Any other key, or the pointer, clears it. */
+  const stepped = useRef(false);
   return (
     <label className="clone-search-scope">
       Search in
@@ -30,13 +35,24 @@ export function CloneScopeSelect(props: {
         data-clone-scope=""
         value={value ?? ""}
         disabled={props.disabled}
+        onKeyDown={(event) => {
+          stepped.current = stepsClosedSelect(event.key, event.altKey, isMacPlatform());
+        }}
+        onMouseDown={() => {
+          stepped.current = false;
+        }}
         onChange={(event) => {
+          const fromStep = stepped.current;
+          stepped.current = false;
           const settingsKind = cloneScopeSettingsKind(event.target.value);
           // A Settings entry opens Settings and changes nothing here: the
           // select stays controlled by the scope, so React puts the shown
-          // value back.
-          if (settingsKind !== null) props.onSettings(settingsKind);
-          else props.onScope(event.target.value || null);
+          // value back. Stepped onto with the keyboard, it only goes back.
+          if (settingsKind !== null) {
+            if (!fromStep) props.onSettings(settingsKind);
+          } else {
+            props.onScope(event.target.value || null);
+          }
         }}
       >
         <option value="">{props.allLabel}</option>

@@ -14,6 +14,9 @@ import { buildHarness } from "./harness/build";
  *   Settings → Forges entries. It used to be disabled there while drawn live.
  * - A 404 for an exact name offers the forge's sign-in under main's sentence,
  *   inside the results box, so nothing below it moves.
+ * - Typing a letter on the closed select steps it (Chromium fires `change`
+ *   with no menu shown). Landing on a Settings entry that way opens nothing;
+ *   `clone-scope-settings.model.test.tsx` models the rest of the browser.
  *
  * `PWRGIT_HARNESS_SHOTS=<dir>` writes both states as PNGs, before asserting,
  * so the same spec run on the parent commit gives the "before" shots. Every
@@ -29,6 +32,7 @@ type Harness = {
   pending: () => { name: string; request: unknown }[];
   settle: (name: string, answer: unknown) => number;
   notFound: (nameWithOwner: string) => unknown;
+  sent: (name: string) => unknown[];
   measure: () => { belowTop: number | null; resultsHeight: number } | null;
 };
 
@@ -105,5 +109,20 @@ test.describe("Search in goes somewhere", () => {
     const answered = await harness(page, (h) => h.measure());
     expect(answered?.resultsHeight).toBe(held?.resultsHeight);
     expect(answered?.belowTop).toBe(held?.belowTop);
+
+    await page.getByRole("button", { name: "Check sign-in in Settings → Forges" }).click();
+    expect(await harness(page, (h) => h.sent("settings:open"))).toEqual([{ page: "forges", sub: "github" }]);
+  });
+
+  test("typeahead onto a Settings entry opens nothing", async () => {
+    await harness(page, (h) => h.mount({ lateDiscovery: true }));
+    const scope = page.locator("[data-clone-scope]");
+    await expect(scope).toBeEnabled();
+    await scope.focus();
+    // "a" matches "Add GitHub host…": Chromium steps the closed select to it.
+    await page.keyboard.press("a");
+    await page.keyboard.press("A");
+    await expect(scope).toHaveValue("");
+    expect(await harness(page, (h) => h.sent("settings:open"))).toEqual([]);
   });
 });
