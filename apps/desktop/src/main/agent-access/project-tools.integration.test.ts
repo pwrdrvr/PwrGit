@@ -12,7 +12,7 @@ import { ProfileService } from "../profiles/profile-service";
 import { registerConsolidationHandlers } from "../git/consolidation-handlers";
 import { registerRemoteHandlers } from "../git/remote-handlers";
 import { hashId, RepoIndexer } from "../git/repo-indexer";
-import { writeRemoteIdentity } from "../git/fork-sync-remotes";
+import { setForkSyncRemotePref, writeRemoteIdentity } from "../git/fork-sync-remotes";
 import { duplicateProjects, indexDuplicateRelations } from "../git/duplicate-index";
 import { WorktreeOperationQueue } from "../git/worktree-operation-queue";
 import { createSystemGit } from "../git/test-support/system-git";
@@ -52,7 +52,7 @@ it("MCP uses live Git for plans, changes nothing on stale or blocked attempts, a
   const root = realpathSync(mkdtempSync(join(tmpdir(), "pwrgit-project-")));
   const a = join(root, "a"), b = join(root, "b");
   const db = openDatabase(":memory:");
-  const exec = createSystemGit();
+  const exec = vi.fn(createSystemGit());
   const git = async (path: string, ...args: string[]) => {
     const r = await exec(args, path);
     if (!r.ok || r.value.exitCode) throw new Error(r.ok ? r.value.stderr : r.error.message);
@@ -65,8 +65,9 @@ it("MCP uses live Git for plans, changes nothing on stale or blocked attempts, a
   const trash = vi.fn(async (path: string) => renameSync(path, join(root, "trash")));
   registerConsolidationHandlers(bus, { db, git: exec, indexer, operations, trash });
   registerRemoteHandlers(bus, db, { refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn() }, operations);
+  const auth = fullAccessAuthorization();
   const server = await createPwrGitMcpServer({ appBackend: createAppBackend(db, profiles, indexer, bus, () => null),
-    authorizer: new FixedMcpAuthorizer(fullAccessAuthorization()) });
+    authorizer: new FixedMcpAuthorizer(auth) });
   const client = new Client({ name: "projects", version: "1" });
   const [left, right] = InMemoryTransport.createLinkedPair();
   const call = async (name: string, args: Record<string, unknown>, error = false) => {
@@ -104,6 +105,19 @@ it("MCP uses live Git for plans, changes nothing on stale or blocked attempts, a
     const snapshot = async () => Promise.all([a, b].flatMap(path => [
       git(path, "show-ref"), git(path, "remote", "-v"), git(path, "status", "--porcelain")
     ]));
+    // Git knows this new linked worktree, but SQLite has not indexed it yet.
+    auth.repositoryRoots = [a, b];
+    const beforeLink = await plan();
+    const outside = join(root, "outside");
+    await git(b, "worktree", "add", "--detach", outside, "HEAD");
+    for (const action of ["consolidate", "consolidation_plan"]) {
+      exec.mockClear();
+      await call(action, action === "consolidate" ? { ...pair, token: beforeLink.token } : pair, true);
+      expect.soft(exec.mock.calls.filter(([, cwd]) => cwd === outside), action).toEqual([]);
+      expect(trash).not.toHaveBeenCalled();
+    }
+    await git(b, "worktree", "remove", outside);
+    auth.repositoryRoots = null;
     const stale = await plan();
     await git(b, "branch", "late");
     const refuse = async (token: unknown) => {
@@ -124,11 +138,15 @@ it("MCP uses live Git for plans, changes nothing on stale or blocked attempts, a
     await git(b, "remote", "set-url", "--push", "origin", "https://secret@github.com/team/another");
     expect((await plan()).blockers).toMatchObject([{ code: "unsupported_remote_url" }]);
     await git(b, "config", "--unset-all", "remote.origin.pushurl");
+    expect(emitEvent).toHaveBeenCalledWith("repo:changed", { profileId, repoIds: ["a", "b"] });
+    vi.mocked(emitEvent).mockClear();
+    indexer.setRepoPinned("b", true);
     const ready = await plan();
     expect(await call("consolidate", { ...pair, token: ready.token, mirror: true })).toMatchObject({ trashed: true, mirror: "gitlab" });
     expect(existsSync(b)).toBe(false);
     expect(await git(a, "rev-parse", "late")).toBe(base);
-    expect(emitEvent).toHaveBeenCalledWith("repo:changed", { profileId, repoIds: ["a", "b"] });
+    expect(indexer.getRepo("a")?.pinned).toBe(true);
+    expect.soft(emitEvent).toHaveBeenCalledWith("repo:changed", { profileId });
 
     const config = { repoId, remote: "gitlab" };
     const remotes = async () => (await call("remotes", { repoId })).remotes;
@@ -138,6 +156,17 @@ it("MCP uses live Git for plans, changes nothing on stale or blocked attempts, a
     expect(await remotes()).toContainEqual(expect.objectContaining({ mirrorState: { kind: "behind", behind: 1 } }));
     await git(a, "update-ref", "refs/remotes/gitlab/main", "HEAD");
     expect(await remotes()).toContainEqual(expect.objectContaining({ mirrorState: { kind: "in_sync" } }));
+    await git(a, "remote", "set-url", "--push", "gitlab", origin);
+    expect.soft(await remotes()).toContainEqual(expect.objectContaining({
+      name: "gitlab", role: "mirror", forkSyncEligible: false, forkSyncEnabled: false
+    }));
+    await git(a, "config", "--unset-all", "remote.gitlab.pushurl");
+    await git(a, "remote", "add", "other", "https://gitlab.com/team/project.git");
+    setForkSyncRemotePref(db, repoId, "other", false);
+    expect.soft(await remotes()).toContainEqual(expect.objectContaining({
+      name: "gitlab", forkSyncEligible: true, forkSyncEnabled: false
+    }));
+    await git(a, "remote", "remove", "other");
     writeRemoteIdentity(db, repoId, { hostname: "gitlab.com", nameWithOwner: "team/project", parent: "other/project" });
     await call("remote_set_mirror", { ...config, mirror: false });
     expect(await remotes()).toContainEqual(expect.objectContaining({ name: "gitlab", role: "fork" }));
@@ -155,6 +184,19 @@ it("MCP uses live Git for plans, changes nothing on stale or blocked attempts, a
     expect(await remotes()).toContainEqual(expect.objectContaining({ name: "alias", fetchUrl: null }));
     await call("remote_remove", { repoId, remote: "alias" });
     expect(await git(a, "remote")).not.toContain("alias");
+
+    const nested = { repoId, remote: "team/fork" };
+    const url = "https://github.com/team/fork.git";
+    await git(a, "remote", "add", nested.remote, url);
+    await call("remote_update", { repoId, originalName: nested.remote, name: nested.remote, fetchUrl: url });
+    await call("remote_set_mirror", { ...nested, mirror: true });
+    await call("remote_set_fork_sync", { ...nested, enabled: false });
+    await call("remote_set_tag_visibility", { ...nested, mode: "hide" });
+    expect(await remotes()).toContainEqual(expect.objectContaining({
+      name: nested.remote, role: "mirror", forkSyncEnabled: false, tagMode: "hide"
+    }));
+    await call("remote_remove", nested);
+    expect(await git(a, "remote")).not.toContain(nested.remote);
   } finally {
     await client.close();
     await server.mcp.close();

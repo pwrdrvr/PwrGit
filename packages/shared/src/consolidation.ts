@@ -114,6 +114,7 @@ export type ConsolidationWorktree = {
 };
 
 export type ConsolidationBlockerCode =
+  | "detached_primary"
   | "dirty_checkout"
   | "operation_in_progress"
   | "unmerged_index"

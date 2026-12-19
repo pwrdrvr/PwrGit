@@ -262,7 +262,8 @@ export async function planConsolidation(
   git: GitExec,
   kept: ConsolidationSide,
   outgoing: ConsolidationSide,
-  hosts: ForgeHostMap = {}
+  hosts: ForgeHostMap = {},
+  authorize?: ConsolidationDeps["authorize"]
 ): Promise<Result<PlanDetail>> {
   const blockers: ConsolidationBlocker[] = [];
   const [keptCommon, outgoingCommon] = await Promise.all([commonDir(git, kept.path), commonDir(git, outgoing.path)]);
@@ -337,6 +338,9 @@ export async function planConsolidation(
   if (!outTreesRead.ok) return outTreesRead;
   const keptTrees = keptTreesRead.value;
   const outTrees = outTreesRead.value;
+  // Git can know about linked worktrees that the index has not seen yet.
+  // Check the live paths before touching any linked directory.
+  await authorize?.([...keptTrees, ...outTrees].filter(tree => !tree.prunable).map(tree => tree.path), []);
   const outMain = outTrees[0];
   const moving = outTrees.slice(1).filter((entry) => !entry.prunable);
   const adminDirs = new Map<string, string>();
@@ -371,6 +375,13 @@ export async function planConsolidation(
 
   // ---- the outgoing checkout itself
   if (outMain !== undefined) {
+    if (outMain.branch === null && outMain.head !== "") {
+      blockers.push({
+        code: "detached_primary",
+        message: "The outgoing checkout has a detached HEAD. Create and switch to a branch at this commit before consolidating.",
+        path: outgoing.path
+      });
+    }
     if (await inProgress(outgoingCommon.value)) {
       blockers.push({
         code: "operation_in_progress",
@@ -473,7 +484,7 @@ export async function planConsolidation(
   // Counts are enough for display. Replacements with the same count must
   // still invalidate a review before anything moves.
   const token = createHash("sha256").update(JSON.stringify([
-    body, keptRemotes.value, outRemotes.value, [...remoteHeads],
+    body, outMain?.head, outMain?.branch, keptRemotes.value, outRemotes.value, [...remoteHeads],
     tags.map(name => [name, outTags.get(name)]), stashes.map(stash => stash.sha)
   ])).digest("hex").slice(0, 32);
   return ok({
@@ -523,7 +534,7 @@ export async function consolidate(
   options: { mirror: boolean },
   deps: ConsolidationDeps
 ): Promise<Result<ConsolidationResult>> {
-  const planned = await planConsolidation(git, kept, outgoing, deps.hosts ?? {});
+  const planned = await planConsolidation(git, kept, outgoing, deps.hosts ?? {}, deps.authorize);
   if (!planned.ok) return planned;
   const { plan, keptCommon, outgoingCommon, tags, adminDirs, remoteHeads } = planned.value;
   if (plan.token !== token) {

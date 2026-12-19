@@ -40,9 +40,9 @@ export function createProjectBackend(db: DB, bus: CommandBus): NonNullable<AppBa
         };
       });
     },
-    async plan(input) {
+    async plan(input, check) {
       const { token, kept, outgoing, relation, counts, remotes, branches, tags, stashes,
-        worktrees, lfsObjects, mirrorCandidate, blockers } = unwrap(await bus.dispatch("repo:planConsolidation", input));
+        worktrees, lfsObjects, mirrorCandidate, blockers } = unwrap(await bus.dispatch("repo:planConsolidation", input, { authorizeConsolidation: check }));
       const unsafe = remotes.some(r => r.kind === "add" &&
         ![r.fetchUrl, ...(r.pushUrls ?? [])].every(safeProjectUrl));
       return {

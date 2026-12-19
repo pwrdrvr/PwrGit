@@ -358,3 +358,26 @@ it.each(["tag", "stash"])("rejects replacing a %s between review and apply even 
   expect(trashed).toBe(false);
   expect(git(kept.path, "remote")).toBe("origin");
 });
+
+it("never trashes the only copy of a detached primary commit", async () => {
+  const { kept, outgoing } = build({ outgoingMain: "behind", branches: [], worktrees: [], keptHolds: null, stashes: 0 });
+  const original = await planConsolidation(systemGit, kept, outgoing);
+  if (!original.ok) throw new Error(original.error.message);
+  git(outgoing.path, "switch", "--detach");
+  const tip = commit(outgoing.path, "detached.txt", "only here");
+  expect(git(outgoing.path, "branch", "--contains", tip, "--format=%(refname)")).not.toContain("refs/heads/");
+  const detached = await planConsolidation(systemGit, kept, outgoing);
+  if (!detached.ok) throw new Error(detached.error.message);
+  expect(detached.value.plan.blockers).toMatchObject([{ code: "detached_primary" }]);
+  const next = commit(outgoing.path, "detached.txt", "newer");
+  const advanced = await planConsolidation(systemGit, kept, outgoing);
+  if (!advanced.ok) throw new Error(advanced.error.message);
+  expect(advanced.value.plan.token).not.toBe(detached.value.plan.token);
+  for (const review of [original, detached, advanced]) {
+    const result = await consolidate(systemGit, kept, outgoing, review.value.plan.token, { mirror: false },
+      { trash: async () => { throw new Error("must not trash"); } });
+    expect(result.ok ? "applied" : result.error.code).toBe(review === advanced ? "consolidation_blocked" : "consolidation_stale");
+    expect(git(outgoing.path, "rev-parse", "HEAD")).toBe(next);
+    expect(git(kept.path, "remote")).toBe("origin");
+  }
+});

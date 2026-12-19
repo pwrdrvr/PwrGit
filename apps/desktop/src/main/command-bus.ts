@@ -12,7 +12,7 @@ import { logMain } from "./logs";
 
 export type CommandContext = {
   signal?: AbortSignal;
-  /** Recheck the MCP grant inside both repository locks, before any write. */
+  /** Check live worktree paths before inspection and recheck paths and URLs before writing. */
   authorizeConsolidation?: (paths: string[], urls: string[]) => Promise<void>;
   /** Desktop-only MCP grant check immediately before a remote fork write. */
   authorizeFork?: () => Promise<void>;

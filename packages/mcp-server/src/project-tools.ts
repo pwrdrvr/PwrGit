@@ -17,7 +17,7 @@ export type AppProjects = {
   paths(id: string): string[];
   duplicates(profileId: string, permitted: (path: string) => Promise<boolean>): Promise<unknown[]> | unknown[];
   remotes(id: string): Promise<unknown[]>;
-  plan(pair: Pair): Promise<{ token: string; blockers: unknown[]; worktrees: { path: string }[] }>;
+  plan(pair: Pair, check: (paths: string[]) => Promise<void>): Promise<{ token: string; blockers: unknown[]; worktrees: { path: string }[] }>;
   consolidate(input: Pair & { token: string; mirror: boolean }, check: (paths: string[]) => Promise<void>): Promise<object>;
   remote(change: RemoteChange): Promise<unknown>;
 };
@@ -26,7 +26,13 @@ const read = "repository.metadata.read";
 const id = z.string().min(1);
 const repo = { repoId: id };
 const pair = { keptRepoId: id, outgoingRepoId: id };
-const name = z.string().regex(/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/);
+// Git uses the name as both a command argument and a path under refs/remotes.
+const name = z.string().min(1).refine(value =>
+  !value.startsWith("-") && !value.endsWith(".") && !value.includes("..") && !value.includes("@{") &&
+  !/[\s~^:?*\[\\]/u.test(value) && !/\p{Cc}/u.test(value) &&
+  value.split("/").every(part => part !== "" && !part.startsWith(".") && !part.endsWith(".lock")),
+  "Invalid Git remote name."
+);
 const remote = { ...repo, remote: name };
 
 // Accept ordinary forge transports only. Reject userinfo, query tokens,
@@ -88,7 +94,7 @@ export function registerProjectTools(mcp: McpServer, backend: AppProjects, auth:
     if (plans.size >= 64) plans.delete(plans.keys().next().value!);
     plans.set(k, review);
     try {
-      const plan = await backend.plan(input);
+      const plan = await backend.plan(input, async paths => { await check(ids(input), [], paths); });
       await check(ids(input), [], plan.worktrees.map(w => w.path));
       if (plans.get(k) !== review) throw new Error("Plan superseded. Use the latest review.");
       if (!plan.blockers.length) review.token = plan.token;

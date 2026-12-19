@@ -59,6 +59,10 @@ it("every project mutation needs its own grant, even with all other grants", asy
     auth.capabilities = ["repository.metadata.read", "repository.consolidate"];
     expect(JSON.stringify(await call("consolidate", { ...writes[0][2], mirror: true }))).toContain("repository.remote.mirror");
     auth.capabilities = MCP_AGENT_CAPABILITIES;
+    for (const name of ["-f", "team//fork", "/fork", "team/..", "team/.hidden", "team/name.lock", "team/fork\n"]) {
+      expect((await call("remote_add", { ...add, name })).isError).toBe(true);
+      expect((await call("remote_remove", { ...remote, remote: name })).isError).toBe(true);
+    }
     for (const url of ["https://user:secret@host/repo", "ssh://git:secret@host/repo", "https://host/repo?token=secret", "ext::command"]) {
       for (const key of ["fetchUrl", "pushUrl"]) {
         const response = await call("remote_add", { ...add, [key]: url });

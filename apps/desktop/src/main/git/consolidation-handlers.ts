@@ -2,6 +2,8 @@ import {
   err,
   forgeWebUrl,
   repoForkSyncEligibility,
+  isForkSyncRemoteEnabled,
+  mirrorSyncRemotes,
   type RepoIdentity,
   isForgeKind,
   ok,
@@ -73,6 +75,9 @@ export function registerConsolidationHandlers(bus: CommandBus, deps: Consolidati
       prefs,
       hosts: forgeHosts
     });
+    const mirrorTargets = new Set(mirrorSyncRemotes(endpoints.value, mirrors, {
+      sourceRemote: "origin", trackedRemote: null, hosts: forgeHosts
+    }).map(target => target.remote));
     const sourceHead = await symref(git, repo.path, "origin");
     const remotes: ProjectCardRemote[] = [];
     for (const endpoint of endpoints.value) {
@@ -85,12 +90,14 @@ export function registerConsolidationHandlers(bus: CommandBus, deps: Consolidati
             ? "upstream"
             : "other";
       const sync = eligibility.get(endpoint.name);
+      const eligible = sync?.eligible === true || mirrorTargets.has(endpoint.name);
       const entry: ProjectCardRemote = {
         configuration: {
           pushUrls: endpoint.pushUrls ?? [endpoint.pushUrl],
           fork: sync?.parent !== undefined || sync?.root !== undefined,
-          forkSyncEligible: sync?.eligible === true || role === "mirror",
-          forkSyncEnabled: sync?.eligible ? sync.enabled : (prefs.get(endpoint.name) ?? role === "mirror"),
+          forkSyncEligible: eligible,
+          forkSyncEnabled: sync?.eligible ? sync.enabled
+            : eligible && isForkSyncRemoteEnabled(endpoint.name, prefs, endpoints.value, forgeHosts),
           tagMode: tags.get(endpoint.name)?.mode ?? "show"
         },
         name: endpoint.name,
@@ -138,10 +145,12 @@ export function registerConsolidationHandlers(bus: CommandBus, deps: Consolidati
     return ok({ remotes, checkouts });
   });
 
-  bus.register("repo:planConsolidation", async (req) => {
+  bus.register("repo:planConsolidation", async (req, ctx) => {
     const both = pair(req.keptRepoId, req.outgoingRepoId);
     if (!both.ok) return both;
-    const planned = await planConsolidation(git, side(both.value.kept), side(both.value.outgoing), hosts());
+    const planned = await planConsolidation(
+      git, side(both.value.kept), side(both.value.outgoing), hosts(), ctx.authorizeConsolidation
+    );
     return planned.ok ? ok(planned.value.plan) : planned;
   });
 
@@ -152,6 +161,7 @@ export function registerConsolidationHandlers(bus: CommandBus, deps: Consolidati
     // Two repository locks, always taken in id order, so two consolidations
     // running opposite ways cannot each hold one and wait on the other.
     const [first, second] = [kept.id, outgoing.id].sort();
+    let listChanged = false;
     const release = await deps.lockRepoForRemoval?.(outgoing.id);
     try {
       const result = await deps.operations.runRepository(first!, () =>
@@ -166,6 +176,7 @@ export function registerConsolidationHandlers(bus: CommandBus, deps: Consolidati
       );
       if (!result.ok) return result;
       if (result.value.trashed) {
+        listChanged = true;
         if (outgoing.pinned && !kept.pinned) indexer.setRepoPinned(kept.id, true);
         indexer.deleteRepo(outgoing.id);
       } else {
@@ -182,7 +193,11 @@ export function registerConsolidationHandlers(bus: CommandBus, deps: Consolidati
       return result;
     } finally {
       release?.();
-      emitEvent("repo:changed", { profileId: kept.profileId, repoIds: [kept.id, outgoing.id] });
+      // Removal can also transfer a pin and reorder the surviving rows.
+      emitEvent("repo:changed", {
+        profileId: kept.profileId,
+        ...(listChanged ? {} : { repoIds: [kept.id, outgoing.id] })
+      });
       emitEvent("graph:changed", { repoId: kept.id });
     }
   });
