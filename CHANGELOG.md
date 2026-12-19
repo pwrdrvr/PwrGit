@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.82.0 - 2026-12-19
+
+- Repositories - See a project's branch, remotes, and duplicate checkouts in the Project card. Review a consolidation plan and combine duplicate checkouts into one while keeping linked worktree folders in place.
+- Remotes - Set up mirrors to keep a project's default branch in sync across remotes.
+- Agent Access - With permission, agents can find duplicate checkouts, review and apply consolidation plans, and manage repository remotes.
+- Clone - Open forge settings from the search scope menu and check your sign-in when a repository can't be found.
+- Sync - See whether Pull moved the branch and what triggered a sync. The Logs window keeps live entries visible while history loads, and bulk Fetch reuses more of its Git work.
+
 ## v0.81.0 - 2026-12-17
 
 - Clone - Open search results directly on the forge and find your existing GitHub forks, including renamed forks and forks owned by organizations, from the result menu.
