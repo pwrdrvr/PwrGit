@@ -1,6 +1,6 @@
 import { existsSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createPwrGitMcpServer, FixedMcpAuthorizer, fullAccessAuthorization } from "@pwrgit/mcp-server";
@@ -11,7 +11,7 @@ import { openDatabase } from "../persistence/db";
 import { ProfileService } from "../profiles/profile-service";
 import { registerConsolidationHandlers } from "../git/consolidation-handlers";
 import { registerRemoteHandlers } from "../git/remote-handlers";
-import { hashId, RepoIndexer } from "../git/repo-indexer";
+import { RepoIndexer } from "../git/repo-indexer";
 import { setForkSyncRemotePref, writeRemoteIdentity } from "../git/fork-sync-remotes";
 import { duplicateProjects, indexDuplicateRelations } from "../git/duplicate-index";
 import { WorktreeOperationQueue } from "../git/worktree-operation-queue";
@@ -91,16 +91,25 @@ it("MCP uses live Git for plans, changes nothing on stale or blocked attempts, a
     await git(a, "remote", "add", "origin", origin);
     await git(b, "remote", "set-url", "origin", "https://gitlab.com/team/project.git");
     const profileId = profiles.create({ name: "Test", email: "" }).id;
-    for (const [id, path] of [["a", a], ["b", b]] as const) {
-      db.prepare("INSERT INTO repos(id,profile_id,name,path,root_commit) VALUES (?,?,?,?,?)").run(id, profileId, id, path, base);
-      db.prepare("INSERT INTO worktrees(id,repo_id,branch,path,is_primary) VALUES (?,?,'main',?,1)").run(hashId(path), id, path);
-    }
+    // Git for Windows reports paths with different separators than Node.
+    // Exercise an alternate spelling everywhere and let the real indexer
+    // choose the same primary path and IDs it will see during refresh.
+    const index = async (path: string) => {
+      const result = await indexer.indexRepoAt(profileId, path + sep);
+      if (!result.ok) throw new Error(result.error.message);
+      db.prepare("UPDATE repos SET root_commit = ? WHERE id = ?").run(base, result.value.id);
+      return result.value.id;
+    };
+    const repoId = await index(a);
+    const outgoingRepoId = await index(b);
     await indexDuplicateRelations(db, exec, profileId);
     expect(await call("duplicate_checkouts", { profileId })).toMatchObject({
-      projects: [{ preferredKeeper: "a", checkouts: [{ worktrees: 1, relation: "contains" }, { repoId: "b", relation: "contained" }] }]
+      projects: [{ preferredKeeper: repoId, checkouts: expect.arrayContaining([
+        expect.objectContaining({ repoId, worktrees: 1, relation: "contains" }),
+        expect.objectContaining({ repoId: outgoingRepoId, relation: "contained" })
+      ]) }]
     });
-    const repoId = "a";
-    const pair = { keptRepoId: "a", outgoingRepoId: "b" };
+    const pair = { keptRepoId: repoId, outgoingRepoId };
     const plan = () => call("consolidation_plan", pair);
     const snapshot = async () => Promise.all([a, b].flatMap(path => [
       git(path, "show-ref"), git(path, "remote", "-v"), git(path, "status", "--porcelain")
@@ -138,14 +147,14 @@ it("MCP uses live Git for plans, changes nothing on stale or blocked attempts, a
     await git(b, "remote", "set-url", "--push", "origin", "https://secret@github.com/team/another");
     expect((await plan()).blockers).toMatchObject([{ code: "unsupported_remote_url" }]);
     await git(b, "config", "--unset-all", "remote.origin.pushurl");
-    expect(emitEvent).toHaveBeenCalledWith("repo:changed", { profileId, repoIds: ["a", "b"] });
+    expect(emitEvent).toHaveBeenCalledWith("repo:changed", { profileId, repoIds: [repoId, outgoingRepoId] });
     vi.mocked(emitEvent).mockClear();
-    indexer.setRepoPinned("b", true);
+    indexer.setRepoPinned(outgoingRepoId, true);
     const ready = await plan();
     expect(await call("consolidate", { ...pair, token: ready.token, mirror: true })).toMatchObject({ trashed: true, mirror: "gitlab" });
     expect(existsSync(b)).toBe(false);
     expect(await git(a, "rev-parse", "late")).toBe(base);
-    expect(indexer.getRepo("a")?.pinned).toBe(true);
+    expect(indexer.getRepo(repoId)?.pinned).toBe(true);
     expect.soft(emitEvent).toHaveBeenCalledWith("repo:changed", { profileId });
 
     const config = { repoId, remote: "gitlab" };
