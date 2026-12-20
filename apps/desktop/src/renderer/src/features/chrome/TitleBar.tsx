@@ -114,7 +114,7 @@ export function TitleBar({
 
   return (
     <>
-      <div className="titlebar" ref={stripRef}>
+      <div className="titlebar" data-window-strip="" ref={stripRef}>
         {/* macOS-only traffic-light reservation; CSS gives it width there
             and nowhere else. */}
         <div className="titlebar__gutter" />

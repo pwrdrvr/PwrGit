@@ -19,6 +19,44 @@ const INTERACTIVE_DISMISS_DELAY_MS = 400;
  * instead of covering the commit list. */
 const EDGE_SPILL_ZONE = 160;
 
+/**
+ * Marks the window's title strip (`TitleBar`, `AuxiliaryTitleBar`). The OS
+ * draws its own window controls over that strip, on top of the page: macOS
+ * the stoplights, Windows the caption buttons. A card placed there slides
+ * under them, so a card for a trigger below the strip stays below it.
+ */
+export const WINDOW_STRIP_ATTR = "data-window-strip";
+
+/** Where this window's title strip ends, or 0 in a window without one. */
+function windowStripBottom(): number {
+  const strip = document.querySelector<HTMLElement>(`[${WINDOW_STRIP_ATTR}]`);
+  return strip === null ? 0 : strip.getBoundingClientRect().bottom;
+}
+
+/**
+ * True for the rest of the task in which the window became active.
+ *
+ * When a window is activated, Chromium fires `focus` on the window and then,
+ * in the same task, `focus` again on whatever element held focus when the
+ * window was deactivated. That second event is the page waking up, not the
+ * user moving focus, and a card opened from it appears on a trigger that
+ * neither the pointer nor the keyboard just reached. `show` refuses to open
+ * cards while this is set. The flag clears on the next task, so a real focus
+ * after that still opens its card.
+ */
+let windowActivating = false;
+if (typeof window !== "undefined") {
+  // `focus` does not bubble, so a listener here hears only the window's own;
+  // the Node test is the belt to that.
+  window.addEventListener("focus", (event) => {
+    if (event.target instanceof Node) return;
+    windowActivating = true;
+    window.setTimeout(() => {
+      windowActivating = false;
+    }, 0);
+  });
+}
+
 export type TooltipAnchor = { x: number; y: number };
 export type TooltipRect = {
   left: number;
@@ -370,6 +408,12 @@ type TooltipPlacement = {
   tooltip: { width: number; height: number };
   viewport: { width: number; height: number };
   anchor?: TooltipAnchor;
+  /**
+   * Bottom edge of the window's title strip (`WINDOW_STRIP_ATTR`). A card
+   * whose trigger sits below the strip never reaches into it. A trigger in
+   * the strip has its card placed below the strip in any case.
+   */
+  stripBottom?: number;
 };
 
 const clamp = (value: number, min: number, max: number): number =>
@@ -382,20 +426,24 @@ export function placeViewportTooltip({
   target,
   tooltip,
   viewport,
-  anchor
+  anchor,
+  stripBottom = 0
 }: TooltipPlacement): { left: number; top: number } {
+  const minTop =
+    target.top >= stripBottom
+      ? Math.max(VIEWPORT_PADDING, stripBottom + TOOLTIP_GAP)
+      : VIEWPORT_PADDING;
   const maxLeft = Math.max(
     VIEWPORT_PADDING,
     viewport.width - tooltip.width - VIEWPORT_PADDING
   );
   const maxTop = Math.max(
-    VIEWPORT_PADDING,
+    minTop,
     viewport.height - tooltip.height - VIEWPORT_PADDING
   );
   const clampLeft = (left: number): number =>
     clamp(left, VIEWPORT_PADDING, maxLeft);
-  const clampTop = (top: number): number =>
-    clamp(top, VIEWPORT_PADDING, maxTop);
+  const clampTop = (top: number): number => clamp(top, minTop, maxTop);
 
   // Generic tooltips retain the original target-centred behavior.
   if (anchor === undefined) {
@@ -403,7 +451,7 @@ export function placeViewportTooltip({
       (target.left + target.right) / 2 - tooltip.width / 2
     );
     const top =
-      target.top - tooltip.height - TOOLTIP_GAP >= VIEWPORT_PADDING
+      target.top - tooltip.height - TOOLTIP_GAP >= minTop
         ? target.top - tooltip.height - TOOLTIP_GAP
         : target.bottom + TOOLTIP_GAP;
     return { left, top: clampTop(top) };
@@ -436,7 +484,7 @@ export function placeViewportTooltip({
   const below = anchor.y + TOOLTIP_GAP;
   const above = anchor.y - tooltip.height - TOOLTIP_GAP;
   const top =
-    below + tooltip.height <= viewport.height - VIEWPORT_PADDING || above < VIEWPORT_PADDING
+    below + tooltip.height <= viewport.height - VIEWPORT_PADDING || above < minTop
       ? below
       : above;
   return { left: clampLeft(left), top: clampTop(top) };
@@ -572,6 +620,9 @@ function createTooltipStore(
     content: ReactNode,
     anchor?: TooltipAnchor
   ): boolean => {
+    // The window is waking up and handing focus back to the element that had
+    // it. Nobody asked for a card.
+    if (windowActivating) return false;
     // Escape dismissed this exact trigger and the user has not left it yet.
     // Returning focus to the trigger re-fires its focus handler, which would
     // otherwise reopen what they just dismissed.
@@ -803,6 +854,7 @@ function ViewportTooltipHost({
       target: state.targetRect,
       tooltip: { width: rect.width, height: rect.height },
       viewport: { width: window.innerWidth, height: window.innerHeight },
+      stripBottom: windowStripBottom(),
       ...(state.anchor === undefined ? {} : { anchor: state.anchor })
     });
     placedRef.current = { state, left, top };
@@ -962,14 +1014,23 @@ function ViewportTooltipHost({
         store.hide();
       }
     };
+    // A card still up when the window is activated was opened while it was
+    // in the background (macOS delivers hover to inactive windows), and the
+    // pointer may have left without a `mouseleave` since: another window
+    // covered it. Deactivation already closes cards; activation starts clean.
+    const onWindowFocus = (event: FocusEvent): void => {
+      if (!(event.target instanceof Node)) store.hide();
+    };
     window.addEventListener("pwrgit:dismiss-hover-tooltips", onDismissHover);
     window.addEventListener("blur", store.hide);
+    window.addEventListener("focus", onWindowFocus);
     window.addEventListener("scroll", onScroll, { capture: true });
     window.addEventListener("keydown", onKeyDown);
     return () => {
       observer.disconnect();
       window.removeEventListener("pwrgit:dismiss-hover-tooltips", onDismissHover);
       window.removeEventListener("blur", store.hide);
+      window.removeEventListener("focus", onWindowFocus);
       window.removeEventListener("scroll", onScroll, { capture: true });
       window.removeEventListener("keydown", onKeyDown);
     };
@@ -1068,7 +1129,8 @@ function ViewportTooltipHost({
  * ancestors. Pointer-anchored callers get a card beside the cursor; generic
  * callers retain target-centred placement. Interactive cards give the pointer
  * a brief grace period to cross into the card and keep their first placement
- * through content updates. Dismisses on window blur or any scroll. Callers
+ * through content updates. Dismisses on window blur, window activation or any
+ * scroll, and stays out of the window's title strip. Callers
  * own show/hide and render `tooltipNode`. Content can be a structured card,
  * not just a text string.
  *
