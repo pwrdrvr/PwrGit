@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, createRef } from "react";
 import { createRoot } from "react-dom/client";
 import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,12 +8,13 @@ import {
   HOVER_CARD_GRACE_MS,
   HOVER_CARD_SWAP_REST_MS
 } from "../../lib/hoverCardBridge";
-import { PROJECT_CARD_HOVER_DELAY_MS } from "./project-card";
+import { cardFitsBeside, PROJECT_CARD_HOVER_DELAY_MS } from "./project-card";
 
 const { dispatch } = vi.hoisted(() => ({ dispatch: vi.fn() }));
 vi.mock("../../lib/pwrgit", () => ({ dispatch }));
 
 import { useProjectCard } from "./ProjectCard";
+import { RepoIndex } from "./RepoIndex";
 
 const COLD_MS = PROJECT_CARD_HOVER_DELAY_MS;
 const GRACE_END_MS = HOVER_CARD_GRACE_MS + 50;
@@ -506,5 +507,151 @@ describe("ProjectCard scaling invariants", () => {
 
     expect(card()?.querySelector("[data-tooltip-bridge]")).not.toBeNull();
     expect(dialogReads).toBe(1);
+  });
+});
+
+describe("RepoIndex plain tooltip suppression when project card applies", () => {
+  it("suppresses the plain hover tooltip whenever the project card fits beside the index, while keeping focus and narrow-window fallbacks", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 320, max: 1400 }),
+        fc.integer({ min: 80, max: 220 }),
+        fc.boolean(),
+        fc.boolean(),
+        async (viewportWidth, indexWidth, truncated, paused) => {
+          Object.defineProperty(window, "innerWidth", {
+            configurable: true,
+            value: viewportWidth
+          });
+          const rectSpy = vi
+            .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+            .mockImplementation(function (this: HTMLElement) {
+              if (this.classList.contains("repo-index")) {
+                return domRect(0, 0, indexWidth, 800);
+              }
+              if (this.matches("[data-index-id]")) {
+                return domRect(0, 120, indexWidth, 24);
+              }
+              return domRect(0, 0, 0, 0);
+            });
+          const host = document.createElement("div");
+          document.body.append(host);
+          const list = document.createElement("div");
+          const listRef = createRef<HTMLDivElement>();
+          (listRef as { current: HTMLDivElement | null }).current = list;
+          const root = createRoot(host);
+
+          function Harness() {
+            const projectCard = useProjectCard({
+              repos,
+              platform: "darwin",
+              onJump: () => undefined,
+              onConsolidate: () => undefined
+            });
+            return (
+              <>
+                <RepoIndex
+                  groups={[
+                    {
+                      key: "__all",
+                      label: null,
+                      entries: [
+                        {
+                          id: "riser",
+                          name: "riser-very-long-name",
+                          containsSelection: false,
+                          pinned: false,
+                          syncPaused: paused
+                        }
+                      ]
+                    }
+                  ]}
+                  listRef={listRef}
+                  treeId="tree"
+                  onJump={() => undefined}
+                  projectCard={projectCard.trigger}
+                />
+                {projectCard.tooltipNode}
+              </>
+            );
+          }
+
+          try {
+            await act(async () => {
+              root.render(<Harness />);
+            });
+            const button = host.querySelector<HTMLButtonElement>('[data-index-id="riser"]')!;
+            const nameSpan = button.querySelector<HTMLElement>(".repo-index__name")!;
+            Object.defineProperty(nameSpan, "scrollWidth", {
+              configurable: true,
+              value: truncated ? 180 : 60
+            });
+            Object.defineProperty(nameSpan, "clientWidth", {
+              configurable: true,
+              value: 80
+            });
+
+            const fits = cardFitsBeside(indexWidth, viewportWidth);
+            const hasPlainCopy = paused || truncated;
+
+            await act(async () => {
+              button.dispatchEvent(
+                new MouseEvent("mouseover", { bubbles: true, relatedTarget: null })
+              );
+            });
+            const hoverTooltip = document.querySelector('[role="tooltip"]');
+            expect(hoverTooltip !== null).toBe(!fits && hasPlainCopy);
+
+            await act(async () => {
+              button.dispatchEvent(
+                new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })
+              );
+            });
+
+            // When scheduled sync is paused, hovering the pause glyph itself
+            // must still explain it even when the project card fits and opens.
+            if (paused) {
+              const pauseMark = button.querySelector<HTMLElement>(".repo-index__paused")!;
+              await act(async () => {
+                pauseMark.dispatchEvent(
+                  new MouseEvent("mouseover", { bubbles: true, relatedTarget: null })
+                );
+              });
+              expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+                "Scheduled sync paused"
+              );
+              await advance(COLD_MS);
+              expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+                "Scheduled sync paused"
+              );
+              await act(async () => {
+                pauseMark.dispatchEvent(
+                  new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })
+                );
+              });
+            }
+
+            // Keyboard focus never opens the project card, so the plain
+            // tooltip stays available whenever the name is cut or paused.
+            await act(async () => {
+              button.focus();
+            });
+            const focusTooltip = document.querySelector('[role="tooltip"]');
+            expect(focusTooltip !== null).toBe(hasPlainCopy);
+
+            await act(async () => {
+              button.blur();
+            });
+          } finally {
+            await act(async () => {
+              root.unmount();
+            });
+            host.remove();
+            rectSpy.mockRestore();
+          }
+        }
+      ),
+      { numRuns: 30 }
+    );
   });
 });

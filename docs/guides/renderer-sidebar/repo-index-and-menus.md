@@ -166,7 +166,12 @@ frame (`.pr-status-card.project-card`). Rules in `project-card.ts`, held by
   card, drag, resize, blur, Escape, or (for pending opens) scroll dismisses it
   (`ProjectCard.test.tsx`). Where the window has no room to the region's right
   (a sidebar filling it), it stays shut (`cardFitsBeside`, held against
-  `placeBesideTooltip` in `project-card.property.test.ts`). Its buttons skip
+  `placeBesideTooltip` in `project-card.property.test.ts`). When the card can
+  open on hover, the plain truncated-name tooltip on index items and tree row
+  names stands down so no tooltip flashes before the card appears (staying
+  available on keyboard focus and when the window is too narrow for the card;
+  `.repo-index__paused` keeps its own hover tooltip explaining paused sync).
+  Its buttons skip
   the Tab order; every verb on it is also on the repository's ⋮ menu
   (Consolidate checkouts…).
 - **Read on open.** `repo:projectCard` gives the remotes (forge pages, roles,

@@ -587,11 +587,15 @@ test("the sidebar reflows at its narrowest width and largest text notch", async 
   ).toBeLessThanOrEqual(overflow.clientWidth + 1);
 
   // Truncation is fine; losing the text is not. The name ellipsises here, so
-  // the full string has to remain available (SC 1.4.4's intent) — through a
-  // hover card now, which unlike the old `title` also opens on FOCUS, so a
-  // keyboard user can reach it too.
+  // the full string has to remain available (SC 1.4.4's intent) — the project
+  // card opens beside the sidebar on hover with the full repository name
+  // (suppressing the redundant plain tooltip while the card fits).
+  await window.mouse.move(0, 0);
   await window.locator(".repo-row__name").hover();
-  await expect(window.getByRole("tooltip")).toHaveText(
+  const projectCard = window.getByRole("dialog", { name: "Project" });
+  await expect(projectCard).toBeVisible();
+  await expect(projectCard.locator(".pr-status-card__title")).toHaveText(
     "a-repo-with-a-genuinely-long-name"
   );
+  await expect(window.getByRole("tooltip")).toHaveCount(0);
 });

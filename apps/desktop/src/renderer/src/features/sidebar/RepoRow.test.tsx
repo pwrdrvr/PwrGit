@@ -2,6 +2,7 @@
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ok, type Repo, type RepoRefs, type Worktree } from "@pwrgit/shared";
 
@@ -21,6 +22,8 @@ vi.mock("../../lib/toast", () => ({
 }));
 
 import { RepoRow } from "./RepoRow";
+import { useProjectCard } from "./ProjectCard";
+import { cardFitsBeside } from "./project-card";
 import { ChangeRequestSelectionContext } from "../change-request/change-request-selection";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
@@ -83,6 +86,9 @@ let root: Root;
 beforeEach(() => {
   dispatchMock.mockImplementation((channel: string) => {
     if (channel === "repo:refs") return Promise.resolve(ok(refs));
+    if (channel === "repo:projectCard") {
+      return Promise.resolve(ok({ remotes: [], checkouts: [] }));
+    }
     if (channel === "forge:hosts") return Promise.resolve(ok({ hosts: [], overrides: {} }));
     if (channel === "pr:openList") {
       return Promise.resolve(ok({ forge: null, fetchedAt: null, truncated: false, entries: [], remotes: [] }));
@@ -326,5 +332,278 @@ describe("RepoRow's section headings", () => {
     expect(glyph?.getAttribute("aria-hidden")).toBe("true");
     expect(glyph?.textContent).toBe("11");
     expect(glyph?.querySelector("svg")).not.toBeNull();
+  });
+});
+
+describe("RepoRow name tooltip suppression when project card applies", () => {
+  it("suppresses the truncated-name hover tooltip whenever the project card fits beside the sidebar", async () => {
+    const originalInnerWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
+    try {
+      await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 400, max: 1400 }),
+        fc.integer({ min: 240, max: 460 }),
+        fc.boolean(),
+        async (viewportWidth, sidebarWidth, truncated) => {
+          Object.defineProperty(window, "innerWidth", {
+            configurable: true,
+            value: viewportWidth
+          });
+          const rectSpy = vi
+            .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+            .mockImplementation(function (this: HTMLElement) {
+              if (this.classList.contains("pane--sidebar")) {
+                return {
+                  left: 0,
+                  top: 0,
+                  right: sidebarWidth,
+                  bottom: 800,
+                  width: sidebarWidth,
+                  height: 800,
+                  x: 0,
+                  y: 0,
+                  toJSON: () => ({})
+                } as DOMRect;
+              }
+              return {
+                left: 16,
+                top: 120,
+                right: 180,
+                bottom: 144,
+                width: 164,
+                height: 24,
+                x: 16,
+                y: 120,
+                toJSON: () => ({})
+              } as DOMRect;
+            });
+
+          const noop = () => undefined;
+          function Harness() {
+            const projectCard = useProjectCard({
+              repos: [repo],
+              platform: "darwin",
+              onJump: noop,
+              onConsolidate: noop
+            });
+            return (
+              <div className="pane--sidebar">
+                <ChangeRequestSelectionContext.Provider
+                  value={{ selectedKey: null, select: noop, clear: noop }}
+                >
+                  <RepoRow
+                    repo={repo}
+                    expanded={false}
+                    containsSelection={false}
+                    selectedWorktreeId={null}
+                    selectedIds={new Set()}
+                    sort="recent"
+                    customOrder={undefined}
+                    now={NOW}
+                    focused={false}
+                    focusContext={{ selectedWorktreeId: null, visits: {} }}
+                    onToggleExpand={noop}
+                    onToggleRepoPin={noop}
+                    refreshing={false}
+                    onRefreshWorktrees={noop}
+                    onSelectWorktree={noop}
+                    onContextWorktree={noop}
+                    onToggleWorktreePin={noop}
+                    onToggleBranchPin={noop}
+                    onRemoveWorktree={noop}
+                    onRefreshPullRequest={noop}
+                    onRemoveSelected={noop}
+                    onClearSelected={noop}
+                    onCycleSort={noop}
+                    onReorder={onReorder}
+                    onNewWorktree={noop}
+                    onRevealWorktree={noop}
+                    onCreateWorktreeFromRef={noop}
+                    onForkRepo={noop}
+                    onHideRepo={onHideRepo}
+                    onRemoveRepo={onRemoveRepo}
+                    projectCard={projectCard.trigger}
+                    arrangeable={false}
+                    dragProps={{ draggable: false }}
+                    dragging={false}
+                    dropPosition={null}
+                    focusable
+                    onRowKeyDown={noop}
+                    onRowFocus={noop}
+                    isPostDragClick={() => false}
+                    posinset={1}
+                    setsize={1}
+                    platform="darwin"
+                  />
+                </ChangeRequestSelectionContext.Provider>
+                {projectCard.tooltipNode}
+              </div>
+            );
+          }
+
+          try {
+            await act(async () => {
+              root.render(<Harness />);
+            });
+            const nameEl = container.querySelector<HTMLElement>(".repo-row__name")!;
+            Object.defineProperty(nameEl, "scrollWidth", {
+              configurable: true,
+              value: truncated ? 220 : 80
+            });
+            Object.defineProperty(nameEl, "clientWidth", {
+              configurable: true,
+              value: 100
+            });
+
+            await act(async () => {
+              nameEl.dispatchEvent(
+                new MouseEvent("mouseover", { bubbles: true, relatedTarget: null })
+              );
+            });
+            const fits = cardFitsBeside(sidebarWidth, viewportWidth);
+            expect(document.querySelector('[role="tooltip"]') !== null).toBe(
+              truncated && !fits
+            );
+
+            await act(async () => {
+              nameEl.dispatchEvent(
+                new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })
+              );
+            });
+          } finally {
+            rectSpy.mockRestore();
+          }
+        }
+      ),
+        { numRuns: 20 }
+      );
+    } finally {
+      if (originalInnerWidth !== undefined) {
+        Object.defineProperty(window, "innerWidth", originalInnerWidth);
+      }
+    }
+  });
+
+  it("leaves RepoRow's own quick tooltips open when the project card opens", async () => {
+    vi.useFakeTimers();
+    const originalInnerWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains("pane--sidebar")) {
+          return {
+            left: 0,
+            top: 0,
+            right: 360,
+            bottom: 800,
+            width: 360,
+            height: 800,
+            x: 0,
+            y: 0,
+            toJSON: () => ({})
+          } as DOMRect;
+        }
+        return {
+          left: 16,
+          top: 120,
+          right: 180,
+          bottom: 144,
+          width: 164,
+          height: 24,
+          x: 16,
+          y: 120,
+          toJSON: () => ({})
+        } as DOMRect;
+      });
+    const noop = () => undefined;
+    function Harness() {
+      const projectCard = useProjectCard({
+        repos: [repo],
+        platform: "darwin",
+        onJump: noop,
+        onConsolidate: noop
+      });
+      return (
+        <div className="pane--sidebar">
+          <ChangeRequestSelectionContext.Provider
+            value={{ selectedKey: null, select: noop, clear: noop }}
+          >
+            <RepoRow
+              repo={repo}
+              expanded={false}
+              containsSelection={false}
+              selectedWorktreeId={null}
+              selectedIds={new Set()}
+              sort="recent"
+              customOrder={undefined}
+              now={NOW}
+              focused={false}
+              focusContext={{ selectedWorktreeId: null, visits: {} }}
+              onToggleExpand={noop}
+              onToggleRepoPin={noop}
+              refreshing={false}
+              onRefreshWorktrees={noop}
+              onSelectWorktree={noop}
+              onContextWorktree={noop}
+              onToggleWorktreePin={noop}
+              onToggleBranchPin={noop}
+              onRemoveWorktree={noop}
+              onRefreshPullRequest={noop}
+              onRemoveSelected={noop}
+              onClearSelected={noop}
+              onCycleSort={noop}
+              onReorder={onReorder}
+              onNewWorktree={noop}
+              onRevealWorktree={noop}
+              onCreateWorktreeFromRef={noop}
+              onForkRepo={noop}
+              onHideRepo={onHideRepo}
+              onRemoveRepo={onRemoveRepo}
+              projectCard={projectCard.trigger}
+              arrangeable={false}
+              dragProps={{ draggable: false }}
+              dragging={false}
+              dropPosition={null}
+              focusable
+              onRowKeyDown={noop}
+              onRowFocus={noop}
+              isPostDragClick={() => false}
+              posinset={1}
+              setsize={1}
+              platform="darwin"
+            />
+          </ChangeRequestSelectionContext.Provider>
+          {projectCard.tooltipNode}
+        </div>
+      );
+    }
+
+    try {
+      await act(async () => {
+        root.render(<Harness />);
+      });
+      const pinBtn = container.querySelector<HTMLButtonElement>(".repo-row .pin")!;
+      await act(async () => {
+        pinBtn.dispatchEvent(
+          new MouseEvent("mouseover", { bubbles: true, relatedTarget: null })
+        );
+      });
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("Pin");
+
+      // Advance past the 600ms project-card dwell: the project card opens,
+      // and the Pin button's own quick tooltip must remain visible.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(700);
+      });
+      expect(document.querySelector('[role="dialog"][aria-label="Project"]')).not.toBeNull();
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("Pin");
+    } finally {
+      rectSpy.mockRestore();
+      if (originalInnerWidth !== undefined) {
+        Object.defineProperty(window, "innerWidth", originalInnerWidth);
+      }
+      vi.useRealTimers();
+    }
   });
 });
