@@ -147,3 +147,56 @@ describe("useViewportTooltip reads the strip from the page", () => {
     container.remove();
   });
 });
+
+describe("useViewportTooltip strip reads scale with placements", () => {
+  it("reads the strip once per card placed, however many triggers share the tooltip", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 });
+    let stripReads = 0;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (this.hasAttribute(WINDOW_STRIP_ATTR)) {
+          stripReads += 1;
+          return domRect(0, 0, 1200, 41);
+        }
+        if (this.hasAttribute("data-viewport-tooltip")) return domRect(0, 0, 200, 40);
+        const row = Number(this.dataset["row"] ?? "0");
+        return domRect(20, 60 + row * 20, 200, 20);
+      }
+    );
+    // A pointer sweeping a list: every row's card opens once, then the
+    // pointer leaves. Rows are 1x, 2x and 4x; reads must track opens only.
+    for (const rows of [25, 50, 100]) {
+      function List() {
+        const tip = useViewportTooltip();
+        return (
+          <>
+            <div data-window-strip="" />
+            {Array.from({ length: rows }, (_, i) => (
+              <button key={i} data-row={i} {...hoverTooltip(tip, `Row ${i}`)}>
+                {i}
+              </button>
+            ))}
+            {tip.tooltipNode}
+          </>
+        );
+      }
+      const container = document.createElement("div");
+      document.body.append(container);
+      const root = createRoot(container);
+      await act(async () => root.render(<List />));
+      stripReads = 0;
+      const buttons = [...container.querySelectorAll<HTMLButtonElement>("button")];
+      for (const button of buttons) {
+        await act(async () => {
+          button.dispatchEvent(
+            new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body })
+          );
+        });
+      }
+      expect(stripReads, `${rows} rows`).toBe(rows);
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  });
+});

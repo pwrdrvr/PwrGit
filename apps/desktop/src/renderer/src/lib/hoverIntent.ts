@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { TooltipHandle } from "./useViewportTooltip";
+import { isWindowActivating } from "./windowActivation";
 
 /** A cold trigger must be dwelled on before its card appears. */
 export const HOVER_INTENT_DWELL_MS = 300;
@@ -277,7 +278,12 @@ export function hoverIntentHandlers({
       if (card === undefined) hide();
       else card.hideFrom(event);
     },
-    onFocus: showNow,
+    // Not on the focus the window hands back as it activates: `show` may do
+    // more than open a card (the commit card asks the forge for PRs).
+    onFocus: (target) => {
+      if (isWindowActivating()) return;
+      showNow(target);
+    },
     onBlur: (event) => {
       intent.cancel();
       if (card === undefined) hide();

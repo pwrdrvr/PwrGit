@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { useDismissable } from "./useDismissable";
+import { isWindowActivating, watchWindowActivation } from "./windowActivation";
 
 const VIEWPORT_PADDING = 12;
 const TOOLTIP_GAP = 8;
@@ -26,36 +27,6 @@ const EDGE_SPILL_ZONE = 160;
  * under them, so a card for a trigger below the strip stays below it.
  */
 export const WINDOW_STRIP_ATTR = "data-window-strip";
-
-/** Where this window's title strip ends, or 0 in a window without one. */
-function windowStripBottom(): number {
-  const strip = document.querySelector<HTMLElement>(`[${WINDOW_STRIP_ATTR}]`);
-  return strip === null ? 0 : strip.getBoundingClientRect().bottom;
-}
-
-/**
- * True for the rest of the task in which the window became active.
- *
- * When a window is activated, Chromium fires `focus` on the window and then,
- * in the same task, `focus` again on whatever element held focus when the
- * window was deactivated. That second event is the page waking up, not the
- * user moving focus, and a card opened from it appears on a trigger that
- * neither the pointer nor the keyboard just reached. `show` refuses to open
- * cards while this is set. The flag clears on the next task, so a real focus
- * after that still opens its card.
- */
-let windowActivating = false;
-if (typeof window !== "undefined") {
-  // `focus` does not bubble, so a listener here hears only the window's own;
-  // the Node test is the belt to that.
-  window.addEventListener("focus", (event) => {
-    if (event.target instanceof Node) return;
-    windowActivating = true;
-    window.setTimeout(() => {
-      windowActivating = false;
-    }, 0);
-  });
-}
 
 export type TooltipAnchor = { x: number; y: number };
 export type TooltipRect = {
@@ -253,6 +224,9 @@ export function hoverTooltip(
     event: ReactMouseEvent<HTMLElement> | ReactFocusEvent<HTMLElement>
   ): void => {
     if (empty) return;
+    // The window handing focus back as it activates is not a request for a
+    // card. See `windowActivation.ts`.
+    if (event.type === "focus" && isWindowActivating()) return;
     tip.show(event.currentTarget, content);
   };
   return {
@@ -621,8 +595,9 @@ function createTooltipStore(
     anchor?: TooltipAnchor
   ): boolean => {
     // The window is waking up and handing focus back to the element that had
-    // it. Nobody asked for a card.
-    if (windowActivating) return false;
+    // it. Nobody asked for a card. The focus helpers already stop there; this
+    // catches any other caller that opens from a focus handler.
+    if (isWindowActivating()) return false;
     // Escape dismissed this exact trigger and the user has not left it yet.
     // Returning focus to the trigger re-fires its focus handler, which would
     // otherwise reopen what they just dismissed.
@@ -850,11 +825,13 @@ function ViewportTooltipHost({
     }
     if (placedRef.current?.state === state) return;
     const rect = el.getBoundingClientRect();
+    // Where this window's title strip ends, or 0 in a window without one.
+    const strip = document.querySelector<HTMLElement>(`[${WINDOW_STRIP_ATTR}]`);
     const { left, top } = placeViewportTooltip({
       target: state.targetRect,
       tooltip: { width: rect.width, height: rect.height },
       viewport: { width: window.innerWidth, height: window.innerHeight },
-      stripBottom: windowStripBottom(),
+      stripBottom: strip === null ? 0 : strip.getBoundingClientRect().bottom,
       ...(state.anchor === undefined ? {} : { anchor: state.anchor })
     });
     placedRef.current = { state, left, top };
@@ -1148,6 +1125,7 @@ export function useViewportTooltip(
     onPointerWithin
   }: ViewportTooltipOptions = {}
 ): ViewportTooltip {
+  watchWindowActivation();
   const [store] = useState(() =>
     createTooltipStore(interactive, onPointerWithin)
   );
