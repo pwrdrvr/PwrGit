@@ -361,4 +361,30 @@ describe("HoverCardBridge", () => {
     now = 450;
     expect(bridge.enterTrigger(card, b, DELAY)).toBe(REST);
   });
+
+  it("prunes stale pre-pause samples and deduplicates paired identical points", () => {
+    const clock = fakeClock();
+    const bridge = createHoverCardBridge(GRACE, clock.timers, REST);
+    const a = {} as Element;
+    const b = {} as Element;
+    const card: BridgedHoverCard = {
+      hide: () => undefined,
+      getRect: () => CARD_RECT,
+      showsFor: (el) => el === a
+    };
+    bridge.shown(card);
+
+    // Pre-pause sample, then a >100ms reading pause.
+    bridge.pointerMoved({ x: 80, y: 300 }, clock.now());
+    clock.advance(400);
+
+    // Only two fresh moves toward the card (plus paired mouseover/mousemove
+    // duplicates at the same point) must still register as aiming.
+    bridge.pointerMoved({ x: 100, y: 300 }, clock.now());
+    clock.advance(16);
+    bridge.pointerMoved({ x: 120, y: 300 }, clock.now());
+    bridge.pointerMoved({ x: 120, y: 300 }, clock.now());
+    bridge.pointerMoved({ x: 120, y: 300 }, clock.now());
+    expect(bridge.enterTrigger(card, b, DELAY)).toBe(DELAY);
+  });
 });

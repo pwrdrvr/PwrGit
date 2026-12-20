@@ -138,10 +138,11 @@ export function useProjectCard({
     }
   });
 
-  const cancelPending = (): void => {
-    if (pending.current === undefined) return;
+  const cancelPending = (): boolean => {
+    if (pending.current === undefined) return false;
     window.clearTimeout(pending.current);
     pending.current = undefined;
+    return true;
   };
 
   const dismiss = (): void => {
@@ -190,18 +191,21 @@ export function useProjectCard({
       }
       dismiss();
     };
-    const onScroll = (): void => {
-      cancelPending();
+    const cancelPendingAndResumeGrace = (): void => {
+      if (cancelPending() && shown.current !== null) {
+        bridge.leaveTrigger(bridgeCardRef.current);
+      }
       syncActiveListeners();
+    };
+    const onScroll = (): void => {
+      cancelPendingAndResumeGrace();
     };
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") return;
-      cancelPending();
-      syncActiveListeners();
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      cancelPendingAndResumeGrace();
     };
     const onDismissEvent = (): void => {
-      cancelPending();
-      syncActiveListeners();
+      cancelPendingAndResumeGrace();
     };
     const onWindowExit = (): void => {
       dismiss();
@@ -405,7 +409,7 @@ export function useProjectCard({
           return;
         }
         const box = cardEl?.getBoundingClientRect();
-        const edges = sidebarRegionRect(event.currentTarget);
+        const edges = sidebarRegionRect(shown.current.trigger);
         if (
           box !== undefined &&
           box.width > 0 &&

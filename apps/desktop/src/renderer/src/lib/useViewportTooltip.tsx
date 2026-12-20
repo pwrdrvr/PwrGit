@@ -70,55 +70,6 @@ type TooltipState = {
   bridge?: TooltipBridge;
 };
 
-/**
- * Where an interactive card's bridge goes, or nothing when the card touches
- * or overlaps its trigger (or its placement region for beside cards).
- *
- * The strip ends exactly at the trigger's/region's edge and never overlaps it.
- * An overlap would cover the trigger, so a click there would land on the card.
- * A trigger that hides its card on `mouseleave` at once would also flicker: a
- * pointer resting on the overlap is on the card, so the trigger hides it,
- * which uncovers the trigger, which opens it again. The strip is positioned
- * from the card's padding edge, so `border` (the card's own border on that
- * side) is added back to reach the trigger.
- */
-function bridgeBetween(
-  card: TooltipRect,
-  target: TooltipRect,
-  border: { top: number; bottom: number; left: number; right: number },
-  region: TooltipRect = target
-): TooltipBridge | undefined {
-  if (card.bottom <= target.top) {
-    const gap = target.top - card.bottom;
-    if (gap <= 0) return undefined;
-    const left = Math.min(0, target.left - card.left);
-    const right = Math.min(0, card.right - target.right);
-    return { side: "below", height: gap + border.bottom, left, right };
-  }
-  if (card.top >= target.bottom) {
-    const gap = card.top - target.bottom;
-    if (gap <= 0) return undefined;
-    const left = Math.min(0, target.left - card.left);
-    const right = Math.min(0, card.right - target.right);
-    return { side: "above", height: gap + border.top, left, right };
-  }
-  if (card.left >= region.right) {
-    const gap = card.left - region.right;
-    if (gap <= 0) return undefined;
-    const top = Math.min(0, target.top - card.top) - border.top;
-    const bottom = Math.min(0, card.bottom - target.bottom) - border.bottom;
-    return { side: "left", width: gap + border.left, top, bottom };
-  }
-  if (card.right <= region.left) {
-    const gap = region.left - card.right;
-    if (gap <= 0) return undefined;
-    const top = Math.min(0, target.top - card.top) - border.top;
-    const bottom = Math.min(0, card.bottom - target.bottom) - border.bottom;
-    return { side: "right", width: gap + border.right, top, bottom };
-  }
-  return undefined;
-}
-
 /** What `hoverTooltip` and its variants need from a tooltip. */
 export type TooltipHandle = Pick<
   ViewportTooltip,
@@ -433,9 +384,6 @@ type TooltipPlacement = {
   stripBottom?: number;
 };
 
-const clamp = (value: number, min: number, max: number): number =>
-  Math.min(max, Math.max(min, value));
-
 /**
  * Place a card beside its anchor region, vertically level with `targetTop`.
  * Unlike pointer-anchored placement, this never flips above `targetTop` near
@@ -468,7 +416,7 @@ export function placeBesideTooltip({
     minTop,
     viewport.height - tooltip.height - VIEWPORT_PADDING
   );
-  const top = clamp(targetTop, minTop, maxTop);
+  const top = Math.min(maxTop, Math.max(minTop, targetTop));
   const rightLeft = anchor.right + TOOLTIP_GAP;
   if (rightLeft <= maxLeft) {
     return { left: rightLeft, top, fitsBeside: true };
@@ -477,7 +425,11 @@ export function placeBesideTooltip({
   if (leftSide >= minLeft) {
     return { left: leftSide, top, fitsBeside: true };
   }
-  return { left: clamp(rightLeft, minLeft, maxLeft), top, fitsBeside: false };
+  return {
+    left: Math.min(maxLeft, Math.max(minLeft, rightLeft)),
+    top,
+    fitsBeside: false
+  };
 }
 
 /** Calculate a portalled tooltip's viewport-relative position. Pointer-anchored
@@ -506,8 +458,9 @@ export function placeViewportTooltip({
     viewport.height - tooltip.height - VIEWPORT_PADDING
   );
   const clampLeft = (left: number): number =>
-    clamp(left, VIEWPORT_PADDING, maxLeft);
-  const clampTop = (top: number): number => clamp(top, minTop, maxTop);
+    Math.min(maxLeft, Math.max(VIEWPORT_PADDING, left));
+  const clampTop = (top: number): number =>
+    Math.min(maxTop, Math.max(minTop, top));
 
   // Generic tooltips retain the original target-centred behavior.
   if (anchor === undefined) {
@@ -553,13 +506,6 @@ export function placeViewportTooltip({
       : above;
   return { left: clampLeft(left), top: clampTop(top) };
 }
-
-const rectOf = (rect: DOMRect): TooltipRect => ({
-  left: rect.left,
-  right: rect.right,
-  top: rect.top,
-  bottom: rect.bottom
-});
 
 type TooltipSnapshot = {
   state: TooltipState | undefined;
@@ -730,7 +676,13 @@ function createTooltipStore(
       target,
       anchor === undefined ? { content } : { content, anchor }
     );
-    const targetRect = rectOf(target.getBoundingClientRect());
+    const raw = target.getBoundingClientRect();
+    const targetRect: TooltipRect = {
+      left: raw.left,
+      right: raw.right,
+      top: raw.top,
+      bottom: raw.bottom
+    };
     const anchorRect =
       store.placement === "beside"
         ? (store.getAnchorRect?.(target) ?? targetRect)
@@ -899,25 +851,6 @@ const getServerVisible = (): boolean => false;
 
 const TOOLTIP_LAYER_ATTR = "data-viewport-tooltip-layer";
 
-/**
- * Shared full-viewport portal container for plain tooltips (`contain: strict`).
- * Keeping plain tooltip mount/unmount inside a fixed, layout- and paint-
- * contained overlay prevents hover tooltips from invalidating `document.body`
- * layout or repainting `#document` / sibling panes.
- */
-function plainTooltipPortalTarget(): HTMLElement {
-  let layer = document.body.querySelector<HTMLElement>(
-    `:scope > [${TOOLTIP_LAYER_ATTR}]`
-  );
-  if (layer === null) {
-    layer = document.createElement("div");
-    layer.setAttribute(TOOLTIP_LAYER_ATTR, "");
-    layer.className = "viewport-tooltip-layer";
-    document.body.appendChild(layer);
-  }
-  return layer;
-}
-
 function ViewportTooltipHost({
   store,
   className,
@@ -952,6 +885,51 @@ function ViewportTooltipHost({
     }
     const el = store.tooltipRef.current;
     if (!el) return;
+    const bridgeBetween = (
+      card: TooltipRect,
+      target: TooltipRect,
+      border: { top: number; bottom: number; left: number; right: number },
+      region: TooltipRect = target,
+      preferHorizontal = false
+    ): TooltipBridge | undefined => {
+      const horizontal = (): TooltipBridge | undefined => {
+        if (card.left >= region.right) {
+          const gap = card.left - region.right;
+          if (gap <= 0) return undefined;
+          const top = Math.min(0, target.top - card.top) - border.top;
+          const bottom = Math.min(0, card.bottom - target.bottom) - border.bottom;
+          return { side: "left", width: gap + border.left, top, bottom };
+        }
+        if (card.right <= region.left) {
+          const gap = region.left - card.right;
+          if (gap <= 0) return undefined;
+          const top = Math.min(0, target.top - card.top) - border.top;
+          const bottom = Math.min(0, card.bottom - target.bottom) - border.bottom;
+          return { side: "right", width: gap + border.right, top, bottom };
+        }
+        return undefined;
+      };
+      const vertical = (): TooltipBridge | undefined => {
+        if (card.bottom <= target.top) {
+          const gap = target.top - card.bottom;
+          if (gap <= 0) return undefined;
+          const left = Math.min(0, target.left - card.left);
+          const right = Math.min(0, card.right - target.right);
+          return { side: "below", height: gap + border.bottom, left, right };
+        }
+        if (card.top >= target.bottom) {
+          const gap = card.top - target.bottom;
+          if (gap <= 0) return undefined;
+          const left = Math.min(0, target.left - card.left);
+          const right = Math.min(0, card.right - target.right);
+          return { side: "above", height: gap + border.top, left, right };
+        }
+        return undefined;
+      };
+      return preferHorizontal
+        ? (horizontal() ?? vertical())
+        : (vertical() ?? horizontal());
+    };
     const sameBridge = (
       a: TooltipBridge | undefined,
       b: TooltipBridge | undefined
@@ -1010,7 +988,8 @@ function ViewportTooltipHost({
           left: parseFloat(style.borderLeftWidth) || 0,
           right: parseFloat(style.borderRightWidth) || 0
         },
-        region
+        region,
+        true
       );
       placedRef.current = { state, content: state.content, left, top };
       if (top !== state.top || !sameBridge(bridge, state.bridge)) {
@@ -1075,7 +1054,8 @@ function ViewportTooltipHost({
               left: parseFloat(style.borderLeftWidth) || 0,
               right: parseFloat(style.borderRightWidth) || 0
             },
-            isBeside ? region : state.targetRect
+            isBeside ? region : state.targetRect,
+            isBeside
           );
     if (!sameBridge(bridge, state.bridge)) {
       store.setPlaced({
@@ -1282,7 +1262,14 @@ function ViewportTooltipHost({
             onMouseEnter: store.enterInteractiveTooltip,
             onMouseLeave: store.leaveInteractiveTooltip,
             onFocusCapture: store.cancelScheduledHide,
-            onBlurCapture: store.scheduleHide
+            onBlurCapture: () => {
+              if (
+                !store.manualLeave &&
+                !store.pointerInInteractiveTooltipRef.current
+              ) {
+                store.scheduleHide();
+              }
+            }
           }
         : {})}
     >
@@ -1317,7 +1304,20 @@ function ViewportTooltipHost({
       )}
       {state.content}
     </div>,
-    interactive ? document.body : plainTooltipPortalTarget()
+    interactive
+      ? document.body
+      : (() => {
+          let layer = document.body.querySelector<HTMLElement>(
+            `:scope > [${TOOLTIP_LAYER_ATTR}]`
+          );
+          if (layer === null) {
+            layer = document.createElement("div");
+            layer.setAttribute(TOOLTIP_LAYER_ATTR, "");
+            layer.className = "viewport-tooltip-layer";
+            document.body.appendChild(layer);
+          }
+          return layer;
+        })()
   );
 }
 

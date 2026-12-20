@@ -136,8 +136,24 @@ export function createHoverCardBridge(
       return Math.min(swapRestMs, hoverDelayMs);
     },
     pointerMoved(point, at) {
-      trail.push({ x: point.x, y: point.y, at });
-      if (trail.length > 3) trail.shift();
+      // Prune stale or backward-clocked entries so a pre-pause sample cannot
+      // poison fresh aiming moves.
+      while (
+        trail.length > 0 &&
+        (at < trail[0]!.at || at - trail[0]!.at > staleMs)
+      ) {
+        trail.shift();
+      }
+      // Collapse consecutive duplicate coordinates (e.g. paired mouseover +
+      // mousemove at the same point) so they don't evict the prior distinct
+      // sample and collapse `from === to`.
+      const last = trail[trail.length - 1];
+      if (last !== undefined && last.x === point.x && last.y === point.y) {
+        last.at = at;
+      } else {
+        trail.push({ x: point.x, y: point.y, at });
+        if (trail.length > 3) trail.shift();
+      }
       if (visible !== undefined && graceTimer !== undefined && aimsAt(visible)) {
         leaveTrigger(visible);
       }
@@ -162,6 +178,7 @@ export function createHoverCardBridge(
       if (visible !== card) return;
       cancelGrace();
       visible = undefined;
+      trail.length = 0;
     },
     leaveTrigger,
     enterCard(card) {

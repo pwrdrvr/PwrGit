@@ -48,13 +48,14 @@ const domRect = (left: number, top: number, width: number, height: number): DOMR
  * previously-shown sibling trigger must NEVER reopen that sibling's tooltip.
  */
 describe("useViewportTooltip hideFrom sibling vs nested invariant", () => {
-  it("never resurrects a previously-hovered sibling trigger when leaving another sibling", async () => {
+  it("never resurrects a previously-hovered sibling trigger when leaving another sibling (closed or open)", async () => {
     await fc.assert(
       fc.asyncProperty(
         fc.boolean(),
+        fc.boolean(),
         fc.integer({ min: 0, max: 2 }),
         fc.integer({ min: 0, max: 2 }),
-        async (interactive, firstIndex, secondIndex) => {
+        async (interactive, secondOpen, firstIndex, secondIndex) => {
           fc.pre(firstIndex !== secondIndex);
           const ids = ["sib-0", "sib-1", "sib-2"] as const;
 
@@ -104,21 +105,34 @@ describe("useViewportTooltip hideFrom sibling vs nested invariant", () => {
           });
           expect(tooltipEl()).toBeNull();
 
+          // When `secondOpen` is true, open `second`'s tooltip so `hideFrom`
+          // enters the ancestor-lookup loop (`snapshot.state !== undefined`)
+          // and must reject sibling `first` via `el.contains(from)`.
+          if (secondOpen) {
+            await act(async () => {
+              second.click();
+            });
+            expect(tooltipEl()?.textContent).toBe(`Card ${ids[secondIndex]}`);
+          }
+
           // Now leave `second` directly onto `first` (sibling -> sibling).
-          // Because `first` does not enclose `second`, `hideFrom` must not
-          // resurrect `first`'s tooltip.
+          // Because `first` does not enclose `second`, `hideFrom` must never
+          // restore `first`'s tooltip.
           await act(async () => {
             second.dispatchEvent(
               new MouseEvent("mouseout", { bubbles: true, relatedTarget: first })
             );
           });
-          expect(tooltipEl()).toBeNull();
+          expect(tooltipEl()?.textContent).not.toBe(`Card ${ids[firstIndex]}`);
+          if (!secondOpen || !interactive) {
+            expect(tooltipEl()).toBeNull();
+          }
 
           await act(async () => root.unmount());
           root = createRoot(container);
         }
       ),
-      { numRuns: 20 }
+      { numRuns: 30 }
     );
   });
 

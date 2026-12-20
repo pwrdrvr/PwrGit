@@ -371,6 +371,114 @@ describe("ProjectCard DST state-machine invariants", () => {
     await advance(GRACE_END_MS);
     expect(card()).toBeNull();
   });
+
+  // Review finding 1: leaving a tree row while an index card is open must check
+  // overlap against the shown card's own region (`.repo-index`), not `.pane--sidebar`.
+  it("does not dismiss an open index card when leaving a tree row crossed on the way", async () => {
+    mockRects();
+    const ui = await mount();
+
+    await enter(ui.idxRiser);
+    await advance(COLD_MS);
+    expect(card()?.textContent).toContain("riser");
+
+    // Cross into a tree row, then leave it toward the open index card.
+    await transition(ui.idxRiser, ui.rowDomino, { x: 124, y: 660 });
+    await act(async () => {
+      ui.rowDomino.dispatchEvent(
+        new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })
+      );
+    });
+    // Still within leave grace: must NOT have been dismissed immediately.
+    expect(card()?.textContent).toContain("riser");
+  });
+
+  // Review finding 2: a beside card for a trigger within the bottom 12px of
+  // the viewport must still build its horizontal bridge, not drop it or draw a
+  // vertical bridge overlapping the sidebar.
+  it("keeps its horizontal bridge when the trigger sits within the bottom viewport padding", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement
+    ) {
+      if (this.getAttribute("role") === "dialog") {
+        const left = parseFloat(this.style.left || "0") || 0;
+        const top = parseFloat(this.style.top || "0") || 0;
+        return domRect(left, top, 272, 200);
+      }
+      if (this.id === "sidebar") return domRect(0, 0, 420, 800);
+      // Partially scrolled row whose top is below `viewport.height - 12` (788).
+      if (this.id === "row-riser") return domRect(128, 790, 276, 28);
+      return domRect(0, 0, 0, 0);
+    });
+    const ui = await mount();
+
+    await enter(ui.rowRiser);
+    await advance(COLD_MS);
+
+    const bridge = card()?.querySelector<HTMLElement>("[data-tooltip-bridge]");
+    expect(bridge).not.toBeNull();
+    expect(bridge!.style.right).toBe("100%");
+    expect(bridge!.style.width).toBe("8px");
+  });
+
+  // Review finding 4: defaultPrevented Escape does not cancel pending opens,
+  // and cancelling a pending swap while an open card stays mounted resumes grace.
+  it("respects defaultPrevented on Escape and resumes grace if scroll cancels a pending swap", async () => {
+    mockRects();
+    const ui = await mount();
+
+    // A claimed Escape (another overlay handled it) must not cancel a pending open.
+    await enter(ui.idxRiser);
+    await act(async () => {
+      const event = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true
+      });
+      event.preventDefault();
+      window.dispatchEvent(event);
+    });
+    await advance(COLD_MS);
+    expect(card()?.textContent).toContain("riser");
+
+    // Put focus inside the open card so `useViewportTooltip`'s scroll handler
+    // keeps it open, then hover a second trigger (cancelling grace & arming
+    // pending) and scroll: grace must resume so the card is not stranded.
+    const copyBtn = card()!.querySelector<HTMLButtonElement>("button")!;
+    await act(async () => {
+      copyBtn.focus();
+    });
+    await transition(ui.idxRiser, ui.idxDomino, { x: 60, y: 655 });
+    await act(async () => {
+      window.dispatchEvent(new Event("scroll"));
+    });
+    await advance(GRACE_END_MS);
+    expect(card()).toBeNull();
+  });
+
+  // Review finding 6: blurring a clicked button inside a `manualLeave` card
+  // while the pointer stays inside must not dismiss the card 400ms later.
+  it("keeps a manualLeave project card open when an inner button blurs under the pointer", async () => {
+    mockRects();
+    const ui = await mount();
+
+    await enter(ui.idxRiser);
+    await advance(COLD_MS);
+    const el = card()!;
+    expect(el).not.toBeNull();
+
+    // Pointer enters card, focuses "Copy Path", then blurs onto card body.
+    await act(async () => {
+      el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: null }));
+    });
+    const copyBtn = el.querySelector<HTMLButtonElement>("button")!;
+    await act(async () => {
+      copyBtn.focus();
+      copyBtn.blur();
+    });
+    await advance(1_000);
+    expect(card()).not.toBeNull();
+  });
 });
 
 describe("ProjectCard scaling invariants", () => {
