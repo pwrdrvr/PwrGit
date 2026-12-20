@@ -95,11 +95,16 @@ export function createHoverCardBridge(
   const aimsAt = (card: BridgedHoverCard): boolean => {
     const from = trail[0];
     const to = trail[trail.length - 1];
-    if (from === undefined || to === undefined || to.at - from.at > staleMs) {
+    if (
+      from === undefined ||
+      to === undefined ||
+      to.at < from.at ||
+      to.at - from.at > staleMs
+    ) {
       return false;
     }
     const now = timers.now?.();
-    if (now !== undefined && now - to.at > staleMs) return false;
+    if (now !== undefined && (now < to.at || now - to.at > staleMs)) return false;
     const rect = card.getRect?.();
     return (
       rect !== undefined &&

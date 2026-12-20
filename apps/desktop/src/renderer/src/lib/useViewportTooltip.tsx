@@ -936,6 +936,7 @@ function ViewportTooltipHost({
   );
   const placedRef = useRef<{
     state: TooltipState;
+    content: ReactNode;
     left: number;
     top: number;
   } | null>(null);
@@ -971,11 +972,16 @@ function ViewportTooltipHost({
     // Exception: a `beside` card re-clamps `top` if async content grew it
     // past the viewport's bottom edge, while keeping `left` fixed.
     if (interactive && state.left !== undefined && state.top !== undefined) {
-      if (!isBeside) {
+      if (!isBeside || placedRef.current?.content === state.content) {
         el.style.left = `${state.left}px`;
         el.style.top = `${state.top}px`;
         el.style.visibility = "";
-        placedRef.current = { state, left: state.left, top: state.top };
+        placedRef.current = {
+          state,
+          content: state.content,
+          left: state.left,
+          top: state.top
+        };
         return;
       }
       if (placedRef.current?.state === state) return;
@@ -1006,7 +1012,7 @@ function ViewportTooltipHost({
         },
         region
       );
-      placedRef.current = { state, left, top };
+      placedRef.current = { state, content: state.content, left, top };
       if (top !== state.top || !sameBridge(bridge, state.bridge)) {
         store.setPlaced({
           ...state,
@@ -1038,7 +1044,7 @@ function ViewportTooltipHost({
           stripBottom,
           ...(state.anchor === undefined ? {} : { anchor: state.anchor })
         });
-    placedRef.current = { state, left, top };
+    placedRef.current = { state, content: state.content, left, top };
     if (!interactive) {
       el.style.transform = `translate(${left}px, ${top}px)`;
       el.style.visibility = "";

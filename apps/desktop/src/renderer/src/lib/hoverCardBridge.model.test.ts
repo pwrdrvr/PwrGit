@@ -338,4 +338,27 @@ describe("HoverCardBridge", () => {
     // Immediately after closing, entering another trigger still pays full DELAY.
     expect(bridge.enterTrigger(card, b, DELAY)).toBe(DELAY);
   });
+
+  it("treats backward clock jumps as stale instead of falsely aiming", () => {
+    let now = 500;
+    const timers: HoverCardTimers = {
+      set: () => 1,
+      clear: () => undefined,
+      now: () => now
+    };
+    const bridge = createHoverCardBridge(GRACE, timers, REST);
+    const a = {} as Element;
+    const b = {} as Element;
+    const card: BridgedHoverCard = {
+      hide: () => undefined,
+      getRect: () => CARD_RECT,
+      showsFor: (el) => el === a
+    };
+    bridge.shown(card);
+    bridge.pointerMoved({ x: 100, y: 300 }, 500);
+    bridge.pointerMoved({ x: 120, y: 300 }, 510);
+    // Clock jumps backward below the latest sample timestamp.
+    now = 450;
+    expect(bridge.enterTrigger(card, b, DELAY)).toBe(REST);
+  });
 });

@@ -97,7 +97,10 @@ export function useProjectCard({
   const pending = useRef<number | undefined>(undefined);
   const dragging = useRef(false);
   const activeListeners = useRef<(() => void) | null>(null);
+  const pointerListeners = useRef<(() => void) | null>(null);
   const answers = useRef(new Map<string, ProjectCardInfo>());
+  const reqSeq = useRef(0);
+  const latestAppliedSeq = useRef(new Map<string, number>());
 
   const bridgeCardRef = useRef<BridgedHoverCard>({ hide: () => undefined });
 
@@ -152,7 +155,28 @@ export function useProjectCard({
   };
 
   const syncActiveListeners = (): void => {
-    const active = pending.current !== undefined || shown.current !== null;
+    const isVisible = shown.current !== null;
+    if (isVisible) {
+      if (pointerListeners.current === null) {
+        const track = (event: MouseEvent): void => {
+          bridge.pointerMoved(
+            { x: event.clientX, y: event.clientY },
+            performance.now()
+          );
+        };
+        document.addEventListener("mousemove", track, { capture: true, passive: true });
+        document.addEventListener("mouseover", track, { capture: true, passive: true });
+        pointerListeners.current = () => {
+          document.removeEventListener("mousemove", track, { capture: true });
+          document.removeEventListener("mouseover", track, { capture: true });
+        };
+      }
+    } else if (pointerListeners.current !== null) {
+      pointerListeners.current();
+      pointerListeners.current = null;
+    }
+
+    const active = pending.current !== undefined || isVisible;
     if (!active) {
       activeListeners.current?.();
       activeListeners.current = null;
@@ -218,11 +242,8 @@ export function useProjectCard({
   };
   bridgeCardRef.current.showsFor = (candidate) => shown.current?.trigger === candidate;
 
-  // Track pointer movement for the safe triangle and suppress opens during native drags.
+  // Suppress opens during native drags and tear down on unmount.
   useEffect(() => {
-    const track = (event: MouseEvent): void => {
-      bridge.pointerMoved({ x: event.clientX, y: event.clientY }, performance.now());
-    };
     const onDragStart = (): void => {
       dragging.current = true;
       live.current.dismiss();
@@ -230,15 +251,11 @@ export function useProjectCard({
     const onDragEnd = (): void => {
       dragging.current = false;
     };
-    document.addEventListener("mousemove", track, { capture: true, passive: true });
-    document.addEventListener("mouseover", track, { capture: true, passive: true });
     document.addEventListener("dragstart", onDragStart, { capture: true });
     document.addEventListener("dragend", onDragEnd, { capture: true });
     document.addEventListener("drop", onDragEnd, { capture: true });
     window.addEventListener("blur", onDragEnd);
     return () => {
-      document.removeEventListener("mousemove", track, { capture: true });
-      document.removeEventListener("mouseover", track, { capture: true });
       document.removeEventListener("dragstart", onDragStart, { capture: true });
       document.removeEventListener("dragend", onDragEnd, { capture: true });
       document.removeEventListener("drop", onDragEnd, { capture: true });
@@ -270,25 +287,56 @@ export function useProjectCard({
     target: HTMLElement,
     beforeShow?: () => void
   ): void => {
-    if (!target.isConnected || dragging.current) return;
+    const dismissStale = (): void => {
+      if (shown.current !== null && shown.current.trigger !== target) {
+        dismiss();
+      }
+    };
+    if (!target.isConnected || dragging.current) {
+      dismissStale();
+      return;
+    }
     const repo = latest.current.repos.find((candidate) => candidate.id === repoId);
-    if (repo === undefined) return;
+    if (repo === undefined) {
+      dismissStale();
+      return;
+    }
     // Beside the trigger's sidebar region, never over it: `.repo-index` for
     // index names, `.pane--sidebar` for tree rows. If there is no room to the
-    // right, stay shut so placement never clamps back over the rows.
+    // right, stay shut so placement never clamps back over the rows — and
+    // dismiss any previous card whose grace was cancelled on enter.
     const region = sidebarRegionRect(target);
-    if (!cardFitsBeside(region.right, window.innerWidth)) return;
+    if (!cardFitsBeside(region.right, window.innerWidth)) {
+      dismissStale();
+      return;
+    }
     beforeShow?.();
-    if (!tip.show(target, body(repo, answers.current.get(repoId) ?? null))) return;
+    if (!tip.show(target, body(repo, answers.current.get(repoId) ?? null))) {
+      dismissStale();
+      return;
+    }
     shown.current = { repoId, trigger: target };
     bridge.shown(bridgeCardRef.current);
     bridge.keep(bridgeCardRef.current);
     syncSharedHoverCard(bridgeCardRef.current, () => live.current.dismiss());
     syncActiveListeners();
+    const seq = ++reqSeq.current;
     void dispatch("repo:projectCard", { repoId }).then((result) => {
       if (!result.ok) return;
+      // Fence out-of-order IPC replies so an older request never overwrites a
+      // newer one in cache or on screen.
+      if ((latestAppliedSeq.current.get(repoId) ?? 0) > seq) return;
+      latestAppliedSeq.current.set(repoId, seq);
+      const prev = answers.current.get(repoId);
       answers.current.set(repoId, result.value);
       if (shown.current?.repoId !== repoId) return;
+      if (
+        prev === undefined &&
+        result.value.checkouts.length === 0 &&
+        !result.value.remotes.some((remote) => remote.forge !== undefined)
+      ) {
+        return;
+      }
       const now = latest.current.repos.find((candidate) => candidate.id === repoId);
       if (now !== undefined) tip.update(body(now, result.value));
     });
@@ -334,6 +382,9 @@ export function useProjectCard({
             shown.current.trigger !== target &&
             live.current.bridge.isAimingAtVisible(bridgeCardRef.current)
           ) {
+            // Resume leave grace so the open card closes if the pointer stops
+            // here rather than reaching it.
+            live.current.bridge.leaveTrigger(bridgeCardRef.current);
             live.current.syncActiveListeners();
             return;
           }
