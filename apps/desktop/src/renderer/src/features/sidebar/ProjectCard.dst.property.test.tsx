@@ -608,6 +608,29 @@ describe("RepoIndex plain tooltip suppression when project card applies", () => 
               );
             });
 
+            // When scheduled sync is paused, hovering the pause glyph itself
+            // must still explain it even when the project card fits and opens.
+            if (paused) {
+              const pauseMark = button.querySelector<HTMLElement>(".repo-index__paused")!;
+              await act(async () => {
+                pauseMark.dispatchEvent(
+                  new MouseEvent("mouseover", { bubbles: true, relatedTarget: null })
+                );
+              });
+              expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+                "Scheduled sync paused"
+              );
+              await advance(COLD_MS);
+              expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+                "Scheduled sync paused"
+              );
+              await act(async () => {
+                pauseMark.dispatchEvent(
+                  new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })
+                );
+              });
+            }
+
             // Keyboard focus never opens the project card, so the plain
             // tooltip stays available whenever the name is cut or paused.
             await act(async () => {

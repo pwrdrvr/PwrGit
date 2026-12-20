@@ -424,7 +424,7 @@ export function RepoRow({
   // the row"): the card sits beside the sidebar, past the row's right edge,
   // so it covers neither the rows below nor the row's own quick tooltips,
   // which it leaves alone.
-  const card = projectCard?.(repo.id, tip.hide);
+  const card = projectCard?.(repo.id);
   const navigation = groupWorktreesForNavigation(
     repo.worktrees,
     sort,

@@ -169,7 +169,8 @@ frame (`.pr-status-card.project-card`). Rules in `project-card.ts`, held by
   `placeBesideTooltip` in `project-card.property.test.ts`). When the card can
   open on hover, the plain truncated-name tooltip on index items and tree row
   names stands down so no tooltip flashes before the card appears (staying
-  available on keyboard focus and when the window is too narrow for the card).
+  available on keyboard focus and when the window is too narrow for the card;
+  `.repo-index__paused` keeps its own hover tooltip explaining paused sync).
   Its buttons skip
   the Tab order; every verb on it is also on the repository's ⋮ menu
   (Consolidate checkouts…).

@@ -150,6 +150,7 @@ export function RepoIndex({
   const [spy, setSpy] = useState<RepoSpy>(NO_SPY);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const pointerInside = useRef(false);
+  const pauseHoverRef = useRef(false);
   const typed = useRef<{ query: string; at: number }>({ query: "", at: 0 });
   // A name moved by ⌘⇧↑/↓, until its new place renders. React reorders by
   // moving <li>s, and Chromium drops focus from a node it moves.
@@ -379,6 +380,7 @@ export function RepoIndex({
       }}
       onPointerLeave={() => {
         pointerInside.current = false;
+        pauseHoverRef.current = false;
       }}
       // An HTML drag fires no pointer events, so a drag over the column
       // counts as the pointer being in it: the column must not scroll to
@@ -430,7 +432,12 @@ export function RepoIndex({
                     )
                   );
               const copies = entry.otherCheckouts ?? 0;
-              const card = projectCard?.(entry.id, tip.hide);
+              const pauseTip = paused
+                ? hoverTooltip(tip, "Scheduled sync paused")
+                : null;
+              const card = projectCard?.(entry.id, () => {
+                if (!pauseHoverRef.current) tip.hide();
+              });
               const drop =
                 reorder?.target?.id === entry.id ? reorder.target.position : null;
               const row = (
@@ -507,8 +514,19 @@ export function RepoIndex({
                         ×{copies + 1}
                       </span>
                     )}
-                    {paused && (
-                      <span className="repo-index__paused" aria-hidden="true">
+                    {paused && pauseTip !== null && (
+                      <span
+                        className="repo-index__paused"
+                        aria-hidden="true"
+                        onMouseEnter={(event) => {
+                          pauseHoverRef.current = true;
+                          pauseTip.onMouseEnter(event);
+                        }}
+                        onMouseLeave={(event) => {
+                          pauseHoverRef.current = false;
+                          pauseTip.onMouseLeave(event);
+                        }}
+                      >
                         <PauseGlyph size={10} />
                       </span>
                     )}
