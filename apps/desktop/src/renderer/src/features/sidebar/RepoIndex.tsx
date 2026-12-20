@@ -485,8 +485,8 @@ export function RepoIndex({
                           }
                         })}
                     onMouseEnter={(event) => {
+                      if (card?.onMouseEnter(event) === true) return;
                       cut.onMouseEnter(event);
-                      card?.onMouseEnter(event);
                     }}
                     onMouseLeave={(event) => {
                       cut.onMouseLeave(event);

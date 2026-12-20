@@ -39,7 +39,9 @@ export type ConsolidateRequest = {
 };
 
 export type ProjectCardTriggers = {
-  onMouseEnter: (event: ReactMouseEvent<HTMLElement>) => void;
+  /** Returns true when the project card handles hover for this trigger (so a
+   *  plain truncated-name tooltip should stand down). */
+  onMouseEnter: (event: ReactMouseEvent<HTMLElement>) => boolean;
   onMouseLeave: (event: ReactMouseEvent<HTMLElement>) => void;
   /** A press is for the trigger's own action (select, expand, drag), never
    *  for the card: it drops a pending card and closes an open one, so the
@@ -368,15 +370,18 @@ export function useProjectCard({
   const trigger = useCallback(
     (repoId: string, beforeShow?: () => void): ProjectCardTriggers => ({
       onMouseEnter: (event) => {
-        if (dragging.current) return;
+        if (dragging.current) return true;
         const target = event.currentTarget;
+        const canOpen =
+          latest.current.repos.some((candidate) => candidate.id === repoId) &&
+          cardFitsBeside(sidebarRegionRect(target).right, window.innerWidth);
         live.current.cancelPending();
         const wait = live.current.bridge.enterTrigger(
           bridgeCardRef.current,
           target,
           PROJECT_CARD_HOVER_DELAY_MS
         );
-        if (wait === 0) return;
+        if (wait === 0) return canOpen;
         pending.current = window.setTimeout(() => {
           pending.current = undefined;
           // If the pointer is still actively aiming at another open project
@@ -396,6 +401,7 @@ export function useProjectCard({
           live.current.syncActiveListeners();
         }, wait);
         live.current.syncActiveListeners();
+        return canOpen;
       },
       onMouseLeave: (event) => {
         live.current.cancelPending();

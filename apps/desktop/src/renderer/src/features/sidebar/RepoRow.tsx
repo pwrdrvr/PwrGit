@@ -25,6 +25,7 @@ import { ContextMenu, type MenuItem } from "../shell/ContextMenu";
 import { forkMenuLabel } from "../shell/worktree-menu-items";
 import { repoMenuItems } from "./repo-menu-items";
 import type { ProjectCardTrigger } from "./ProjectCard";
+import { cardFitsBeside } from "./project-card";
 import { SyncPauseBadge } from "./SyncPauseBadge";
 import {
   currentPlatform,
@@ -34,6 +35,7 @@ import {
 import { PlusGlyph } from "../../lib/PlusGlyph";
 import { RefreshGlyph } from "../../lib/RefreshGlyph";
 import {
+  gatedTooltip,
   hoverTooltip,
   isCutShort,
   truncatedTooltip,
@@ -422,7 +424,7 @@ export function RepoRow({
   // the row"): the card sits beside the sidebar, past the row's right edge,
   // so it covers neither the rows below nor the row's own quick tooltips,
   // which it leaves alone.
-  const card = projectCard?.(repo.id);
+  const card = projectCard?.(repo.id, tip.hide);
   const navigation = groupWorktreesForNavigation(
     repo.worktrees,
     sort,
@@ -926,7 +928,18 @@ export function RepoRow({
         <span
           ref={nameRef}
           className={`repo-row__name${containsSelection ? " is-active" : ""}`}
-          {...truncatedTooltip(tip, repo.name)}
+          {...(card === undefined
+            ? truncatedTooltip(tip, repo.name)
+            : gatedTooltip(
+                tip,
+                repo.name,
+                (el) =>
+                  isCutShort(el) &&
+                  !cardFitsBeside(
+                    (el.closest(".pane--sidebar") ?? el).getBoundingClientRect().right,
+                    window.innerWidth
+                  )
+              ))}
         >
           {repo.name}
         </span>
