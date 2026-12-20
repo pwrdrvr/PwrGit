@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.83.0 - 2026-12-20
+
+- Repositories - Keep the Project card beside the sidebar so it leaves repository rows visible. Move the pointer into the card without losing it or opening another.
+- Desktop - Keep tooltips closed when you return to the window, and keep them clear of the title bar controls.
+
 ## v0.82.0 - 2026-12-19
 
 - Repositories - See a project's branch, remotes, and duplicate checkouts in the Project card. Review a consolidation plan and combine duplicate checkouts into one while keeping linked worktree folders in place.
