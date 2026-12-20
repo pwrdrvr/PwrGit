@@ -230,5 +230,7 @@ Design: turn 6 of `design/Git Discovery - UX Review.dc.html`.
 
 A row has a card, and a path inside it has another. React fires no
 `mouseenter` on an ancestor the pointer never left. So `hoverTooltip` leaves
-through `hideFrom`, not `hide`, which shows the outer card again. A plain
-`hide()` leaves the pointer on a trigger that shows nothing.
+through `hideFrom`, not `hide`, which shows an **enclosing ancestor's** card
+again while a tooltip is open (`el !== from && el.contains(from)`). It must
+never restore a sibling trigger or resurrect a closed tooltip
+(`useViewportTooltip.hideFrom.property.test.tsx`).

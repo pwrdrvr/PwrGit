@@ -6,17 +6,28 @@ import {
 import { pathTail } from "../../lib/platform";
 
 /** `.pr-status-card`'s width, and the gap and edge padding
- *  `placeViewportTooltip` keeps. */
+ *  `placeBesideTooltip` keeps. */
 export const PROJECT_CARD_WIDTH = 272;
 const CARD_GAP = 8;
 const CARD_PADDING = 12;
 
-/** The card opens beside its trigger or not at all. Where the window has no
- *  room to the trigger's right (a sidebar filling the window), placement
- *  would clamp the card back over the rows and swallow their clicks, so it
- *  stays shut; the row's own name tooltip still answers. */
-export function cardFitsBeside(triggerRight: number, viewportWidth: number): boolean {
-  return triggerRight + CARD_GAP + PROJECT_CARD_WIDTH + CARD_PADDING <= viewportWidth;
+/**
+ * How long the pointer rests on a project (index name or repository row)
+ * before its card opens. Matches PwrAgnt's `PROJECT_CARD_HOVER_DELAY_MS`:
+ * longer than a small chip's tooltip because project rows and index names are
+ * large, densely packed targets the pointer crosses constantly. Once a project
+ * card is already up, browsing to another project swaps after the shorter
+ * `HOVER_CARD_SWAP_REST_MS` rest.
+ */
+export const PROJECT_CARD_HOVER_DELAY_MS = 600;
+
+/** The card opens beside its region (`.repo-index` or `.pane--sidebar`) or
+ *  not at all. Where the window has no room to the region's right (a sidebar
+ *  filling the window), placement would clamp the card back over the rows and
+ *  swallow their clicks, so it stays shut; the row's own name tooltip still
+ *  answers. */
+export function cardFitsBeside(regionRight: number, viewportWidth: number): boolean {
+  return regionRight + CARD_GAP + PROJECT_CARD_WIDTH + CARD_PADDING <= viewportWidth;
 }
 
 /** A path split for middle truncation: the head gives way first, so the

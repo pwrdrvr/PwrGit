@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { CheckoutRelation, ProjectCardCheckout } from "@pwrgit/shared";
-import { placeViewportTooltip } from "../../lib/useViewportTooltip";
+import { placeBesideTooltip } from "../../lib/useViewportTooltip";
 import {
   PROJECT_CARD_WIDTH,
   cardFitsBeside,
@@ -100,37 +100,48 @@ describe("splitCardPath", () => {
   });
 });
 
-describe("the project card opens beside its trigger, never over it", () => {
-  // A card the placement clamps back over its row swallows the row's clicks
-  // (CI: pinned-repos.spec.ts could not press a pin under the card). The
-  // guard and the real placement must agree: whenever the card may open, it
-  // lands wholly to the right of the trigger.
-  it("never opens where placement would cover the trigger", () => {
+describe("the project card opens beside its region, never over it", () => {
+  // A card that placement clamps back over its sidebar region swallows clicks
+  // on the rows (CI: pinned-repos.spec.ts could not press a pin under the
+  // card). The guard and `placeBesideTooltip` must agree: whenever the card
+  // may open, it lands wholly to the right of its region AND stays vertically
+  // level with its trigger (clamped at the bottom edge, never jumping above).
+  it("never opens where placement would cover its region, and stays level near the bottom", () => {
     fc.assert(
       fc.property(
         fc.integer({ min: 0, max: 1600 }),
-        fc.integer({ min: 1, max: 900 }),
+        fc.integer({ min: 80, max: 600 }),
         fc.integer({ min: 0, max: 800 }),
         fc.integer({ min: 20, max: 40 }),
         fc.integer({ min: 320, max: 2400 }),
         fc.integer({ min: 300, max: 1400 }),
-        fc.integer({ min: 60, max: 600 }),
+        fc.integer({ min: 60, max: 260 }),
         (left, width, top, height, viewportWidth, viewportHeight, cardHeight) => {
-          const target = { left, right: left + width, top, bottom: top + height };
-          if (!cardFitsBeside(target.right, viewportWidth)) return;
-          const placed = placeViewportTooltip({
-            target,
+          fc.pre(top + height <= viewportHeight);
+          const region = { left, right: left + width, top: 0, bottom: viewportHeight };
+          if (!cardFitsBeside(region.right, viewportWidth)) return;
+          const placed = placeBesideTooltip({
+            anchor: region,
+            targetTop: top,
             tooltip: { width: PROJECT_CARD_WIDTH, height: cardHeight },
-            viewport: { width: viewportWidth, height: viewportHeight },
-            anchor: { x: target.right, y: target.top }
+            viewport: { width: viewportWidth, height: viewportHeight }
           });
-          expect(placed.left).toBeGreaterThanOrEqual(target.right);
+          expect(placed.fitsBeside).toBe(true);
+          expect(placed.left).toBeGreaterThanOrEqual(region.right);
+          expect(placed.left + PROJECT_CARD_WIDTH).toBeLessThanOrEqual(viewportWidth - 12);
+          expect(placed.top).toBeGreaterThanOrEqual(12);
+          expect(placed.top + cardHeight).toBeLessThanOrEqual(viewportHeight - 12);
+          // Near the bottom of the viewport, clamping slides the card up just
+          // enough to fit — never flipping it completely above the trigger.
+          expect(placed.top + cardHeight).toBeGreaterThanOrEqual(
+            Math.min(top + height, viewportHeight - 12)
+          );
         }
       )
     );
   });
 
-  it("opens wherever there is room beside the trigger", () => {
+  it("opens wherever there is room beside the region", () => {
     expect(cardFitsBeside(560, 1360)).toBe(true);
     // pinned-repos' harness: the sidebar fills the window.
     expect(cardFitsBeside(430, 430)).toBe(false);

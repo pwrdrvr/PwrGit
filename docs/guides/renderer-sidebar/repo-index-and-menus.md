@@ -147,22 +147,28 @@ Design: `design/Remove and Hide Repository - UX Review.dc.html`.
 
 `ProjectCard.tsx` is PwrAgnt's `ProjectHeaderCard` recipe in the PR card's
 frame (`.pr-status-card.project-card`). Rules in `project-card.ts`, held by
-`project-card.property.test.ts`.
+`project-card.property.test.ts` and `ProjectCard.test.tsx`.
 
-- **One card for both surfaces.** `Sidebar` owns one `useProjectCard` and
-  hands its stable `trigger` to the index names and the tree's repository
-  rows, so a sweep swaps cards instead of stacking them. It opens through the
-  shared hover-intent gate, **never on focus**: a keyboard walk down the index
-  would open a card per name.
-- **It never sits over the rows.** It opens beside its trigger, anchored at
-  the trigger's right edge (a tree row's edge is the sidebar's), and a press
-  on the trigger drops a pending card and closes an open one
-  (`ProjectCard.test.tsx`). Centred over a name, it covered the next row and
-  took every click E2E made after a pause. Where the window has no room to the
-  trigger's right (a sidebar filling it), placement would clamp the card back
-  over the rows, so it stays shut (`cardFitsBeside`, held against
-  `placeViewportTooltip` in `project-card.property.test.ts`). Its buttons skip the Tab order; every verb on it is
-  also on the repository's ⋮ menu (Consolidate checkouts…).
+- **One card for both surfaces, with PwrAgnt's bridge and timing.** `Sidebar`
+  owns one `useProjectCard` and hands its stable `trigger` to the index names
+  and the tree's repository rows, so a sweep swaps cards instead of stacking
+  them. It waits `PROJECT_CARD_HOVER_DELAY_MS` (600ms) on cold hover with no
+  post-close warm window, swaps after `HOVER_CARD_SWAP_REST_MS` (150ms) while
+  a card is open unless the pointer aims at the open card (`pointerAimsAtRect`
+  safe triangle in `lib/hoverCardBridge.ts`), and **never opens on focus**: a
+  keyboard walk down the index would open a card per name.
+- **It never sits over the rows.** It uses `useViewportTooltip`'s `beside`
+  placement anchored to its sidebar region (`.repo-index` for index names,
+  `.pane--sidebar` for tree rows), staying
+  vertically level with its trigger near the viewport bottom (clamped, never
+  flipping above), re-clamping `top` when async data grows it, and drawing a
+  horizontal hover bridge across the gap. Any press/right-click outside the
+  card, drag, resize, blur, Escape, or (for pending opens) scroll dismisses it
+  (`ProjectCard.test.tsx`). Where the window has no room to the region's right
+  (a sidebar filling it), it stays shut (`cardFitsBeside`, held against
+  `placeBesideTooltip` in `project-card.property.test.ts`). Its buttons skip
+  the Tab order; every verb on it is also on the repository's ⋮ menu
+  (Consolidate checkouts…).
 - **Read on open.** `repo:projectCard` gives the remotes (forge pages, roles,
   each mirror's state from tracking refs) and the other checkouts. Nothing is
   asked per row.
