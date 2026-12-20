@@ -7,6 +7,9 @@ Rules that always apply here:
 - **Open a hover popup through `hoverIntentHandlers`**, not raw `onMouseEnter`.
 - **Show a tooltip with `hoverTooltip(tip, content)`.** Never add a native
   `title`.
+- **A focus handler that opens a card returns early on
+  `isWindowActivating()`.** See "Window activation is not a request for a
+  card" in the hover guide.
 - **Close a click-opened overlay with `useDismissable` / `useModal`.** Never
   hand-roll a keydown effect.
 - **A `window` keydown handler calls `preventDefault` when it spends a key,

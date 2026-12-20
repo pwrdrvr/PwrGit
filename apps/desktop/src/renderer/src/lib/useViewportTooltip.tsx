@@ -226,7 +226,7 @@ export function hoverTooltip(
     if (empty) return;
     // The window handing focus back as it activates is not a request for a
     // card. See `windowActivation.ts`.
-    if (event.type === "focus" && isWindowActivating()) return;
+    if (isWindowActivating()) return;
     tip.show(event.currentTarget, content);
   };
   return {
@@ -384,8 +384,8 @@ type TooltipPlacement = {
   anchor?: TooltipAnchor;
   /**
    * Bottom edge of the window's title strip (`WINDOW_STRIP_ATTR`). A card
-   * whose trigger sits below the strip never reaches into it. A trigger in
-   * the strip has its card placed below the strip in any case.
+   * whose trigger reaches below the strip never reaches into it. A trigger
+   * wholly in the strip has its card placed below the strip in any case.
    */
   stripBottom?: number;
 };
@@ -403,8 +403,11 @@ export function placeViewportTooltip({
   anchor,
   stripBottom = 0
 }: TooltipPlacement): { left: number; top: number } {
+  // Only a trigger wholly inside the strip may have its card start above
+  // the strip's edge; one reaching below it, even partly scrolled up past
+  // it, keeps the card out.
   const minTop =
-    target.top >= stripBottom
+    target.bottom > stripBottom
       ? Math.max(VIEWPORT_PADDING, stripBottom + TOOLTIP_GAP)
       : VIEWPORT_PADDING;
   const maxLeft = Math.max(

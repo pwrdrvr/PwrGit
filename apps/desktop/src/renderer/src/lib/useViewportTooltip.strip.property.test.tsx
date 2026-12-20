@@ -45,10 +45,11 @@ const geometry = fc
   });
 
 describe("placeViewportTooltip and the window's title strip", () => {
-  it("keeps every card for a trigger below the strip out of the strip", () => {
+  it("keeps every card for a trigger reaching below the strip out of the strip", () => {
     fc.assert(
       fc.property(
-        geometry.filter((g) => g.target.top >= g.stripBottom),
+        // Including one scrolled partly up past the strip's edge.
+        geometry.filter((g) => g.target.bottom > g.stripBottom),
         (g) => {
           const { top } = placeViewportTooltip({
             target: g.target,
@@ -64,10 +65,10 @@ describe("placeViewportTooltip and the window's title strip", () => {
     );
   });
 
-  it("places a card for a trigger in the strip as it did before there was one", () => {
+  it("places a card for a trigger wholly in the strip as it did before there was one", () => {
     fc.assert(
       fc.property(
-        geometry.filter((g) => g.target.top < g.stripBottom),
+        geometry.filter((g) => g.target.bottom <= g.stripBottom),
         (g) => {
           const base = {
             target: g.target,
@@ -103,6 +104,21 @@ afterEach(() => {
   document
     .querySelectorAll("[data-viewport-tooltip-layer]")
     .forEach((node) => node.remove());
+});
+
+describe("a trigger straddling the strip's edge", () => {
+  it("keeps a pointer-anchored card above the pointer out of the strip", () => {
+    // A tall trigger scrolled so its top is under the strip while the pointer
+    // rests on its visible part; there is no room below the pointer.
+    const { top } = placeViewportTooltip({
+      target: { left: 100, right: 300, top: 20, bottom: 400 },
+      tooltip: { width: 160, height: 30 },
+      viewport: { width: 800, height: 100 },
+      anchor: { x: 200, y: 60 },
+      stripBottom: 41
+    });
+    expect(top).toBeGreaterThanOrEqual(41);
+  });
 });
 
 describe("useViewportTooltip reads the strip from the page", () => {

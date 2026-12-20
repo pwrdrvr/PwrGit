@@ -236,6 +236,27 @@ describe("window activation opens no card, now or later", () => {
     ]);
   });
 
+  it("opens a hover card for the pointer in the same moment the window activates", async () => {
+    await act(async () => root.render(<Harness />));
+    const button = (k: Kind): HTMLButtonElement => container.querySelector<HTMLButtonElement>(`#${k}`)!;
+    await act(async () => button("intent").focus());
+    await act(async () => {
+      button("intent").dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      window.dispatchEvent(new FocusEvent("blur"));
+    });
+    // The click that activates the window lands on "plain" before the
+    // activation task's timer has run.
+    await act(async () => {
+      window.dispatchEvent(new FocusEvent("focus"));
+      button("intent").dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      button("plain").dispatchEvent(
+        new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body })
+      );
+    });
+    expect(cardsOnScreen()).toEqual(["Plain card"]);
+    expect(intentShows).toBe(1);
+  });
+
   it("still opens each card for a real focus after activation", async () => {
     await act(async () => root.render(<Harness />));
     const button = (k: Kind): HTMLButtonElement => container.querySelector<HTMLButtonElement>(`#${k}`)!;
