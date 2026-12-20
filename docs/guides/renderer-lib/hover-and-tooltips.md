@@ -178,6 +178,28 @@ Why: a refresh can unmount a graph row under the pointer, and React sends no
 the card appeared at the viewport origin, over the traffic lights, with no way
 to dismiss it.
 
+### Window activation is not a request for a card
+
+Deactivating the window closes every card. Activating it closes any card still
+up (macOS hovers background windows). In that same task Chromium focuses again
+the element that had focus, and that is the page waking up, not the user.
+Without a guard, a toolbar button clicked before switching apps showed its
+card on return with the pointer elsewhere.
+
+**A focus handler that opens a card checks `isWindowActivating()`
+(`windowActivation.ts`) first.** `hoverTooltip`, `hoverIntentHandlers` and
+the remote-activity popover already do. `show` also refuses, as a backstop,
+but that is too late for a `show` that does work first (the commit card asks
+the forge for PRs), and for a timer armed for later (the popover's age gate).
+`windowActivation.property.test.tsx` simulates all three on a virtual clock.
+
+### Cards stay out of the title strip
+
+The OS draws the stoplights (macOS) and caption buttons (Windows) over the
+strip, on top of the page. Placement reads `[data-window-strip]` and keeps a
+card for any trigger below it under the strip's bottom edge, flipping it
+below the trigger if needed. A new window title strip carries that attribute.
+
 ### Interactive cards must be reachable
 
 A card with controls in it (`interactive: true`) has to survive the trip from

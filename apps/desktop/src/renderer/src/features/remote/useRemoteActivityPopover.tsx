@@ -10,6 +10,7 @@ import type { RemoteActivity } from "@pwrgit/shared";
 import { announce } from "../../lib/announce";
 import { prefersReducedMotion } from "../../lib/reducedMotion";
 import { useViewportTooltip } from "../../lib/useViewportTooltip";
+import { isWindowActivating } from "../../lib/windowActivation";
 import { useSecondsClock } from "../../state/useRemoteActivity";
 import { RemoteActivityCard } from "./RemoteActivityCard";
 import type { RemoteActivityPhase } from "@pwrgit/shared";
@@ -797,6 +798,11 @@ export function useRemoteActivityPopover(
     pin: pinCard,
     open: (target) => {
       if (pinRef.current !== null) return;
+      // Called on focus too, and the focus the window hands back as it
+      // activates would otherwise mark this trigger as rested on and arm a
+      // card for later, past `show`'s own refusal. A pointer cannot enter in
+      // that task, so this only ever drops that focus.
+      if (isWindowActivating()) return;
       restOn(target);
       arm(target);
     },

@@ -17,7 +17,7 @@ export function AuxiliaryTitleBar(props: {
   const tip = useViewportTooltip();
   const platform = props.platform ?? currentPlatform();
   return (
-    <header className="titlebar auxiliary-titlebar">
+    <header className="titlebar auxiliary-titlebar" data-window-strip="">
       <div className="titlebar__gutter" />
       <TitleBarBrand />
       <div className="auxiliary-titlebar__breadcrumb">
