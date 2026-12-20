@@ -9,7 +9,11 @@ import {
 import type { ProjectCardInfo, Repo } from "@pwrgit/shared";
 import { copyText } from "../../lib/copyText";
 import { FolderGlyph } from "../../lib/FolderGlyph";
-import { hoverIntentHandlers, useHoverIntent } from "../../lib/hoverIntent";
+import {
+  type BridgedHoverCard,
+  createHoverCardBridge
+} from "../../lib/hoverCardBridge";
+import { syncSharedHoverCard } from "../../lib/hoverIntent";
 import { currentPlatform, displayPath, pathTail } from "../../lib/platform";
 import { dispatch } from "../../lib/pwrgit";
 import { useViewportTooltip } from "../../lib/useViewportTooltip";
@@ -17,6 +21,7 @@ import { CopyIcon } from "../graph/CommitContextCard";
 import { revealLabel, revealPath } from "../shell/reveal";
 import { ForgeMark } from "./ForgeMark";
 import {
+  PROJECT_CARD_HOVER_DELAY_MS,
   cardFitsBeside,
   checkoutStateLabel,
   consolidateOffer,
@@ -43,7 +48,7 @@ export type ProjectCardTriggers = {
 };
 
 /** Pointer handlers for one repository's trigger: its name in the index
- *  rail, or its name in the tree. `beforeShow` closes the trigger's own quick
+ *  rail, or its row in the tree. `beforeShow` closes the trigger's own quick
  *  tooltip, which the card replaces. Stable across renders. */
 export type ProjectCardTrigger = (
   repoId: string,
@@ -60,14 +65,17 @@ export type ProjectCardHost = {
  * frame. One card for the index rail and the tree's repository rows, so a
  * sweep down either swaps cards instead of stacking them.
  *
- * A pointer affordance only, like PwrAgnt's: its buttons skip the Tab order
- * and every verb on it is also on the repository's ⋮ menu. It opens through
- * the shared hover-intent gate, never on focus, because a keyboard walk down
- * the index would otherwise open a card per name.
- *
- * The remotes and other checkouts are read on open (`repo:projectCard`),
- * never per row: the card shows what the row already knows at once and fills
- * in when main answers.
+ * Mirrors PwrAgnt's `ProjectHeaderCardHost` + `HoverCardBridge`:
+ * - Opens beside its sidebar region (`.repo-index` for index names,
+ *   `.pane--sidebar` for tree rows), vertically level with the trigger, with a
+ *   horizontal hover bridge across the gap. Never clamps back over the rows.
+ * - Waits `PROJECT_CARD_HOVER_DELAY_MS` (600ms) on cold hover, with no
+ *   post-close warm window; swaps between triggers after a 150ms rest when a
+ *   card is already open unless the pointer is heading toward the open card
+ *   (safe triangle).
+ * - Dismisses both pending and open cards on clicks/right-clicks outside the
+ *   card, drags, window resize/blur, Escape, and (for pending opens) scroll.
+ * - Pointer-only, never on focus, and reads remotes/checkouts on open only.
  * Design: `design/Project Card, Mirrors and Consolidation - UX Review.dc.html`,
  * turns 1 and 4.
  */
@@ -82,23 +90,163 @@ export function useProjectCard({
   onJump: (repoId: string) => void;
   onConsolidate: (request: ConsolidateRequest) => void;
 }): ProjectCardHost {
-  const tip = useViewportTooltip("pr-status-card project-card", {
-    interactive: true,
-    label: "Project"
-  });
-  const intent = useHoverIntent();
+  const [bridge] = useState(() => createHoverCardBridge());
   const latest = useRef({ repos, onJump, onConsolidate });
   latest.current = { repos, onJump, onConsolidate };
   const shown = useRef<{ repoId: string; trigger: HTMLElement } | null>(null);
+  const pending = useRef<number | undefined>(undefined);
+  const dragging = useRef(false);
+  const activeListeners = useRef<(() => void) | null>(null);
   const answers = useRef(new Map<string, ProjectCardInfo>());
 
+  const bridgeCardRef = useRef<BridgedHoverCard>({ hide: () => undefined });
+
+  const sidebarRegionRect = (target: HTMLElement) => {
+    const region =
+      target.closest(".repo-index") ??
+      target.closest(".pane--sidebar") ??
+      target;
+    const rect = region.getBoundingClientRect();
+    return {
+      left: rect.left,
+      right: rect.right,
+      top: rect.top,
+      bottom: rect.bottom
+    };
+  };
+
+  const tip = useViewportTooltip("pr-status-card project-card", {
+    interactive: true,
+    trackVisibility: false,
+    label: "Project",
+    placement: "beside",
+    getAnchorRect: sidebarRegionRect,
+    manualLeave: true,
+    onPointerWithin: (within) => {
+      if (within) bridge.enterCard(bridgeCardRef.current);
+      else if (shown.current !== null) bridge.leaveCard(bridgeCardRef.current);
+    },
+    onHide: () => {
+      const closed = shown.current;
+      shown.current = null;
+      bridge.hidden(bridgeCardRef.current);
+      if (closed !== null) syncSharedHoverCard(bridgeCardRef.current, null);
+      syncActiveListeners();
+    }
+  });
+
+  const cancelPending = (): void => {
+    if (pending.current === undefined) return;
+    window.clearTimeout(pending.current);
+    pending.current = undefined;
+  };
+
+  const dismiss = (): void => {
+    cancelPending();
+    if (shown.current !== null || tip.visible) {
+      tip.hide();
+    } else {
+      bridge.hidden(bridgeCardRef.current);
+    }
+    syncActiveListeners();
+  };
+
+  const syncActiveListeners = (): void => {
+    const active = pending.current !== undefined || shown.current !== null;
+    if (!active) {
+      activeListeners.current?.();
+      activeListeners.current = null;
+      return;
+    }
+    if (activeListeners.current !== null) return;
+    const onPointerOrContext = (event: Event): void => {
+      const target = event.target;
+      if (target instanceof Node && tip.getElement()?.contains(target) === true) {
+        return;
+      }
+      dismiss();
+    };
+    const onScroll = (): void => {
+      cancelPending();
+      syncActiveListeners();
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      cancelPending();
+      syncActiveListeners();
+    };
+    const onDismissEvent = (): void => {
+      cancelPending();
+      syncActiveListeners();
+    };
+    const onWindowExit = (): void => {
+      dismiss();
+    };
+    document.addEventListener("pointerdown", onPointerOrContext, { capture: true });
+    document.addEventListener("contextmenu", onPointerOrContext, { capture: true });
+    window.addEventListener("scroll", onScroll, { capture: true });
+    window.addEventListener("resize", onWindowExit);
+    window.addEventListener("blur", onWindowExit);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("pwrgit:dismiss-hover-tooltips", onDismissEvent);
+    activeListeners.current = () => {
+      document.removeEventListener("pointerdown", onPointerOrContext, { capture: true });
+      document.removeEventListener("contextmenu", onPointerOrContext, { capture: true });
+      window.removeEventListener("scroll", onScroll, { capture: true });
+      window.removeEventListener("resize", onWindowExit);
+      window.removeEventListener("blur", onWindowExit);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pwrgit:dismiss-hover-tooltips", onDismissEvent);
+    };
+  };
+
+  bridgeCardRef.current.hide = () => {
+    cancelPending();
+    tip.hide();
+    syncActiveListeners();
+  };
+  bridgeCardRef.current.getRect = () => {
+    const el = tip.getElement();
+    if (el === null) return undefined;
+    const rect = el.getBoundingClientRect();
+    return {
+      left: rect.left,
+      right: rect.right,
+      top: rect.top,
+      bottom: rect.bottom
+    };
+  };
+  bridgeCardRef.current.showsFor = (candidate) => shown.current?.trigger === candidate;
+
+  // Track pointer movement for the safe triangle and suppress opens during native drags.
   useEffect(() => {
-    if (tip.visible) return undefined;
-    const closed = shown.current;
-    shown.current = null;
-    if (closed !== null) intent.cardClosed(closed.trigger);
-    return undefined;
-  }, [tip.visible, intent]);
+    const track = (event: MouseEvent): void => {
+      bridge.pointerMoved({ x: event.clientX, y: event.clientY }, performance.now());
+    };
+    const onDragStart = (): void => {
+      dragging.current = true;
+      live.current.dismiss();
+    };
+    const onDragEnd = (): void => {
+      dragging.current = false;
+    };
+    document.addEventListener("mousemove", track, { capture: true, passive: true });
+    document.addEventListener("mouseover", track, { capture: true, passive: true });
+    document.addEventListener("dragstart", onDragStart, { capture: true });
+    document.addEventListener("dragend", onDragEnd, { capture: true });
+    document.addEventListener("drop", onDragEnd, { capture: true });
+    window.addEventListener("blur", onDragEnd);
+    return () => {
+      document.removeEventListener("mousemove", track, { capture: true });
+      document.removeEventListener("mouseover", track, { capture: true });
+      document.removeEventListener("dragstart", onDragStart, { capture: true });
+      document.removeEventListener("dragend", onDragEnd, { capture: true });
+      document.removeEventListener("drop", onDragEnd, { capture: true });
+      window.removeEventListener("blur", onDragEnd);
+      live.current.dismiss();
+      bridge.reset();
+    };
+  }, [bridge]);
 
   const body = (repo: Repo, info: ProjectCardInfo | null): ReactNode => (
     <ProjectCardBody
@@ -117,17 +265,26 @@ export function useProjectCard({
     />
   );
 
-  const open = (repoId: string, target: HTMLElement): void => {
+  const open = (
+    repoId: string,
+    target: HTMLElement,
+    beforeShow?: () => void
+  ): void => {
+    if (!target.isConnected || dragging.current) return;
     const repo = latest.current.repos.find((candidate) => candidate.id === repoId);
     if (repo === undefined) return;
-    // Beside the trigger, never over it: anchored at its right edge, the card
-    // opens to the right (over the tree from the index, over the main pane
-    // from a tree row), so it never hides the rows the pointer travels.
-    const rect = target.getBoundingClientRect();
-    if (!cardFitsBeside(rect.right, window.innerWidth)) return;
-    const anchor = { x: rect.right, y: rect.top };
-    if (!tip.show(target, body(repo, answers.current.get(repoId) ?? null), anchor)) return;
+    // Beside the trigger's sidebar region, never over it: `.repo-index` for
+    // index names, `.pane--sidebar` for tree rows. If there is no room to the
+    // right, stay shut so placement never clamps back over the rows.
+    const region = sidebarRegionRect(target);
+    if (!cardFitsBeside(region.right, window.innerWidth)) return;
+    beforeShow?.();
+    if (!tip.show(target, body(repo, answers.current.get(repoId) ?? null))) return;
     shown.current = { repoId, trigger: target };
+    bridge.shown(bridgeCardRef.current);
+    bridge.keep(bridgeCardRef.current);
+    syncSharedHoverCard(bridgeCardRef.current, () => live.current.dismiss());
+    syncActiveListeners();
     void dispatch("repo:projectCard", { repoId }).then((result) => {
       if (!result.ok) return;
       answers.current.set(repoId, result.value);
@@ -139,36 +296,81 @@ export function useProjectCard({
 
   // Rows hold on to `trigger` across renders (the tree's rows are memoized),
   // so it is stable and reads everything it needs at event time.
-  const live = useRef({ tip, intent, open });
-  live.current = { tip, intent, open };
+  const live = useRef({
+    tip,
+    bridge,
+    open,
+    dismiss,
+    cancelPending,
+    syncActiveListeners
+  });
+  live.current = {
+    tip,
+    bridge,
+    open,
+    dismiss,
+    cancelPending,
+    syncActiveListeners
+  };
+
   const trigger = useCallback(
-    (repoId: string, beforeShow?: () => void): ProjectCardTriggers => {
-      const handlers = () => {
-        const { tip: card, intent: gate } = live.current;
-        return hoverIntentHandlers({
-          intent: gate,
-          show: (target) => {
-            beforeShow?.();
-            live.current.open(repoId, target);
-          },
-          hide: card.hide,
-          card: { hideFrom: card.hideFrom, blurFrom: card.blurFrom }
-        });
-      };
-      return {
-        onMouseEnter: (event) => {
-          const target = event.currentTarget;
-          // Back onto the trigger whose card is waiting out its grace: keep it.
-          if (live.current.tip.visible && shown.current?.trigger === target) {
-            handlers().showNow(target);
-          } else {
-            handlers().onMouseEnter(target);
+    (repoId: string, beforeShow?: () => void): ProjectCardTriggers => ({
+      onMouseEnter: (event) => {
+        if (dragging.current) return;
+        const target = event.currentTarget;
+        live.current.cancelPending();
+        const wait = live.current.bridge.enterTrigger(
+          bridgeCardRef.current,
+          target,
+          PROJECT_CARD_HOVER_DELAY_MS
+        );
+        if (wait === 0) return;
+        pending.current = window.setTimeout(() => {
+          pending.current = undefined;
+          // If the pointer is still actively aiming at another open project
+          // card, don't let a crossed trigger steal it.
+          if (
+            shown.current !== null &&
+            shown.current.trigger !== target &&
+            live.current.bridge.isAimingAtVisible(bridgeCardRef.current)
+          ) {
+            live.current.syncActiveListeners();
+            return;
           }
-        },
-        onMouseLeave: (event) => handlers().onMouseLeave(event),
-        onPointerDown: () => handlers().leave()
-      };
-    },
+          live.current.open(repoId, target, beforeShow);
+          live.current.syncActiveListeners();
+        }, wait);
+        live.current.syncActiveListeners();
+      },
+      onMouseLeave: (event) => {
+        live.current.cancelPending();
+        if (shown.current === null) {
+          live.current.syncActiveListeners();
+          return;
+        }
+        const to = event.relatedTarget;
+        const cardEl = live.current.tip.getElement();
+        if (to instanceof Node && cardEl?.contains(to) === true) {
+          return;
+        }
+        const box = cardEl?.getBoundingClientRect();
+        const edges = sidebarRegionRect(event.currentTarget);
+        if (
+          box !== undefined &&
+          box.width > 0 &&
+          edges.right > edges.left &&
+          box.left < edges.right &&
+          box.right > edges.left
+        ) {
+          live.current.dismiss();
+          return;
+        }
+        live.current.bridge.leaveTrigger(bridgeCardRef.current);
+      },
+      onPointerDown: () => {
+        live.current.dismiss();
+      }
+    }),
     []
   );
 
@@ -331,7 +533,21 @@ export function ProjectCardBody({
                       })
                     }
                   >
-                    <MergeGlyph />
+                    <svg
+                      width={14}
+                      height={14}
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <circle cx="18" cy="18" r="3" />
+                      <circle cx="6" cy="6" r="3" />
+                      <path d="M6 21V9a9 9 0 0 0 9 9" />
+                    </svg>
                     <span className="project-card__target-name">{offer.label}</span>
                   </button>
                 )}
@@ -341,26 +557,5 @@ export function ProjectCardBody({
         </div>
       )}
     </>
-  );
-}
-
-/** Lucide `git-merge`: two checkouts becoming one. */
-export function MergeGlyph({ size = 14 }: { size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <circle cx="18" cy="18" r="3" />
-      <circle cx="6" cy="6" r="3" />
-      <path d="M6 21V9a9 9 0 0 0 9 9" />
-    </svg>
   );
 }

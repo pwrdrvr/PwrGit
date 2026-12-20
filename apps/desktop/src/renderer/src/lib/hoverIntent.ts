@@ -171,6 +171,14 @@ export class HoverIntentGate {
     }
   }
 
+  /** Drop a card's claim registration without warming the gate (for cards that
+   *  coordinate mutual exclusion with the gate but own their own hover delay). */
+  releaseCard(trigger: object): void {
+    if (this.card?.trigger === trigger) {
+      this.card = undefined;
+    }
+  }
+
   /** A card is opening on `trigger`. Close the one another trigger left in
    * its grace period, so browsing chip to chip shows one card, not a trail.
    * `close` is how to close this one in turn; a caller whose card does not
@@ -221,6 +229,17 @@ export type HoverIntent = {
    * lingering. `hoverIntentHandlers` calls this; see `HoverIntentGate`. */
   claimCard: (trigger: HTMLElement, close?: () => void) => void;
 };
+
+/** Coordinate mutual exclusion with the shared hover-intent gate for cards
+ *  that own their own hover delay (like `ProjectCard`) without warming it.
+ *  Pass `null` for `close` to release the registration. */
+export function syncSharedHoverCard(
+  trigger: object,
+  close: (() => void) | null
+): void {
+  if (close === null) sharedGate.releaseCard(trigger);
+  else sharedGate.claimCard(trigger, close);
+}
 
 /** Where the pointer or focus went when it left a trigger. */
 type LeaveEvent = Parameters<TooltipHandle["hideFrom"]>[0];

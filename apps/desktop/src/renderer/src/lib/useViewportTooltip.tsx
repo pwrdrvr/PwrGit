@@ -46,16 +46,24 @@ export type TooltipRect = {
  * `left`/`right` are insets from the card's edges (negative to reach a trigger
  * the clamp pushed past them).
  */
-type TooltipBridge = {
-  side: "above" | "below";
-  height: number;
-  left: number;
-  right: number;
-};
+type TooltipBridge =
+  | {
+      side: "above" | "below";
+      height: number;
+      left: number;
+      right: number;
+    }
+  | {
+      side: "left" | "right";
+      width: number;
+      top: number;
+      bottom: number;
+    };
 
 type TooltipState = {
   content: ReactNode;
   targetRect: TooltipRect;
+  anchorRect?: TooltipRect;
   anchor?: TooltipAnchor;
   left?: number;
   top?: number;
@@ -64,34 +72,49 @@ type TooltipState = {
 
 /**
  * Where an interactive card's bridge goes, or nothing when the card touches
- * or overlaps its trigger.
+ * or overlaps its trigger (or its placement region for beside cards).
  *
- * The strip ends exactly at the trigger's edge and never overlaps it. An
- * overlap would cover the trigger, so a click there would land on the card.
+ * The strip ends exactly at the trigger's/region's edge and never overlaps it.
+ * An overlap would cover the trigger, so a click there would land on the card.
  * A trigger that hides its card on `mouseleave` at once would also flicker: a
  * pointer resting on the overlap is on the card, so the trigger hides it,
- * which uncovers the trigger, which opens it again. The
- * strip is positioned from the card's padding edge, so `border` (the card's
- * own border on that side) is added back to reach the trigger.
+ * which uncovers the trigger, which opens it again. The strip is positioned
+ * from the card's padding edge, so `border` (the card's own border on that
+ * side) is added back to reach the trigger.
  */
 function bridgeBetween(
   card: TooltipRect,
   target: TooltipRect,
-  border: { top: number; bottom: number }
+  border: { top: number; bottom: number; left: number; right: number },
+  region: TooltipRect = target
 ): TooltipBridge | undefined {
-  const left = Math.min(0, target.left - card.left);
-  const right = Math.min(0, card.right - target.right);
   if (card.bottom <= target.top) {
     const gap = target.top - card.bottom;
-    return gap > 0
-      ? { side: "below", height: gap + border.bottom, left, right }
-      : undefined;
+    if (gap <= 0) return undefined;
+    const left = Math.min(0, target.left - card.left);
+    const right = Math.min(0, card.right - target.right);
+    return { side: "below", height: gap + border.bottom, left, right };
   }
   if (card.top >= target.bottom) {
     const gap = card.top - target.bottom;
-    return gap > 0
-      ? { side: "above", height: gap + border.top, left, right }
-      : undefined;
+    if (gap <= 0) return undefined;
+    const left = Math.min(0, target.left - card.left);
+    const right = Math.min(0, card.right - target.right);
+    return { side: "above", height: gap + border.top, left, right };
+  }
+  if (card.left >= region.right) {
+    const gap = card.left - region.right;
+    if (gap <= 0) return undefined;
+    const top = Math.min(0, target.top - card.top) - border.top;
+    const bottom = Math.min(0, card.bottom - target.bottom) - border.bottom;
+    return { side: "left", width: gap + border.left, top, bottom };
+  }
+  if (card.right <= region.left) {
+    const gap = region.left - card.right;
+    if (gap <= 0) return undefined;
+    const top = Math.min(0, target.top - card.top) - border.top;
+    const bottom = Math.min(0, card.bottom - target.bottom) - border.bottom;
+    return { side: "right", width: gap + border.right, top, bottom };
   }
   return undefined;
 }
@@ -125,6 +148,7 @@ export type ViewportTooltip = {
    * ancestor's back.
    */
   hideFrom: (event: {
+    currentTarget?: EventTarget | null;
     relatedTarget: EventTarget | null;
   }) => void;
   /**
@@ -165,6 +189,8 @@ export type ViewportTooltip = {
    * control matters does not.
    */
   focusFirst: () => boolean;
+  /** The rendered tooltip element while visible, or null. */
+  getElement: () => HTMLDivElement | null;
   visible: boolean;
   tooltipNode: ReactNode;
 };
@@ -375,6 +401,23 @@ type ViewportTooltipOptions = {
    * left. The remote-activity popover pauses its countdown on this.
    */
   onPointerWithin?: (within: boolean) => void;
+  /**
+   * `"beside"` opens the card beside `getAnchorRect(target)` (or `target`),
+   * vertically level with `target.top`, clamping vertically without flipping
+   * above the trigger, re-clamping on height growth, and bridging the
+   * horizontal gap.
+   */
+  placement?: "default" | "beside";
+  /** Region box to place beside when `placement === "beside"`. */
+  getAnchorRect?: (target: HTMLElement) => TooltipRect;
+  /**
+   * Leave dismissal is owned by the caller (e.g. a `HoverCardBridge`), so
+   * leaving the card reports `onPointerWithin(false)` without starting the
+   * hook's own dismiss timer.
+   */
+  manualLeave?: boolean;
+  /** Called synchronously when a visible tooltip transitions to hidden. */
+  onHide?: () => void;
 };
 
 type TooltipPlacement = {
@@ -392,6 +435,50 @@ type TooltipPlacement = {
 
 const clamp = (value: number, min: number, max: number): number =>
   Math.min(max, Math.max(min, value));
+
+/**
+ * Place a card beside its anchor region, vertically level with `targetTop`.
+ * Unlike pointer-anchored placement, this never flips above `targetTop` near
+ * the viewport bottom — it clamps `top` inside the viewport so the card stays
+ * horizontally reachable beside its trigger.
+ */
+export function placeBesideTooltip({
+  anchor,
+  targetTop,
+  tooltip,
+  viewport,
+  stripBottom = 0
+}: {
+  anchor: TooltipRect;
+  targetTop: number;
+  tooltip: { width: number; height: number };
+  viewport: { width: number; height: number };
+  stripBottom?: number;
+}): { left: number; top: number; fitsBeside: boolean } {
+  const minLeft = VIEWPORT_PADDING;
+  const maxLeft = Math.max(
+    minLeft,
+    viewport.width - tooltip.width - VIEWPORT_PADDING
+  );
+  const minTop =
+    stripBottom > 0
+      ? Math.max(VIEWPORT_PADDING, stripBottom + TOOLTIP_GAP)
+      : VIEWPORT_PADDING;
+  const maxTop = Math.max(
+    minTop,
+    viewport.height - tooltip.height - VIEWPORT_PADDING
+  );
+  const top = clamp(targetTop, minTop, maxTop);
+  const rightLeft = anchor.right + TOOLTIP_GAP;
+  if (rightLeft <= maxLeft) {
+    return { left: rightLeft, top, fitsBeside: true };
+  }
+  const leftSide = anchor.left - TOOLTIP_GAP - tooltip.width;
+  if (leftSide >= minLeft) {
+    return { left: leftSide, top, fitsBeside: true };
+  }
+  return { left: clamp(rightLeft, minLeft, maxLeft), top, fitsBeside: false };
+}
 
 /** Calculate a portalled tooltip's viewport-relative position. Pointer-anchored
  * cards stay close to the cursor, but spill into a sidebar when the cursor is
@@ -483,6 +570,10 @@ const EMPTY_SNAPSHOT: TooltipSnapshot = { state: undefined, pinned: false };
 
 type TooltipStore = {
   interactive: boolean;
+  placement: "default" | "beside";
+  getAnchorRect: ((target: HTMLElement) => TooltipRect) | undefined;
+  manualLeave: boolean;
+  onHide: (() => void) | undefined;
   onPointerWithin: ((within: boolean) => void) | undefined;
   tooltipRef: { current: HTMLDivElement | null };
   targetRef: { current: HTMLElement | null };
@@ -505,21 +596,32 @@ type TooltipStore = {
   ) => boolean;
   update: (content: ReactNode) => void;
   hide: () => void;
-  hideFrom: (event: { relatedTarget: EventTarget | null }) => void;
+  hideFrom: (event: {
+    currentTarget?: EventTarget | null;
+    relatedTarget: EventTarget | null;
+  }) => void;
   blurFrom: (event: { relatedTarget: EventTarget | null }) => void;
   pin: (target: HTMLElement, content: ReactNode) => boolean;
   scheduleHide: () => void;
   setSticky: (sticky: boolean) => void;
   focusFirst: () => boolean;
+  getElement: () => HTMLDivElement | null;
 };
 
 function createTooltipStore(
   interactive: boolean,
-  onPointerWithin: ((within: boolean) => void) | undefined
+  onPointerWithin: ((within: boolean) => void) | undefined,
+  placement: "default" | "beside",
+  getAnchorRect: ((target: HTMLElement) => TooltipRect) | undefined,
+  manualLeave: boolean,
+  onHide: (() => void) | undefined
 ): TooltipStore {
   let snapshot: TooltipSnapshot = EMPTY_SNAPSHOT;
   let dismissTimer: number | undefined;
-  const contentByTarget = new WeakMap<HTMLElement, ReactNode>();
+  const contentByTarget = new WeakMap<
+    HTMLElement,
+    { content: ReactNode; anchor?: TooltipAnchor }
+  >();
   const listeners = new Set<() => void>();
   const visibilityListeners = new Set<() => void>();
 
@@ -552,6 +654,7 @@ function createTooltipStore(
   };
 
   const hide = (): void => {
+    const wasVisible = snapshot.state !== undefined;
     cancelScheduledHide();
     pointerInInteractiveTooltipRef.current = false;
     stickyRef.current = false;
@@ -563,6 +666,7 @@ function createTooltipStore(
     // nowhere near.
     store.onPointerWithin?.(false);
     emit(undefined, false);
+    if (wasVisible) store.onHide?.();
   };
 
   const setSticky = (sticky: boolean): void => {
@@ -588,7 +692,9 @@ function createTooltipStore(
     cancelScheduledHide();
     dismissTimer = window.setTimeout(() => {
       dismissTimer = undefined;
+      const wasVisible = snapshot.state !== undefined;
       emit(undefined, snapshot.pinned);
+      if (wasVisible) store.onHide?.();
     }, INTERACTIVE_DISMISS_DELAY_MS);
   };
 
@@ -620,11 +726,20 @@ function createTooltipStore(
     cancelScheduledHide();
     pointerInInteractiveTooltipRef.current = false;
     targetRef.current = target;
-    contentByTarget.set(target, content);
+    contentByTarget.set(
+      target,
+      anchor === undefined ? { content } : { content, anchor }
+    );
+    const targetRect = rectOf(target.getBoundingClientRect());
+    const anchorRect =
+      store.placement === "beside"
+        ? (store.getAnchorRect?.(target) ?? targetRect)
+        : undefined;
     emit(
       {
         content,
-        targetRect: rectOf(target.getBoundingClientRect()),
+        targetRect,
+        ...(anchorRect === undefined ? {} : { anchorRect }),
         ...(anchor === undefined ? {} : { anchor })
       },
       snapshot.pinned
@@ -632,11 +747,16 @@ function createTooltipStore(
     return true;
   };
 
-  const hideFrom = (event: { relatedTarget: EventTarget | null }): void => {
-    // Where the pointer went. If it is still inside a trigger that has shown
-    // a card before — the row this tag or path sits in — that card is what
-    // should be on screen now, because its own `mouseenter` will not fire
-    // again for a descendant it never lost the pointer to.
+  const hideFrom = (event: {
+    currentTarget?: EventTarget | null;
+    relatedTarget: EventTarget | null;
+  }): void => {
+    // Where the pointer went. If it moved from a nested child trigger back out
+    // to an enclosing ancestor trigger whose card was shown before — the row
+    // this tag or path sits in — restore that ancestor's card, because React
+    // fires no `mouseenter` on an ancestor the pointer never left.
+    // Never restore a sibling trigger (its own `mouseenter` fires) and never
+    // resurrect a card when no tooltip is currently visible.
     const to = event.relatedTarget;
     // A pinned card stays where the user put it.
     if (stickyRef.current) return;
@@ -649,11 +769,20 @@ function createTooltipStore(
     ) {
       return;
     }
-    if (to instanceof HTMLElement) {
+    const from =
+      event.currentTarget instanceof Node
+        ? event.currentTarget
+        : targetRef.current;
+    if (
+      snapshot.state !== undefined &&
+      from instanceof Node &&
+      to instanceof HTMLElement
+    ) {
       for (let el: HTMLElement | null = to; el !== null; el = el.parentElement) {
+        if (el === from || !el.contains(from)) continue;
         const remembered = contentByTarget.get(el);
         if (remembered !== undefined) {
-          show(el, remembered);
+          show(el, remembered.content, remembered.anchor);
           return;
         }
       }
@@ -703,7 +832,7 @@ function createTooltipStore(
 
   const leaveInteractiveTooltip = (): void => {
     pointerInInteractiveTooltipRef.current = false;
-    scheduleHide();
+    if (!store.manualLeave) scheduleHide();
     store.onPointerWithin?.(false);
   };
 
@@ -721,6 +850,10 @@ function createTooltipStore(
 
   const store: TooltipStore = {
     interactive,
+    placement,
+    getAnchorRect,
+    manualLeave,
+    onHide,
     onPointerWithin,
     tooltipRef,
     targetRef,
@@ -754,7 +887,8 @@ function createTooltipStore(
     pin,
     scheduleHide,
     setSticky,
-    focusFirst
+    focusFirst,
+    getElement: () => tooltipRef.current
   };
 
   return store;
@@ -817,26 +951,93 @@ function ViewportTooltipHost({
     }
     const el = store.tooltipRef.current;
     if (!el) return;
+    const sameBridge = (
+      a: TooltipBridge | undefined,
+      b: TooltipBridge | undefined
+    ): boolean => {
+      if (a === b) return true;
+      if (a === undefined || b === undefined || a.side !== b.side) return false;
+      if ("height" in a && "height" in b) {
+        return a.height === b.height && a.left === b.left && a.right === b.right;
+      }
+      if ("width" in a && "width" in b) {
+        return a.width === b.width && a.top === b.top && a.bottom === b.bottom;
+      }
+      return false;
+    };
+    const isBeside = store.placement === "beside";
     // An interactive card should feel anchored when its live data arrives,
     // rather than jumping as it remeasures under a stationary pointer.
+    // Exception: a `beside` card re-clamps `top` if async content grew it
+    // past the viewport's bottom edge, while keeping `left` fixed.
     if (interactive && state.left !== undefined && state.top !== undefined) {
-      el.style.left = `${state.left}px`;
-      el.style.top = `${state.top}px`;
+      if (!isBeside) {
+        el.style.left = `${state.left}px`;
+        el.style.top = `${state.top}px`;
+        el.style.visibility = "";
+        placedRef.current = { state, left: state.left, top: state.top };
+        return;
+      }
+      if (placedRef.current?.state === state) return;
+      const rect = el.getBoundingClientRect();
+      const region = state.anchorRect ?? state.targetRect;
+      const strip = document.querySelector<HTMLElement>(`[${WINDOW_STRIP_ATTR}]`);
+      const clamped = placeBesideTooltip({
+        anchor: region,
+        targetTop: state.targetRect.top,
+        tooltip: { width: rect.width, height: rect.height },
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+        stripBottom: strip === null ? 0 : strip.getBoundingClientRect().bottom
+      });
+      const left = state.left;
+      const top = clamped.top;
+      el.style.left = `${left}px`;
+      el.style.top = `${top}px`;
       el.style.visibility = "";
-      placedRef.current = { state, left: state.left, top: state.top };
+      const style = getComputedStyle(el);
+      const bridge = bridgeBetween(
+        { left, top, right: left + rect.width, bottom: top + rect.height },
+        state.targetRect,
+        {
+          top: parseFloat(style.borderTopWidth) || 0,
+          bottom: parseFloat(style.borderBottomWidth) || 0,
+          left: parseFloat(style.borderLeftWidth) || 0,
+          right: parseFloat(style.borderRightWidth) || 0
+        },
+        region
+      );
+      placedRef.current = { state, left, top };
+      if (top !== state.top || !sameBridge(bridge, state.bridge)) {
+        store.setPlaced({
+          ...state,
+          left,
+          top,
+          ...(bridge === undefined ? {} : { bridge })
+        });
+      }
       return;
     }
     if (placedRef.current?.state === state) return;
     const rect = el.getBoundingClientRect();
     // Where this window's title strip ends, or 0 in a window without one.
     const strip = document.querySelector<HTMLElement>(`[${WINDOW_STRIP_ATTR}]`);
-    const { left, top } = placeViewportTooltip({
-      target: state.targetRect,
-      tooltip: { width: rect.width, height: rect.height },
-      viewport: { width: window.innerWidth, height: window.innerHeight },
-      stripBottom: strip === null ? 0 : strip.getBoundingClientRect().bottom,
-      ...(state.anchor === undefined ? {} : { anchor: state.anchor })
-    });
+    const stripBottom = strip === null ? 0 : strip.getBoundingClientRect().bottom;
+    const region = state.anchorRect ?? state.targetRect;
+    const { left, top } = isBeside
+      ? placeBesideTooltip({
+          anchor: region,
+          targetTop: state.targetRect.top,
+          tooltip: { width: rect.width, height: rect.height },
+          viewport: { width: window.innerWidth, height: window.innerHeight },
+          stripBottom
+        })
+      : placeViewportTooltip({
+          target: state.targetRect,
+          tooltip: { width: rect.width, height: rect.height },
+          viewport: { width: window.innerWidth, height: window.innerHeight },
+          stripBottom,
+          ...(state.anchor === undefined ? {} : { anchor: state.anchor })
+        });
     placedRef.current = { state, left, top };
     if (!interactive) {
       el.style.transform = `translate(${left}px, ${top}px)`;
@@ -846,11 +1047,11 @@ function ViewportTooltipHost({
     el.style.left = `${left}px`;
     el.style.top = `${top}px`;
     el.style.visibility = "";
-    // Only a card placed against its trigger gets a bridge. A
-    // pointer-anchored card opens beside the cursor, over the trigger's own
-    // row, so there is no gap between the two to cross.
+    // Only a card placed against its trigger (or region in `beside` mode) gets
+    // a bridge. A pointer-anchored card opens beside the cursor, over the
+    // trigger's own row, so there is no gap between the two to cross.
     const style =
-      state.anchor === undefined ? getComputedStyle(el) : undefined;
+      isBeside || state.anchor === undefined ? getComputedStyle(el) : undefined;
     const bridge =
       style === undefined
         ? undefined
@@ -864,18 +1065,13 @@ function ViewportTooltipHost({
             state.targetRect,
             {
               top: parseFloat(style.borderTopWidth) || 0,
-              bottom: parseFloat(style.borderBottomWidth) || 0
-            }
+              bottom: parseFloat(style.borderBottomWidth) || 0,
+              left: parseFloat(style.borderLeftWidth) || 0,
+              right: parseFloat(style.borderRightWidth) || 0
+            },
+            isBeside ? region : state.targetRect
           );
-    const sameBridge =
-      bridge === state.bridge ||
-      (bridge !== undefined &&
-        state.bridge !== undefined &&
-        bridge.side === state.bridge.side &&
-        bridge.height === state.bridge.height &&
-        bridge.left === state.bridge.left &&
-        bridge.right === state.bridge.right);
-    if (!sameBridge) {
+    if (!sameBridge(bridge, state.bridge)) {
       store.setPlaced({
         ...state,
         left,
@@ -1065,6 +1261,8 @@ function ViewportTooltipHost({
         visibility: placed === null ? ("hidden" as const) : undefined
       };
 
+  const bridge = state.bridge;
+
   return createPortal(
     <div
       ref={store.tooltipRef}
@@ -1082,20 +1280,33 @@ function ViewportTooltipHost({
           }
         : {})}
     >
-      {state.bridge !== undefined && (
+      {bridge !== undefined && (
         <div
           data-tooltip-bridge=""
           aria-hidden="true"
-          style={{
-            position: "absolute",
-            left: state.bridge.left,
-            right: state.bridge.right,
-            height: state.bridge.height,
-            pointerEvents: "auto",
-            ...(state.bridge.side === "below"
-              ? { top: "100%" }
-              : { bottom: "100%" })
-          }}
+          style={
+            "height" in bridge
+              ? {
+                  position: "absolute",
+                  left: bridge.left,
+                  right: bridge.right,
+                  height: bridge.height,
+                  pointerEvents: "auto",
+                  ...(bridge.side === "below"
+                    ? { top: "100%" }
+                    : { bottom: "100%" })
+                }
+              : {
+                  position: "absolute",
+                  top: bridge.top,
+                  bottom: bridge.bottom,
+                  width: bridge.width,
+                  pointerEvents: "auto",
+                  ...(bridge.side === "left"
+                    ? { right: "100%" }
+                    : { left: "100%" })
+                }
+          }
         />
       )}
       {state.content}
@@ -1125,14 +1336,29 @@ export function useViewportTooltip(
     interactive = false,
     trackVisibility = interactive,
     label = "Commit context",
-    onPointerWithin
+    onPointerWithin,
+    placement = "default",
+    getAnchorRect,
+    manualLeave = false,
+    onHide
   }: ViewportTooltipOptions = {}
 ): ViewportTooltip {
   watchWindowActivation();
   const [store] = useState(() =>
-    createTooltipStore(interactive, onPointerWithin)
+    createTooltipStore(
+      interactive,
+      onPointerWithin,
+      placement,
+      getAnchorRect,
+      manualLeave,
+      onHide
+    )
   );
   store.interactive = interactive;
+  store.placement = placement;
+  store.getAnchorRect = getAnchorRect;
+  store.manualLeave = manualLeave;
+  store.onHide = onHide;
   store.onPointerWithin = onPointerWithin;
 
   const trackedVisible = useSyncExternalStore(
@@ -1164,6 +1390,7 @@ export function useViewportTooltip(
     scheduleHide: store.scheduleHide,
     setSticky: store.setSticky,
     focusFirst: store.focusFirst,
+    getElement: store.getElement,
     get visible() {
       return trackVisibility ? trackedVisible : store.isVisible();
     },
