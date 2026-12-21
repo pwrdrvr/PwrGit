@@ -319,4 +319,110 @@ describe("RepoSwitcherOverlay focused-repo remote branch discovery", () => {
     });
     expect(onPick).not.toHaveBeenCalled();
   });
+
+  it("DST: ignores stale Check remotes replies after the user edits the query and re-filters the populated cache for the new query", async () => {
+    const secondBranch: DiscoveredRemoteBranch = {
+      remote: "origin",
+      name: "feat/alpha-search",
+      qualifiedName: "origin/feat/alpha-search",
+      sourceRef: "refs/heads/feat/alpha-search",
+      trackingRef: "refs/remotes/origin/feat/alpha-search",
+      head: "1234567890abcdef1234567890abcdef12345678"
+    };
+    let resolveLive!: (value: ReturnType<typeof ok<RemoteBranchDiscoveryResult>>) => void;
+    let serverCachePopulated = false;
+
+    dispatch.mockImplementation((command: string, req: Record<string, unknown>) => {
+      if (command === "repo:hiddenList") return Promise.resolve(ok([]));
+      if (command === "repo:search") return Promise.resolve(ok([] as RepoSearchHit[]));
+      if (command === "file:search") return Promise.resolve(ok([]));
+      if (command === "remote:discoverBranches") {
+        if (req["force"] === true) {
+          return new Promise((resolve) => {
+            resolveLive = (value) => {
+              serverCachePopulated = true;
+              resolve(value);
+            };
+          });
+        }
+        // cachedOnly query reads from simulated server cache.
+        const q = String(req["query"] ?? "").toLowerCase();
+        const rows = serverCachePopulated
+          ? [discoveredBranch, secondBranch].filter((b) =>
+              b.qualifiedName.toLowerCase().includes(q)
+            )
+          : [];
+        return Promise.resolve(
+          ok<RemoteBranchDiscoveryResult>({
+            rows,
+            total: rows.length,
+            unfetchedTotal: serverCachePopulated ? 2 : 0,
+            remotesChecked: serverCachePopulated ? ["origin"] : [],
+            failures: [],
+            fromCache: serverCachePopulated
+          })
+        );
+      }
+      return Promise.resolve(ok(null));
+    });
+
+    await act(async () => {
+      root.render(
+        <RepoSwitcherOverlay
+          platform="darwin"
+          commits={[]}
+          commitContext={{
+            repoId: "repo-pwragent",
+            repoName: "PwrAgent",
+            branch: "main",
+            worktreeId: "wt-1",
+            profileId: "work"
+          }}
+          onClose={onClose}
+          onPick={onPick}
+          onPickCommit={() => {}}
+          onPickFile={() => {}}
+          profileCount={1}
+        />
+      );
+    });
+
+    // 1. User types "m5" and triggers Check remotes (slow network).
+    await typeQuery("m5");
+    const checkRow = container.querySelector<HTMLElement>(".overlay-result--command")!;
+    await act(async () => {
+      checkRow.click();
+    });
+
+    // 2. Before ls-remote finishes, user edits query to "alpha".
+    await typeQuery("alpha");
+
+    // 3. Now the slow ls-remote for "m5" finishes and populates the server cache.
+    await act(async () => {
+      resolveLive(
+        ok({
+          rows: [discoveredBranch],
+          total: 1,
+          unfetchedTotal: 2,
+          remotesChecked: ["origin"],
+          failures: [],
+          fromCache: false
+        })
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 180));
+    });
+
+    // Stale "m5" row must NOT appear, and freshly cached "alpha" row MUST appear!
+    const advertisedRows = Array.from(
+      container.querySelectorAll<HTMLElement>(".overlay-result--remote-advertised")
+    );
+    expect(advertisedRows.map((el) => el.textContent)).toEqual([
+      expect.stringContaining("feat/alpha-search")
+    ]);
+    expect(container.textContent).not.toContain("codex/m5-navigation-traffic");
+    // No stale error banner.
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
 });

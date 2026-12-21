@@ -584,6 +584,10 @@ export function RepoSwitcherOverlay({
     checkedLive: boolean;
   } | null>(null);
   const [discoveringRemotes, setDiscoveringRemotes] = useState(false);
+  const [cacheEpoch, setCacheEpoch] = useState(0);
+  const discoverSeqRef = useRef(0);
+  const latestQueryRef = useRef("");
+  const latestRepoIdRef = useRef<string | null>(null);
   const [fetchingAdvertised, setFetchingAdvertised] = useState<{
     key: string;
     watch: boolean;
@@ -657,6 +661,8 @@ export function RepoSwitcherOverlay({
     [hidden]
   );
   const trimmedQuery = query.trim();
+  latestQueryRef.current = trimmedQuery;
+  latestRepoIdRef.current = focusedRepoId;
   const advertisedScope = useMemo(() => {
     if (commitContext === null || trimmedQuery.length < 2) return null;
     const active =
@@ -862,12 +868,12 @@ export function RepoSwitcherOverlay({
           };
         });
       });
-    }, 120);
+    }, cacheEpoch > 0 ? 0 : 120);
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [focusedRepoId, trimmedQuery]);
+  }, [focusedRepoId, trimmedQuery, cacheEpoch]);
 
   // Tracked files in the selected worktree. This is the only way into a file
   // that has not changed recently: the app has no file browser, so history and
@@ -956,6 +962,7 @@ export function RepoSwitcherOverlay({
 
   const checkFocusedRemotes = async (): Promise<void> => {
     if (commitContext === null || trimmedQuery.length < 2 || discoveringRemotes) return;
+    const seq = ++discoverSeqRef.current;
     const targetRepoId = commitContext.repoId;
     const targetQuery = trimmedQuery;
     setDiscoveringRemotes(true);
@@ -966,10 +973,21 @@ export function RepoSwitcherOverlay({
       force: true,
       limit: 20
     });
-    if (!mounted.current) return;
+    if (!mounted.current || discoverSeqRef.current !== seq) return;
     setDiscoveringRemotes(false);
+    // If the user switched repos or kept typing while ls-remote was in flight,
+    // never steal selection or flash a stale error; instead re-query the newly
+    // populated main-process cache for the current query on the same repo.
+    const sameRepo = latestRepoIdRef.current === targetRepoId;
+    const sameQuery = sameRepo && latestQueryRef.current === targetQuery;
     if (!result.ok) {
-      setBranchError(result.error.message.split("\n")[0] ?? result.error.message);
+      if (sameQuery) {
+        setBranchError(result.error.message.split("\n")[0] ?? result.error.message);
+      }
+      return;
+    }
+    if (!sameQuery) {
+      if (sameRepo) setCacheEpoch((value) => value + 1);
       return;
     }
     setAdvertisedState({

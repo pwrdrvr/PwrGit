@@ -1057,10 +1057,18 @@ export function registerRemoteHandlers(
     const repo = repoOf(req.repoId);
     if (repo === null) return err({ ...notFound, message: "repo not found" });
     if (req.force !== true) {
+      const fetchedRows = db
+        .prepare("SELECT full_name FROM remote_branches WHERE repo_id = ?")
+        .all(req.repoId) as Array<{ full_name: string }>;
+      const excludeTrackingRefs =
+        fetchedRows.length === 0
+          ? undefined
+          : new Set(fetchedRows.map((row) => row.full_name));
       const cached = discoveryCache.get(req.repoId, {
         ...(req.remote === undefined ? {} : { remote: req.remote }),
         ...(req.query === undefined ? {} : { query: req.query }),
-        ...(req.limit === undefined ? {} : { limit: req.limit })
+        ...(req.limit === undefined ? {} : { limit: req.limit }),
+        ...(excludeTrackingRefs === undefined ? {} : { excludeTrackingRefs })
       });
       if (cached !== null) return ok(cached);
     }
@@ -1167,7 +1175,14 @@ export function registerRemoteHandlers(
     // brand-new branch that no checkout tracks: refresh only matching checkouts,
     // or all checkouts only if the default branch moved.
     const defaultRef = await refresher.defaultRef?.(req.repoId, repo.path).catch(() => undefined);
-    if (defaultRef === req.branch || defaultRef === `${req.remote}/${req.branch}`) {
+    const trackingRef = fetched.value.trackingRef;
+    const isDefaultBranch =
+      defaultRef === "HEAD" ||
+      defaultRef === req.branch ||
+      defaultRef === `${req.remote}/${req.branch}` ||
+      defaultRef === trackingRef ||
+      (defaultRef !== undefined && trackingRef === `refs/remotes/${defaultRef}`);
+    if (isDefaultBranch) {
       refresher.refreshRepoWorktrees(req.repoId);
     } else {
       const matchingWorktrees = db

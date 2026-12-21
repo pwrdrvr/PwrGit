@@ -99,6 +99,14 @@ export function BranchSwitcher({
   const [review, setReview] = useState<{ branch: string; pick: Pick } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const caretRefs = useRef(new Map<string, HTMLButtonElement>());
+  const discoverSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -117,10 +125,12 @@ export function BranchSwitcher({
   );
 
   useEffect(() => {
+    discoverSeqRef.current += 1;
     setSel(0);
     setMenu(null);
     setDiscovered([]);
     setCheckedRemotes(null);
+    setDiscovering(false);
   }, [query]);
 
   const pickFor = (row: SwitcherRow): Pick | null => {
@@ -331,6 +341,7 @@ export function BranchSwitcher({
 
   const checkRemotes = async (): Promise<void> => {
     if (repoId === undefined || discovering || fetchingAll) return;
+    const seq = ++discoverSeqRef.current;
     setDiscovering(true);
     setError(null);
     const result = await dispatch("remote:discoverBranches", {
@@ -338,6 +349,7 @@ export function BranchSwitcher({
       ...(query.trim() === "" ? {} : { query: query.trim() }),
       force: true
     });
+    if (!mountedRef.current || discoverSeqRef.current !== seq) return;
     setDiscovering(false);
     if (!result.ok) {
       setError(result.error.message.split("\n")[0] ?? result.error.message);
@@ -352,6 +364,7 @@ export function BranchSwitcher({
 
   const fetchAllRemotes = async (): Promise<void> => {
     if (repoId === undefined || fetchingAll || discovering) return;
+    discoverSeqRef.current += 1;
     setFetchingAll(true);
     setError(null);
     const result = await dispatch("remote:fetchRepo", { repoId });

@@ -312,3 +312,76 @@ it("resolveAuthoredPrBranches enforces per-repo cap and author filtering under a
     { numRuns: 50 }
   );
 });
+
+it("authored PR branches never clobber a required Pull upstream or explicit watch on destination collision", () => {
+  const remotes = [
+    {
+      name: "origin",
+      skipFetchAll: false,
+      configError: false,
+      standardMapping: true,
+      noTags: true,
+      fetchUrl: "https://github.com/me/app.git",
+      pushUrls: []
+    },
+    {
+      name: "mirror",
+      skipFetchAll: false,
+      configError: false,
+      standardMapping: false,
+      fetchSpecs: ["+refs/heads/*:refs/remotes/origin/*"],
+      noTags: true,
+      fetchUrl: "https://github.com/org/app.git",
+      pushUrls: []
+    }
+  ];
+  const snapshot: BulkSyncSnapshot = {
+    path: "/a",
+    remotes,
+    refs: new Map(),
+    checkouts: new Map([
+      [
+        "/a/wt-main",
+        {
+          path: "/a/wt-main",
+          oid: "aaa",
+          name: "refs/heads/main",
+          remote: "origin",
+          remoteRef: "refs/heads/main",
+          upstream: "refs/remotes/origin/main",
+          track: "",
+          symbolic: ""
+        }
+      ]
+    ]),
+    checkoutDependent: false,
+    configuration: "[]"
+  };
+  const selection: BranchSelection = {
+    tracked: [{ remote: "origin", branch: "watched-branch" }],
+    // Both authored PR branches on `mirror` map to the SAME destinations under `refs/remotes/origin/*`!
+    authored: [
+      { remote: "mirror", branch: "main" },
+      { remote: "mirror", branch: "watched-branch" },
+      { remote: "mirror", branch: "unique-authored" }
+    ],
+    activity: new Map()
+  };
+  const plans = planTargetedRemoteRefs(snapshot, {
+    selection,
+    required: { remote: "origin", source: "refs/heads/main" }
+  });
+  const originPlan = plans.get("origin");
+  expect(originPlan?.kind).toBe("targeted");
+  if (originPlan?.kind === "targeted") {
+    expect(originPlan.refs.map((r) => r.source)).toEqual([
+      "refs/heads/main",
+      "refs/heads/watched-branch"
+    ]);
+  }
+  const mirrorPlan = plans.get("mirror");
+  expect(mirrorPlan?.kind).toBe("targeted");
+  if (mirrorPlan?.kind === "targeted") {
+    expect(mirrorPlan.refs.map((r) => r.source)).toEqual(["refs/heads/unique-authored"]);
+  }
+});

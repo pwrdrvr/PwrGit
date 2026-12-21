@@ -1298,12 +1298,13 @@ export function RepoRefsModal({
     });
   }, [repo.id, repo.profileId]);
   useEffect(() => {
+    discoverSeqRef.current += 1;
     setDiscovery((current) =>
-      current.result === null && current.error === null
+      current.result === null && current.error === null && !current.loading
         ? current
         : { scope: "*", query, loading: false, error: null, result: null }
     );
-  }, [query]);
+  }, [repo.id, tab, query]);
   const tagSearch = useTagStatus({
     repoId: repo.id,
     query,
@@ -1517,6 +1518,7 @@ export function RepoRefsModal({
   // Once per publisher per open, so a failing remote is not asked per page.
   const tagSource = tagSearch.source;
   const autoCheckedFor = useRef<string | null>(null);
+  const discoverSeqRef = useRef(0);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -1698,6 +1700,7 @@ export function RepoRefsModal({
       });
       return;
     }
+    discoverSeqRef.current += 1;
     setDiscovery({ scope: "*", query, loading: false, error: null, result: null });
     setRemoteEpoch((value) => value + 1);
     await onRefresh();
@@ -1711,6 +1714,7 @@ export function RepoRefsModal({
 
   const checkRemotes = async (remote?: string): Promise<void> => {
     if (discovery.loading) return;
+    const seq = ++discoverSeqRef.current;
     const scope = remote ?? "*";
     const activeQuery = query;
     setDiscovery({
@@ -1726,7 +1730,7 @@ export function RepoRefsModal({
       ...(activeQuery.trim() === "" ? {} : { query: activeQuery.trim() }),
       force: true
     });
-    if (!mounted.current) return;
+    if (!mounted.current || discoverSeqRef.current !== seq) return;
     if (!result.ok) {
       setDiscovery({
         scope,

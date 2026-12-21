@@ -36,30 +36,42 @@ const MAX_DISCOVERY_LIMIT = 500;
 export const ADVERTISED_BRANCH_CACHE_TTL_MS = 5 * 60_000;
 const ADVERTISED_BRANCH_CACHE_MAX_ENTRIES = 32;
 
-/** Filter a full unfetched snapshot by query and cap to `limit`. */
+/** Filter a full unfetched snapshot by query, optional exclusions, and cap to `limit`. */
 export function filterDiscoveredBranches(
   snapshot: {
     rows: readonly DiscoveredRemoteBranch[];
     remotesChecked: readonly string[];
     failures: readonly RemoteBranchDiscoveryFailure[];
   },
-  options?: { query?: string; limit?: number; fromCache?: boolean }
+  options?: {
+    query?: string;
+    limit?: number;
+    fromCache?: boolean;
+    excludeTrackingRefs?: ReadonlySet<string>;
+  }
 ): RemoteBranchDiscoveryResult {
   const needle = (options?.query ?? "").trim().toLowerCase();
   const limit = Math.max(
     1,
     Math.min(MAX_DISCOVERY_LIMIT, Math.trunc(options?.limit ?? DEFAULT_DISCOVERY_LIMIT))
   );
+  const excluded = options?.excludeTrackingRefs;
+  const unfetched =
+    excluded === undefined || excluded.size === 0
+      ? snapshot.rows
+      : snapshot.rows.filter(
+          (row) => row.trackingRef === undefined || !excluded.has(row.trackingRef)
+        );
   const matching =
     needle === ""
-      ? snapshot.rows
-      : snapshot.rows.filter((row) =>
+      ? unfetched
+      : unfetched.filter((row) =>
           row.qualifiedName.toLowerCase().includes(needle)
         );
   return {
     rows: matching.slice(0, limit),
     total: matching.length,
-    unfetchedTotal: snapshot.rows.length,
+    unfetchedTotal: unfetched.length,
     remotesChecked: [...snapshot.remotesChecked],
     failures: [...snapshot.failures],
     ...(options?.fromCache === undefined ? {} : { fromCache: options.fromCache })
@@ -89,32 +101,72 @@ export class AdvertisedBranchCache {
   constructor(options?: { ttlMs?: number; maxEntries?: number; now?: () => number }) {
     this.ttlMs = options?.ttlMs ?? ADVERTISED_BRANCH_CACHE_TTL_MS;
     this.maxEntries = options?.maxEntries ?? ADVERTISED_BRANCH_CACHE_MAX_ENTRIES;
-    this.now = options?.now ?? (() => Date.now());
+    // Monotonic clock avoids immortal entries on backward wall-clock jumps.
+    this.now = options?.now ?? (() => performance.now());
   }
 
   private key(repoId: string, remote?: string): string {
     return `${repoId}\0${remote ?? "*"}`;
   }
 
-  get(
-    repoId: string,
-    options?: { remote?: string; query?: string; limit?: number }
-  ): RemoteBranchDiscoveryResult | null {
-    const key = this.key(repoId, options?.remote);
+  private readFreshEntry(key: string): CachedDiscoveryEntry | null {
     const entry = this.entries.get(key);
     if (entry === undefined) return null;
-    if (this.now() - entry.cachedAt >= this.ttlMs) {
+    const elapsed = this.now() - entry.cachedAt;
+    if (elapsed < 0 || elapsed >= this.ttlMs) {
       this.entries.delete(key);
       return null;
     }
     // Refresh recency for LRU eviction.
     this.entries.delete(key);
     this.entries.set(key, entry);
-    return filterDiscoveredBranches(entry, {
-      ...(options?.query === undefined ? {} : { query: options.query }),
-      ...(options?.limit === undefined ? {} : { limit: options.limit }),
-      fromCache: true
-    });
+    return entry;
+  }
+
+  get(
+    repoId: string,
+    options?: {
+      remote?: string;
+      query?: string;
+      limit?: number;
+      excludeTrackingRefs?: ReadonlySet<string>;
+    }
+  ): RemoteBranchDiscoveryResult | null {
+    const exact = this.readFreshEntry(this.key(repoId, options?.remote));
+    if (exact !== null) {
+      return filterDiscoveredBranches(exact, {
+        ...(options?.query === undefined ? {} : { query: options.query }),
+        ...(options?.limit === undefined ? {} : { limit: options.limit }),
+        ...(options?.excludeTrackingRefs === undefined
+          ? {}
+          : { excludeTrackingRefs: options.excludeTrackingRefs }),
+        fromCache: true
+      });
+    }
+    // A single-remote query can reuse a fresh all-remotes ("*") snapshot when
+    // that remote was already checked, avoiding a redundant ls-remote.
+    if (options?.remote !== undefined) {
+      const all = this.readFreshEntry(this.key(repoId, undefined));
+      if (all !== null && all.remotesChecked.includes(options.remote)) {
+        const remote = options.remote;
+        return filterDiscoveredBranches(
+          {
+            rows: all.rows.filter((row) => row.remote === remote),
+            remotesChecked: [remote],
+            failures: all.failures.filter((failure) => failure.remote === remote)
+          },
+          {
+            ...(options.query === undefined ? {} : { query: options.query }),
+            ...(options.limit === undefined ? {} : { limit: options.limit }),
+            ...(options.excludeTrackingRefs === undefined
+              ? {}
+              : { excludeTrackingRefs: options.excludeTrackingRefs }),
+            fromCache: true
+          }
+        );
+      }
+    }
+    return null;
   }
 
   put(
@@ -242,28 +294,16 @@ export function resolveTrackingDestination(
 }
 
 /**
- * Pure filter/ranking for advertised heads vs local remote-tracking refs.
- * Excludes already-fetched tracking refs, `HEAD`, unsafe ref names, and
- * GitHub merge-queue scratch branches.
+ * Collect and deterministically sort ALL unfetched, mapped, non-merge-queue
+ * advertised branches in a single pass (without truncating to display limit).
  */
-export function selectUnfetchedAdvertisedBranches(input: {
+function collectUnfetchedAdvertisedBranches(input: {
   remotes: ReadonlyArray<{
     remote: Pick<RemoteFetchConfig, "name" | "fetchSpecs" | "standardMapping">;
     heads: ReadonlyMap<string, string>;
   }>;
   localTrackingRefs: ReadonlySet<string>;
-  query?: string;
-  limit?: number;
-}): {
-  rows: DiscoveredRemoteBranch[];
-  total: number;
-  unfetchedTotal: number;
-} {
-  const needle = (input.query ?? "").trim().toLowerCase();
-  const limit = Math.max(
-    1,
-    Math.min(MAX_DISCOVERY_LIMIT, Math.trunc(input.limit ?? DEFAULT_DISCOVERY_LIMIT))
-  );
+}): DiscoveredRemoteBranch[] {
   const allUnfetched: DiscoveredRemoteBranch[] = [];
   for (const { remote, heads } of input.remotes) {
     for (const [sourceRef, head] of heads) {
@@ -292,16 +332,39 @@ export function selectUnfetchedAdvertisedBranches(input: {
   allUnfetched.sort(
     (a, b) => a.remote.localeCompare(b.remote) || a.name.localeCompare(b.name)
   );
-  const matching =
-    needle === ""
-      ? allUnfetched
-      : allUnfetched.filter((row) =>
-          row.qualifiedName.toLowerCase().includes(needle)
-        );
+  return allUnfetched;
+}
+
+/**
+ * Pure filter/ranking for advertised heads vs local remote-tracking refs.
+ * Excludes already-fetched tracking refs, `HEAD`, unsafe ref names, and
+ * GitHub merge-queue scratch branches.
+ */
+export function selectUnfetchedAdvertisedBranches(input: {
+  remotes: ReadonlyArray<{
+    remote: Pick<RemoteFetchConfig, "name" | "fetchSpecs" | "standardMapping">;
+    heads: ReadonlyMap<string, string>;
+  }>;
+  localTrackingRefs: ReadonlySet<string>;
+  query?: string;
+  limit?: number;
+}): {
+  rows: DiscoveredRemoteBranch[];
+  total: number;
+  unfetchedTotal: number;
+} {
+  const allUnfetched = collectUnfetchedAdvertisedBranches(input);
+  const filtered = filterDiscoveredBranches(
+    { rows: allUnfetched, remotesChecked: [], failures: [] },
+    {
+      ...(input.query === undefined ? {} : { query: input.query }),
+      ...(input.limit === undefined ? {} : { limit: input.limit })
+    }
+  );
   return {
-    rows: matching.slice(0, limit),
-    total: matching.length,
-    unfetchedTotal: allUnfetched.length
+    rows: filtered.rows,
+    total: filtered.total,
+    unfetchedTotal: filtered.unfetchedTotal
   };
 }
 
@@ -435,33 +498,20 @@ export async function discoverRemoteBranches(
     });
   }
 
-  const full = selectUnfetchedAdvertisedBranches({
+  const allUnfetched = collectUnfetchedAdvertisedBranches({
     remotes: advertised,
-    localTrackingRefs,
-    limit: MAX_DISCOVERY_LIMIT
+    localTrackingRefs
   });
-  const selected = selectUnfetchedAdvertisedBranches({
-    remotes: advertised,
-    localTrackingRefs,
-    ...(options?.query === undefined ? {} : { query: options.query }),
-    ...(options?.limit === undefined ? {} : { limit: options.limit })
-  });
+  const selected = filterDiscoveredBranches(
+    { rows: allUnfetched, remotesChecked, failures },
+    {
+      ...(options?.query === undefined ? {} : { query: options.query }),
+      ...(options?.limit === undefined ? {} : { limit: options.limit })
+    }
+  );
   return ok({
     ...selected,
-    remotesChecked,
-    failures,
-    ...(options?.includeAllUnfetched === true
-      ? {
-          allUnfetched:
-            full.unfetchedTotal <= MAX_DISCOVERY_LIMIT
-              ? full.rows
-              : selectUnfetchedAdvertisedBranches({
-                  remotes: advertised,
-                  localTrackingRefs,
-                  limit: full.unfetchedTotal
-                }).rows
-        }
-      : {})
+    ...(options?.includeAllUnfetched === true ? { allUnfetched } : {})
   });
 }
 

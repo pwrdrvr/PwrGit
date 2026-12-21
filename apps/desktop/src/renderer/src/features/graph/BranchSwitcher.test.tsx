@@ -358,4 +358,68 @@ describe("BranchSwitcher", () => {
       expect.objectContaining({ branch: "codex/m5-navigation-traffic" })
     );
   });
+
+  it("ignores stale Check remotes responses if the query changed while discovery was in flight", async () => {
+    let resolveDiscover!: (value: ReturnType<typeof ok>) => void;
+    bridge.dispatch.mockImplementation((name: string) => {
+      if (name === "branch:list") {
+        return Promise.resolve(ok(branches));
+      }
+      if (name === "remote:discoverBranches") {
+        return new Promise((resolve) => {
+          resolveDiscover = resolve;
+        });
+      }
+      return Promise.resolve(ok(null));
+    });
+
+    await act(async () => {
+      root.render(
+        <BranchSwitcher
+          repoId="repo-pwragent"
+          worktreeId="wt-1"
+          worktreeLabel="PwrAgent"
+          currentBranch="main"
+          onHeldElsewhere={vi.fn()}
+          onClose={onClose}
+        />
+      );
+    });
+    await flush();
+
+    await type("foo");
+    const checkBtn = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (btn) => btn.textContent?.trim() === "Check remotes"
+    )!;
+    await act(async () => checkBtn.click());
+
+    // Change query while discovery for "foo" is still in flight.
+    await type("bar");
+
+    // Resolve stale "foo" response.
+    await act(async () => {
+      resolveDiscover(
+        ok({
+          rows: [
+            {
+              remote: "origin",
+              name: "foo-branch",
+              qualifiedName: "origin/foo-branch",
+              sourceRef: "refs/heads/foo-branch",
+              trackingRef: "refs/remotes/origin/foo-branch",
+              head: "1".repeat(40)
+            }
+          ],
+          total: 1,
+          unfetchedTotal: 1,
+          remotesChecked: ["origin"],
+          failures: []
+        })
+      );
+    });
+    await flush();
+
+    // Stale "foo-branch" must NOT appear while the input says "bar".
+    expect(container.textContent).not.toContain("origin/foo-branch");
+  });
 });
