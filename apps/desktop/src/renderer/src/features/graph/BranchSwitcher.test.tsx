@@ -355,7 +355,10 @@ describe("BranchSwitcher", () => {
       branch: "codex/m5-navigation-traffic"
     });
     expect(guardedSwitchBranch).toHaveBeenCalledWith(
-      expect.objectContaining({ branch: "codex/m5-navigation-traffic" })
+      expect.objectContaining({
+        branch: "codex/m5-navigation-traffic",
+        trackingRef: "refs/remotes/origin/codex/m5-navigation-traffic"
+      })
     );
   });
 
@@ -421,5 +424,150 @@ describe("BranchSwitcher", () => {
 
     // Stale "foo-branch" must NOT appear while the input says "bar".
     expect(container.textContent).not.toContain("origin/foo-branch");
+  });
+
+  it("does not switch branch after unmount if closed while fetching a discovered branch", async () => {
+    let resolveFetch!: (value: ReturnType<typeof ok>) => void;
+    bridge.dispatch.mockImplementation((name: string) => {
+      if (name === "branch:list") return Promise.resolve(ok(branches));
+      if (name === "remote:discoverBranches") {
+        return Promise.resolve(
+          ok({
+            rows: [
+              {
+                remote: "origin",
+                name: "codex/m5-navigation-traffic",
+                qualifiedName: "origin/codex/m5-navigation-traffic",
+                sourceRef: "refs/heads/codex/m5-navigation-traffic",
+                head: head("9"),
+                trackingRef: "refs/remotes/origin/codex/m5-navigation-traffic"
+              }
+            ],
+            total: 1,
+            unfetchedTotal: 1,
+            remotesChecked: ["origin"],
+            failures: []
+          })
+        );
+      }
+      if (name === "remote:fetchBranch") {
+        return new Promise((resolve) => {
+          resolveFetch = resolve;
+        });
+      }
+      return Promise.resolve(ok(null));
+    });
+
+    await act(async () => {
+      root.render(
+        <BranchSwitcher
+          repoId="repo-pwragent"
+          worktreeId="wt-1"
+          worktreeLabel="PwrAgent"
+          currentBranch="main"
+          onHeldElsewhere={vi.fn()}
+          onClose={onClose}
+        />
+      );
+    });
+    await flush();
+
+    await type("codex/m5-navigation-traffic");
+    const checkBtn = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (btn) => btn.textContent?.trim() === "Check remotes"
+    )!;
+    await act(async () => checkBtn.click());
+    await flush();
+
+    const option = container.querySelector<HTMLElement>('[role="option"]')!;
+    await act(async () => option.click());
+
+    // User closes the picker while remote:fetchBranch is still in flight.
+    await act(async () => root.unmount());
+
+    await act(async () => {
+      resolveFetch(
+        ok({
+          remote: "origin",
+          branch: "codex/m5-navigation-traffic",
+          trackingRef: "refs/remotes/origin/codex/m5-navigation-traffic",
+          watched: false
+        })
+      );
+    });
+    await flush();
+
+    expect(guardedSwitchBranch).not.toHaveBeenCalled();
+  });
+
+  it("opens RetrackReview instead of bare-switching when a discovered remote branch shares a local branch name", async () => {
+    bridge.dispatch.mockImplementation((name: string) => {
+      if (name === "branch:list") return Promise.resolve(ok(branches));
+      if (name === "remote:discoverBranches") {
+        return Promise.resolve(
+          ok({
+            rows: [
+              {
+                remote: "pwrdisk",
+                name: "fix/mark",
+                qualifiedName: "pwrdisk/fix/mark",
+                sourceRef: "refs/heads/fix/mark",
+                head: head("7"),
+                trackingRef: "refs/remotes/pwrdisk/fix/mark"
+              }
+            ],
+            total: 1,
+            unfetchedTotal: 1,
+            remotesChecked: ["pwrdisk"],
+            failures: []
+          })
+        );
+      }
+      if (name === "remote:fetchBranch") {
+        return Promise.resolve(
+          ok({
+            remote: "pwrdisk",
+            branch: "fix/mark",
+            trackingRef: "refs/remotes/pwrdisk/fix/mark",
+            watched: false
+          })
+        );
+      }
+      if (name === "remote:inspectRetrack") {
+        return new Promise(() => undefined);
+      }
+      return Promise.resolve(ok(null));
+    });
+
+    await act(async () => {
+      root.render(
+        <BranchSwitcher
+          repoId="repo-pwragent"
+          worktreeId="wt-1"
+          worktreeLabel="PwrAgent"
+          currentBranch="main"
+          onHeldElsewhere={vi.fn()}
+          onClose={onClose}
+        />
+      );
+    });
+    await flush();
+
+    await type("fix/mark");
+    const checkBtn = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (btn) => btn.textContent?.trim() === "Check remotes"
+    )!;
+    await act(async () => checkBtn.click());
+    await flush();
+
+    const discoveredOpt = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      (el) => el.textContent?.includes("pwrdisk/fix/mark")
+    )!;
+    await act(async () => discoveredOpt.click());
+    await flush();
+
+    // Must NOT silently bare-switch to existing local `fix/mark`.
+    expect(guardedSwitchBranch).not.toHaveBeenCalled();
+    expect(container.querySelector(".retrack")).not.toBeNull();
   });
 });

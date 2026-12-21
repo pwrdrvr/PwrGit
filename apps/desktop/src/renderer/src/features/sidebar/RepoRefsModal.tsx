@@ -562,6 +562,8 @@ function RemoteBranchList({
   onFetchRemote,
   discovered = [],
   discovering = false,
+  discoveryError = null,
+  discoveryResult = null,
   onCheckRemote,
   fetchingBranch = null,
   onFetchDiscovered
@@ -586,6 +588,8 @@ function RemoteBranchList({
   onFetchRemote?: () => void;
   discovered?: readonly DiscoveredRemoteBranch[];
   discovering?: boolean;
+  discoveryError?: string | null;
+  discoveryResult?: RemoteBranchDiscoveryResult | null;
   onCheckRemote?: () => void;
   fetchingBranch?: string | null;
   onFetchDiscovered?: (
@@ -778,7 +782,8 @@ function RemoteBranchList({
                       disabled: busyThis || blocked,
                       onSelect: () => onFetchDiscovered?.(branch, "watch")
                     },
-                    ...(focusedWorktree === null
+                    ...(focusedWorktree === null ||
+                    refs.branches.some((candidate) => candidate.name === branch.name)
                       ? []
                       : [
                           {
@@ -808,7 +813,16 @@ function RemoteBranchList({
       })}
       {search.total === 0 && !search.loading && discovered.length === 0 && (
         <div className="refs-browser__empty">
-          No fetched branches match this filter.
+          {discoveryError !== null ? (
+            <span role="alert">{discoveryError}</span>
+          ) : discoveryResult !== null && discoveryResult.total === 0 ? (
+            <>
+              Checked {remote} · no unfetched branches
+              {query.trim() === "" ? "" : ` matching "${query.trim()}"`}.
+            </>
+          ) : (
+            "No fetched branches match this filter."
+          )}
           {(onCheckRemote !== undefined || onFetchRemote !== undefined) && (
             <span className="refs-empty-actions">
               {onCheckRemote !== undefined && (
@@ -843,6 +857,20 @@ function RemoteBranchList({
           )}
         </div>
       )}
+      {search.total > 0 &&
+        (discoveryError !== null ||
+          (discoveryResult !== null && discoveryResult.total === 0)) && (
+          <div className="refs-discovery-bar">
+            <span
+              className="refs-discovery-bar__text"
+              {...(discoveryError !== null ? { role: "alert" as const } : {})}
+            >
+              {discoveryError !== null
+                ? discoveryError
+                : `Checked ${remote} · no unfetched branches${query.trim() === "" ? "" : ` matching "${query.trim()}"`}.`}
+            </span>
+          </div>
+        )}
       <RefsPageFooter
         shown={search.rows.length}
         total={search.total}
@@ -1461,7 +1489,8 @@ export function RepoRefsModal({
    */
   const switchHere = async (
     rowKey: string,
-    branchName: string
+    branchName: string,
+    trackingRef?: string
   ): Promise<void> => {
     if (switching !== null || focusedWorktree === null) return;
     setSwitching(rowKey);
@@ -1471,6 +1500,7 @@ export function RepoRefsModal({
       worktreeLabel: lastSegment(focusedWorktree.path),
       fromBranch: focusedWorktree.branch,
       branch: branchName,
+      ...(trackingRef === undefined ? {} : { trackingRef }),
       onRevealWorktree
     });
     setSwitching(null);
@@ -1795,7 +1825,11 @@ export function RepoRefsModal({
     await onRefresh();
     if (!mounted.current) return;
     if (action === "switch") {
-      await switchHere(result.value.trackingRef, branch.name);
+      await switchHere(
+        result.value.trackingRef,
+        branch.name,
+        result.value.trackingRef
+      );
       return;
     }
     if (action === "worktree") {
@@ -2596,7 +2630,8 @@ export function RepoRefsModal({
                                 disabled: busyThis || blocked,
                                 onSelect: () => void fetchDiscoveredBranch(branch, "watch")
                               },
-                              ...(focusedWorktree === null
+                              ...(focusedWorktree === null ||
+                              refs.branches.some((candidate) => candidate.name === branch.name)
                                 ? []
                                 : [
                                     {
@@ -3015,6 +3050,8 @@ export function RepoRefsModal({
                         : []
                     }
                     discovering={discovery.loading && discovery.scope === remote.name}
+                    discoveryError={discovery.scope === remote.name ? discovery.error : null}
+                    discoveryResult={discovery.scope === remote.name ? discovery.result : null}
                     onCheckRemote={() => void checkRemotes(remote.name)}
                     fetchingBranch={fetchingBranch}
                     onFetchDiscovered={(branch, action) =>

@@ -212,15 +212,17 @@ export function BranchSwitcher({
     setReview({ branch: row.ref.name, pick: choice.pick });
   };
 
-  const switchTo = async (target: string): Promise<boolean> => {
+  const switchTo = async (target: string, trackingRef?: string): Promise<boolean> => {
     setBusy(target);
     setError(null);
     const outcome = await guardedSwitchBranch({
       worktreeId: worktreeId as WorktreeId,
       worktreeLabel,
       fromBranch: currentBranch,
-      branch: target
+      branch: target,
+      ...(trackingRef === undefined ? {} : { trackingRef })
     });
+    if (!mountedRef.current) return false;
     setBusy(null);
     if (outcome.kind === "switched") {
       onClose();
@@ -328,6 +330,7 @@ export function BranchSwitcher({
       remote: branch.remote,
       branch: branch.name
     });
+    if (!mountedRef.current) return;
     if (!fetched.ok) {
       setBusy(null);
       setError(fetched.error.message.split("\n")[0] ?? fetched.error.message);
@@ -336,7 +339,35 @@ export function BranchSwitcher({
     setDiscovered((current) =>
       current.filter((entry) => entry.qualifiedName !== branch.qualifiedName)
     );
-    await switchTo(branch.name);
+    const refreshBranches = (): void => {
+      void dispatch("branch:list", { worktreeId }).then((listed) => {
+        if (mountedRef.current && listed.ok) setBranches(listed.value);
+      });
+    };
+    const hasLocal = (branches ?? []).some(
+      (candidate) => !candidate.isRemote && candidate.name === branch.name
+    );
+    if (hasLocal) {
+      // A local branch already has this short name: review retracking onto the
+      // newly fetched remote tip instead of silently switching to the local head.
+      setBusy(null);
+      refreshBranches();
+      setReview({
+        branch: branch.name,
+        pick: {
+          remote: branch.remote,
+          remoteBranch: branch.name,
+          ref: `${branch.remote}/${branch.name}`
+        }
+      });
+      return;
+    }
+    const switched = await switchTo(branch.name, fetched.value.trackingRef);
+    if (!switched && mountedRef.current) {
+      // Keep the newly fetched branch visible if the user declined dirty switch
+      // or the checkout failed while the picker remained open.
+      refreshBranches();
+    }
   };
 
   const checkRemotes = async (): Promise<void> => {

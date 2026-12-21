@@ -1235,4 +1235,73 @@ describe("remote branch discovery and per-remote fetch", () => {
     });
     expect(onRefresh).toHaveBeenCalledOnce();
   });
+
+  it("shows Check remote error and empty-check feedback on the Remotes tab", async () => {
+    let mode: "error" | "empty" = "error";
+    dispatchMock.mockImplementation((channel: string) => {
+      if (channel === "forge:hosts") return Promise.resolve(ok({ hosts: [], overrides: {} }));
+      if (channel === "pr:openList") {
+        return Promise.resolve(ok({ forge: null, fetchedAt: null, truncated: false, entries: [], remotes: [] }));
+      }
+      if (channel === "repo:remoteBranches") {
+        return Promise.resolve(ok({ rows: [], total: 0, offset: 0, limit: 50 }));
+      }
+      if (channel === "repo:trackedBranches") return Promise.resolve(ok([]));
+      if (channel === "remote:discoverBranches") {
+        if (mode === "error") {
+          return Promise.resolve({
+            ok: false,
+            error: {
+              kind: "remote",
+              code: "authentication_required",
+              message: "Authentication required for origin"
+            }
+          });
+        }
+        return Promise.resolve(
+          ok({
+            rows: [],
+            total: 0,
+            unfetchedTotal: 0,
+            remotesChecked: ["origin"],
+            failures: []
+          })
+        );
+      }
+      return Promise.resolve(ok(null));
+    });
+
+    await act(async () => {
+      root.render(
+        <RepoRefsModal
+          repo={repo}
+          refs={remoteRefs}
+          focusedWorktree={null}
+          now={0}
+          initialTab="remotes"
+          onRefresh={() => undefined}
+          onRevealWorktree={() => undefined}
+          onCreateWorktree={() => undefined}
+          onClose={() => undefined}
+        />
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+
+    const checkBtn = () =>
+      [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+        (btn) => btn.textContent?.trim() === "Check origin"
+      );
+    expect(checkBtn()).toBeDefined();
+    await act(async () => checkBtn()!.click());
+
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Authentication required for origin");
+
+    mode = "empty";
+    await act(async () => checkBtn()!.click());
+    expect(container.textContent).toContain("Checked origin · no unfetched branches");
+  });
 });

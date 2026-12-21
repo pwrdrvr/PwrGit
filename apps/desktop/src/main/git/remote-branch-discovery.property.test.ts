@@ -17,6 +17,7 @@ import {
   selectUnfetchedAdvertisedBranches
 } from "./remote-branch-discovery";
 import { standardFetchMapping } from "./bulk-fetch-collisions";
+import { switchBranch } from "./git-service";
 import { registerRemoteHandlers } from "./remote-handlers";
 import { WorktreeOperationQueue } from "./worktree-operation-queue";
 import { AutoFetchCoordinator } from "./auto-fetch-coordinator";
@@ -870,5 +871,120 @@ describe("remote branch discovery & single-branch fetch (real-Git oracle)", () =
       expect(result.value.allUnfetched).toHaveLength(branchCount);
       expect(result.value.rows.length).toBeGreaterThan(0);
     }
+  });
+
+  it("invalidates discovery cache after bounded remote:fetch even when the fetched branch has a local namesake", async () => {
+    const { publisher, local } = createBareAndClones("local-namesake-cache");
+    // Local branch `feat/namesake` exists locally (so RepoIndexer omits it from `remote_branches`),
+    // while `origin/feat/namesake` is newly pushed and not yet fetched.
+    git(local, "branch", "feat/namesake");
+    pushNewBranch(publisher, "feat/namesake", "remote namesake commit\n");
+
+    const db = openDatabase(":memory:");
+    const bus = new CommandBus();
+    db.prepare("INSERT INTO profiles (id, name, email) VALUES (?, ?, ?)").run("p1", "P1", "p1@example.test");
+    db.prepare("INSERT INTO repos (id, profile_id, name, path) VALUES (?, ?, ?, ?)").run("repo-1", "p1", "App", local);
+    db.prepare(
+      "INSERT INTO worktrees (id, repo_id, branch, path, missing) VALUES (?, ?, ?, ?, 0)"
+    ).run("wt-1", "repo-1", "main", local);
+    db.prepare(
+      "INSERT INTO tracked_branches (repo_id, remote, branch) VALUES (?, ?, ?)"
+    ).run("repo-1", "origin", "feat/namesake");
+
+    registerRemoteHandlers(
+      bus,
+      db,
+      {
+        refreshWorktree: vi.fn(),
+        refreshWorktrees: vi.fn().mockResolvedValue(undefined),
+        refreshRepoWorktrees: vi.fn().mockResolvedValue(undefined)
+      } as unknown as Parameters<typeof registerRemoteHandlers>[2],
+      new WorktreeOperationQueue(),
+      { refreshRepoRemoteBranches: vi.fn().mockResolvedValue({ ok: true, value: undefined }) } as unknown as Parameters<typeof registerRemoteHandlers>[4]
+    );
+
+    const live = await bus.dispatch("remote:discoverBranches", { repoId: "repo-1" });
+    expect(live.ok && live.value.rows.map((r) => r.name)).toContain("feat/namesake");
+
+    // Bounded header fetch pulls watched `origin/feat/namesake`, while `remote_branches`
+    // intentionally stays empty because local branch `feat/namesake` exists.
+    const fetched = await bus.dispatch("remote:fetch", {
+      worktreeId: "wt-1",
+      activeBranches: true
+    });
+    expect(fetched.ok).toBe(true);
+
+    // Discovery cache must be invalidated so `cachedOnly` does NOT still report `feat/namesake` as unfetched.
+    const cached = await bus.dispatch("remote:discoverBranches", {
+      repoId: "repo-1",
+      cachedOnly: true
+    });
+    expect(cached.ok).toBe(true);
+    if (cached.ok) {
+      expect(cached.value.rows.map((r) => r.name)).not.toContain("feat/namesake");
+    }
+    db.close();
+  });
+
+  it("switchBranch with explicit trackingRef resolves multi-remote ambiguity and refuses clobbering an existing local namesake", async () => {
+    const dir = mkdtempSync(join(rootDir, "switch-tracking-ref-"));
+    const originBare = join(dir, "origin.git");
+    const upstreamBare = join(dir, "upstream.git");
+    const pubOrigin = join(dir, "pub-origin");
+    const pubUpstream = join(dir, "pub-upstream");
+    const local = join(dir, "local");
+
+    git(dir, "init", "--bare", "-b", "main", originBare);
+    git(dir, "clone", originBare, pubOrigin);
+    writeFileSync(join(pubOrigin, "README.md"), "base\n");
+    git(pubOrigin, "add", "README.md");
+    git(pubOrigin, "commit", "-m", "initial");
+    git(pubOrigin, "push", "-u", "origin", "main");
+
+    git(dir, "clone", "--bare", originBare, upstreamBare);
+    git(dir, "clone", upstreamBare, pubUpstream);
+
+    // Both remotes advertise `shared-topic` at DIFFERENT commits!
+    const originCommit = pushNewBranch(pubOrigin, "shared-topic", "origin side\n");
+    const upstreamCommit = pushNewBranch(pubUpstream, "shared-topic", "upstream side\n");
+    expect(originCommit).not.toBe(upstreamCommit);
+
+    git(dir, "clone", originBare, local);
+    git(local, "remote", "add", "upstream", upstreamBare);
+    git(local, "fetch", "upstream");
+
+    // Switching with explicit trackingRef creates local `shared-topic` at upstream's commit
+    // tracking upstream, instead of failing with multi-remote DWIM ambiguity.
+    const switched = await (switchBranch as (
+      g: GitExec,
+      cwd: string,
+      branch: string,
+      trackingRef?: string
+    ) => ReturnType<typeof switchBranch>)(
+      systemGit,
+      local,
+      "shared-topic",
+      "refs/remotes/upstream/shared-topic"
+    );
+    expect(switched.ok).toBe(true);
+    expect(git(local, "rev-parse", "HEAD")).toBe(upstreamCommit);
+    expect(git(local, "config", "--get", "branch.shared-topic.remote")).toBe("upstream");
+
+    // Once local `shared-topic` exists, calling with origin's trackingRef MUST refuse
+    // rather than silently switching to the existing upstream-tracking local branch.
+    git(local, "switch", "main");
+    const conflict = await (switchBranch as (
+      g: GitExec,
+      cwd: string,
+      branch: string,
+      trackingRef?: string
+    ) => ReturnType<typeof switchBranch>)(
+      systemGit,
+      local,
+      "shared-topic",
+      "refs/remotes/origin/shared-topic"
+    );
+    expect(conflict.ok).toBe(false);
+    expect(git(local, "branch", "--show-current")).toBe("main");
   });
 });

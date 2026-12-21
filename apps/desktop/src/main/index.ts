@@ -1507,7 +1507,11 @@ if (!gotSingleInstanceLock) {
       const login = forgeHostsView.rows().find((row) => row.host === canonical)?.account;
       return login === undefined ? [] : [login];
     };
-    const { tipChecker: remoteTipChecker, readOriginHead } = registerRemoteHandlers(
+    const {
+      tipChecker: remoteTipChecker,
+      readOriginHead,
+      invalidateDiscoveryCache
+    } = registerRemoteHandlers(
       bus,
       db,
       refresher,
@@ -1559,7 +1563,8 @@ if (!gotSingleInstanceLock) {
         hostsForRemotes: () => forgeHosts.overrides(),
         ensureRemoteIdentities: (repoId, candidates) =>
           identityService.ensureRemoteIdentities(repoId, candidates),
-        trackedAuthorsForHost
+        trackedAuthorsForHost,
+        onRemoteRefsChanged: invalidateDiscoveryCache
       },
       autoFetchCoordinator,
       remoteTipChecker
@@ -1646,6 +1651,7 @@ if (!gotSingleInstanceLock) {
         // A fetched head is a new remote-tracking ref; index it so ⌘K and the
         // refs browser find the branch rather than the bare change request.
         onHeadFetched: async (repoId) => {
+          invalidateDiscoveryCache(repoId);
           await indexer.refreshRepoRemoteBranches(repoId);
         }
       }

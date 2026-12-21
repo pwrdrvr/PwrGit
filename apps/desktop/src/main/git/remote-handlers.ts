@@ -537,8 +537,15 @@ export function registerRemoteHandlers(
   const refreshRemoteBranches = async (
     repoId: string,
     operation: string,
-    options: { emitChanged?: boolean } = {}
+    options: { emitChanged?: boolean; invalidateDiscovery?: boolean } = {}
   ): Promise<void> => {
+    // Any fetch/pull/push/remote-edit other than single-branch fetch (which
+    // calls `discoveryCache.markFetched`) invalidates the discovery cache, so
+    // branches with local namesakes (omitted from SQLite `remote_branches`)
+    // never linger as "not fetched".
+    if (options.invalidateDiscovery !== false) {
+      discoveryCache.invalidate(repoId);
+    }
     if (indexer === undefined) return;
     try {
       const refreshed = await indexer.refreshRepoRemoteBranches(repoId);
@@ -1142,7 +1149,7 @@ export function registerRemoteHandlers(
           });
           if (single.ok) {
             activity.setPhase("refresh");
-            await refreshRemoteBranches(req.repoId, "fetch");
+            await refreshRemoteBranches(req.repoId, "fetch", { invalidateDiscovery: false });
             emitEvent("graph:changed", { repoId: req.repoId });
           }
           return single;
@@ -2666,5 +2673,9 @@ export function registerRemoteHandlers(
       },
       signal
     );
-  return { tipChecker, readOriginHead };
+  return {
+    tipChecker,
+    readOriginHead,
+    invalidateDiscoveryCache: (repoId: string) => discoveryCache.invalidate(repoId)
+  };
 }

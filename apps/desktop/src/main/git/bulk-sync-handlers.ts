@@ -51,6 +51,8 @@ export type BulkSyncForkSupport = {
   /** Active signed-in user (and any configured tracked users/bots) per forge
    *  host, so targeted fetches include their cached open-PR branches. */
   trackedAuthorsForHost?: TrackedAuthorsForHost;
+  /** Called whenever bulk sync updated remote-tracking refs for a repository. */
+  onRemoteRefsChanged?: (repoId: string) => void;
 };
 
 type RepoRow = {
@@ -398,6 +400,9 @@ export function registerBulkSyncHandlers(
               true
           );
           if (shouldRefreshRemoteState) refreshIdentity?.(repo.id);
+          if (shouldRefreshRemoteState || pushedFork) {
+            forkSync?.onRemoteRefsChanged?.(repo.id);
+          }
           if ((shouldRefreshRemoteState || pushedFork) && indexer !== undefined) {
             try {
               const indexed = await operations.runRepository(repo.id, () =>

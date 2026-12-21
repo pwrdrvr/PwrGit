@@ -1935,6 +1935,9 @@ export interface Commands {
     req: {
       worktreeId: string;
       branch: string;
+      /** Explicit remote-tracking ref (e.g. `refs/remotes/upstream/feat`) to
+       *  create and track unambiguously via `git switch -c <branch> --track <trackingRef>`. */
+      trackingRef?: string;
       changes?: "merge" | "leave";
     };
     res: { carried: boolean; left: boolean };

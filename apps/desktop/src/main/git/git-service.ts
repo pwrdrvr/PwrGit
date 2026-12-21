@@ -5743,9 +5743,32 @@ export function parseSwitchOverwritePaths(stderr: string): string[] {
 export async function switchBranch(
   git: GitExec,
   cwd: string,
-  branch: string
+  branch: string,
+  trackingRef?: string
 ): Promise<Result<void>> {
-  const raw = await git(["switch", branch], cwd, PARSEABLE_SWITCH);
+  let args: string[];
+  if (trackingRef !== undefined) {
+    if (!trackingRef.startsWith("refs/remotes/") || trackingRef.startsWith("-")) {
+      return err({
+        kind: "validation",
+        code: "invalid_branch",
+        message: "Use a remote-tracking ref under refs/remotes/."
+      });
+    }
+    const valid = await git(["check-ref-format", trackingRef], cwd);
+    if (!valid.ok) return valid;
+    if (valid.value.exitCode !== 0) {
+      return err({
+        kind: "validation",
+        code: "invalid_branch",
+        message: `"${trackingRef}" is not a valid remote-tracking ref.`
+      });
+    }
+    args = ["switch", "-c", branch, "--track", trackingRef];
+  } else {
+    args = ["switch", branch];
+  }
+  const raw = await git(args, cwd, PARSEABLE_SWITCH);
   if (!raw.ok) return raw;
   if (raw.value.exitCode !== 0) {
     const stderr = raw.value.stderr;
@@ -5952,7 +5975,8 @@ async function currentCheckoutRef(
 export async function switchBranchCarryingChanges(
   git: GitExec,
   cwd: string,
-  branch: string
+  branch: string,
+  trackingRef?: string
 ): Promise<Result<{ carried: boolean }>> {
   const origin = await currentCheckoutRef(git, cwd);
   if (!origin.ok) return origin;
@@ -5972,7 +5996,7 @@ export async function switchBranchCarryingChanges(
   // nothing to carry, and `carried: false` is what stops the UI claiming there
   // was.
   if (/no local changes to save/i.test(stash.value.stdout)) {
-    const plain = await switchBranch(git, cwd, branch);
+    const plain = await switchBranch(git, cwd, branch, trackingRef);
     return plain.ok ? ok({ carried: false }) : plain;
   }
 
@@ -6006,12 +6030,15 @@ export async function switchBranchCarryingChanges(
     if (!back.ok || back.value.exitCode !== 0) {
       return `the checkout could not be moved back to ${origin.value}`;
     }
+    if (trackingRef !== undefined) {
+      await git(["branch", "-D", "--", branch], cwd);
+    }
     const restored = await reapplyStash(git, cwd, sha);
     if (!restored.ok) return "the saved changes could not be restored";
     return restored.value.reapplied ? null : restored.value.detail;
   };
 
-  const switched = await switchBranch(git, cwd, branch);
+  const switched = await switchBranch(git, cwd, branch, trackingRef);
   if (!switched.ok) {
     // Nothing has moved except the stash, and we are still on `origin`, so the
     // repair is just the reapply — and the ORIGINAL refusal is what the caller
@@ -6076,7 +6103,8 @@ async function stashTip(
 export async function switchBranchLeavingChanges(
   git: GitExec,
   cwd: string,
-  branch: string
+  branch: string,
+  trackingRef?: string
 ): Promise<Result<{ left: boolean }>> {
   // The branch being left, or a short commit for a detached checkout: there
   // is no branch to come back to then, but the entry still says where the
@@ -6102,11 +6130,11 @@ export async function switchBranchLeavingChanges(
   if (sha === null || sha === before.value) {
     // The tree went clean between the caller's probe and this operation.
     // `left: false` is what stops the UI claiming it stashed something.
-    const plain = await switchBranch(git, cwd, branch);
+    const plain = await switchBranch(git, cwd, branch, trackingRef);
     return plain.ok ? ok({ left: false }) : plain;
   }
 
-  const switched = await switchBranch(git, cwd, branch);
+  const switched = await switchBranch(git, cwd, branch, trackingRef);
   if (switched.ok) return ok({ left: true });
 
   // Nothing moved except the stash, and the checkout is still where it was, so
