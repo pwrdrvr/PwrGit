@@ -649,6 +649,57 @@ export type RemoteBranchPage = {
   total: number;
 };
 
+/**
+ * One branch advertised by a remote (`git ls-remote --heads --refs`) that does
+ * not yet have a local remote-tracking ref. Discovered without transferring
+ * Git objects so newly pushed remote branches can be found and fetched
+ * individually without a full remote fetch.
+ */
+export type DiscoveredRemoteBranch = {
+  /** Configured remote name, e.g. `origin`. */
+  remote: string;
+  /** Short branch name on that remote, e.g. `codex/m5-navigation-traffic`. */
+  name: string;
+  /** Display name (`<remote>/<name>`). */
+  qualifiedName: string;
+  /** Exact remote ref (`refs/heads/<name>`). */
+  sourceRef: string;
+  /** Advertised commit object id. */
+  head: string;
+  /** Local remote-tracking ref written by `remote.<name>.fetch`, when unambiguous. */
+  trackingRef?: string;
+};
+
+export type RemoteBranchDiscoveryFailure = {
+  remote: string;
+  message: string;
+  authenticationRequired?: boolean;
+};
+
+export type RemoteBranchDiscoveryResult = {
+  /** Unfetched advertised branches matching the query, capped to `limit`. */
+  rows: DiscoveredRemoteBranch[];
+  /** Total unfetched advertised branches matching the query before capping. */
+  total: number;
+  /** Total unfetched advertised branches across checked remotes (ignoring query). */
+  unfetchedTotal: number;
+  /** Remotes that answered `ls-remote` cleanly. */
+  remotesChecked: string[];
+  /** Remotes that could not be queried (for example, offline or missing auth). */
+  failures: RemoteBranchDiscoveryFailure[];
+  /** True when answered from the in-memory name-only cache without running `ls-remote`. */
+  fromCache?: boolean;
+};
+
+export type FetchBranchResult = {
+  remote: string;
+  branch: string;
+  /** Exact local remote-tracking ref written, e.g. `refs/remotes/origin/foo`. */
+  trackingRef: string;
+  /** Whether the branch is now in PwrGit's watched branches list. */
+  watched: boolean;
+};
+
 export type GitObjectType = "commit" | "tree" | "blob" | "tag" | "unknown";
 
 export type TagAnnotation = {

@@ -1099,3 +1099,140 @@ it.each(["tracked", "inferred", "busy", "read-only"] as const)("offers sidebar s
     } else expect(actions).toEqual([]);
   } finally { vi.unstubAllGlobals(); }
 });
+
+describe("remote branch discovery and per-remote fetch", () => {
+  const remoteRefs: RepoRefs = {
+    branches: [],
+    previewTags: [],
+    tagCount: 0,
+    remotes: [
+      {
+        name: "origin",
+        fetchUrl: "git@github.com:pwrdrvr/PwrAgent.git",
+        pushUrl: "git@github.com:pwrdrvr/PwrAgent.git",
+        skipFetchAll: false,
+        previewBranches: [],
+        branchCount: 1
+      }
+    ]
+  };
+
+  it("discovers unfetched branches via Check remotes and fetches a single branch (and watch)", async () => {
+    const onRefresh = vi.fn();
+    dispatchMock.mockImplementation((channel: string) => {
+      if (channel === "forge:hosts") return Promise.resolve(ok({ hosts: [], overrides: {} }));
+      if (channel === "pr:openList") {
+        return Promise.resolve(ok({ forge: null, fetchedAt: null, truncated: false, entries: [], remotes: [] }));
+      }
+      if (channel === "repo:trackedBranches") return Promise.resolve(ok([]));
+      if (channel === "remote:discoverBranches") {
+        return Promise.resolve(
+          ok({
+            rows: [
+              {
+                remote: "origin",
+                name: "codex/m5-navigation-traffic",
+                qualifiedName: "origin/codex/m5-navigation-traffic",
+                sourceRef: "refs/heads/codex/m5-navigation-traffic",
+                head: "b".repeat(40),
+                trackingRef: "refs/remotes/origin/codex/m5-navigation-traffic"
+              }
+            ],
+            total: 1,
+            unfetchedTotal: 1,
+            remotesChecked: ["origin"],
+            failures: []
+          })
+        );
+      }
+      if (channel === "remote:fetchBranch") {
+        return Promise.resolve(
+          ok({
+            remote: "origin",
+            branch: "codex/m5-navigation-traffic",
+            trackingRef: "refs/remotes/origin/codex/m5-navigation-traffic",
+            watched: true
+          })
+        );
+      }
+      return Promise.resolve(ok({ rows: [], total: 0 }));
+    });
+
+    await act(async () => {
+      root.render(
+        <RepoRefsModal
+          repo={repo}
+          refs={remoteRefs}
+          focusedWorktree={null}
+          now={0}
+          initialTab="branches"
+          onRefresh={onRefresh}
+          onRevealWorktree={() => undefined}
+          onCreateWorktree={() => undefined}
+          onClose={() => undefined}
+        />
+      );
+    });
+
+    const checkButton = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (btn) => btn.textContent?.trim() === "Check remotes"
+    );
+    expect(checkButton).toBeDefined();
+    await act(async () => checkButton!.click());
+    expect(dispatchMock).toHaveBeenCalledWith("remote:discoverBranches", {
+      repoId: repo.id,
+      force: true
+    });
+    expect(container.textContent).toContain("codex/m5-navigation-traffic");
+    expect(container.textContent).toContain("Not fetched");
+
+    const watchBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Fetch and watch origin/codex/m5-navigation-traffic"]'
+    );
+    expect(watchBtn).not.toBeNull();
+    await act(async () => watchBtn!.click());
+    expect(dispatchMock).toHaveBeenCalledWith("remote:fetchBranch", {
+      repoId: repo.id,
+      remote: "origin",
+      branch: "codex/m5-navigation-traffic",
+      watch: true
+    });
+    expect(onRefresh).toHaveBeenCalledOnce();
+  });
+
+  it("offers per-remote Fetch on Remotes cards", async () => {
+    const onRefresh = vi.fn();
+    dispatchMock.mockImplementation((channel: string) => {
+      if (channel === "forge:hosts") return Promise.resolve(ok({ hosts: [], overrides: {} }));
+      if (channel === "pr:openList") {
+        return Promise.resolve(ok({ forge: null, fetchedAt: null, truncated: false, entries: [], remotes: [] }));
+      }
+      if (channel === "repo:trackedBranches") return Promise.resolve(ok([]));
+      if (channel === "remote:fetchRepo") return Promise.resolve(ok(null));
+      return Promise.resolve(ok({ rows: [], total: 0 }));
+    });
+    await act(async () => {
+      root.render(
+        <RepoRefsModal
+          repo={repo}
+          refs={remoteRefs}
+          focusedWorktree={null}
+          now={0}
+          initialTab="remotes"
+          onRefresh={onRefresh}
+          onRevealWorktree={() => undefined}
+          onCreateWorktree={() => undefined}
+          onClose={() => undefined}
+        />
+      );
+    });
+    const fetchOrigin = container.querySelector<HTMLButtonElement>('button[aria-label="Fetch origin"]');
+    expect(fetchOrigin).not.toBeNull();
+    await act(async () => fetchOrigin!.click());
+    expect(dispatchMock).toHaveBeenCalledWith("remote:fetchRepo", {
+      repoId: repo.id,
+      remote: "origin"
+    });
+    expect(onRefresh).toHaveBeenCalledOnce();
+  });
+});

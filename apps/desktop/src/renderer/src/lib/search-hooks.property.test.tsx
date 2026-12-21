@@ -16,7 +16,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import fc from "fast-check";
-import { afterEach, beforeEach, describe, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ok } from "@pwrgit/shared";
 
 const mocks = vi.hoisted(() => ({ dispatch: vi.fn() }));
@@ -200,6 +200,49 @@ describe.each(HOOKS)("%s (model)", (_name, command, hook) => {
       ]);
     } finally {
       await cleanup();
+    }
+  });
+});
+
+describe("useRemoteBranchSearch refreshKey", () => {
+  it("reloads remote branches when refreshKey increments after a fetch", async () => {
+    let remoteRows: Array<{ name: string }> = [];
+    mocks.dispatch.mockImplementation(() =>
+      Promise.resolve(ok({ rows: [...remoteRows], total: remoteRows.length }))
+    );
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const latest: { current: { rows: Array<{ name: string }>; total: number; loading: boolean } | null } = {
+      current: null
+    };
+    function View({ refreshKey }: { refreshKey: number }) {
+      latest.current = useRemoteBranchSearch({
+        repoId: "repo-1",
+        query: "codex/m5",
+        refreshKey
+      });
+      return null;
+    }
+    try {
+      await act(async () => root.render(<View refreshKey={0} />));
+      await act(async () => {
+        vi.advanceTimersByTime(200);
+      });
+      await settle();
+      expect(latest.current?.rows).toEqual([]);
+
+      // Simulate a newly fetched remote branch landing in Git.
+      remoteRows = [{ name: "codex/m5-navigation-traffic" }];
+      await act(async () => root.render(<View refreshKey={1} />));
+      await act(async () => {
+        vi.advanceTimersByTime(200);
+      });
+      await settle();
+      expect(latest.current?.rows.map((r) => r.name)).toEqual(["codex/m5-navigation-traffic"]);
+      expect(latest.current?.total).toBe(1);
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
     }
   });
 });

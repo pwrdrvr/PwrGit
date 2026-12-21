@@ -6,8 +6,16 @@ import { reviewedCoversTargetedPlan } from "./auto-fetch-coordinator";
 import { CommandBus } from "../command-bus";
 import { openDatabase } from "../persistence/db";
 import { emitEvent } from "../ipc";
-import { buttonSelection, registerBranchTracking, type BranchSelection } from "./sync-selection";
+import {
+  MAX_AUTHORED_BRANCHES_PER_REPO,
+  buttonSelection,
+  loadBranchSelections,
+  registerBranchTracking,
+  resolveAuthoredPrBranches,
+  type BranchSelection
+} from "./sync-selection";
 import { planTargetedRemoteRefs, planTargetedReviewedFetch } from "./bulk-targeted-fetch";
+import type { BulkSyncRepoInput } from "./bulk-sync";
 import type { BulkSyncSnapshot } from "./bulk-sync-preflight";
 
 vi.mock("../ipc", () => ({ emitEvent: vi.fn() }));
@@ -163,4 +171,144 @@ it("invalidates repository membership only on the first watch and last removal",
     expect(calls.filter(([name]) => name === "repo:trackedBranchesChanged")).toHaveLength(2 * count);
     expect(calls.filter(([name]) => name === "repo:changed")).toHaveLength(2);
   } finally { db.close(); }
+});
+
+it("auto-selects bounded current-user (and tracked bot) open-PR branches per profile, handles fork remotes, and skips unrelated authors or absent refs", () => {
+  const db = openDatabase(":memory:");
+  try {
+    db.exec(`
+      INSERT INTO profiles (id, name, email) VALUES ('p','One','a@test.invalid'), ('q','Two','b@test.invalid');
+      INSERT INTO repos (id, profile_id, name, path) VALUES ('a','p','app','/a'), ('b','q','other','/b');
+      INSERT INTO repo_open_pr_state (repo_id, forge_repo, remote, fetched_at, truncated) VALUES
+        ('a', 'github.com/org/app', 'upstream', 1000, 0),
+        ('a', 'github.com/me/app', 'origin', 1000, 0),
+        ('b', 'github.com/org/other', 'origin', 1000, 0);
+      INSERT INTO tracked_branches VALUES ('a', 'upstream', 'already-watched');
+      INSERT INTO repo_open_pr (
+        repo_id, forge_repo, head_forge_repo, number, url, title, state, host, repo_path, head_ref, author, updated_at
+      ) VALUES
+        -- Same-repo PR by current user (mixed case login)
+        ('a', 'github.com/org/app', NULL, 10, 'https://github.com/org/app/pull/10', 'My PR', 'open', 'GitHub.com', 'org/app', 'codex/my-branch', 'MeUser', 500),
+        -- Same-repo PR by a tracked bot persona
+        ('a', 'github.com/org/app', NULL, 11, 'https://github.com/org/app/pull/11', 'Bot PR', 'open', 'github.com', 'org/app', 'bot/auto-fix', 'my-bot', 400),
+        -- Fork PR by current user whose head_forge_repo matches local 'origin' remote
+        ('a', 'github.com/org/app', 'github.com/me/app', 12, 'https://github.com/org/app/pull/12', 'Fork PR', 'open', 'github.com', 'org/app', 'feat/from-fork', 'meuser', 600),
+        -- Fork PR from an unconfigured fork (no matching local remote -> must skip)
+        ('a', 'github.com/org/app', 'github.com/stranger/app', 13, 'https://github.com/org/app/pull/13', 'Unknown fork', 'open', 'github.com', 'org/app', 'feat/unconfigured', 'meuser', 700),
+        -- Already explicitly watched -> deduplicated out of authored
+        ('a', 'github.com/org/app', NULL, 14, 'https://github.com/org/app/pull/14', 'Watched', 'open', 'github.com', 'org/app', 'already-watched', 'meuser', 800),
+        -- Unrelated user's PR -> must NEVER be auto-selected
+        ('a', 'github.com/org/app', NULL, 15, 'https://github.com/org/app/pull/15', 'Someone else', 'open', 'github.com', 'org/app', 'other/branch', 'someone-else', 900),
+        -- Closed/merged PR -> must not be selected
+        ('a', 'github.com/org/app', NULL, 16, 'https://github.com/org/app/pull/16', 'Merged', 'merged', 'github.com', 'org/app', 'old/merged', 'meuser', 950),
+        -- Other profile's repo with same user -> isolated by profileId
+        ('b', 'github.com/org/other', NULL, 20, 'https://github.com/org/other/pull/20', 'Profile Q PR', 'open', 'github.com', 'org/other', 'q/branch', 'meuser', 999);
+    `);
+
+    const authorsForHost = (host: string) =>
+      host === "github.com" ? ["meuser", "my-bot"] : [];
+    const repoA: BulkSyncRepoInput = { id: "a", path: "/a", name: "app", worktrees: [] };
+    const repoB: BulkSyncRepoInput = { id: "b", path: "/b", name: "other", worktrees: [] };
+    loadBranchSelections(db, "p", [repoA, repoB], Date.now(), false, authorsForHost);
+
+    expect(repoA.selection?.tracked).toEqual([{ remote: "upstream", branch: "already-watched" }]);
+    expect(repoA.selection?.authored).toEqual([
+      { remote: "origin", branch: "feat/from-fork" },
+      { remote: "upstream", branch: "codex/my-branch" },
+      { remote: "upstream", branch: "bot/auto-fix" }
+    ]);
+    // Profile Q's repo must stay untouched when loading profile P.
+    expect(repoB.selection?.authored).toBeUndefined();
+
+    // Verify planTargetedRemoteRefs batches authored branches, respects knownAbsentRefs,
+    // and does NOT enroll idle worktrees in fast-forward pulls.
+    const remotes = ["origin", "upstream"].map(name => ({
+      name, skipFetchAll: false, configError: false, standardMapping: true, noTags: true,
+      fetchUrl: `https://github.com/${name === "origin" ? "me" : "org"}/app.git`, pushUrls: []
+    }));
+    const snapshot: BulkSyncSnapshot = {
+      path: "/a",
+      remotes,
+      refs: new Map(),
+      checkouts: new Map([
+        ["/a/wt-idle", {
+          path: "/a/wt-idle", oid: "abc", name: "refs/heads/codex/my-branch",
+          remote: "upstream", remoteRef: "refs/heads/codex/my-branch",
+          upstream: "refs/remotes/upstream/codex/my-branch", track: "", symbolic: ""
+        }]
+      ]),
+      checkoutDependent: false,
+      configuration: "[]"
+    };
+    const selectedPaths = new Set<string>();
+    const watchOnlyPaths = new Set<string>();
+    const knownAbsentRefs = new Map<string, ReadonlySet<string>>([
+      ["upstream", new Set(["refs/heads/bot/auto-fix"])]
+    ]);
+    const plans = planTargetedRemoteRefs(snapshot, {
+      selection: repoA.selection!,
+      selectedPaths,
+      watchOnlyPaths,
+      knownAbsentRefs
+    });
+    expect(plans.get("origin")).toEqual({
+      kind: "targeted",
+      refs: [{ source: "refs/heads/feat/from-fork", destination: "refs/remotes/origin/feat/from-fork" }]
+    });
+    expect(plans.get("upstream")).toEqual({
+      kind: "targeted",
+      refs: [
+        { source: "refs/heads/already-watched", destination: "refs/remotes/upstream/already-watched" },
+        { source: "refs/heads/codex/my-branch", destination: "refs/remotes/upstream/codex/my-branch" }
+      ]
+    });
+    // Idle checkout on an authored (not watched) branch is NOT enrolled in Pull fast-forward.
+    expect(selectedPaths.size).toBe(0);
+    expect(watchOnlyPaths.size).toBe(0);
+  } finally {
+    db.close();
+  }
+});
+
+it("resolveAuthoredPrBranches enforces per-repo cap and author filtering under arbitrary PR sets", () => {
+  fc.assert(
+    fc.property(
+      fc.array(
+        fc.record({
+          repoId: fc.constantFrom("repo-1", "repo-2"),
+          author: fc.constantFrom("alice", "ALICE", "alice-bot", "bob", "charlie"),
+          branchIndex: fc.integer({ min: 1, max: 60 })
+        }),
+        { minLength: 10, maxLength: 120 }
+      ),
+      (entries) => {
+        const rows = entries.map((entry) => ({
+          id: entry.repoId,
+          host: "github.com",
+          author: entry.author,
+          headRef: `feat/branch-${entry.branchIndex}`,
+          remote: "origin",
+          headForgeRepo: null,
+          headRemote: null
+        }));
+        const resolved = resolveAuthoredPrBranches(rows, () => ["alice", "alice-bot"]);
+        for (const [repoId, list] of resolved) {
+          expect(list.length).toBeLessThanOrEqual(MAX_AUTHORED_BRANCHES_PER_REPO);
+          const unique = new Set(list.map((b) => `${b.remote}\0${b.branch}`));
+          expect(unique.size).toBe(list.length);
+          for (const item of list) {
+            const matched = entries.some(
+              (entry) =>
+                entry.repoId === repoId &&
+                `feat/branch-${entry.branchIndex}` === item.branch &&
+                (entry.author.toLowerCase() === "alice" ||
+                  entry.author.toLowerCase() === "alice-bot")
+            );
+            expect(matched).toBe(true);
+          }
+        }
+      }
+    ),
+    { numRuns: 50 }
+  );
 });

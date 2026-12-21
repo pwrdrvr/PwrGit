@@ -259,6 +259,15 @@ export function planTargetedRemoteRefs(
     else options?.watchOnlyPaths?.add(checkoutPath);
   }
 
+  // 1b. Open PR/MR branches authored by the current user (or any configured
+  // tracked user/bot login). Batched into the same per-remote targeted fetch;
+  // skips refs confirmed absent so recently deleted PR branches never cascade.
+  for (const { remote, branch } of selection?.authored ?? []) {
+    const source = `${HEADS}${branch}`;
+    if (knownAbsentRefs?.get(remote)?.has(source) === true) continue;
+    addBranch(remote, branch);
+  }
+
   // 2. Fork source remotes and enabled writable sibling forks.
   const forkSync = options?.forkSync;
   const endpoints = remoteEndpointsOf(snapshot.remotes);

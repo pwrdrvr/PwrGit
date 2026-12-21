@@ -87,13 +87,21 @@ The separate “Keep syncing” answer survives, but an absent preference alone
 cannot distinguish a past Sync pick from an untouched default.
 
 Header Fetch (`remote:fetch` with `activeBranches`) and ordinary Pull use
-the branch selection below. Fetch only updates remote-tracking refs. Pull
-integrates the focused checkout as above. It can also fast-forward clean
-attached worktrees following a watched branch, after rechecking each route
-under its own worktree lock. An unoccupied local branch stays where it was.
-Its watched remote tip and reachable objects are available offline after a
-successful fetch. An explicit remote selection, Reset to Remote and repository
-Fetch all (`remote:fetchRepo`) retain their separate scopes.
+the branch selection below (including explicit watches and cached open PR/MR
+branches authored by the signed-in user, capped at 20 per repository). Fetch
+only updates remote-tracking refs. Pull integrates the focused checkout as
+above. It can also fast-forward clean attached worktrees following a watched
+branch, after rechecking each route under its own worktree lock. An unoccupied
+local branch stays where it was. Its watched remote tip and reachable objects
+are available offline after a successful fetch. An explicit remote selection,
+Reset to Remote and repository Fetch all (`remote:fetchRepo`) retain their
+separate scopes. Header Fetch also offers **Fetch all branches**
+(`remote:fetchRepo`) in its split menu, and on-demand branch discovery
+(`remote:discoverBranches` via `ls-remote --heads --refs` with zero object
+transfer and a 5-minute per-repo name-only cache, paired with single-branch
+`remote:fetchBranch`) lets Cmd+K (focused repository only), Branches, Remotes,
+and the Branch Switcher find and fetch newly pushed remote branches without
+widening scheduled sync budgets.
 Sidebar Pull recent uses `remote:bulkSync` in `soft-pull` mode for the
 selected repositories. It keeps the separate “Sync forks with upstream”
 setting and per-repository choices. Its scope is described below.

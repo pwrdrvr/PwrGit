@@ -12,6 +12,8 @@ export type RepoMenuActions = {
   /** One step among the pins the lens shows (⌘⇧↑/↓). */
   onMove: (direction: "up" | "down") => void;
   onFork: () => void;
+  /** Full per-repository fetch (`remote:fetchRepo`) to discover new remote branches and prune stale ones. */
+  onFetchAllRemotes: () => void;
   onManageRemotes: () => void;
   /** The refs browser on its Watched tab: remote branches PwrGit keeps
    *  fetched whichever branch is focused. */
@@ -116,6 +118,7 @@ export function repoMenuItems({
     ...copyUrlItems(repo.identity),
     { type: "sep" },
     { type: "item", label: forkMenuLabel(repo), onSelect: actions.onFork },
+    { type: "item", label: "Fetch all remotes", onSelect: actions.onFetchAllRemotes },
     { type: "item", label: "Manage remotes…", onSelect: actions.onManageRemotes },
     {
       type: "item",

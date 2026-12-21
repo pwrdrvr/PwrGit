@@ -113,15 +113,36 @@ also reduced status cost when the work involved only a subset of manifests.
 
 ## Bulk sync change detection
 
-Bulk Try Pull (`soft-pull`) and scheduled bulk sync (`automatic: true`, both
-`fetch` and `soft-pull`) read effective configuration and local refs in batches
-and default to targeted active-ref fetches on standard wildcard remotes. Each
-targeted transfer passes `--no-tags --refmap= --stdin` with only active
-worktree upstreams, primary default branches, and fork targets, avoiding
-unrelated remote branches, unreferenced remotes, and tag-advertisement overhead.
-Custom `remote.<name>.fetch` mappings retain Git's ordinary fetch behavior, and
-manual bulk Fetch remains an explicit full remote refresh (all configured
-branches, tag auto-following, and pruning).
+Bulk Try Pull (`soft-pull`), manual **Fetch recent** (`remote:bulkSync` with
+`repoIds`), scheduled bulk sync (`automatic: true`, both `fetch` and
+`soft-pull`), and the worktree header's primary **Fetch** button read effective
+configuration and local refs in batches and default to targeted active-ref
+fetches. Each targeted transfer passes `--no-tags --refmap= --stdin` with only
+watched branches, active worktree upstreams, cached open PR/MR branches
+authored by the signed-in user (bounded at 20 per repository, skipping
+confirmed-absent refs, and structured to accept additional tracked user/bot
+logins), and fork targets (plus primary default branches on non-selection
+callers), avoiding unrelated remote branches, unreferenced remotes, and
+tag-advertisement overhead. Explicit all-worktree callers retain Git's ordinary
+fetch behavior on custom `remote.<name>.fetch` mappings, while bounded
+selections honor configured mappings per head.
+
+Manual bulk **Fetch all** (`remote:bulkSync` without `repoIds`) and explicit
+per-repository / per-remote full fetches (`remote:fetchRepo`, reachable from
+the header Fetch menu's **Fetch all branches**, the repository context menu's
+**Fetch all remotes**, the Remotes section/tab, and the Branches browser)
+remain full remote refreshes (all configured branches, tag auto-following, and
+pruning). To discover newly pushed remote branches without a full pack
+transfer, on-demand **Check remotes** (`remote:discoverBranches`) runs
+`git ls-remote --heads --refs` with zero object transfer and caches only
+advertised branch names and OIDs in memory for 5 minutes per repository
+(bounded LRU). Cmd+K (`RepoSwitcherOverlay`) queries only that in-memory
+name-only cache for the focused repository while typing (zero network/Git
+spawns and zero cross-repo remote fanout) and offers an explicit **Check
+remotes** action scoped strictly to the focused repository. Fetching one
+discovered branch (`remote:fetchBranch`) transfers only that branch's refspec
+and refreshes only matching checkouts (avoiding full-repo worktree scans when
+no checkout tracks the newly fetched branch).
 
 Scheduled bulk Fetch compares local refs before and after transfers (`for-each-ref`
 over `refs/heads`, `refs/remotes`, and `refs/tags` for standard targeted

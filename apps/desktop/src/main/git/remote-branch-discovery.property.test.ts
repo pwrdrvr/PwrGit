@@ -1,0 +1,566 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import fc from "fast-check";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { isMergeQueueBranchName } from "@pwrgit/shared";
+import { CommandBus } from "../command-bus";
+import { openDatabase } from "../persistence/db";
+import { createSystemGit } from "./test-support/system-git";
+import {
+  ADVERTISED_BRANCH_CACHE_TTL_MS,
+  AdvertisedBranchCache,
+  discoverRemoteBranches,
+  fetchSingleRemoteBranch,
+  resolveTrackingDestination,
+  selectUnfetchedAdvertisedBranches
+} from "./remote-branch-discovery";
+import { standardFetchMapping } from "./bulk-fetch-collisions";
+import { registerRemoteHandlers } from "./remote-handlers";
+import { WorktreeOperationQueue } from "./worktree-operation-queue";
+import { AutoFetchCoordinator } from "./auto-fetch-coordinator";
+
+vi.mock("../ipc", () => ({
+  emitEvent: vi.fn()
+}));
+
+const env: NodeJS.ProcessEnv = {
+  ...process.env,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_SYSTEM: "/dev/null",
+  LC_ALL: "C",
+  GIT_TERMINAL_PROMPT: "0",
+  GCM_INTERACTIVE: "Never",
+  GIT_AUTHOR_NAME: "Discovery Test",
+  GIT_AUTHOR_EMAIL: "discovery@example.test",
+  GIT_COMMITTER_NAME: "Discovery Test",
+  GIT_COMMITTER_EMAIL: "discovery@example.test"
+};
+const systemGit = createSystemGit({ env });
+const git = (cwd: string, ...args: string[]): string =>
+  execFileSync("git", ["-C", cwd, ...args], {
+    cwd: tmpdir(),
+    env,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"]
+  }).trim();
+
+const oid = (hex: string): string => hex.padEnd(40, "a").slice(0, 40);
+
+const branchNameArb = fc
+  .array(
+    fc.stringMatching(/^[a-z0-9][a-z0-9-]{0,10}$/),
+    { minLength: 1, maxLength: 3 }
+  )
+  .map((parts) => parts.join("/"));
+
+describe("selectUnfetchedAdvertisedBranches (properties)", () => {
+  it("returns exactly the unfetched, mapped, non-merge-queue remote heads matching query", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(branchNameArb, { minLength: 0, maxLength: 15 }),
+        fc.uniqueArray(branchNameArb, { minLength: 0, maxLength: 15 }),
+        fc.constantFrom("", "codex", "m5", "main", "feature", "a"),
+        fc.integer({ min: 1, max: 20 }),
+        (remoteBranches, localOnlySubset, query, limit) => {
+          const remote = {
+            name: "origin",
+            fetchSpecs: [standardFetchMapping("origin")],
+            standardMapping: true
+          };
+          const heads = new Map<string, string>();
+          remoteBranches.forEach((branch, index) => {
+            heads.set(`refs/heads/${branch}`, oid(index.toString(16)));
+          });
+          // Add a GitHub merge-queue branch that must always be excluded.
+          heads.set("refs/heads/gh-readonly-queue/main/pr-1-abc", oid("f"));
+          const fetchedSet = new Set(
+            localOnlySubset.map((branch) => `refs/remotes/origin/${branch}`)
+          );
+
+          const result = selectUnfetchedAdvertisedBranches({
+            remotes: [{ remote, heads }],
+            localTrackingRefs: fetchedSet,
+            query,
+            limit
+          });
+
+          const expectedAll = remoteBranches
+            .filter(
+              (name) =>
+                !isMergeQueueBranchName(name) &&
+                !fetchedSet.has(`refs/remotes/origin/${name}`)
+            )
+            .sort((a, b) => a.localeCompare(b));
+          const needle = query.trim().toLowerCase();
+          const expectedMatching =
+            needle === ""
+              ? expectedAll
+              : expectedAll.filter((name) =>
+                  `origin/${name}`.toLowerCase().includes(needle)
+                );
+
+          expect(result.unfetchedTotal).toBe(expectedAll.length);
+          expect(result.total).toBe(expectedMatching.length);
+          expect(result.rows.map((row) => row.name)).toEqual(
+            expectedMatching.slice(0, limit)
+          );
+          for (const row of result.rows) {
+            expect(row.trackingRef).toBe(`refs/remotes/origin/${row.name}`);
+            expect(fetchedSet.has(row.trackingRef!)).toBe(false);
+          }
+        }
+      )
+    );
+  });
+
+  it("honors custom positive and negative fetch refspecs", () => {
+    const remote = {
+      name: "origin",
+      fetchSpecs: [
+        "+refs/heads/codex/*:refs/remotes/origin/codex/*",
+        "^refs/heads/codex/private/*"
+      ],
+      standardMapping: false
+    };
+    expect(resolveTrackingDestination(remote, "codex/m5-navigation-traffic")).toBe(
+      "refs/remotes/origin/codex/m5-navigation-traffic"
+    );
+    expect(resolveTrackingDestination(remote, "codex/private/secret")).toBeUndefined();
+    expect(resolveTrackingDestination(remote, "main")).toBeUndefined();
+  });
+});
+
+describe("remote branch discovery & single-branch fetch (real-Git oracle)", () => {
+  let rootDir: string;
+
+  beforeAll(() => {
+    rootDir = mkdtempSync(join(tmpdir(), "pwrgit-discovery-oracle-"));
+  });
+
+  afterAll(() => {
+    rmSync(rootDir, { recursive: true, force: true });
+  });
+
+  function createBareAndClones(name: string) {
+    const base = join(rootDir, name);
+    const bare = join(base, "origin.git");
+    const publisher = join(base, "publisher");
+    const local = join(base, "local");
+    execFileSync("git", ["init", "--bare", bare], { env, stdio: "ignore" });
+    execFileSync("git", ["clone", bare, publisher], { env, stdio: "ignore" });
+    git(publisher, "checkout", "-b", "main");
+    writeFileSync(join(publisher, "README.md"), "initial\n");
+    git(publisher, "add", "README.md");
+    git(publisher, "commit", "-m", "initial");
+    git(publisher, "push", "-u", "origin", "main");
+    git(bare, "symbolic-ref", "HEAD", "refs/heads/main");
+    execFileSync("git", ["clone", bare, local], { env, stdio: "ignore" });
+    return { bare, publisher, local };
+  }
+
+  function pushNewBranch(publisher: string, branch: string, content: string): string {
+    git(publisher, "checkout", "-B", branch, "main");
+    writeFileSync(join(publisher, `${branch.replace(/\//g, "_")}.txt`), content);
+    git(publisher, "add", ".");
+    git(publisher, "commit", "-m", `add ${branch}`);
+    const sha = git(publisher, "rev-parse", "HEAD");
+    git(publisher, "push", "origin", `HEAD:refs/heads/${branch}`);
+    return sha;
+  }
+
+  it("discovers newly pushed origin/codex/m5-navigation-traffic without downloading objects and fetches only that branch", async () => {
+    const { publisher, local } = createBareAndClones("pwragent-repro");
+    const targetSha = pushNewBranch(
+      publisher,
+      "codex/m5-navigation-traffic",
+      "navigation traffic fix\n"
+    );
+    const unrelatedSha = pushNewBranch(
+      publisher,
+      "codex/other-heavy-branch",
+      "unrelated branch content\n"
+    );
+
+    // Precondition: local clone has only origin/main, not the newly pushed branches.
+    const beforeRefs = git(local, "for-each-ref", "--format=%(refname)", "refs/remotes").split("\n");
+    expect(beforeRefs).not.toContain("refs/remotes/origin/codex/m5-navigation-traffic");
+    expect(beforeRefs).not.toContain("refs/remotes/origin/codex/other-heavy-branch");
+
+    // 1. Discover with query: finds codex/m5-navigation-traffic with zero local ref mutations or object transfers.
+    const discovered = await discoverRemoteBranches(systemGit, local, {
+      query: "m5-navigation"
+    });
+    expect(discovered.ok).toBe(true);
+    if (!discovered.ok) return;
+    expect(discovered.value.remotesChecked).toEqual(["origin"]);
+    expect(discovered.value.unfetchedTotal).toBe(2);
+    expect(discovered.value.total).toBe(1);
+    expect(discovered.value.rows).toEqual([
+      {
+        remote: "origin",
+        name: "codex/m5-navigation-traffic",
+        qualifiedName: "origin/codex/m5-navigation-traffic",
+        sourceRef: "refs/heads/codex/m5-navigation-traffic",
+        head: targetSha,
+        trackingRef: "refs/remotes/origin/codex/m5-navigation-traffic"
+      }
+    ]);
+    // Proof that discovery transferred zero objects and wrote zero refs:
+    expect(
+      await systemGit(["cat-file", "-e", targetSha], local)
+    ).toMatchObject({ ok: true, value: { exitCode: 1 } });
+    expect(git(local, "for-each-ref", "--format=%(refname)", "refs/remotes").split("\n")).toEqual(
+      beforeRefs
+    );
+
+    // 2. Single-branch fetch: fetches ONLY codex/m5-navigation-traffic, leaving unrelated branch unfetched.
+    const fetched = await fetchSingleRemoteBranch(systemGit, local, {
+      remote: "origin",
+      branch: "codex/m5-navigation-traffic"
+    });
+    expect(fetched).toEqual({
+      ok: true,
+      value: {
+        remote: "origin",
+        branch: "codex/m5-navigation-traffic",
+        trackingRef: "refs/remotes/origin/codex/m5-navigation-traffic"
+      }
+    });
+    expect(
+      git(local, "rev-parse", "refs/remotes/origin/codex/m5-navigation-traffic")
+    ).toBe(targetSha);
+    // Unrelated branch MUST remain unfetched (sync resource budget preserved).
+    expect(
+      await systemGit(
+        ["show-ref", "--verify", "--quiet", "refs/remotes/origin/codex/other-heavy-branch"],
+        local
+      )
+    ).toMatchObject({ ok: true, value: { exitCode: 1 } });
+    expect(
+      await systemGit(["cat-file", "-e", unrelatedSha], local)
+    ).toMatchObject({ ok: true, value: { exitCode: 1 } });
+
+    // 3. Re-discovering no longer reports codex/m5-navigation-traffic as unfetched.
+    const after = await discoverRemoteBranches(systemGit, local);
+    expect(after.ok).toBe(true);
+    if (!after.ok) return;
+    expect(after.value.rows.map((r) => r.name)).toEqual(["codex/other-heavy-branch"]);
+  });
+
+  it("skips skipFetchAll remotes by default unless explicitly requested", async () => {
+    const { base, local, publisher } = (() => {
+      const setup = createBareAndClones("skip-fetch-all");
+      return { ...setup, base: join(rootDir, "skip-fetch-all") };
+    })();
+    const archiveBare = join(base, "archive.git");
+    execFileSync("git", ["clone", "--bare", join(base, "origin.git"), archiveBare], {
+      env,
+      stdio: "ignore"
+    });
+    git(local, "remote", "add", "archive", archiveBare);
+    git(local, "config", "remote.archive.skipFetchAll", "true");
+    pushNewBranch(publisher, "feature/on-origin", "origin\n");
+    git(publisher, "remote", "add", "archive", archiveBare);
+    git(publisher, "push", "archive", "HEAD:refs/heads/feature/on-archive");
+
+    const all = await discoverRemoteBranches(systemGit, local);
+    expect(all.ok).toBe(true);
+    if (!all.ok) return;
+    expect(all.value.remotesChecked).toEqual(["origin"]);
+    expect(all.value.rows.map((r) => r.qualifiedName)).toEqual(["origin/feature/on-origin"]);
+
+    const explicit = await discoverRemoteBranches(systemGit, local, { remote: "archive" });
+    expect(explicit.ok).toBe(true);
+    if (!explicit.ok) return;
+    expect(explicit.value.remotesChecked).toEqual(["archive"]);
+    expect(explicit.value.rows.some((r) => r.name === "feature/on-archive")).toBe(true);
+  });
+
+  it("returns branch_not_found when single-branch fetch targets an absent remote branch", async () => {
+    const { local } = createBareAndClones("missing-branch");
+    const fetched = await fetchSingleRemoteBranch(systemGit, local, {
+      remote: "origin",
+      branch: "does-not-exist"
+    });
+    expect(fetched.ok).toBe(false);
+    if (fetched.ok) return;
+    expect(fetched.error.code).toBe("branch_not_found");
+  });
+
+  it("agrees with real Git ls-remote minus local refs across generated branch sets", async () => {
+    const { publisher, local } = createBareAndClones("prop-real-git");
+    let seq = 0;
+    await fc.assert(
+      fc.asyncProperty(
+        fc.uniqueArray(
+          fc.stringMatching(/^[a-z0-9]{2,8}$/),
+          { minLength: 1, maxLength: 4 }
+        ),
+        async (names) => {
+          seq += 1;
+          const pushed = names.map((n) => `gen-${seq}/${n}`);
+          for (const branch of pushed) {
+            pushNewBranch(publisher, branch, `gen ${seq} ${branch}\n`);
+          }
+          // Oracle: real Git ls-remote --heads minus local refs/remotes/origin/*.
+          const rawRemote = git(local, "ls-remote", "--heads", "--refs", "origin");
+          const advertised = new Set(
+            rawRemote
+              .split("\n")
+              .filter(Boolean)
+              .map((line) => line.split("\t")[1]!.slice("refs/heads/".length))
+          );
+          const localSet = new Set(
+            git(local, "for-each-ref", "--format=%(refname)", "refs/remotes/origin")
+              .split("\n")
+              .filter(Boolean)
+              .map((ref) => ref.slice("refs/remotes/origin/".length))
+              .filter((name) => name !== "HEAD")
+          );
+          const expectedUnfetched = [...advertised]
+            .filter((name) => !localSet.has(name))
+            .sort((a, b) => a.localeCompare(b));
+
+          const discovered = await discoverRemoteBranches(systemGit, local);
+          expect(discovered.ok).toBe(true);
+          if (!discovered.ok) return;
+          expect(discovered.value.rows.map((r) => r.name)).toEqual(expectedUnfetched);
+
+          // Fetch only the first newly pushed branch and verify only it lands.
+          const pick = pushed[0]!;
+          const fetched = await fetchSingleRemoteBranch(systemGit, local, {
+            remote: "origin",
+            branch: pick
+          });
+          expect(fetched.ok).toBe(true);
+          const localAfter = new Set(
+            git(local, "for-each-ref", "--format=%(refname)", "refs/remotes/origin")
+              .split("\n")
+              .filter(Boolean)
+              .map((ref) => ref.slice("refs/remotes/origin/".length))
+          );
+          expect(localAfter.has(pick)).toBe(true);
+          for (const other of pushed.slice(1)) {
+            expect(localAfter.has(other)).toBe(false);
+          }
+        }
+      ),
+      { numRuns: 5 }
+    );
+  });
+
+  it("wires remote:discoverBranches and remote:fetchBranch (with watch) through handlers and respects profile isolation", async () => {
+    const { publisher, local } = createBareAndClones("handler-wiring");
+    pushNewBranch(publisher, "codex/m5-navigation-traffic", "handler test\n");
+    const db = openDatabase(":memory:");
+    const bus = new CommandBus();
+    const refreshRepoRemoteBranches = vi.fn().mockResolvedValue({ ok: true, value: undefined });
+    const refreshRepoWorktrees = vi.fn().mockResolvedValue(undefined);
+    const refreshWorktrees = vi.fn().mockResolvedValue(undefined);
+    const coordinator = new AutoFetchCoordinator();
+    const recordManualFetch = vi.spyOn(coordinator, "recordManualFetch");
+
+    // Two profiles in the database to verify profile scoping of tracked_branches/events.
+    db.prepare("INSERT INTO profiles (id, name, email) VALUES (?, ?, ?)").run(
+      "profile-a",
+      "A",
+      "a@example.test"
+    );
+    db.prepare("INSERT INTO profiles (id, name, email) VALUES (?, ?, ?)").run(
+      "profile-b",
+      "B",
+      "b@example.test"
+    );
+    db.prepare(
+      "INSERT INTO repos (id, profile_id, name, path) VALUES (?, ?, ?, ?)"
+    ).run("repo-a", "profile-a", "PwrAgent", local);
+    db.prepare(
+      "INSERT INTO repos (id, profile_id, name, path) VALUES (?, ?, ?, ?)"
+    ).run("repo-b", "profile-b", "Other", "/tmp/other");
+
+    registerRemoteHandlers(
+      bus,
+      db,
+      {
+        refreshWorktree: vi.fn(),
+        refreshWorktrees,
+        refreshRepoWorktrees,
+        defaultRef: vi.fn().mockResolvedValue("main")
+      } as unknown as Parameters<typeof registerRemoteHandlers>[2],
+      new WorktreeOperationQueue(),
+      { refreshRepoRemoteBranches } as unknown as Parameters<typeof registerRemoteHandlers>[4],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      coordinator
+    );
+
+    const missingRepo = await bus.dispatch("remote:discoverBranches", {
+      repoId: "no-such-repo"
+    });
+    expect(missingRepo.ok).toBe(false);
+
+    // cachedOnly before any live discovery returns empty immediately without spawning Git.
+    const coldCache = await bus.dispatch("remote:discoverBranches", {
+      repoId: "repo-a",
+      query: "m5-navigation",
+      cachedOnly: true
+    });
+    expect(coldCache).toEqual({
+      ok: true,
+      value: {
+        rows: [],
+        total: 0,
+        unfetchedTotal: 0,
+        remotesChecked: [],
+        failures: [],
+        fromCache: false
+      }
+    });
+
+    // Live discovery populates the per-repo name-only cache.
+    const discovered = await bus.dispatch("remote:discoverBranches", {
+      repoId: "repo-a",
+      query: "m5-navigation"
+    });
+    expect(discovered.ok).toBe(true);
+    if (!discovered.ok) return;
+    expect(discovered.value.fromCache).toBe(false);
+    expect(discovered.value.rows.map((r) => r.name)).toEqual([
+      "codex/m5-navigation-traffic"
+    ]);
+
+    // Subsequent cachedOnly lookup hits the in-memory name-only cache with no Git spawn.
+    const warmCache = await bus.dispatch("remote:discoverBranches", {
+      repoId: "repo-a",
+      query: "navigation",
+      cachedOnly: true
+    });
+    expect(warmCache.ok).toBe(true);
+    if (!warmCache.ok) return;
+    expect(warmCache.value.fromCache).toBe(true);
+    expect(warmCache.value.rows.map((r) => r.name)).toEqual([
+      "codex/m5-navigation-traffic"
+    ]);
+
+    const fetched = await bus.dispatch("remote:fetchBranch", {
+      repoId: "repo-a",
+      remote: "origin",
+      branch: "codex/m5-navigation-traffic",
+      watch: true
+    });
+    expect(fetched).toEqual({
+      ok: true,
+      value: {
+        remote: "origin",
+        branch: "codex/m5-navigation-traffic",
+        trackingRef: "refs/remotes/origin/codex/m5-navigation-traffic",
+        watched: true
+      }
+    });
+    expect(refreshRepoRemoteBranches).toHaveBeenCalledWith("repo-a");
+    // No checkout tracks codex/m5-navigation-traffic: O(1) — zero full-repo worktree scans.
+    expect(refreshRepoWorktrees).not.toHaveBeenCalled();
+    expect(refreshWorktrees).not.toHaveBeenCalled();
+    expect(recordManualFetch).toHaveBeenCalledWith(
+      local,
+      expect.objectContaining({ repoId: "repo-a", clearKnownAbsent: true })
+    );
+    // Fetching removes the branch from the in-memory unfetched cache immediately.
+    const postFetchCache = await bus.dispatch("remote:discoverBranches", {
+      repoId: "repo-a",
+      query: "m5-navigation",
+      cachedOnly: true
+    });
+    expect(postFetchCache.ok && postFetchCache.value.rows).toEqual([]);
+
+    // When a checkout DOES hold a newly fetched branch, only that matching checkout refreshes.
+    pushNewBranch(publisher, "feat/checked-out", "matching worktree\n");
+    db.prepare(
+      "INSERT INTO worktrees (id, repo_id, branch, path, missing) VALUES (?, ?, ?, ?, 0)"
+    ).run("wt-match", "repo-a", "feat/checked-out", "/tmp/wt-match");
+    const fetchedMatching = await bus.dispatch("remote:fetchBranch", {
+      repoId: "repo-a",
+      remote: "origin",
+      branch: "feat/checked-out"
+    });
+    expect(fetchedMatching.ok).toBe(true);
+    expect(refreshRepoWorktrees).not.toHaveBeenCalled();
+    expect(refreshWorktrees).toHaveBeenCalledWith("repo-a", [
+      { id: "wt-match", branch: "feat/checked-out", path: "/tmp/wt-match" }
+    ]);
+
+    // Watch recorded ONLY for repo-a, never leaking to profile-b / repo-b.
+    const watchesA = db
+      .prepare("SELECT remote, branch FROM tracked_branches WHERE repo_id = ?")
+      .all("repo-a");
+    const watchesB = db
+      .prepare("SELECT remote, branch FROM tracked_branches WHERE repo_id = ?")
+      .all("repo-b");
+    expect(watchesA).toEqual([{ remote: "origin", branch: "codex/m5-navigation-traffic" }]);
+    expect(watchesB).toEqual([]);
+    db.close();
+  });
+
+  it("AdvertisedBranchCache enforces TTL expiry, LRU cap, markFetched, and invalidation", () => {
+    let clock = 10_000;
+    const cache = new AdvertisedBranchCache({
+      now: () => clock,
+      ttlMs: ADVERTISED_BRANCH_CACHE_TTL_MS,
+      maxEntries: 2
+    });
+    cache.put("repo-1", undefined, {
+      rows: [
+        {
+          remote: "origin",
+          name: "feat/alpha",
+          qualifiedName: "origin/feat/alpha",
+          sourceRef: "refs/heads/feat/alpha",
+          trackingRef: "refs/remotes/origin/feat/alpha",
+          head: "a".repeat(40)
+        },
+        {
+          remote: "origin",
+          name: "feat/beta",
+          qualifiedName: "origin/feat/beta",
+          sourceRef: "refs/heads/feat/beta",
+          trackingRef: "refs/remotes/origin/feat/beta",
+          head: "b".repeat(40)
+        }
+      ],
+      remotesChecked: ["origin"],
+      failures: []
+    });
+    const hit = cache.get("repo-1", { query: "alpha" });
+    expect(hit?.fromCache).toBe(true);
+    expect(hit?.rows.map((r) => r.name)).toEqual(["feat/alpha"]);
+    expect(hit?.unfetchedTotal).toBe(2);
+
+    cache.markFetched("repo-1", "origin", "feat/alpha");
+    expect(cache.get("repo-1", { query: "alpha" })?.rows).toEqual([]);
+    expect(cache.get("repo-1")?.rows.map((r) => r.name)).toEqual(["feat/beta"]);
+
+    // LRU cap evicts the oldest repo entry when capacity (2) is exceeded.
+    cache.put("repo-2", undefined, { rows: [], remotesChecked: ["origin"], failures: [] });
+    cache.put("repo-3", undefined, { rows: [], remotesChecked: ["origin"], failures: [] });
+    expect(cache.get("repo-1")).toBeNull();
+    expect(cache.get("repo-2")).not.toBeNull();
+    expect(cache.get("repo-3")).not.toBeNull();
+
+    // TTL expiry drops stale entries.
+    clock += ADVERTISED_BRANCH_CACHE_TTL_MS + 1;
+    expect(cache.get("repo-2")).toBeNull();
+
+    // Explicit invalidation clears every scope for that repository.
+    cache.put("repo-4", undefined, { rows: [], remotesChecked: ["origin"], failures: [] });
+    cache.put("repo-4", "origin", { rows: [], remotesChecked: ["origin"], failures: [] });
+    cache.invalidate("repo-4");
+    expect(cache.get("repo-4")).toBeNull();
+    expect(cache.get("repo-4", { remote: "origin" })).toBeNull();
+  });
+});

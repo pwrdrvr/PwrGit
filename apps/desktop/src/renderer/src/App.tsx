@@ -1629,7 +1629,8 @@ export function App() {
                   repoId: selectedRepo.id,
                   repoName: selectedRepo.name,
                   branch: selectedWorktree.branch,
-                  worktreeId: selectedWorktree.id
+                  worktreeId: selectedWorktree.id,
+                  profileId: selectedRepo.profileId
                 }
           }
           onClose={() => setOverlayOpen(false)}

@@ -202,6 +202,7 @@ function MenuStage({ paused }: { paused: boolean }) {
       onTogglePin: noop,
       onMove: noop,
       onFork: noop,
+      onFetchAllRemotes: noop,
       onManageRemotes: noop,
       onWatchedBranches: noop,
       onOpenSetup: noop,

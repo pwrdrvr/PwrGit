@@ -279,4 +279,83 @@ describe("BranchSwitcher", () => {
     await key("Enter");
     expect(guardedSwitchBranch).toHaveBeenCalledWith(expect.objectContaining({ branch: "fix/mark" }));
   });
+
+  it("discovers an unfetched remote branch via Check remotes and fetches only that branch before switching", async () => {
+    bridge.dispatch.mockImplementation((name: string) => {
+      if (name === "branch:list") return Promise.resolve(ok(branches));
+      if (name === "remote:discoverBranches") {
+        return Promise.resolve(
+          ok({
+            rows: [
+              {
+                remote: "origin",
+                name: "codex/m5-navigation-traffic",
+                qualifiedName: "origin/codex/m5-navigation-traffic",
+                sourceRef: "refs/heads/codex/m5-navigation-traffic",
+                head: head("9"),
+                trackingRef: "refs/remotes/origin/codex/m5-navigation-traffic"
+              }
+            ],
+            total: 1,
+            unfetchedTotal: 1,
+            remotesChecked: ["origin"],
+            failures: []
+          })
+        );
+      }
+      if (name === "remote:fetchBranch") {
+        return Promise.resolve(
+          ok({
+            remote: "origin",
+            branch: "codex/m5-navigation-traffic",
+            trackingRef: "refs/remotes/origin/codex/m5-navigation-traffic",
+            watched: false
+          })
+        );
+      }
+      return new Promise(() => undefined);
+    });
+
+    await act(async () => {
+      root.render(
+        <BranchSwitcher
+          repoId="repo-pwragent"
+          worktreeId="wt-1"
+          worktreeLabel="PwrAgent"
+          currentBranch="main"
+          onHeldElsewhere={vi.fn()}
+          onClose={onClose}
+        />
+      );
+    });
+    await flush();
+
+    await type("codex/m5-navigation-traffic");
+    const checkBtn = [...container.querySelectorAll<HTMLButtonElement>(".overlay-empty button")].find(
+      (btn) => btn.textContent?.trim() === "Check remotes"
+    );
+    expect(checkBtn).toBeDefined();
+    await act(async () => checkBtn!.click());
+    await flush();
+
+    expect(bridge.dispatch).toHaveBeenCalledWith("remote:discoverBranches", {
+      repoId: "repo-pwragent",
+      query: "codex/m5-navigation-traffic",
+      force: true
+    });
+    const option = container.querySelector<HTMLElement>('[role="option"]');
+    expect(option?.textContent).toContain("origin/codex/m5-navigation-traffic");
+    expect(option?.textContent).toContain("not fetched");
+
+    await act(async () => option!.click());
+    await flush();
+    expect(bridge.dispatch).toHaveBeenCalledWith("remote:fetchBranch", {
+      repoId: "repo-pwragent",
+      remote: "origin",
+      branch: "codex/m5-navigation-traffic"
+    });
+    expect(guardedSwitchBranch).toHaveBeenCalledWith(
+      expect.objectContaining({ branch: "codex/m5-navigation-traffic" })
+    );
+  });
 });

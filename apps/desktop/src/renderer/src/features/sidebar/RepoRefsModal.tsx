@@ -9,9 +9,11 @@ import {
   changeRequestSigil,
   remoteForgeIdentitiesOf,
   routedRemotes,
+  type DiscoveredRemoteBranch,
   type ForgeKind,
   type LocalBranchSummary,
   type PrSummary,
+  type RemoteBranchDiscoveryResult,
   type RemoteBranchSummary,
   type RemoteSummary,
   type RemoteTagMode,
@@ -91,8 +93,9 @@ import {
 } from "./RepoWorktreeTable";
 import { forkMenuLabel } from "../shell/worktree-menu-items";
 import { CloseGlyph } from "../../lib/CloseGlyph";
-import { SearchGlyph } from "../../lib/SearchGlyph";
 import { EyeGlyph } from "../../lib/EyeGlyph";
+import { RefreshGlyph } from "../../lib/RefreshGlyph";
+import { SearchGlyph } from "../../lib/SearchGlyph";
 import type { TooltipHandle } from "../../lib/useViewportTooltip";
 import {
   indexWatchedLocals,
@@ -553,7 +556,15 @@ function RemoteBranchList({
   onSwitch,
   onPick,
   onReveal,
-  watch
+  watch,
+  refreshKey = 0,
+  fetchingRemote = false,
+  onFetchRemote,
+  discovered = [],
+  discovering = false,
+  onCheckRemote,
+  fetchingBranch = null,
+  onFetchDiscovered
 }: {
   repoId: string;
   repoName: string;
@@ -570,8 +581,19 @@ function RemoteBranchList({
   onPick: (branch: RemoteBranchSummary) => void;
   onReveal: (worktreeId: string) => void;
   watch: WatchControl;
+  refreshKey?: number;
+  fetchingRemote?: boolean;
+  onFetchRemote?: () => void;
+  discovered?: readonly DiscoveredRemoteBranch[];
+  discovering?: boolean;
+  onCheckRemote?: () => void;
+  fetchingBranch?: string | null;
+  onFetchDiscovered?: (
+    branch: DiscoveredRemoteBranch,
+    action: "fetch" | "watch" | "switch" | "worktree"
+  ) => void;
 }) {
-  const search = useRemoteBranchSearch({ repoId, remote, query });
+  const search = useRemoteBranchSearch({ repoId, remote, query, refreshKey });
   const tip = useViewportTooltip();
   return (
     <div className="refs-remote-branches">
@@ -671,9 +693,154 @@ function RemoteBranchList({
           </div>
         );
       })}
-      {search.total === 0 && !search.loading && (
+      {discovered.map((branch) => {
+        const busyThis = fetchingBranch === branch.qualifiedName;
+        const blocked = fetchingBranch !== null && !busyThis;
+        return (
+          <div
+            className="refs-remote-branch refs-remote-branch--unfetched"
+            key={`unfetched:${branch.qualifiedName}`}
+            data-refs-row=""
+            tabIndex={-1}
+          >
+            <span className="refs-pin-slot">
+              <button
+                type="button"
+                className="refs-watch"
+                aria-label={`Fetch and watch ${branch.qualifiedName}`}
+                aria-disabled={busyThis || blocked}
+                {...hoverTooltip(
+                  tip,
+                  `Fetch ${branch.qualifiedName} and watch it for future syncs`
+                )}
+                onClick={() => {
+                  if (busyThis || blocked) return;
+                  onFetchDiscovered?.(branch, "watch");
+                }}
+              >
+                <EyeGlyph filled={false} size={12} />
+              </button>
+            </span>
+            <span className="refs-branch-icon">
+              <BranchGlyph />
+            </span>
+            <div>
+              <span className="refs-branch-name-line">
+                <CopyTarget
+                  value={branch.name}
+                  label={`Copy branch name ${branch.name}`}
+                  hint={`${branch.qualifiedName}\nClick to copy branch name`}
+                  className="refs-copyable-name copyable"
+                  deferForDoubleClick
+                >
+                  <strong>{branch.name}</strong>
+                </CopyTarget>
+                <span className="refs-status refs-status--remote">Not fetched</span>
+              </span>
+              <small>{branch.head.slice(0, 12)}</small>
+            </div>
+            <span className="refs-table__muted">—</span>
+            <RefRowActions
+              primary={
+                <button
+                  type="button"
+                  className="refs-row-action"
+                  aria-busy={busyThis}
+                  aria-disabled={busyThis || blocked}
+                  onClick={() => {
+                    if (busyThis || blocked) return;
+                    onFetchDiscovered?.(branch, "fetch");
+                  }}
+                >
+                  {busyThis ? "Fetching…" : "Fetch"}
+                </button>
+              }
+              secondary={
+                <button
+                  type="button"
+                  className="refs-row-action refs-row-action--quiet"
+                  aria-disabled={busyThis || blocked}
+                  onClick={() => {
+                    if (busyThis || blocked) return;
+                    onFetchDiscovered?.(branch, "worktree");
+                  }}
+                >
+                  New worktree
+                </button>
+              }
+              menu={
+                <RefRowMenu
+                  label={`Actions for ${branch.qualifiedName}`}
+                  items={[
+                    {
+                      type: "item",
+                      label: "Fetch and watch branch",
+                      disabled: busyThis || blocked,
+                      onSelect: () => onFetchDiscovered?.(branch, "watch")
+                    },
+                    ...(focusedWorktree === null
+                      ? []
+                      : [
+                          {
+                            type: "item" as const,
+                            label: "Fetch and switch here",
+                            disabled: busyThis || blocked,
+                            onSelect: () => onFetchDiscovered?.(branch, "switch")
+                          }
+                        ]),
+                    { type: "sep" },
+                    {
+                      type: "item",
+                      label: "Copy branch name",
+                      onSelect: () => void copyText(branch.name)
+                    },
+                    {
+                      type: "item",
+                      label: `Copy ${branch.qualifiedName}`,
+                      onSelect: () => void copyText(branch.qualifiedName)
+                    }
+                  ]}
+                />
+              }
+            />
+          </div>
+        );
+      })}
+      {search.total === 0 && !search.loading && discovered.length === 0 && (
         <div className="refs-browser__empty">
           No fetched branches match this filter.
+          {(onCheckRemote !== undefined || onFetchRemote !== undefined) && (
+            <span className="refs-empty-actions">
+              {onCheckRemote !== undefined && (
+                <button
+                  type="button"
+                  className="refs-empty-link"
+                  aria-busy={discovering}
+                  aria-disabled={discovering || fetchingRemote}
+                  onClick={() => {
+                    if (discovering || fetchingRemote) return;
+                    onCheckRemote();
+                  }}
+                >
+                  {discovering ? `Checking ${remote}…` : `Check ${remote}`}
+                </button>
+              )}
+              {onFetchRemote !== undefined && (
+                <button
+                  type="button"
+                  className="refs-empty-link"
+                  aria-busy={fetchingRemote}
+                  aria-disabled={fetchingRemote || discovering}
+                  onClick={() => {
+                    if (fetchingRemote || discovering) return;
+                    onFetchRemote();
+                  }}
+                >
+                  {fetchingRemote ? `Fetching ${remote}…` : `Fetch ${remote}`}
+                </button>
+              )}
+            </span>
+          )}
         </div>
       )}
       <RefsPageFooter
@@ -966,6 +1133,22 @@ export function RepoRefsModal({
   const [createTagOpen, setCreateTagOpen] = useState(false);
   const [remoteTag, setRemoteTag] = useState<TagSummary | null>(null);
   const [tagEpoch, setTagEpoch] = useState(0);
+  const [remoteEpoch, setRemoteEpoch] = useState(0);
+  const [fetchingRemote, setFetchingRemote] = useState<string | null>(null);
+  const [fetchingBranch, setFetchingBranch] = useState<string | null>(null);
+  const [discovery, setDiscovery] = useState<{
+    scope: string;
+    query: string;
+    loading: boolean;
+    error: string | null;
+    result: RemoteBranchDiscoveryResult | null;
+  }>({
+    scope: "*",
+    query: "",
+    loading: false,
+    error: null,
+    result: null
+  });
   const [tagFilter, setTagFilter] = useState<TagStatusFilter>(initialTagFilter);
   const [tagChecking, setTagChecking] = useState(false);
   const [detailsTag, setDetailsTag] = useState<string | null>(null);
@@ -1101,8 +1284,26 @@ export function RepoRefsModal({
     query,
     // The Remotes tab is not here: it renders its own per-remote list, and its
     // count is the remote count until a query makes `counting` true.
-    enabled: tab === "branches" || counting
+    enabled: tab === "branches" || counting,
+    refreshKey: remoteEpoch
   });
+  useEffect(() => {
+    return subscribe("repo:changed", (event) => {
+      if (
+        event.profileId === repo.profileId &&
+        (event.repoIds === undefined || event.repoIds.includes(repo.id))
+      ) {
+        setRemoteEpoch((value) => value + 1);
+      }
+    });
+  }, [repo.id, repo.profileId]);
+  useEffect(() => {
+    setDiscovery((current) =>
+      current.result === null && current.error === null
+        ? current
+        : { scope: "*", query, loading: false, error: null, result: null }
+    );
+  }, [query]);
   const tagSearch = useTagStatus({
     repoId: repo.id,
     query,
@@ -1464,6 +1665,153 @@ export function RepoRefsModal({
     tagsChanged();
   };
 
+  const fetchRepoRemotes = async (remote?: string): Promise<void> => {
+    if (fetchingRemote !== null) return;
+    setFetchingRemote(remote ?? "*");
+    const fetchUrl =
+      remote === undefined
+        ? undefined
+        : refs.remotes.find((entry) => entry.name === remote)?.fetchUrl;
+    const subject = {
+      repoId: repo.id,
+      ...(remote === undefined
+        ? {}
+        : {
+            remote: {
+              name: remote,
+              ...(fetchUrl === undefined ? {} : { url: fetchUrl })
+            }
+          })
+    };
+    const result = await dispatch("remote:fetchRepo", {
+      repoId: repo.id,
+      ...(remote === undefined ? {} : { remote })
+    });
+    if (!mounted.current) return;
+    setFetchingRemote(null);
+    if (!result.ok) {
+      showErrorToast({
+        title: "Fetch failed",
+        message: result.error.message.split("\n")[0],
+        detail: result.error.message,
+        subject
+      });
+      return;
+    }
+    setDiscovery({ scope: "*", query, loading: false, error: null, result: null });
+    setRemoteEpoch((value) => value + 1);
+    await onRefresh();
+    if (!mounted.current) return;
+    showInfoToast({
+      title: remote === undefined ? "Fetched all remotes" : `Fetched ${remote}`,
+      message: "Remote-tracking branches are up to date.",
+      subject
+    });
+  };
+
+  const checkRemotes = async (remote?: string): Promise<void> => {
+    if (discovery.loading) return;
+    const scope = remote ?? "*";
+    const activeQuery = query;
+    setDiscovery({
+      scope,
+      query: activeQuery,
+      loading: true,
+      error: null,
+      result: null
+    });
+    const result = await dispatch("remote:discoverBranches", {
+      repoId: repo.id,
+      ...(remote === undefined ? {} : { remote }),
+      ...(activeQuery.trim() === "" ? {} : { query: activeQuery.trim() }),
+      force: true
+    });
+    if (!mounted.current) return;
+    if (!result.ok) {
+      setDiscovery({
+        scope,
+        query: activeQuery,
+        loading: false,
+        error: result.error.message.split("\n")[0] ?? "Could not check remotes",
+        result: null
+      });
+      return;
+    }
+    setDiscovery({
+      scope,
+      query: activeQuery,
+      loading: false,
+      error:
+        result.value.failures.length > 0 && result.value.rows.length === 0
+          ? result.value.failures[0]!.message
+          : null,
+      result: result.value
+    });
+  };
+
+  const fetchDiscoveredBranch = async (
+    branch: DiscoveredRemoteBranch,
+    action: "fetch" | "watch" | "switch" | "worktree"
+  ): Promise<void> => {
+    if (fetchingBranch !== null) return;
+    setFetchingBranch(branch.qualifiedName);
+    const result = await dispatch("remote:fetchBranch", {
+      repoId: repo.id,
+      remote: branch.remote,
+      branch: branch.name,
+      ...(action === "watch" ? { watch: true } : {})
+    });
+    if (!mounted.current) return;
+    setFetchingBranch(null);
+    if (!result.ok) {
+      showErrorToast({
+        title: `Couldn't fetch ${branch.qualifiedName}`,
+        message: result.error.message.split("\n")[0],
+        detail: result.error.message,
+        subject: { repoId: repo.id, remote: { name: branch.remote } }
+      });
+      return;
+    }
+    setDiscovery((current) => {
+      if (current.result === null) return current;
+      const rows = current.result.rows.filter(
+        (entry) => entry.qualifiedName !== branch.qualifiedName
+      );
+      return {
+        ...current,
+        result: {
+          ...current.result,
+          rows,
+          total: Math.max(0, current.result.total - 1),
+          unfetchedTotal: Math.max(0, current.result.unfetchedTotal - 1)
+        }
+      };
+    });
+    setRemoteEpoch((value) => value + 1);
+    await onRefresh();
+    if (!mounted.current) return;
+    if (action === "switch") {
+      await switchHere(result.value.trackingRef, branch.name);
+      return;
+    }
+    if (action === "worktree") {
+      onCreateWorktree(branch.name, true, result.value.trackingRef);
+      onClose();
+      return;
+    }
+    showInfoToast({
+      title:
+        action === "watch"
+          ? `Fetched and watching ${branch.qualifiedName}`
+          : `Fetched ${branch.qualifiedName}`,
+      message:
+        action === "watch"
+          ? "This branch will stay updated on future syncs."
+          : "Only this branch was fetched.",
+      subject: { repoId: repo.id, remote: { name: branch.remote } }
+    });
+  };
+
   const removeRemote = async (remote: RemoteSummary): Promise<void> => {
     const confirmed = await confirmDialog({
       title: `Remove remote ${remote.name}?`,
@@ -1519,6 +1867,7 @@ export function RepoRefsModal({
         repoId: repo.id,
         remote: added.value.name
       });
+      setRemoteEpoch((value) => value + 1);
       await onRefresh();
       if (!fetched.ok) {
         showErrorToast({
@@ -1765,6 +2114,26 @@ export function RepoRefsModal({
               }
             />
           </label>
+          {shownTab === "branches" && refs.remotes.length > 0 && (
+            <button
+              type="button"
+              className="refs-row-action refs-row-action--quiet refs-row-action--icon"
+              aria-label="Fetch all remotes"
+              aria-busy={fetchingRemote === "*"}
+              aria-disabled={fetchingRemote !== null}
+              {...hoverTooltip(
+                tip,
+                "Fetch all remotes and prune deleted branches"
+              )}
+              onClick={() => {
+                if (fetchingRemote !== null) return;
+                void fetchRepoRemotes();
+              }}
+            >
+              <RefreshGlyph size={12} />
+              <span>{fetchingRemote === "*" ? "Fetching…" : "Fetch remotes"}</span>
+            </button>
+          )}
           {shownTab !== "tags" &&
             shownTab !== "worktrees" &&
             shownTab !== "watched" && (
@@ -2123,6 +2492,134 @@ export function RepoRefsModal({
                   </div>
                 );
               })}
+              {!statusFiltered &&
+                discovery.scope === "*" &&
+                (discovery.result?.rows ?? []).map((branch) => {
+                  const busyThis = fetchingBranch === branch.qualifiedName;
+                  const blocked = fetchingBranch !== null && !busyThis;
+                  return (
+                    <div
+                      className="refs-table__row refs-table__row--unfetched"
+                      key={`unfetched:${branch.qualifiedName}`}
+                      data-refs-row=""
+                      tabIndex={-1}
+                    >
+                      <div className="refs-table__identity">
+                        <span className="refs-pin-slot">
+                          <button
+                            type="button"
+                            className="refs-watch"
+                            aria-label={`Fetch and watch ${branch.qualifiedName}`}
+                            aria-disabled={busyThis || blocked}
+                            {...hoverTooltip(
+                              tip,
+                              `Fetch ${branch.qualifiedName} and watch it for future syncs`
+                            )}
+                            onClick={() => {
+                              if (busyThis || blocked) return;
+                              void fetchDiscoveredBranch(branch, "watch");
+                            }}
+                          >
+                            <EyeGlyph filled={false} size={12} />
+                          </button>
+                        </span>
+                        <span className="refs-branch-icon">
+                          <BranchGlyph />
+                        </span>
+                        <div>
+                          <span className="refs-branch-name-line">
+                            <CopyTarget
+                              value={branch.name}
+                              label={`Copy branch name ${branch.name}`}
+                              hint={`${branch.qualifiedName}\nClick to copy branch name`}
+                              className="refs-copyable-name copyable"
+                              deferForDoubleClick
+                            >
+                              <strong>{branch.name}</strong>
+                            </CopyTarget>
+                          </span>
+                          <small>{branch.head.slice(0, 12)}</small>
+                        </div>
+                      </div>
+                      <CopyTarget
+                        value={branch.qualifiedName}
+                        label={`Copy remote branch ${branch.qualifiedName}`}
+                        hint={`${branch.qualifiedName}\nClick to copy remote branch`}
+                        className="refs-table__muted refs-copyable-upstream copyable"
+                        deferForDoubleClick
+                      >
+                        <span className="refs-copyable-upstream__text">
+                          {upstreamShorthand(branch.qualifiedName, branch.name, remoteNames)}
+                        </span>
+                      </CopyTarget>
+                      <span className="refs-status refs-status--remote">Not fetched</span>
+                      <span className="refs-table__muted">—</span>
+                      <RefRowActions
+                        primary={
+                          <button
+                            type="button"
+                            className="refs-row-action"
+                            aria-busy={busyThis}
+                            aria-disabled={busyThis || blocked}
+                            onClick={() => {
+                              if (busyThis || blocked) return;
+                              void fetchDiscoveredBranch(branch, "fetch");
+                            }}
+                          >
+                            {busyThis ? "Fetching…" : "Fetch"}
+                          </button>
+                        }
+                        secondary={
+                          <button
+                            type="button"
+                            className="refs-row-action refs-row-action--quiet"
+                            aria-disabled={busyThis || blocked}
+                            onClick={() => {
+                              if (busyThis || blocked) return;
+                              void fetchDiscoveredBranch(branch, "worktree");
+                            }}
+                          >
+                            New worktree
+                          </button>
+                        }
+                        menu={
+                          <RefRowMenu
+                            label={`Actions for ${branch.qualifiedName}`}
+                            items={[
+                              {
+                                type: "item",
+                                label: "Fetch and watch branch",
+                                disabled: busyThis || blocked,
+                                onSelect: () => void fetchDiscoveredBranch(branch, "watch")
+                              },
+                              ...(focusedWorktree === null
+                                ? []
+                                : [
+                                    {
+                                      type: "item" as const,
+                                      label: "Fetch and switch here",
+                                      disabled: busyThis || blocked,
+                                      onSelect: () => void fetchDiscoveredBranch(branch, "switch")
+                                    }
+                                  ]),
+                              { type: "sep" },
+                              {
+                                type: "item",
+                                label: "Copy branch name",
+                                onSelect: () => void copyText(branch.name)
+                              },
+                              {
+                                type: "item",
+                                label: `Copy ${branch.qualifiedName}`,
+                                onSelect: () => void copyText(branch.qualifiedName)
+                              }
+                            ]}
+                          />
+                        }
+                      />
+                    </div>
+                  );
+                })}
               {branches.length === 0 && statusFiltered && q === "" && (
                 <div className="refs-browser__empty">
                   {EMPTY_STATUS[status as Exclude<BranchStatusFilter, "all">]}
@@ -2130,7 +2627,10 @@ export function RepoRefsModal({
               )}
               {branches.length === 0 &&
                 !(statusFiltered && q === "") &&
-                (statusFiltered || !remoteSearch.loading) && (
+                (statusFiltered || !remoteSearch.loading) &&
+                (statusFiltered ||
+                  discovery.scope !== "*" ||
+                  (discovery.result?.rows.length ?? 0) === 0) && (
                 <div className="refs-browser__empty">
                   No matching branches.
                   {/* A fork's PR, or one never fetched, has no branch here to
@@ -2166,6 +2666,35 @@ export function RepoRefsModal({
                       : undefined
                   }
                 />
+              )}
+              {!statusFiltered && refs.remotes.length > 0 && (
+                <div className="refs-discovery-bar">
+                  <span className="refs-discovery-bar__text">
+                    {discovery.loading && discovery.scope === "*"
+                      ? "Checking remotes for unfetched branches…"
+                      : discovery.error !== null && discovery.scope === "*"
+                        ? discovery.error
+                        : discovery.result !== null && discovery.scope === "*"
+                          ? discovery.result.total === 0
+                            ? `Checked ${discovery.result.remotesChecked.join(", ") || "remotes"} · no unfetched branches${q === "" ? "" : ` matching "${query.trim()}"`}.`
+                            : `Found ${discovery.result.total} unfetched ${discovery.result.total === 1 ? "branch" : "branches"} on ${discovery.result.remotesChecked.join(", ")}${discovery.result.rows.length < discovery.result.total ? ` (showing ${discovery.result.rows.length})` : ""}.`
+                          : "Newly pushed remote branches are not fetched automatically."}
+                  </span>
+                  <button
+                    type="button"
+                    className="refs-row-action refs-row-action--quiet"
+                    aria-busy={discovery.loading && discovery.scope === "*"}
+                    aria-disabled={discovery.loading || fetchingRemote !== null}
+                    onClick={() => {
+                      if (discovery.loading || fetchingRemote !== null) return;
+                      void checkRemotes();
+                    }}
+                  >
+                    {discovery.loading && discovery.scope === "*"
+                      ? "Checking remotes…"
+                      : "Check remotes"}
+                  </button>
+                </div>
               )}
             </div>
           )}
@@ -2372,6 +2901,22 @@ export function RepoRefsModal({
                     </div>
                     <div className="refs-remote-card__actions">
                       <span>{remote.branchCount} branches</span>
+                      <button
+                        type="button"
+                        aria-label={`Fetch ${remote.name}`}
+                        aria-busy={fetchingRemote === remote.name}
+                        aria-disabled={fetchingRemote !== null}
+                        {...hoverTooltip(
+                          tip,
+                          `Fetch ${remote.name} and prune deleted branches`
+                        )}
+                        onClick={() => {
+                          if (fetchingRemote !== null) return;
+                          void fetchRepoRemotes(remote.name);
+                        }}
+                      >
+                        {fetchingRemote === remote.name ? "Fetching…" : "Fetch"}
+                      </button>
                       <button onClick={() => setRemoteEditor(remote)}>Edit</button>
                       <button
                         className="is-danger"
@@ -2457,6 +3002,20 @@ export function RepoRefsModal({
                     onPick={createRemoteWorktree}
                     onReveal={reveal}
                     watch={watch}
+                    refreshKey={remoteEpoch}
+                    fetchingRemote={fetchingRemote === remote.name || fetchingRemote === "*"}
+                    onFetchRemote={() => void fetchRepoRemotes(remote.name)}
+                    discovered={
+                      discovery.scope === remote.name
+                        ? (discovery.result?.rows ?? [])
+                        : []
+                    }
+                    discovering={discovery.loading && discovery.scope === remote.name}
+                    onCheckRemote={() => void checkRemotes(remote.name)}
+                    fetchingBranch={fetchingBranch}
+                    onFetchDiscovered={(branch, action) =>
+                      void fetchDiscoveredBranch(branch, action)
+                    }
                   />
                 </section>
               ))}

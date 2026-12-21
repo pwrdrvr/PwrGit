@@ -39,7 +39,18 @@ import { deepenHistory, readShallowBoundaries } from "./shallow-history";
 import { checkRemoteTips, ensureForkParentRemote } from "./auto-remote-check";
 import { fetchButtonBranches, type ButtonFetch } from "./bulk-sync";
 import { classifyAuthFailure } from "./auth-failure";
-import { buttonSelection, reconcileRemoteWatches, watchWrites } from "./sync-selection";
+import {
+  buttonSelection,
+  persistBranchWatch,
+  reconcileRemoteWatches,
+  watchWrites,
+  type TrackedAuthorsForHost
+} from "./sync-selection";
+import {
+  AdvertisedBranchCache,
+  discoverRemoteBranches,
+  fetchSingleRemoteBranch
+} from "./remote-branch-discovery";
 import { manualSyncLabel, withSyncTrigger } from "./sync-audit";
 import { AutomaticSyncPauses } from "./automatic-sync-pauses";
 import {
@@ -305,7 +316,10 @@ export function registerRemoteHandlers(
   ) => Promise<boolean>,
   /** Shared canonical fetch coordinator so explicit Fetch/Pull/Push updates
    *  automatic sync cooldown and clears confirmed-absent ref entries. */
-  fetchCoordinator?: AutoFetchCoordinator
+  fetchCoordinator?: AutoFetchCoordinator,
+  /** Active signed-in user (and any configured tracked users/bots) per forge
+   *  host, so targeted Fetch/Pull includes their cached open-PR branches. */
+  trackedAuthorsForHost?: TrackedAuthorsForHost
 ) {
   // Every long-running remote command reports through one registry: the live
   // status surfaces read it, and the cancel button acts on it.
@@ -313,6 +327,7 @@ export function registerRemoteHandlers(
     emit: (list) => emitEvent("remote:activity", { activities: list }),
     log: (level, message) => logMain(level, "remote", message)
   });
+  const discoveryCache = new AdvertisedBranchCache();
 
   // Not-found and a gone checkout both refuse in the lookup itself, so no
   // handler below can reach git without the check.
@@ -925,7 +940,13 @@ export function registerRemoteHandlers(
       async (git, activity) => {
         let fetched: Result<void>;
         if (bounded) {
-          const input = buttonSelection(db, repo?.profileId ?? "", worktree.repoId, worktree.path);
+          const input = buttonSelection(
+            db,
+            repo?.profileId ?? "",
+            worktree.repoId,
+            worktree.path,
+            trackedAuthorsForHost
+          );
           const batch = await fetchButtonBranches(git, input, activity.signal);
           if (!batch.ok) return batch;
           unavailable = batch.value.unavailable;
@@ -978,6 +999,7 @@ export function registerRemoteHandlers(
       repoId: worktree.repoId,
       clearKnownAbsent: true
     });
+    if (!bounded) discoveryCache.invalidate(worktree.repoId);
     tagChecks.afterSync(worktree.repoId);
     if (!result.ok) return err(sanitizeRemoteError(classifyAuthFailure(result.error)));
     return ok({ remotes: asked, ...(unavailable.length ? { trackingWarning: trackingWarning(unavailable) } : {}) });
@@ -1026,8 +1048,149 @@ export function registerRemoteHandlers(
       repoId: req.repoId,
       clearKnownAbsent: true
     });
+    discoveryCache.invalidate(req.repoId);
     tagChecks.afterSync(req.repoId);
     return ok(null);
+  });
+
+  bus.register("remote:discoverBranches", async (req) => {
+    const repo = repoOf(req.repoId);
+    if (repo === null) return err({ ...notFound, message: "repo not found" });
+    if (req.force !== true) {
+      const cached = discoveryCache.get(req.repoId, {
+        ...(req.remote === undefined ? {} : { remote: req.remote }),
+        ...(req.query === undefined ? {} : { query: req.query }),
+        ...(req.limit === undefined ? {} : { limit: req.limit })
+      });
+      if (cached !== null) return ok(cached);
+    }
+    if (req.cachedOnly === true) {
+      return ok({
+        rows: [],
+        total: 0,
+        unfetchedTotal: 0,
+        remotesChecked: [],
+        failures: [],
+        fromCache: false
+      });
+    }
+    const startedAt = Date.now();
+    const result = await withSyncTrigger("remote:discoverBranches", () =>
+      tracked(
+        {
+          kind: "fetch",
+          profileId: repo.profileId,
+          repoId: req.repoId,
+          repoName: repo.name,
+          branch: req.remote === undefined ? "remote branches" : `${req.remote} branches`
+        },
+        "fetch",
+        (git, activity) =>
+          discoverRemoteBranches(git, repo.path, {
+            ...(req.remote === undefined ? {} : { remote: req.remote }),
+            ...(req.query === undefined ? {} : { query: req.query }),
+            ...(req.limit === undefined ? {} : { limit: req.limit }),
+            includeAllUnfetched: true,
+            signal: activity.signal
+          })
+      )
+    );
+    if (!result.ok) return err(sanitizeRemoteError(classifyAuthFailure(result.error)));
+    const { allUnfetched, ...response } = result.value;
+    if (allUnfetched !== undefined && response.remotesChecked.length > 0) {
+      discoveryCache.put(req.repoId, req.remote, {
+        rows: allUnfetched,
+        remotesChecked: response.remotesChecked,
+        failures: response.failures
+      });
+    }
+    logMain(
+      "info",
+      "remote",
+      `discovered ${response.unfetchedTotal} unfetched branch(es) across ${response.remotesChecked.join(", ") || "no remotes"} for ${repo.path} (${seconds(startedAt)})`
+    );
+    return ok({ ...response, fromCache: false });
+  });
+
+  bus.register("remote:fetchBranch", async (req) => {
+    const repo = repoOf(req.repoId);
+    if (repo === null) return err({ ...notFound, message: "repo not found" });
+    const startedAt = Date.now();
+    const fetched = await withSyncTrigger("remote:fetchBranch", () =>
+      tracked(
+        {
+          kind: "fetch",
+          profileId: repo.profileId,
+          repoId: req.repoId,
+          repoName: repo.name,
+          branch: `${req.remote}/${req.branch}`
+        },
+        "fetch",
+        async (git, activity) => {
+          const single = await fetchSingleRemoteBranch(git, repo.path, {
+            remote: req.remote,
+            branch: req.branch,
+            signal: activity.signal
+          });
+          if (single.ok) {
+            activity.setPhase("refresh");
+            await refreshRemoteBranches(req.repoId, "fetch");
+            emitEvent("graph:changed", { repoId: req.repoId });
+          }
+          return single;
+        }
+      )
+    );
+    if (!fetched.ok) return err(sanitizeRemoteError(classifyAuthFailure(fetched.error)));
+    discoveryCache.markFetched(req.repoId, req.remote, req.branch);
+    let watched = false;
+    if (req.watch === true) {
+      await watchWrites.runRepository(req.repoId, async () => {
+        persistBranchWatch(db, req.repoId, repo.profileId, req.remote, req.branch, true);
+      });
+      watched = true;
+    } else {
+      watched =
+        db
+          .prepare(
+            "SELECT 1 FROM tracked_branches WHERE repo_id = ? AND remote = ? AND branch = ? LIMIT 1"
+          )
+          .get(req.repoId, req.remote, req.branch) !== undefined;
+    }
+    logMain(
+      "info",
+      "remote",
+      `fetched ${req.remote}/${req.branch} into ${fetched.value.trackingRef} for ${repo.path} (${seconds(startedAt)})`
+    );
+    refreshIdentity?.(req.repoId);
+    // Avoid scanning every worktree on an 80-worktree repo when fetching a
+    // brand-new branch that no checkout tracks: refresh only matching checkouts,
+    // or all checkouts only if the default branch moved.
+    const defaultRef = await refresher.defaultRef?.(req.repoId, repo.path).catch(() => undefined);
+    if (defaultRef === req.branch || defaultRef === `${req.remote}/${req.branch}`) {
+      refresher.refreshRepoWorktrees(req.repoId);
+    } else {
+      const matchingWorktrees = db
+        .prepare("SELECT id, branch, path FROM worktrees WHERE repo_id = ? AND missing = 0 AND branch = ?")
+        .all(req.repoId, req.branch) as Array<{ id: string; branch: string; path: string }>;
+      if (matchingWorktrees.length > 0) {
+        if (refresher.refreshWorktrees) {
+          void refresher.refreshWorktrees(req.repoId, matchingWorktrees);
+        } else {
+          for (const wt of matchingWorktrees) refresher.refreshWorktree(wt.id);
+        }
+      }
+    }
+    fetchCoordinator?.recordManualFetch(repo.path, {
+      repoId: req.repoId,
+      clearKnownAbsent: true
+    });
+    return ok({
+      remote: fetched.value.remote,
+      branch: fetched.value.branch,
+      trackingRef: fetched.value.trackingRef,
+      watched
+    });
   });
 
   // Older history for a shallow repository. Asked for by a button, never by
@@ -1105,6 +1268,7 @@ export function registerRemoteHandlers(
       return added;
     }));
     if (!result.ok) return result;
+    discoveryCache.invalidate(req.repoId);
     logMain("info", "remote", `added remote ${req.name} to ${repo.path}`);
     // Forced: the remote set is part of the stored identity, and it just
     // changed. Without `force` the freshness gate skips the row and the
@@ -1126,6 +1290,7 @@ export function registerRemoteHandlers(
       addForkParentRemote(execGit, repo.path, parent, req, identity, hostsForRemotes?.())
     );
     if (!result.ok) return result;
+    discoveryCache.invalidate(req.repoId);
     logMain("info", "remote", `added fork parent as ${result.value.name} to ${repo.path}`);
     refreshIdentity?.(req.repoId, { force: true });
     refresher.refreshRepoWorktrees(req.repoId);
@@ -1177,6 +1342,7 @@ export function registerRemoteHandlers(
       return updated;
     }));
     if (!result.ok) return result;
+    discoveryCache.invalidate(req.repoId);
     logMain(
       "info",
       "remote",
@@ -1279,6 +1445,7 @@ export function registerRemoteHandlers(
       return removed;
     }));
     if (!result.ok) return result;
+    discoveryCache.invalidate(req.repoId);
     logMain("info", "remote", `removed remote ${req.remote} from ${repo.path}`);
     // Its published tags, Keep-local decisions, publisher choice and fork sync
     // opt-out go too: a remote re-added under this name may be another repository.
@@ -1569,14 +1736,24 @@ export function registerRemoteHandlers(
               pullFastForward(activityGit(activity, undefined), path, reportPhase, {
                 signal,
                 fetchSelection: async (git, tracking) => {
-                  const input = buttonSelection(db, repo?.profileId ?? "", worktree.repoId, path);
-                  const { tracked, activity: recent, focusedPath } = input.selection!;
+                  const input = buttonSelection(
+                    db,
+                    repo?.profileId ?? "",
+                    worktree.repoId,
+                    path,
+                    trackedAuthorsForHost
+                  );
+                  const { tracked, authored, activity: recent, focusedPath } = input.selection!;
                   if (!tracking) {
                     if (!tracked.length) return null;
                     // Do not synthesize a remote for a local, absent or
                     // ambiguous upstream. Watches are independently named.
                     input.selection = { tracked, activity: new Map() };
-                  } else if (!tracked.length && (recent.size === 0 || (recent.size === 1 && recent.has(focusedPath!)))) {
+                  } else if (
+                    !tracked.length &&
+                    !(authored && authored.length > 0) &&
+                    (recent.size === 0 || (recent.size === 1 && recent.has(focusedPath!)))
+                  ) {
                     return null;
                   }
                   const fetched = await fetchButtonBranches(git, input, signal, tracking);

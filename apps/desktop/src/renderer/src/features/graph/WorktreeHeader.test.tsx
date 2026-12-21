@@ -856,9 +856,9 @@ describe("WorktreeHeader offers SSH when Git had no HTTPS credential", () => {
     container.querySelector('[role="dialog"]');
   /** By position, not name: a busy button's label is "Fetching…" and so on. */
   const button = (label: "Fetch" | "Pull" | "Push"): HTMLButtonElement | null =>
-    container.querySelectorAll<HTMLButtonElement>(".wt-actions > .wt-btn")[
-      ["Fetch", "Pull", "Push"].indexOf(label)
-    ] ?? null;
+    container.querySelectorAll<HTMLButtonElement>(
+      ".wt-actions .wt-btn:not(.wt-split__caret):not(.wt-fetch-split__caret)"
+    )[["Fetch", "Pull", "Push"].indexOf(label)] ?? null;
 
   /** Answer the named commands; anything else never settles. */
   const answer = (replies: Record<string, () => Promise<unknown>>): void => {
@@ -4050,5 +4050,40 @@ describe("gh default chip", () => {
   it("says nothing once a default is set", async () => {
     await renderWith(null);
     expect(container.querySelector(".discovery-gh-chip")).toBeNull();
+  });
+});
+
+describe("Fetch split menu", () => {
+  it("keeps primary Fetch targeted and offers Fetch all branches via remote:fetchRepo", async () => {
+    bridge.dispatch.mockImplementation((name: string) => {
+      if (name === "remote:activities") return Promise.resolve(ok([]));
+      if (name === "remote:fetch") return Promise.resolve(ok({ remotes: ["origin"] }));
+      if (name === "remote:fetchRepo") return Promise.resolve(ok(null));
+      return new Promise(() => undefined);
+    });
+    await act(async () => {
+      root.render(<WorktreeHeader repo={repo} worktree={worktree} state={null} />);
+    });
+
+    const fetchBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Fetch"]');
+    expect(fetchBtn).not.toBeNull();
+    await act(async () => fetchBtn!.click());
+    expect(bridge.dispatch).toHaveBeenCalledWith("remote:fetch", {
+      worktreeId: worktree.id,
+      activeBranches: true
+    });
+
+    const caret = container.querySelector<HTMLButtonElement>('button[aria-label="Fetch options"]');
+    expect(caret).not.toBeNull();
+    await act(async () => caret!.click());
+    const menuItems = [...document.querySelectorAll<HTMLElement>('.pop-menu [role="menuitem"]')];
+    expect(menuItems.map((el) => el.textContent)).toEqual([
+      expect.stringContaining("Fetch active and watched branches"),
+      expect.stringContaining("Fetch all branches")
+    ]);
+    await act(async () => menuItems[1]!.click());
+    expect(bridge.dispatch).toHaveBeenCalledWith("remote:fetchRepo", {
+      repoId: repo.id
+    });
   });
 });
