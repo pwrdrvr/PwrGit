@@ -17,6 +17,7 @@ import {
 } from "electron";
 import {
   GENERAL_DEFAULTS,
+  canonicalForgeHostname,
   err,
   isAppearanceTheme,
   MANAGED_GIT_TRACK_DEFAULT,
@@ -1499,7 +1500,18 @@ if (!gotSingleInstanceLock) {
       () => settings.get().general?.tagCheckAfterSync ?? GENERAL_DEFAULTS.tagCheckAfterSync
     );
     const autoFetchCoordinator = new AutoFetchCoordinator();
-    const { tipChecker: remoteTipChecker, readOriginHead } = registerRemoteHandlers(
+    // Active signed-in forge account per host (structured as a list so future
+    // user-configured tracked accounts / bot personas append cleanly here).
+    const trackedAuthorsForHost = (host: string): readonly string[] => {
+      const canonical = canonicalForgeHostname(host) ?? host.trim().toLowerCase();
+      const login = forgeHostsView.rows().find((row) => row.host === canonical)?.account;
+      return login === undefined ? [] : [login];
+    };
+    const {
+      tipChecker: remoteTipChecker,
+      readOriginHead,
+      invalidateDiscoveryCache
+    } = registerRemoteHandlers(
       bus,
       db,
       refresher,
@@ -1517,7 +1529,8 @@ if (!gotSingleInstanceLock) {
       () => BrowserWindow.getFocusedWindow() !== null,
       (repoId, candidates) =>
         identityService.ensureRemoteIdentities(repoId, candidates),
-      autoFetchCoordinator
+      autoFetchCoordinator,
+      trackedAuthorsForHost
     );
     const forkService = new ForkService(
       execGit,
@@ -1549,7 +1562,9 @@ if (!gotSingleInstanceLock) {
         readIdentity: (repoId) => identityService.read([repoId]).get(repoId),
         hostsForRemotes: () => forgeHosts.overrides(),
         ensureRemoteIdentities: (repoId, candidates) =>
-          identityService.ensureRemoteIdentities(repoId, candidates)
+          identityService.ensureRemoteIdentities(repoId, candidates),
+        trackedAuthorsForHost,
+        onRemoteRefsChanged: invalidateDiscoveryCache
       },
       autoFetchCoordinator,
       remoteTipChecker
@@ -1636,6 +1651,7 @@ if (!gotSingleInstanceLock) {
         // A fetched head is a new remote-tracking ref; index it so ⌘K and the
         // refs browser find the branch rather than the bare change request.
         onHeadFetched: async (repoId) => {
+          invalidateDiscoveryCache(repoId);
           await indexer.refreshRepoRemoteBranches(repoId);
         }
       }

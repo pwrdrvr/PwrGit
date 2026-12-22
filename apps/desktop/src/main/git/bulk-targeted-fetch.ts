@@ -371,6 +371,31 @@ export function planTargetedRemoteRefs(
     }
   }
 
+  // 3b. Open PR/MR branches authored by the current user (or any configured
+  // tracked user/bot login). Batched into the same per-remote targeted fetch;
+  // skips refs confirmed absent so recently deleted PR branches never cascade,
+  // and never claims a destination already owned by explicit watches, required
+  // Pull routes, active worktrees, or fork targets.
+  if (selection?.authored && selection.authored.length > 0) {
+    const claimedDestinations = new Set<string>();
+    for (const targets of targetsByRemote.values()) {
+      for (const { destination } of targets.values()) {
+        claimedDestinations.add(destination);
+      }
+    }
+    for (const { remote: remoteName, branch } of selection.authored) {
+      const remote = eligibleByName.get(remoteName);
+      if (remote === undefined || ordinary.has(remoteName)) continue;
+      const source = `${HEADS}${branch}`;
+      if (!isSafeHeadRef(source)) continue;
+      if (knownAbsentRefs?.get(remoteName)?.has(source) === true) continue;
+      const destination = destinationFor(remote, source);
+      if (!destination || claimedDestinations.has(destination)) continue;
+      claimedDestinations.add(destination);
+      addBranch(remoteName, branch);
+    }
+  }
+
   // Never let two sources (including two custom remotes) race to own
   // the same destination, or let the last writer win in a later batch.
   const destinations = new Set<string>();

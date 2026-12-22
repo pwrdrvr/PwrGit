@@ -3872,6 +3872,17 @@ a.forge-chip:focus-visible {
 .overlay-result .pin.is-pinned {
   opacity: 1;
 }
+.overlay-result .refs-watch {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  opacity: 0.72;
+}
+.overlay-result:hover .refs-watch,
+.overlay-result.is-selected .refs-watch,
+.overlay-result .refs-watch:focus-visible {
+  opacity: 1;
+}
 /* Keep part of the details available for the name and profile at high zoom. */
 .hit-status {
   flex: 0 0 auto;
@@ -3929,6 +3940,61 @@ a.forge-chip:focus-visible {
   text-align: center;
   font: 500 12.5px/1 var(--font-sans);
   color: var(--text-subtle);
+}
+.overlay-empty__actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.overlay-remote-check {
+  padding: 6px 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+.overlay-remote-check__btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  text-align: left;
+}
+.overlay-remote-check__btn:hover:not(:disabled),
+.overlay-remote-check__btn:focus-visible {
+  background: var(--bg-row-active);
+  color: var(--text-primary);
+}
+.overlay-remote-check__btn:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+.overlay-remote-check__icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+.overlay-remote-check__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 12px/1.2 var(--font-sans);
+  color: var(--text-primary);
+}
+.overlay-remote-check__meta {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 10px/1 var(--font-mono);
+  color: var(--text-muted);
 }
 .overlay-foot {
   display: flex;
@@ -9756,6 +9822,25 @@ a.forge-chip:focus-visible {
   border-radius: var(--radius-sm);
   scroll-margin: 5px;
 }
+.refs-empty-actions {
+  display: inline-flex;
+  gap: 10px;
+  margin-left: 8px;
+}
+.refs-discovery-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font: 500 11px/1.4 var(--font-sans);
+}
+.refs-discovery-bar__text {
+  min-width: 0;
+}
 
 /* Pull / merge requests tab. The actions column matches the branch table's
    so Switch here sits in the same place on both tabs. */
@@ -10291,7 +10376,7 @@ a.forge-chip:focus-visible {
 .wt-header.fit-icons .wt-btn__label {
   display: none;
 }
-.wt-header.fit-icons .wt-btn:not(.wt-split__caret) {
+.wt-header.fit-icons .wt-btn:not(.wt-split__caret):not(.wt-fetch-split__caret) {
   padding: 0;
   width: 32px;
   justify-content: center;
@@ -11106,15 +11191,18 @@ a.forge-chip:focus-visible {
    left one rather than doubling it. The caret keeps its 22px through the
    narrow header, where .wt-btn goes square — two classes outrank it without
    depending on source order. */
-.wt-split {
+.wt-split,
+.wt-fetch-split {
   display: inline-flex;
   flex: 0 0 auto;
 }
-.wt-split .wt-split__main {
+.wt-split .wt-split__main,
+.wt-fetch-split .wt-fetch-split__main {
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
 }
-.wt-split .wt-split__caret {
+.wt-split .wt-split__caret,
+.wt-fetch-split .wt-fetch-split__caret {
   width: 22px;
   padding: 0;
   justify-content: center;
@@ -11123,7 +11211,8 @@ a.forge-chip:focus-visible {
   border-bottom-left-radius: 0;
   color: var(--text-secondary);
 }
-.wt-split .wt-split__caret[aria-expanded="true"] {
+.wt-split .wt-split__caret[aria-expanded="true"],
+.wt-fetch-split .wt-fetch-split__caret[aria-expanded="true"] {
   background: var(--bg-hover-strong);
   color: var(--text-primary);
 }

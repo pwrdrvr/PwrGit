@@ -15,7 +15,7 @@ import { logMain } from "../logs";
 import { withSyncTrigger } from "./sync-audit";
 import { withResourceSource } from "../diagnostics/resource-usage";
 import type { DB } from "../persistence/db";
-import { loadBranchSelections } from "./sync-selection";
+import { loadBranchSelections, type TrackedAuthorsForHost } from "./sync-selection";
 import { foldRefName } from "./bulk-fetch-collisions";
 import { bulkSyncRepositories, type BulkSyncRepoInput } from "./bulk-sync";
 import { execGit, sanitizeGitLogDetail } from "./dugite";
@@ -48,6 +48,11 @@ export type BulkSyncForkSupport = {
     repoId: string,
     candidates: readonly SiblingForkCandidate[]
   ) => Promise<boolean>;
+  /** Active signed-in user (and any configured tracked users/bots) per forge
+   *  host, so targeted fetches include their cached open-PR branches. */
+  trackedAuthorsForHost?: TrackedAuthorsForHost;
+  /** Called whenever bulk sync updated remote-tracking refs for a repository. */
+  onRemoteRefsChanged?: (repoId: string) => void;
 };
 
 type RepoRow = {
@@ -285,7 +290,14 @@ export function registerBulkSyncHandlers(
     // all keeps all worktrees eligible and also includes explicit branches.
     const bounded = automatic || req.repoIds !== undefined || req.mode === "soft-pull";
     if (bounded) {
-      loadBranchSelections(db, req.profileId, repos);
+      loadBranchSelections(
+        db,
+        req.profileId,
+        repos,
+        Date.now(),
+        false,
+        forkSync?.trackedAuthorsForHost
+      );
       if (!automatic && req.repoIds === undefined) {
         for (const repo of repos) repo.selection!.allWorktrees = true;
       }
@@ -388,6 +400,9 @@ export function registerBulkSyncHandlers(
               true
           );
           if (shouldRefreshRemoteState) refreshIdentity?.(repo.id);
+          if (shouldRefreshRemoteState || pushedFork) {
+            forkSync?.onRemoteRefsChanged?.(repo.id);
+          }
           if ((shouldRefreshRemoteState || pushedFork) && indexer !== undefined) {
             try {
               const indexed = await operations.runRepository(repo.id, () =>

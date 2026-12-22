@@ -263,6 +263,7 @@ export function TitleBar({
           row drags the window instead of switching branches. */}
       {switching && worktree !== null && (
         <BranchSwitcher
+          repoId={worktree.repoId}
           worktreeId={worktree.id}
           worktreeLabel={pathLeaf(worktree.path)}
           currentBranch={worktree.branch}

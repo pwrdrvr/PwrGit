@@ -428,14 +428,14 @@ export function registerBranchHandlers(
     // carries what it can and refuses, touching nothing, when it cannot.
     const switchWorktree = (): Promise<Result<{ carried: boolean; left: boolean }>> =>
         req.changes === "merge"
-          ? switchBranchCarryingChanges(execGit, row.path, req.branch).then(
+          ? switchBranchCarryingChanges(execGit, row.path, req.branch, req.trackingRef).then(
               (r) => (r.ok ? ok({ carried: r.value.carried, left: false }) : r)
             )
           : req.changes === "leave"
-            ? switchBranchLeavingChanges(execGit, row.path, req.branch).then(
+            ? switchBranchLeavingChanges(execGit, row.path, req.branch, req.trackingRef).then(
                 (r) => (r.ok ? ok({ carried: false, left: r.value.left }) : r)
               )
-            : switchBranch(execGit, row.path, req.branch).then((r) =>
+            : switchBranch(execGit, row.path, req.branch, req.trackingRef).then((r) =>
                 r.ok ? ok({ carried: false, left: false }) : r
               );
     const result = await (req.changes === "merge" || req.changes === "leave"

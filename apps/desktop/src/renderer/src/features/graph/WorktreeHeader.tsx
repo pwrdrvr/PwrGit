@@ -32,8 +32,10 @@ import type {
   WorktreeState
 } from "@pwrgit/shared";
 import { dispatch, subscribe } from "../../lib/pwrgit";
+import { ChevronGlyph } from "../../lib/ChevronGlyph";
 import { PullGlyph } from "../../lib/PullGlyph";
 import { RefreshGlyph } from "../../lib/RefreshGlyph";
+import { ContextMenu } from "../shell/ContextMenu";
 import { dismissToastKey, showErrorToast, showInfoToast } from "../../lib/toast";
 import {
   remoteActivityPhaseLabel,
@@ -916,6 +918,9 @@ export function WorktreeHeader({
     return () => { active = false; off(); };
   }, [repo.id, worktree.id]);
   const [busy, setBusy] = useState<Busy>(null);
+  const [fetchMenu, setFetchMenu] = useState<{ x: number; y: number } | null>(null);
+  const fetchCaretRef = useRef<HTMLButtonElement>(null);
+  const fetchButtonRef = useRef<HTMLButtonElement>(null);
   const [divergence, setDivergence] = useState<RemoteDivergence | null>(null);
   /** Set while the divergence on screen is against the fork's source rather
    *  than the tracked branch: which ref it compared, and where a rebase then
@@ -1332,6 +1337,15 @@ export function WorktreeHeader({
       ({ remotes, trackingWarning }) =>
         (remotes.length === 0 ? "Fetched" : `Fetched ${remotes.join(" + ")}`) +
           (trackingWarning ? ` · ${trackingWarning}` : ""),
+      "Fetch"
+    );
+  };
+  const onFetchAll = (): void => {
+    void run(
+      "fetch",
+      () => dispatch("remote:fetchRepo", { repoId: repo.id }),
+      { text: "fetched all", tone: "muted" },
+      "Fetched all remotes",
       "Fetch"
     );
   };
@@ -2019,6 +2033,7 @@ export function WorktreeHeader({
       ? behind > 0
       : (shownSource?.behind ?? 0) > 0 ||
         (runs === "sync" && siblingBehind.length > 0);
+  const fetchTrigger = buttonTriggers("fetch", "Fetch active and watched branches");
   const pullTrigger = buttonTriggers(
     "pull",
     runs !== "tracked" && forkChoice === null && seed !== null && split
@@ -2420,26 +2435,93 @@ export function WorktreeHeader({
               .wt-refresh and .ref-fetch-all. aria-disabled says the same thing
               and keeps the button focusable; the guards below make them
               inert. */}
-          <button
-            className="wt-btn"
-            onClick={(event) => {
-              if (running !== null) return;
-              pinStatus("fetch", event.currentTarget);
-              onFetch();
-            }}
-            aria-disabled={running !== null}
-            aria-label={running === "fetch" ? busyLabel("fetch") : "Fetch"}
-            aria-busy={running === "fetch"}
-            /* The tooltip comes from buttonTriggers: a button that carries the status
-               card gets none, because a native tooltip would cover the card
-               it summons. */
-            {...buttonTriggers("fetch", "Fetch")}
-          >
-            <RefreshGlyph />
-            <span className="wt-btn__label">
-              {running === "fetch" ? busyLabel("fetch") : "Fetch"}
-            </span>
-          </button>
+          <div className="wt-fetch-split">
+            <button
+              className="wt-btn wt-fetch-split__main"
+              onClick={(event) => {
+                if (running !== null) return;
+                setFetchMenu(null);
+                pinStatus("fetch", event.currentTarget);
+                onFetch();
+              }}
+              aria-disabled={running !== null}
+              aria-label={running === "fetch" ? busyLabel("fetch") : "Fetch"}
+              aria-busy={running === "fetch"}
+              /* The tooltip comes from buttonTriggers: a button that carries the status
+                 card gets none, because a native tooltip would cover the card
+                 it summons. */
+              {...fetchTrigger}
+              ref={(element) => {
+                fetchButtonRef.current = element;
+                if (fetchTrigger.ref !== undefined) fetchTrigger.ref.current = element;
+              }}
+            >
+              <RefreshGlyph />
+              <span className="wt-btn__label">
+                {running === "fetch" ? busyLabel("fetch") : "Fetch"}
+              </span>
+            </button>
+            <button
+              ref={fetchCaretRef}
+              type="button"
+              className="wt-btn wt-fetch-split__caret"
+              aria-label="Fetch options"
+              aria-haspopup="menu"
+              aria-expanded={fetchMenu !== null}
+              aria-disabled={running !== null}
+              {...hoverTooltip(
+                tip,
+                "Fetch options — active branches or all remote branches"
+              )}
+              onClick={(event) => {
+                if (running !== null) return;
+                tip.hide();
+                const rect = (
+                  event.currentTarget.parentElement ?? event.currentTarget
+                ).getBoundingClientRect();
+                setFetchMenu((current) =>
+                  current === null ? { x: rect.left, y: rect.bottom + 4 } : null
+                );
+              }}
+            >
+              <ChevronGlyph size={10} up={fetchMenu !== null} />
+            </button>
+            {fetchMenu !== null && (
+              <ContextMenu
+                x={fetchMenu.x}
+                y={fetchMenu.y}
+                label="Fetch options"
+                triggerRef={fetchCaretRef}
+                items={[
+                  {
+                    type: "item",
+                    label: "Fetch active and watched branches",
+                    hint: "Current branch, recent worktrees, and watched branches",
+                    onSelect: () => {
+                      if (running !== null) return;
+                      if (fetchButtonRef.current !== null) {
+                        pinStatus("fetch", fetchButtonRef.current);
+                      }
+                      onFetch();
+                    }
+                  },
+                  {
+                    type: "item",
+                    label: "Fetch all branches",
+                    hint: "Discover newly pushed remote branches and prune deleted ones",
+                    onSelect: () => {
+                      if (running !== null) return;
+                      if (fetchButtonRef.current !== null) {
+                        pinStatus("fetch", fetchButtonRef.current);
+                      }
+                      onFetchAll();
+                    }
+                  }
+                ]}
+                onClose={() => setFetchMenu(null)}
+              />
+            )}
+          </div>
 
           {/* On a fork branch the source also carries, Pull is split: the
               button runs the remembered choice, and the arrow offers the

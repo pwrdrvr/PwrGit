@@ -11,6 +11,7 @@ import {
   searchNamesBegin,
   type ChangeRequestLocation,
   type Commit,
+  type DiscoveredRemoteBranch,
   type FileSearchHit,
   type HiddenRepo,
   type RepoSearchHit,
@@ -18,6 +19,8 @@ import {
 } from "@pwrgit/shared";
 import { createAsyncFill } from "../../lib/asyncFill";
 import { BranchGlyph } from "../../lib/BranchGlyph";
+import { EyeGlyph } from "../../lib/EyeGlyph";
+import { showInfoToast } from "../../lib/toast";
 import { copyText } from "../../lib/copyText";
 import {
   currentPlatform,
@@ -151,6 +154,13 @@ export type PaletteItem =
   | { kind: "commit"; commit: Commit }
   | { kind: "file"; hit: FileSearchHit }
   | { kind: "repo"; hit: RepoSearchHit }
+  /** An unfetched remote branch advertised by the focused repository's remotes. */
+  | {
+      kind: "remote-advertised";
+      repoId: string;
+      repoName: string;
+      branch: DiscoveredRemoteBranch;
+    }
   /** A hidden repository the query names in full. Main leaves hidden repos
    *  out of the search entirely, so this is the only way one shows here. */
   | { kind: "hidden"; entry: HiddenRepo }
@@ -161,11 +171,13 @@ export type PaletteItem =
 export const paletteItemName = (item: PaletteItem): string =>
   item.kind === "commit"
     ? item.commit.shortHash
-    : item.kind === "hidden"
-      ? item.entry.name
-      : item.kind === "show-hidden"
-        ? "Show hidden repositories"
-        : item.hit.name;
+    : item.kind === "remote-advertised"
+      ? item.branch.qualifiedName
+      : item.kind === "hidden"
+        ? item.entry.name
+        : item.kind === "show-hidden"
+          ? "Show hidden repositories"
+          : item.hit.name;
 
 const SHOW_HIDDEN_PHRASES = ["show hidden repositories", "hidden repositories"];
 
@@ -188,6 +200,12 @@ function paletteCopyActions(item: PaletteItem | undefined): CopyAction[] {
   }
   if (item.kind === "hidden") {
     return [{ label: "Copy repo path", value: item.entry.path }];
+  }
+  if (item.kind === "remote-advertised") {
+    return [
+      { label: "Copy branch name", value: item.branch.name },
+      { label: `Copy ${item.branch.qualifiedName}`, value: item.branch.qualifiedName }
+    ];
   }
   if (item.kind === "show-hidden") return [];
   const hit = item.hit;
@@ -235,11 +253,13 @@ export const paletteItemKey = (item: PaletteItem): string =>
     ? `commit:${item.commit.hash}`
     : item.kind === "file"
       ? `file:${item.hit.path}`
-      : item.kind === "hidden"
-        ? `hidden:${item.entry.path}`
-        : item.kind === "show-hidden"
-          ? "command:show-hidden"
-          : hitKey(item.hit);
+      : item.kind === "remote-advertised"
+        ? `remote-advertised:${item.repoId}:${item.branch.qualifiedName}`
+        : item.kind === "hidden"
+          ? `hidden:${item.entry.path}`
+          : item.kind === "show-hidden"
+            ? "command:show-hidden"
+            : hitKey(item.hit);
 
 export function selectedPaletteItemIndex(
   items: PaletteItem[],
@@ -256,7 +276,12 @@ export function buildPaletteItems(
   query: string,
   files: FileSearchHit[] = [],
   focusedRepoId: string | null = null,
-  hidden: { entries: HiddenRepo[]; profileName: string } = { entries: [], profileName: "" }
+  hidden: { entries: HiddenRepo[]; profileName: string } = { entries: [], profileName: "" },
+  advertised: {
+    repoId: string;
+    repoName: string;
+    branches: readonly DiscoveredRemoteBranch[];
+  } | null = null
 ): PaletteItem[] {
   // `searchNameKey` is main's and the search SQL's test too: a row main
   // ranked as exactly named must lead here as well, in any script.
@@ -323,16 +348,54 @@ export function buildPaletteItems(
   // other kinds out.
   const repoItems = (hits: RepoSearchHit[]): PaletteItem[] =>
     hits.map((hit) => ({ kind: "repo" as const, hit }));
+  const exactAdvertised: PaletteItem[] = [];
+  const otherAdvertised: PaletteItem[] = [];
+  if (advertised !== null) {
+    const existingRemoteRefs = new Set<string>();
+    const existingRemoteKeys = new Set<string>();
+    for (const hit of results) {
+      if (hit.repoId !== advertised.repoId || hit.kind !== "remote_branch") continue;
+      if (hit.remoteRef !== undefined) existingRemoteRefs.add(hit.remoteRef);
+      if (hit.remoteName !== undefined) {
+        existingRemoteKeys.add(`${hit.remoteName}\0${hit.name}`);
+      }
+    }
+    for (const branch of advertised.branches) {
+      if (
+        (branch.trackingRef !== undefined && existingRemoteRefs.has(branch.trackingRef)) ||
+        existingRemoteKeys.has(`${branch.remote}\0${branch.name}`)
+      ) {
+        continue;
+      }
+      const item: PaletteItem = {
+        kind: "remote-advertised",
+        repoId: advertised.repoId,
+        repoName: advertised.repoName,
+        branch
+      };
+      if (
+        exactName !== "" &&
+        (searchNameKey(branch.name) === exactName ||
+          searchNameKey(branch.qualifiedName) === exactName)
+      ) {
+        exactAdvertised.push(item);
+      } else {
+        otherAdvertised.push(item);
+      }
+    }
+  }
   return [
     ...repoItems(exactRepos),
     ...repoItems(numberedChangeRequests),
     ...repoItems(focusedBranches),
+    ...exactAdvertised,
     ...showHidden,
     ...hiddenExact,
     ...repoItems(begunRepos),
     ...files.map((hit) => ({ kind: "file" as const, hit })),
     ...commits.map((commit) => ({ kind: "commit" as const, commit })),
-    ...repoItems(otherResults)
+    ...repoItems(otherResults),
+    ...otherAdvertised
   ];
 }
 
@@ -459,6 +522,7 @@ export function RepoSwitcherOverlay({
     repoName: string;
     branch: string;
     worktreeId: string;
+    profileId?: string;
   } | null;
   onClose: () => void;
   onPick: (hit: RepoSearchHit) => void;
@@ -483,6 +547,24 @@ export function RepoSwitcherOverlay({
   // palette and Settings can never disagree about what ⌘K searches.
   const [allProfiles, setAllProfiles] = useState<boolean | null>(null);
   const [files, setFiles] = useState<FileSearchHit[]>([]);
+  const [searchEpoch, setSearchEpoch] = useState(0);
+  const [advertisedState, setAdvertisedState] = useState<{
+    repoId: string;
+    query: string;
+    rows: DiscoveredRemoteBranch[];
+    fromCache: boolean;
+    remotesChecked: string[];
+    checkedLive: boolean;
+  } | null>(null);
+  const [discoveringRemotes, setDiscoveringRemotes] = useState(false);
+  const [cacheEpoch, setCacheEpoch] = useState(0);
+  const discoverSeqRef = useRef(0);
+  const latestQueryRef = useRef("");
+  const latestRepoIdRef = useRef<string | null>(null);
+  const [fetchingAdvertised, setFetchingAdvertised] = useState<{
+    key: string;
+    watch: boolean;
+  } | null>(null);
   const [selectedItemKey, setSelectedItemKey] = useState<string | null>(null);
   const [statuses, setStatuses] = useState<Map<string, SearchHitStatus>>(
     () => new Map()
@@ -493,6 +575,7 @@ export function RepoSwitcherOverlay({
   } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const setupCommandRef = useRef<HTMLButtonElement>(null);
+  const remoteCheckRef = useRef<HTMLButtonElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(false);
   useEffect(() => {
@@ -551,6 +634,29 @@ export function RepoSwitcherOverlay({
     () => ({ entries: hidden, profileName: hidden[0]?.profileName ?? "" }),
     [hidden]
   );
+  const trimmedQuery = query.trim();
+  latestQueryRef.current = trimmedQuery;
+  latestRepoIdRef.current = focusedRepoId;
+  const showRemoteCheck =
+    commitContext !== null && trimmedQuery.length >= 2 && hashQuery === null;
+  const activeAdvertised =
+    commitContext !== null &&
+    advertisedState !== null &&
+    advertisedState.repoId === commitContext.repoId &&
+    advertisedState.query === trimmedQuery
+      ? advertisedState
+      : null;
+  const remoteCheckRefreshed =
+    activeAdvertised !== null &&
+    (activeAdvertised.checkedLive || activeAdvertised.fromCache);
+  const advertisedScope = useMemo(() => {
+    if (!showRemoteCheck || commitContext === null) return null;
+    return {
+      repoId: commitContext.repoId,
+      repoName: commitContext.repoName,
+      branches: activeAdvertised?.rows ?? []
+    };
+  }, [activeAdvertised, commitContext, showRemoteCheck]);
   const items = useMemo<PaletteItem[]>(
     () =>
       buildPaletteItems(
@@ -559,9 +665,10 @@ export function RepoSwitcherOverlay({
         query,
         files,
         focusedRepoId,
-        hiddenScope
+        hiddenScope,
+        advertisedScope
       ),
-    [allCommitResults, results, query, files, focusedRepoId, hiddenScope]
+    [allCommitResults, results, query, files, focusedRepoId, hiddenScope, advertisedScope]
   );
   const sel = selectedPaletteItemIndex(items, selectedItemKey);
   const selectedResult = (index: number): boolean => index === sel && (!showSetupCommand || selectedItemKey !== null);
@@ -700,7 +807,51 @@ export function RepoSwitcherOverlay({
     return () => {
       active = false;
     };
-  }, [query, allProfiles, focusedRepoId]);
+  }, [query, allProfiles, focusedRepoId, searchEpoch]);
+
+  // Cached name-only remote branch matches for ONLY the focused repository.
+  // Zero network or Git spawns while typing: live ls-remote runs only when the
+  // user explicitly activates "Check remotes in <repoName>".
+  useEffect(() => {
+    if (focusedRepoId === null || trimmedQuery.length < 2 || hashQuery !== null) {
+      setAdvertisedState(null);
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void dispatch("remote:discoverBranches", {
+        repoId: focusedRepoId,
+        query: trimmedQuery,
+        cachedOnly: true,
+        limit: 20
+      }).then((result) => {
+        if (!active || !result.ok) return;
+        setAdvertisedState((prev) => {
+          // Don't overwrite a fresher explicit check for the exact same query.
+          if (
+            prev !== null &&
+            prev.repoId === focusedRepoId &&
+            prev.query === trimmedQuery &&
+            prev.checkedLive
+          ) {
+            return prev;
+          }
+          return {
+            repoId: focusedRepoId,
+            query: trimmedQuery,
+            rows: result.value.rows,
+            fromCache: result.value.fromCache === true,
+            remotesChecked: result.value.remotesChecked,
+            checkedLive: false
+          };
+        });
+      });
+    }, cacheEpoch > 0 ? 0 : 120);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [focusedRepoId, trimmedQuery, hashQuery, cacheEpoch]);
 
   // Tracked files in the selected worktree. This is the only way into a file
   // that has not changed recently: the app has no file browser, so history and
@@ -787,7 +938,113 @@ export function RepoSwitcherOverlay({
     });
   };
 
+  const checkFocusedRemotes = async (): Promise<void> => {
+    if (commitContext === null || trimmedQuery.length < 2 || discoveringRemotes) return;
+    const seq = ++discoverSeqRef.current;
+    const targetRepoId = commitContext.repoId;
+    const targetQuery = trimmedQuery;
+    setDiscoveringRemotes(true);
+    setBranchError(null);
+    const result = await dispatch("remote:discoverBranches", {
+      repoId: targetRepoId,
+      query: targetQuery,
+      force: true,
+      limit: 20
+    });
+    if (!mounted.current || discoverSeqRef.current !== seq) return;
+    setDiscoveringRemotes(false);
+    // If the user switched repos or kept typing while ls-remote was in flight,
+    // never steal selection or flash a stale error; instead re-query the newly
+    // populated main-process cache for the current query on the same repo.
+    const sameRepo = latestRepoIdRef.current === targetRepoId;
+    const sameQuery = sameRepo && latestQueryRef.current === targetQuery;
+    if (!result.ok) {
+      if (sameQuery) {
+        setBranchError(result.error.message.split("\n")[0] ?? result.error.message);
+      }
+      return;
+    }
+    if (!sameQuery) {
+      if (sameRepo) setCacheEpoch((value) => value + 1);
+      return;
+    }
+    setAdvertisedState({
+      repoId: targetRepoId,
+      query: targetQuery,
+      rows: result.value.rows,
+      fromCache: false,
+      remotesChecked: result.value.remotesChecked,
+      checkedLive: true
+    });
+    if (result.value.failures.length > 0 && result.value.rows.length === 0) {
+      setBranchError(result.value.failures[0]!.message);
+      return;
+    }
+    const first = result.value.rows[0];
+    if (first !== undefined) {
+      setSelectedItemKey(`remote-advertised:${targetRepoId}:${first.qualifiedName}`);
+    }
+  };
+
+  const fetchAdvertisedBranch = async (
+    item: Extract<PaletteItem, { kind: "remote-advertised" }>,
+    watch: boolean
+  ): Promise<void> => {
+    if (fetchingAdvertised !== null) return;
+    const key = paletteItemKey(item);
+    setBranchError(null);
+    setFetchingAdvertised({ key, watch });
+    const result = await dispatch("remote:fetchBranch", {
+      repoId: item.repoId,
+      remote: item.branch.remote,
+      branch: item.branch.name,
+      ...(watch ? { watch: true } : {})
+    });
+    if (!mounted.current) return;
+    setFetchingAdvertised(null);
+    if (!result.ok) {
+      setBranchError(result.error.message.split("\n")[0] ?? result.error.message);
+      return;
+    }
+    setAdvertisedState((prev) =>
+      prev === null
+        ? null
+        : {
+            ...prev,
+            rows: prev.rows.filter(
+              (entry) => entry.qualifiedName !== item.branch.qualifiedName
+            )
+          }
+    );
+    if (watch) {
+      setSearchEpoch((value) => value + 1);
+      showInfoToast({
+        title: `Fetched and watching ${item.branch.qualifiedName}`,
+        message: "Included in future targeted syncs.",
+        subject: { repoId: item.repoId }
+      });
+      return;
+    }
+    onPick({
+      kind: "remote_branch",
+      repoId: item.repoId,
+      name: result.value.branch,
+      path: "",
+      profileId: commitContext?.profileId ?? windowProfile ?? "",
+      profileName: "",
+      worktreeCount: 0,
+      pinned: false,
+      repoName: item.repoName,
+      remoteRef: result.value.trackingRef,
+      remoteName: result.value.remote
+    });
+  };
+
   const pickItem = (item: PaletteItem | undefined): void => {
+    if (item?.kind === "remote-advertised") {
+      void fetchAdvertisedBranch(item, false);
+      return;
+    }
     if (item?.kind === "hidden") {
       void pickHidden(item.entry);
       return;
@@ -896,7 +1153,15 @@ export function RepoSwitcherOverlay({
         const button = resultsRef.current?.querySelector<HTMLButtonElement>(
           ".overlay-result.is-selected .overlay-result__actions"
         );
-        (button ?? inputRef.current)?.focus();
+        if (button !== null && button !== undefined) {
+          button.focus();
+          return;
+        }
+        if (items.length === 0 && showRemoteCheck && remoteCheckRef.current !== null) {
+          remoteCheckRef.current.focus();
+          return;
+        }
+        inputRef.current?.focus();
       } else {
         inputRef.current?.focus();
       }
@@ -918,6 +1183,7 @@ export function RepoSwitcherOverlay({
     if (event.key === "Enter") {
       event.preventDefault();
       if (showSetupCommand && selectedItemKey === null) { onOpenSetup?.(); return; }
+      if (items.length === 0 && showRemoteCheck) { void checkFocusedRemotes(); return; }
       pickItem(items[sel]);
       return;
     }
@@ -1155,6 +1421,66 @@ export function RepoSwitcherOverlay({
                 </div>
               );
             }
+            if (item.kind === "remote-advertised") {
+              const key = paletteItemKey(item);
+              const busyThis = fetchingAdvertised?.key === key;
+              const blocked = fetchingAdvertised !== null && !busyThis;
+              return (
+                <div
+                  key={key}
+                  id={rowId(i)}
+                  role="option"
+                  aria-selected={selectedResult(i)}
+                  aria-busy={busyThis}
+                  aria-disabled={blocked}
+                  tabIndex={-1}
+                  className={`overlay-result overlay-result--remote-advertised${selectedResult(i) ? " is-selected" : ""}`}
+                  onMouseEnter={() => selectItem(i)}
+                  onClick={() => {
+                    if (!blocked && !busyThis) void fetchAdvertisedBranch(item, false);
+                  }}
+                >
+                  <span className="a11y-sr-only">Unfetched remote branch</span>
+                  <span
+                    className="overlay-result__kind"
+                    {...hoverTooltip(tip, "Unfetched remote branch")}
+                  >
+                    <BranchGlyph size={15} />
+                  </span>
+                  <div className="overlay-result__details">
+                    <span className="overlay-result__name">{item.branch.name}</span>
+                    <span className="overlay-result__meta">
+                      {busyThis
+                        ? fetchingAdvertised?.watch
+                          ? "fetching & watching…"
+                          : "fetching…"
+                        : `${item.repoName} · ${item.branch.remote} · not fetched`}
+                    </span>
+                    <span className="overlay-result__profile">
+                      {item.branch.head.slice(0, 7)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="refs-watch"
+                    tabIndex={-1}
+                    aria-label={`Fetch and watch ${item.branch.qualifiedName}`}
+                    aria-disabled={busyThis || blocked}
+                    {...hoverTooltip(
+                      tip,
+                      `Fetch ${item.branch.qualifiedName} and watch it for future syncs`
+                    )}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      if (!busyThis && !blocked) void fetchAdvertisedBranch(item, true);
+                    }}
+                  >
+                    <EyeGlyph filled={false} size={12} />
+                  </button>
+                  {rowActions(item)}
+                </div>
+              );
+            }
             if (item.kind === "hidden" || item.kind === "show-hidden") {
               const hiddenItem = item.kind === "hidden";
               return (
@@ -1363,9 +1689,46 @@ export function RepoSwitcherOverlay({
           )}
         </div>
 
+        {showRemoteCheck && commitContext !== null && (
+          <div className="overlay-remote-check">
+            <button
+              ref={remoteCheckRef}
+              type="button"
+              className="overlay-remote-check__btn"
+              disabled={discoveringRemotes}
+              aria-busy={discoveringRemotes}
+              onClick={() => void checkFocusedRemotes()}
+            >
+              <span className="overlay-remote-check__icon" aria-hidden="true">
+                <BranchGlyph size={14} />
+              </span>
+              <span className="overlay-remote-check__label">
+                {discoveringRemotes
+                  ? `Checking remotes in ${commitContext.repoName}…`
+                  : remoteCheckRefreshed
+                    ? `Refresh remote branches in ${commitContext.repoName}`
+                    : `Check remotes in ${commitContext.repoName}`}
+              </span>
+              <span className="overlay-remote-check__meta">
+                {discoveringRemotes
+                  ? "names only"
+                  : activeAdvertised?.checkedLive && activeAdvertised.rows.length === 0
+                    ? `Checked ${activeAdvertised.remotesChecked.join(", ") || "remotes"} · none unfetched`
+                    : "names only · fetch on select"}
+              </span>
+            </button>
+          </div>
+        )}
+
         <div className="overlay-foot">
           <span>↑↓ navigate</span>
-          <span>↵ open</span>
+          <span>
+            {items[sel]?.kind === "remote-advertised"
+              ? "↵ fetch & open"
+              : items.length === 0 && !showSetupCommand && showRemoteCheck
+                ? "↵ check remotes"
+                : "↵ open"}
+          </span>
           {items.length > 0 && <span>tab actions</span>}
           {items[sel]?.kind === "repo" &&
             canPin(items[sel].hit) && (
@@ -1385,11 +1748,24 @@ export function RepoSwitcherOverlay({
           label={`Copy actions for ${paletteItemName(menu.item)}`}
           triggerRef={menuTriggerRef}
           onClose={closeMenu}
-          items={paletteCopyActions(menu.item).map((action) => ({
-            type: "item",
-            label: action.label,
-            onSelect: () => void copy(menu.item, action)
-          }))}
+          items={[
+            ...(menu.item.kind === "remote-advertised"
+              ? [
+                  {
+                    type: "item" as const,
+                    label: "Fetch and watch branch",
+                    disabled: fetchingAdvertised !== null,
+                    onSelect: () => void fetchAdvertisedBranch(menu.item as Extract<PaletteItem, { kind: "remote-advertised" }>, true)
+                  },
+                  { type: "sep" as const }
+                ]
+              : []),
+            ...paletteCopyActions(menu.item).map((action) => ({
+              type: "item" as const,
+              label: action.label,
+              onSelect: () => void copy(menu.item, action)
+            }))
+          ]}
         />
       )}
     </div>

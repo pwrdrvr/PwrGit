@@ -16,6 +16,7 @@ const ACTIONS = {
   onTogglePin: noop,
   onMove: noop,
   onFork: noop,
+  onFetchAllRemotes: noop,
   onManageRemotes: noop,
   onWatchedBranches: noop,
   onOpenSetup: noop,
@@ -150,6 +151,7 @@ describe("repoMenuItems", () => {
         expect(rest.slice(2)).toEqual([
           ...copies,
           `Fork ${i.forge === "unknown" ? i.name : `${i.owner}/project`}…`,
+          "Fetch all remotes",
           "Manage remotes…",
           "Watched branches…",
           "Repository setup…",

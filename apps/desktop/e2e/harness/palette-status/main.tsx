@@ -144,6 +144,8 @@ const harness = {
           return ok(allProfiles && query === (scene.query ?? "") ? scene.hits : []);
         }
         case "file:search": return ok(scene.file ? [scene.file] : []);
+        case "remote:discoverBranches":
+          return ok({ rows: [], total: 0, unfetchedTotal: 0, remotesChecked: [], failures: [], fromCache: false });
         case "search:branchWorktree": return ok(null);
         case "search:status": {
           const { repoId, worktreeId } = request as Req<"search:status">;

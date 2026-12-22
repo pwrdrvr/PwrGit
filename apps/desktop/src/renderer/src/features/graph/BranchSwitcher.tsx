@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { BranchRef, TrackingChoices, TrackingOption, WorktreeId } from "@pwrgit/shared";
+import type {
+  BranchRef,
+  DiscoveredRemoteBranch,
+  TrackingChoices,
+  TrackingOption,
+  WorktreeId
+} from "@pwrgit/shared";
 import { dispatch } from "../../lib/pwrgit";
 import { useRelativeClock } from "../../lib/useRelativeClock";
 import { ChevronGlyph } from "../../lib/ChevronGlyph";
@@ -54,12 +60,15 @@ function pickHint(option: TrackingOption | undefined): string {
  * Design: `design/Tracking Another Remote - UX Review.dc.html`.
  */
 export function BranchSwitcher({
+  repoId,
   worktreeId,
   worktreeLabel,
   currentBranch,
   onHeldElsewhere,
   onClose
 }: {
+  /** Owning repository id; enables on-demand remote branch discovery and full fetch. */
+  repoId?: string;
   worktreeId: string;
   /** How the dirty confirm names this checkout — its folder, not its branch. */
   worktreeLabel: string;
@@ -76,6 +85,10 @@ export function BranchSwitcher({
   const [sel, setSel] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [discovered, setDiscovered] = useState<DiscoveredRemoteBranch[]>([]);
+  const [checkedRemotes, setCheckedRemotes] = useState<string[] | null>(null);
+  const [discovering, setDiscovering] = useState(false);
+  const [fetchingAll, setFetchingAll] = useState(false);
   /** Per local branch: the remote chosen in its chip. `null` is an explicit
    *  "keep what it tracks", which outranks a search's pick. */
   const [picked, setPicked] = useState<Record<string, Pick | null>>({});
@@ -86,6 +99,14 @@ export function BranchSwitcher({
   const [review, setReview] = useState<{ branch: string; pick: Pick } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const caretRefs = useRef(new Map<string, HTMLButtonElement>());
+  const discoverSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -104,8 +125,12 @@ export function BranchSwitcher({
   );
 
   useEffect(() => {
+    discoverSeqRef.current += 1;
     setSel(0);
     setMenu(null);
+    setDiscovered([]);
+    setCheckedRemotes(null);
+    setDiscovering(false);
   }, [query]);
 
   const pickFor = (row: SwitcherRow): Pick | null => {
@@ -187,15 +212,17 @@ export function BranchSwitcher({
     setReview({ branch: row.ref.name, pick: choice.pick });
   };
 
-  const switchTo = async (target: string): Promise<boolean> => {
+  const switchTo = async (target: string, trackingRef?: string): Promise<boolean> => {
     setBusy(target);
     setError(null);
     const outcome = await guardedSwitchBranch({
       worktreeId: worktreeId as WorktreeId,
       worktreeLabel,
       fromBranch: currentBranch,
-      branch: target
+      branch: target,
+      ...(trackingRef === undefined ? {} : { trackingRef })
     });
+    if (!mountedRef.current) return false;
     setBusy(null);
     if (outcome.kind === "switched") {
       onClose();
@@ -294,7 +321,98 @@ export function BranchSwitcher({
     );
   }
 
-  const selected = rows[sel];
+  const activateDiscovered = async (branch: DiscoveredRemoteBranch): Promise<void> => {
+    if (repoId === undefined || busy !== null) return;
+    setBusy(branch.qualifiedName);
+    setError(null);
+    const fetched = await dispatch("remote:fetchBranch", {
+      repoId,
+      remote: branch.remote,
+      branch: branch.name
+    });
+    if (!mountedRef.current) return;
+    if (!fetched.ok) {
+      setBusy(null);
+      setError(fetched.error.message.split("\n")[0] ?? fetched.error.message);
+      return;
+    }
+    setDiscovered((current) =>
+      current.filter((entry) => entry.qualifiedName !== branch.qualifiedName)
+    );
+    const refreshBranches = (): void => {
+      void dispatch("branch:list", { worktreeId }).then((listed) => {
+        if (mountedRef.current && listed.ok) setBranches(listed.value);
+      });
+    };
+    const hasLocal = (branches ?? []).some(
+      (candidate) => !candidate.isRemote && candidate.name === branch.name
+    );
+    if (hasLocal) {
+      // A local branch already has this short name: review retracking onto the
+      // newly fetched remote tip instead of silently switching to the local head.
+      setBusy(null);
+      refreshBranches();
+      setReview({
+        branch: branch.name,
+        pick: {
+          remote: branch.remote,
+          remoteBranch: branch.name,
+          ref: `${branch.remote}/${branch.name}`
+        }
+      });
+      return;
+    }
+    const switched = await switchTo(branch.name, fetched.value.trackingRef);
+    if (!switched && mountedRef.current) {
+      // Keep the newly fetched branch visible if the user declined dirty switch
+      // or the checkout failed while the picker remained open.
+      refreshBranches();
+    }
+  };
+
+  const checkRemotes = async (): Promise<void> => {
+    if (repoId === undefined || discovering || fetchingAll) return;
+    const seq = ++discoverSeqRef.current;
+    setDiscovering(true);
+    setError(null);
+    const result = await dispatch("remote:discoverBranches", {
+      repoId,
+      ...(query.trim() === "" ? {} : { query: query.trim() }),
+      force: true
+    });
+    if (!mountedRef.current || discoverSeqRef.current !== seq) return;
+    setDiscovering(false);
+    if (!result.ok) {
+      setError(result.error.message.split("\n")[0] ?? result.error.message);
+      return;
+    }
+    setDiscovered(result.value.rows);
+    setCheckedRemotes(result.value.remotesChecked);
+    if (result.value.failures.length > 0 && result.value.rows.length === 0) {
+      setError(result.value.failures[0]!.message);
+    }
+  };
+
+  const fetchAllRemotes = async (): Promise<void> => {
+    if (repoId === undefined || fetchingAll || discovering) return;
+    discoverSeqRef.current += 1;
+    setFetchingAll(true);
+    setError(null);
+    const result = await dispatch("remote:fetchRepo", { repoId });
+    setFetchingAll(false);
+    if (!result.ok) {
+      setError(result.error.message.split("\n")[0] ?? result.error.message);
+      return;
+    }
+    setDiscovered([]);
+    setCheckedRemotes(null);
+    const listed = await dispatch("branch:list", { worktreeId });
+    if (listed.ok) setBranches(listed.value);
+  };
+
+  const totalOptions = rows.length + discovered.length;
+  const selected = sel < rows.length ? rows[sel] : undefined;
+  const selectedDiscovered = sel >= rows.length ? discovered[sel - rows.length] : undefined;
   const menuRow = menu === null ? undefined : rows.find((r) => r.ref.name === menu.branch);
   const menuList = menuRow === undefined ? [] : menuOptions(menuRow);
   const menuSel = Math.max(0, menuList.findIndex((c) => c.pick.ref === menu?.ref));
@@ -356,7 +474,7 @@ export function BranchSwitcher({
               }
               if (e.key === "ArrowDown") {
                 e.preventDefault();
-                setSel((s) => Math.min(s + 1, rows.length - 1));
+                setSel((s) => Math.min(s + 1, Math.max(0, totalOptions - 1)));
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
                 setSel((s) => Math.max(s - 1, 0));
@@ -370,6 +488,9 @@ export function BranchSwitcher({
                 openMenu(selected);
               } else if (e.key === "Enter") {
                 if (selected !== undefined && busy === null) void activate(selected);
+                else if (selectedDiscovered !== undefined && busy === null) {
+                  void activateDiscovered(selectedDiscovered);
+                }
               } else if (e.key === "Escape") {
                 onClose();
               }
@@ -457,9 +578,70 @@ export function BranchSwitcher({
               </div>
             );
           })}
-          {branches !== null && rows.length === 0 && (
+          {discovered.map((branch, index) => {
+            const optionIndex = rows.length + index;
+            const isFetching = busy === branch.qualifiedName;
+            return (
+              <div
+                key={`discovered:${branch.qualifiedName}`}
+                role="option"
+                aria-selected={optionIndex === sel}
+                aria-disabled={busy !== null}
+                className={`overlay-result branch-item${optionIndex === sel ? " is-selected" : ""}`}
+                onMouseEnter={() => setSel(optionIndex)}
+                onClick={() => {
+                  if (busy === null) void activateDiscovered(branch);
+                }}
+              >
+                <span className="branch-item__dot" />
+                <span
+                  className="branch-item__name"
+                  {...hoverTooltip(
+                    tip,
+                    `${branch.qualifiedName} · not fetched locally yet`
+                  )}
+                >
+                  {branch.qualifiedName}
+                </span>
+                <span className="branch-item__grow" />
+                <span className="branch-item__badge">not fetched</span>
+                <span className="branch-item__meta">
+                  {isFetching ? "fetching…" : branch.head.slice(0, 7)}
+                </span>
+              </div>
+            );
+          })}
+          {branches !== null && rows.length === 0 && discovered.length === 0 && (
             <div className="overlay-empty">
-              {query.trim() === "" ? "No branches" : `No branches match "${query}"`}
+              <div>
+                {checkedRemotes !== null
+                  ? `No branches match "${query}" locally or on ${checkedRemotes.join(", ") || "remotes"}`
+                  : query.trim() === ""
+                    ? "No branches"
+                    : `No branches match "${query}"`}
+              </div>
+              {repoId !== undefined && (
+                <div className="overlay-empty__actions">
+                  <button
+                    type="button"
+                    className="refs-row-action"
+                    aria-busy={discovering}
+                    aria-disabled={discovering || fetchingAll}
+                    onClick={() => void checkRemotes()}
+                  >
+                    {discovering ? "Checking remotes…" : "Check remotes"}
+                  </button>
+                  <button
+                    type="button"
+                    className="refs-row-action refs-row-action--quiet"
+                    aria-busy={fetchingAll}
+                    aria-disabled={discovering || fetchingAll}
+                    onClick={() => void fetchAllRemotes()}
+                  >
+                    {fetchingAll ? "Fetching…" : "Fetch all remotes"}
+                  </button>
+                </div>
+              )}
             </div>
           )}
           {branches === null && <div className="overlay-empty">Loading…</div>}
@@ -523,12 +705,27 @@ export function BranchSwitcher({
           <div className="overlay-foot">
             <span>↑↓ navigate</span>
             <span>
-              {selected !== undefined && pickFor(selected) !== null ? "↵ review tracking change" : "↵ switch"}
+              {selectedDiscovered !== undefined
+                ? "↵ fetch & switch"
+                : selected !== undefined && pickFor(selected) !== null
+                  ? "↵ review tracking change"
+                  : "↵ switch"}
             </span>
             {selected !== undefined && selected.alternates.length > 0 && <span>→ other remotes</span>}
+            {repoId !== undefined && (
+              <button
+                type="button"
+                className="refs-empty-link"
+                aria-busy={discovering}
+                aria-disabled={discovering || fetchingAll}
+                onClick={() => void checkRemotes()}
+              >
+                {discovering ? "Checking remotes…" : "Check remotes"}
+              </button>
+            )}
             <span style={{ flex: 1 }} />
             <span>
-              {rows.length} {rows.length === 1 ? "branch" : "branches"}
+              {totalOptions} {totalOptions === 1 ? "branch" : "branches"}
             </span>
           </div>
         )}

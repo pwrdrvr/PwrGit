@@ -21,6 +21,7 @@ import {
 import { announce, movedMessage } from "../../lib/announce";
 import { holdFocus } from "../../lib/holdFocus";
 import { dispatch } from "../../lib/pwrgit";
+import { showErrorToast, showInfoToast } from "../../lib/toast";
 import { ContextMenu, type MenuItem } from "../shell/ContextMenu";
 import { forkMenuLabel } from "../shell/worktree-menu-items";
 import { repoMenuItems } from "./repo-menu-items";
@@ -395,6 +396,24 @@ export function RepoRow({
         onTogglePin: keepingFocus(onToggleRepoPin),
         onMove: (direction) => keepingFocus(() => void onMoveRepo?.(direction))(),
         onFork: onForkRepo,
+        onFetchAllRemotes: () => {
+          void dispatch("remote:fetchRepo", { repoId: repo.id }).then((result) => {
+            if (!result.ok) {
+              showErrorToast({
+                title: "Fetch failed",
+                message: result.error.message.split("\n")[0],
+                detail: result.error.message,
+                subject: { repoId: repo.id }
+              });
+              return;
+            }
+            showInfoToast({
+              title: "Fetched all remotes",
+              message: "Remote-tracking branches are up to date.",
+              subject: { repoId: repo.id }
+            });
+          });
+        },
         onManageRemotes: () => {
           if (!expanded) onToggleExpand();
           setRefsBrowserRequest({ tab: "remotes" });

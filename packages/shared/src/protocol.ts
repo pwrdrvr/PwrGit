@@ -69,6 +69,8 @@ import type {
   PushPublishTarget,
   RemoteActivity,
   RemoteActivityKind,
+  RemoteBranchDiscoveryResult,
+  FetchBranchResult,
   ChangeSet,
   GitOperationKind,
   OperationContinueOutcome,
@@ -1933,6 +1935,9 @@ export interface Commands {
     req: {
       worktreeId: string;
       branch: string;
+      /** Explicit remote-tracking ref (e.g. `refs/remotes/upstream/feat`) to
+       *  create and track unambiguously via `git switch -c <branch> --track <trackingRef>`. */
+      trackingRef?: string;
       changes?: "merge" | "leave";
     };
     res: { carried: boolean; left: boolean };
@@ -2201,6 +2206,41 @@ export interface Commands {
   "remote:fetchRepo": {
     req: { repoId: string; remote?: string; origin?: "add-fork-parent" };
     res: null;
+  };
+  /**
+   * Discover newly pushed remote branches via `ls-remote --heads --refs`
+   * without transferring any Git objects. Returns only advertised heads that
+   * do not yet have a local remote-tracking ref, filtered by optional query.
+   */
+  "remote:discoverBranches": {
+    req: {
+      repoId: string;
+      /** Restrict to one configured remote; omitted checks all non-skipped remotes. */
+      remote?: string;
+      /** Case-insensitive substring matched against `<remote>/<branch>`. */
+      query?: string;
+      /** Maximum rows to return (default 100, capped at 500). */
+      limit?: number;
+      /** Read only from the in-memory name-only cache; never run `ls-remote` or Git. */
+      cachedOnly?: boolean;
+      /** Bypass the cache and re-query the remote via `ls-remote --heads --refs`. */
+      force?: boolean;
+    };
+    res: RemoteBranchDiscoveryResult;
+  };
+  /**
+   * Fetch one remote branch (`+<source>:<destination>`) using `--no-tags
+   * --refmap= --stdin` with case-folding ref-store review, transferring only
+   * that branch's objects. Optionally adds it to watched branches.
+   */
+  "remote:fetchBranch": {
+    req: {
+      repoId: string;
+      remote: string;
+      branch: string;
+      watch?: boolean;
+    };
+    res: FetchBranchResult;
   };
   /**
    * Fetch older history into a shallow repository, from the remote its

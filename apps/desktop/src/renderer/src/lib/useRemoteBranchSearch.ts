@@ -32,7 +32,8 @@ export function useRemoteBranchSearch({
   query,
   remote,
   pageSize = REMOTE_BRANCH_PAGE_SIZE,
-  enabled = true
+  enabled = true,
+  refreshKey = 0
 }: {
   repoId: string;
   query: string;
@@ -41,6 +42,8 @@ export function useRemoteBranchSearch({
   pageSize?: number;
   /** Skip fetching entirely — e.g. while the surface is closed. */
   enabled?: boolean;
+  /** Increment after a fetch or repository change to reload remote branches. */
+  refreshKey?: number;
 }): RemoteBranchSearch {
   const [rows, setRows] = useState<RemoteBranchSummary[]>([]);
   const [total, setTotal] = useState(0);
@@ -107,7 +110,7 @@ export function useRemoteBranchSearch({
     setLoading(true);
     const timer = setTimeout(() => void fetchPage(0, false), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [enabled, fetchPage]);
+  }, [enabled, fetchPage, refreshKey]);
 
   const loadMore = useCallback(() => {
     if (loading) return;

@@ -312,6 +312,7 @@ export async function guardedSwitchBranch({
   worktreeLabel,
   fromBranch,
   branch,
+  trackingRef,
   skipDirtyConfirm = false
 }: {
   worktreeId: WorktreeId;
@@ -321,6 +322,8 @@ export async function guardedSwitchBranch({
   /** The branch being left, for "Leave my changes on <x>". */
   fromBranch: string;
   branch: string;
+  /** Explicit remote-tracking ref to create & track unambiguously. */
+  trackingRef?: string;
   /** Set when the caller has already asked the user where the work goes. A
    *  refusal to overwrite files is still asked about: that is a question the
    *  caller could not have known to ask. */
@@ -349,6 +352,7 @@ export async function guardedSwitchBranch({
   let result = await dispatch("branch:switch", {
     worktreeId,
     branch,
+    ...(trackingRef === undefined ? {} : { trackingRef }),
     ...(changes === undefined ? {} : { changes })
   });
   // A plain switch — "bring my changes" — refused because `branch` has its own
@@ -363,6 +367,7 @@ export async function guardedSwitchBranch({
     result = await dispatch("branch:switch", {
       worktreeId,
       branch,
+      ...(trackingRef === undefined ? {} : { trackingRef }),
       changes: answer
     });
   }
@@ -407,6 +412,7 @@ export async function switchWorktreeToBranch({
   worktreeLabel,
   fromBranch,
   branch,
+  trackingRef,
   onRevealWorktree,
   onRefs
 }: {
@@ -417,6 +423,8 @@ export async function switchWorktreeToBranch({
   /** The branch being left, for "Leave my changes on <x>". */
   fromBranch: string;
   branch: string;
+  /** Explicit remote-tracking ref to create & track unambiguously. */
+  trackingRef?: string;
   onRevealWorktree: (worktreeId: WorktreeId) => void;
   /** Receives a snapshot read during `held` recovery, when one was read. */
   onRefs?: ((refs: RepoRefs) => void) | undefined;
@@ -425,7 +433,8 @@ export async function switchWorktreeToBranch({
     worktreeId,
     worktreeLabel,
     fromBranch,
-    branch
+    branch,
+    ...(trackingRef === undefined ? {} : { trackingRef })
   });
   if (outcome.kind === "switched") return "switched";
   if (outcome.kind === "cancelled") return "cancelled";
