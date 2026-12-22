@@ -161,14 +161,6 @@ export type PaletteItem =
       repoName: string;
       branch: DiscoveredRemoteBranch;
     }
-  /** Explicit name-only remote branch check strictly scoped to the focused repository. */
-  | {
-      kind: "check-remotes";
-      repoId: string;
-      repoName: string;
-      query: string;
-      refreshed: boolean;
-    }
   /** A hidden repository the query names in full. Main leaves hidden repos
    *  out of the search entirely, so this is the only way one shows here. */
   | { kind: "hidden"; entry: HiddenRepo }
@@ -181,13 +173,11 @@ export const paletteItemName = (item: PaletteItem): string =>
     ? item.commit.shortHash
     : item.kind === "remote-advertised"
       ? item.branch.qualifiedName
-      : item.kind === "check-remotes"
-        ? `Check remotes in ${item.repoName}`
-        : item.kind === "hidden"
-          ? item.entry.name
-          : item.kind === "show-hidden"
-            ? "Show hidden repositories"
-            : item.hit.name;
+      : item.kind === "hidden"
+        ? item.entry.name
+        : item.kind === "show-hidden"
+          ? "Show hidden repositories"
+          : item.hit.name;
 
 const SHOW_HIDDEN_PHRASES = ["show hidden repositories", "hidden repositories"];
 
@@ -217,7 +207,7 @@ function paletteCopyActions(item: PaletteItem | undefined): CopyAction[] {
       { label: `Copy ${item.branch.qualifiedName}`, value: item.branch.qualifiedName }
     ];
   }
-  if (item.kind === "show-hidden" || item.kind === "check-remotes") return [];
+  if (item.kind === "show-hidden") return [];
   const hit = item.hit;
   if (hit.kind === "repo") {
     return [
@@ -265,13 +255,11 @@ export const paletteItemKey = (item: PaletteItem): string =>
       ? `file:${item.hit.path}`
       : item.kind === "remote-advertised"
         ? `remote-advertised:${item.repoId}:${item.branch.qualifiedName}`
-        : item.kind === "check-remotes"
-          ? `command:check-remotes:${item.repoId}`
-          : item.kind === "hidden"
-            ? `hidden:${item.entry.path}`
-            : item.kind === "show-hidden"
-              ? "command:show-hidden"
-              : hitKey(item.hit);
+        : item.kind === "hidden"
+          ? `hidden:${item.entry.path}`
+          : item.kind === "show-hidden"
+            ? "command:show-hidden"
+            : hitKey(item.hit);
 
 export function selectedPaletteItemIndex(
   items: PaletteItem[],
@@ -293,8 +281,6 @@ export function buildPaletteItems(
     repoId: string;
     repoName: string;
     branches: readonly DiscoveredRemoteBranch[];
-    offerCheck: boolean;
-    refreshed: boolean;
   } | null = null
 ): PaletteItem[] {
   // `searchNameKey` is main's and the search SQL's test too: a row main
@@ -398,18 +384,6 @@ export function buildPaletteItems(
       }
     }
   }
-  const checkRemotesItem: PaletteItem[] =
-    advertised !== null && advertised.offerCheck
-      ? [
-          {
-            kind: "check-remotes",
-            repoId: advertised.repoId,
-            repoName: advertised.repoName,
-            query: query.trim(),
-            refreshed: advertised.refreshed
-          }
-        ]
-      : [];
   return [
     ...repoItems(exactRepos),
     ...repoItems(numberedChangeRequests),
@@ -421,8 +395,7 @@ export function buildPaletteItems(
     ...files.map((hit) => ({ kind: "file" as const, hit })),
     ...commits.map((commit) => ({ kind: "commit" as const, commit })),
     ...repoItems(otherResults),
-    ...otherAdvertised,
-    ...checkRemotesItem
+    ...otherAdvertised
   ];
 }
 
@@ -602,6 +575,7 @@ export function RepoSwitcherOverlay({
   } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const setupCommandRef = useRef<HTMLButtonElement>(null);
+  const remoteCheckRef = useRef<HTMLButtonElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(false);
   useEffect(() => {
@@ -663,22 +637,26 @@ export function RepoSwitcherOverlay({
   const trimmedQuery = query.trim();
   latestQueryRef.current = trimmedQuery;
   latestRepoIdRef.current = focusedRepoId;
+  const showRemoteCheck =
+    commitContext !== null && trimmedQuery.length >= 2 && hashQuery === null;
+  const activeAdvertised =
+    commitContext !== null &&
+    advertisedState !== null &&
+    advertisedState.repoId === commitContext.repoId &&
+    advertisedState.query === trimmedQuery
+      ? advertisedState
+      : null;
+  const remoteCheckRefreshed =
+    activeAdvertised !== null &&
+    (activeAdvertised.checkedLive || activeAdvertised.fromCache);
   const advertisedScope = useMemo(() => {
-    if (commitContext === null || trimmedQuery.length < 2) return null;
-    const active =
-      advertisedState !== null &&
-      advertisedState.repoId === commitContext.repoId &&
-      advertisedState.query === trimmedQuery
-        ? advertisedState
-        : null;
+    if (!showRemoteCheck || commitContext === null) return null;
     return {
       repoId: commitContext.repoId,
       repoName: commitContext.repoName,
-      branches: active?.rows ?? [],
-      offerCheck: true,
-      refreshed: active !== null && (active.checkedLive || active.fromCache)
+      branches: activeAdvertised?.rows ?? []
     };
-  }, [advertisedState, commitContext, trimmedQuery]);
+  }, [activeAdvertised, commitContext, showRemoteCheck]);
   const items = useMemo<PaletteItem[]>(
     () =>
       buildPaletteItems(
@@ -835,7 +813,7 @@ export function RepoSwitcherOverlay({
   // Zero network or Git spawns while typing: live ls-remote runs only when the
   // user explicitly activates "Check remotes in <repoName>".
   useEffect(() => {
-    if (focusedRepoId === null || trimmedQuery.length < 2) {
+    if (focusedRepoId === null || trimmedQuery.length < 2 || hashQuery !== null) {
       setAdvertisedState(null);
       return;
     }
@@ -873,7 +851,7 @@ export function RepoSwitcherOverlay({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [focusedRepoId, trimmedQuery, cacheEpoch]);
+  }, [focusedRepoId, trimmedQuery, hashQuery, cacheEpoch]);
 
   // Tracked files in the selected worktree. This is the only way into a file
   // that has not changed recently: the app has no file browser, so history and
@@ -1063,10 +1041,6 @@ export function RepoSwitcherOverlay({
   };
 
   const pickItem = (item: PaletteItem | undefined): void => {
-    if (item?.kind === "check-remotes") {
-      void checkFocusedRemotes();
-      return;
-    }
     if (item?.kind === "remote-advertised") {
       void fetchAdvertisedBranch(item, false);
       return;
@@ -1179,7 +1153,15 @@ export function RepoSwitcherOverlay({
         const button = resultsRef.current?.querySelector<HTMLButtonElement>(
           ".overlay-result.is-selected .overlay-result__actions"
         );
-        (button ?? inputRef.current)?.focus();
+        if (button !== null && button !== undefined) {
+          button.focus();
+          return;
+        }
+        if (items.length === 0 && showRemoteCheck && remoteCheckRef.current !== null) {
+          remoteCheckRef.current.focus();
+          return;
+        }
+        inputRef.current?.focus();
       } else {
         inputRef.current?.focus();
       }
@@ -1201,6 +1183,7 @@ export function RepoSwitcherOverlay({
     if (event.key === "Enter") {
       event.preventDefault();
       if (showSetupCommand && selectedItemKey === null) { onOpenSetup?.(); return; }
+      if (items.length === 0 && showRemoteCheck) { void checkFocusedRemotes(); return; }
       pickItem(items[sel]);
       return;
     }
@@ -1498,50 +1481,6 @@ export function RepoSwitcherOverlay({
                 </div>
               );
             }
-            if (item.kind === "check-remotes") {
-              const activeLive =
-                advertisedState !== null &&
-                advertisedState.repoId === item.repoId &&
-                advertisedState.query === item.query &&
-                advertisedState.checkedLive;
-              const liveRemotes = activeLive
-                ? advertisedState.remotesChecked.join(", ") || "remotes"
-                : "";
-              return (
-                <div
-                  key={paletteItemKey(item)}
-                  id={rowId(i)}
-                  role="option"
-                  aria-selected={selectedResult(i)}
-                  aria-busy={discoveringRemotes}
-                  aria-disabled={discoveringRemotes}
-                  tabIndex={-1}
-                  className={`overlay-result overlay-result--command${selectedResult(i) ? " is-selected" : ""}`}
-                  onMouseEnter={() => selectItem(i)}
-                  onClick={() => void checkFocusedRemotes()}
-                >
-                  <span className="a11y-sr-only">Command</span>
-                  <span className="overlay-result__kind" aria-hidden="true">
-                    <BranchGlyph size={15} />
-                  </span>
-                  <span className="overlay-result__name">
-                    {discoveringRemotes
-                      ? `Checking remotes in ${item.repoName}…`
-                      : item.refreshed
-                        ? `Refresh remote branches in ${item.repoName}`
-                        : `Check remotes in ${item.repoName} for "${item.query}"`}
-                  </span>
-                  <span style={{ flex: 1 }} />
-                  <span className="overlay-result__meta">
-                    {discoveringRemotes
-                      ? "names only"
-                      : activeLive && advertisedState.rows.length === 0
-                        ? `Checked ${liveRemotes} · none unfetched`
-                        : "names only · fetch on select"}
-                  </span>
-                </div>
-              );
-            }
             if (item.kind === "hidden" || item.kind === "show-hidden") {
               const hiddenItem = item.kind === "hidden";
               return (
@@ -1750,12 +1689,43 @@ export function RepoSwitcherOverlay({
           )}
         </div>
 
+        {showRemoteCheck && commitContext !== null && (
+          <div className="overlay-remote-check">
+            <button
+              ref={remoteCheckRef}
+              type="button"
+              className="overlay-remote-check__btn"
+              disabled={discoveringRemotes}
+              aria-busy={discoveringRemotes}
+              onClick={() => void checkFocusedRemotes()}
+            >
+              <span className="overlay-remote-check__icon" aria-hidden="true">
+                <BranchGlyph size={14} />
+              </span>
+              <span className="overlay-remote-check__label">
+                {discoveringRemotes
+                  ? `Checking remotes in ${commitContext.repoName}…`
+                  : remoteCheckRefreshed
+                    ? `Refresh remote branches in ${commitContext.repoName}`
+                    : `Check remotes in ${commitContext.repoName}`}
+              </span>
+              <span className="overlay-remote-check__meta">
+                {discoveringRemotes
+                  ? "names only"
+                  : activeAdvertised?.checkedLive && activeAdvertised.rows.length === 0
+                    ? `Checked ${activeAdvertised.remotesChecked.join(", ") || "remotes"} · none unfetched`
+                    : "names only · fetch on select"}
+              </span>
+            </button>
+          </div>
+        )}
+
         <div className="overlay-foot">
           <span>↑↓ navigate</span>
           <span>
             {items[sel]?.kind === "remote-advertised"
               ? "↵ fetch & open"
-              : items[sel]?.kind === "check-remotes"
+              : items.length === 0 && !showSetupCommand && showRemoteCheck
                 ? "↵ check remotes"
                 : "↵ open"}
           </span>

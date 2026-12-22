@@ -10,10 +10,13 @@
 // - Clicking the Watch button fetches and watches ONLY that branch.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ok,
+  type Commit,
   type DiscoveredRemoteBranch,
+  type FileSearchHit,
   type RemoteBranchDiscoveryResult,
   type RepoSearchHit
 } from "@pwrgit/shared";
@@ -60,12 +63,79 @@ describe("buildPaletteItems with advertised remote branches", () => {
     const items = buildPaletteItems([], [fetchedHit], "m5-navigation", [], "repo-pwragent", undefined, {
       repoId: "repo-pwragent",
       repoName: "PwrAgent",
-      branches: [discoveredBranch],
-      offerCheck: true,
-      refreshed: true
+      branches: [discoveredBranch]
     });
     expect(items.some((item) => item.kind === "remote-advertised")).toBe(false);
-    expect(items.map((item) => item.kind)).toEqual(["repo", "check-remotes"]);
+    expect(items.map((item) => item.kind)).toEqual(["repo"]);
+  });
+
+  it("property: never injects synthetic remote-check options into search results", () => {
+    fc.assert(
+      fc.property(
+        fc.string({ minLength: 2, maxLength: 24 }).filter((s) => s.trim().length >= 2),
+        fc.integer({ min: 0, max: 4 }),
+        fc.integer({ min: 0, max: 3 }),
+        fc.integer({ min: 0, max: 3 }),
+        fc.integer({ min: 0, max: 3 }),
+        (query, repoCount, fileCount, commitCount, advertisedCount) => {
+          const hits: RepoSearchHit[] = Array.from({ length: repoCount }, (_, i) => ({
+            kind: "local_branch" as const,
+            repoId: "repo-pwragent",
+            repoName: "PwrAgent",
+            name: `branch-${i}`,
+            path: "/src/PwrAgent",
+            profileId: "work",
+            profileName: "Work",
+            worktreeCount: 1,
+            pinned: false
+          }));
+          const files: FileSearchHit[] = Array.from({ length: fileCount }, (_, i) => ({
+            name: `file-${i}.ts`,
+            path: `src/file-${i}.ts`,
+            dir: "src"
+          }));
+          const commits: Commit[] = Array.from({ length: commitCount }, (_, i) => ({
+            hash: `${String(i).padStart(7, "a")}1234567890abcdef1234567890abcdef123`,
+            shortHash: `${String(i).padStart(7, "a")}`,
+            subject: `Commit ${i}`,
+            parents: [],
+            authorName: "Dev",
+            authorEmail: "dev@example.com",
+            committedAt: "2026-12-20T00:00:00.000Z",
+            isMerge: false
+          }));
+          const advertised: DiscoveredRemoteBranch[] = Array.from(
+            { length: advertisedCount },
+            (_, i) => ({
+              remote: "origin",
+              name: `remote-only-${i}`,
+              qualifiedName: `origin/remote-only-${i}`,
+              sourceRef: `refs/heads/remote-only-${i}`,
+              trackingRef: `refs/remotes/origin/remote-only-${i}`,
+              head: "abcdef1234567890abcdef1234567890abcdef12"
+            })
+          );
+          const items = buildPaletteItems(
+            commits,
+            hits,
+            query,
+            files,
+            "repo-pwragent",
+            undefined,
+            {
+              repoId: "repo-pwragent",
+              repoName: "PwrAgent",
+              branches: advertised
+            }
+          );
+          expect(items).toHaveLength(
+            repoCount + fileCount + commitCount + advertisedCount
+          );
+          expect(items.every((item) => item.kind !== ("check-remotes" as string))).toBe(true);
+        }
+      ),
+      { numRuns: 50 }
+    );
   });
 });
 
@@ -214,10 +284,12 @@ describe("RepoSwitcherOverlay focused-repo remote branch discovery", () => {
     ]);
 
     // Click "Check remotes in PwrAgent" to perform an explicit name-only check.
-    const checkRow = container.querySelector<HTMLElement>(".overlay-result--command")!;
-    expect(checkRow.textContent).toContain("Check remotes in PwrAgent");
+    const checkBtn = container.querySelector<HTMLButtonElement>(".overlay-remote-check__btn")!;
+    expect(checkBtn.textContent).toContain("Check remotes in PwrAgent");
+    expect(container.querySelectorAll(".overlay-result")).toHaveLength(0);
+    expect(container.querySelector(".overlay-foot")?.textContent).toContain("0 results");
     await act(async () => {
-      checkRow.click();
+      checkBtn.click();
     });
 
     expect(dispatch).toHaveBeenCalledWith("remote:discoverBranches", {
@@ -389,9 +461,9 @@ describe("RepoSwitcherOverlay focused-repo remote branch discovery", () => {
 
     // 1. User types "m5" and triggers Check remotes (slow network).
     await typeQuery("m5");
-    const checkRow = container.querySelector<HTMLElement>(".overlay-result--command")!;
+    const checkBtn = container.querySelector<HTMLButtonElement>(".overlay-remote-check__btn")!;
     await act(async () => {
-      checkRow.click();
+      checkBtn.click();
     });
 
     // 2. Before ls-remote finishes, user edits query to "alpha".
@@ -424,5 +496,100 @@ describe("RepoSwitcherOverlay focused-repo remote branch discovery", () => {
     expect(container.textContent).not.toContain("codex/m5-navigation-traffic");
     // No stale error banner.
     expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("keeps Check remotes outside .overlay-result and .overlay-foot counts, hides it for commit hashes, and runs on Enter when results are empty", async () => {
+    const localHit: RepoSearchHit = {
+      kind: "worktree",
+      repoId: "repo-delta",
+      repoName: "delta",
+      worktreeId: "wt-rbac",
+      name: "feat/messaging-rbac-permissions",
+      path: "/src/delta-rbac",
+      profileId: "work",
+      profileName: "Work",
+      worktreeCount: 2,
+      pinned: false
+    };
+    dispatch.mockImplementation((command: string, req: Record<string, unknown>) => {
+      if (command === "repo:hiddenList") return Promise.resolve(ok([]));
+      if (command === "repo:search") {
+        const q = String(req["query"] ?? "");
+        return Promise.resolve(ok(q === "rbac" ? [localHit] : []));
+      }
+      if (command === "file:search") return Promise.resolve(ok([]));
+      if (command === "commit:lookup") return Promise.resolve(ok(null));
+      if (command === "remote:discoverBranches") {
+        return Promise.resolve(
+          ok<RemoteBranchDiscoveryResult>({
+            rows: req["force"] === true ? [discoveredBranch] : [],
+            total: req["force"] === true ? 1 : 0,
+            unfetchedTotal: req["force"] === true ? 1 : 0,
+            remotesChecked: req["force"] === true ? ["origin"] : [],
+            failures: [],
+            fromCache: false
+          })
+        );
+      }
+      return Promise.resolve(ok(null));
+    });
+
+    await act(async () => {
+      root.render(
+        <RepoSwitcherOverlay
+          platform="darwin"
+          commits={[]}
+          commitContext={{
+            repoId: "repo-delta",
+            repoName: "delta",
+            branch: "main",
+            worktreeId: "wt-1",
+            profileId: "work"
+          }}
+          onClose={onClose}
+          onPick={onPick}
+          onPickCommit={() => {}}
+          onPickFile={() => {}}
+          profileCount={1}
+        />
+      );
+    });
+
+    // With one local match, .overlay-result and .overlay-foot reflect ONLY that match.
+    await typeQuery("rbac");
+    const resultNames = Array.from(
+      container.querySelectorAll<HTMLElement>(".overlay-result__name")
+    ).map((el) => el.textContent);
+    expect(resultNames).toEqual(["feat/messaging-rbac-permissions"]);
+    expect(container.querySelectorAll(".overlay-result")).toHaveLength(1);
+    expect(container.querySelector(".overlay-foot")?.textContent).toContain("1 result");
+    expect(container.querySelector(".overlay-remote-check__btn")?.textContent).toContain(
+      "Check remotes in delta"
+    );
+
+    // Commit hash queries hide the remote-check bar and never query remote:discoverBranches.
+    dispatch.mockClear();
+    await typeQuery("2baeb78abcdef1234567890abcdef12345678901");
+    expect(container.querySelector(".overlay-remote-check__btn")).toBeNull();
+    expect(
+      dispatch.mock.calls.filter(([cmd]) => cmd === "remote:discoverBranches")
+    ).toHaveLength(0);
+
+    // With zero local hits, Enter triggers the focused-repo remote check directly.
+    await typeQuery("m5-navigation");
+    expect(container.querySelector(".overlay-foot")?.textContent).toContain("↵ check remotes");
+    const input = container.querySelector<HTMLInputElement>("input")!;
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(dispatch).toHaveBeenCalledWith("remote:discoverBranches", {
+      repoId: "repo-delta",
+      query: "m5-navigation",
+      force: true,
+      limit: 20
+    });
+    expect(
+      container.querySelector(".overlay-result--remote-advertised")?.textContent
+    ).toContain("codex/m5-navigation-traffic");
   });
 });
