@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.84.0 - 2026-12-22
+
+- Remote branches - Use Check remotes to find branches that were just pushed. Fetch the branch you need from the branch switcher, the Branches and Remotes tabs, or the command palette for the focused repository.
+- Sync - Fetch branches for your open pull requests during targeted sync, even when you have no local checkout of those branches.
+- Sidebar - Skip the repository name tooltip when the Project card has room to open.
+- Desktop - Updated Electron to 44.12.2 and Dugite to 3.3.4.
+
 ## v0.83.0 - 2026-12-20
 
 - Repositories - Keep the Project card beside the sidebar so it leaves repository rows visible. Move the pointer into the card without losing it or opening another.
