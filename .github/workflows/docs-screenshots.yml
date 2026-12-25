@@ -42,7 +42,7 @@ jobs:
         uses: pwrdrvr/configure-nodejs@d416c1c78119b25fe03ee3ef78b75af0d69b10a7 # v1.7.1
         timeout-minutes: 10
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache-electron: "true"
           cache-key-suffix: pwrgit-store-d416c1c78119b25fe03ee3ef78b75af0d69b10a7-v1
 
