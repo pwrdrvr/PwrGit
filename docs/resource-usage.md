@@ -258,6 +258,18 @@ records triggers, failures, pre-trigger duration, and shutdown. Open
 inspect JavaScript stacks. Settings changes and app shutdown flush triggered
 profiles; untriggered recordings do not produce a `.cpuprofile`.
 
+You can remove the diagnostics folder or an individual session while recording.
+The next write recreates the folder and its `session.json`. Deleted captures
+stay deleted. The recorder keeps its original session ID and capture limits.
+If storage remains unavailable, the CPU recorder drops its in-memory history,
+releases the debugger, and retries sampling on its normal schedule. Recording
+resumes with a fresh baseline once samples can be written again.
+
+For long-running CPU and heap monitors, each sample or event log rolls at
+8 MiB and keeps one previous file (`samples.previous.ndjson` or
+`events.previous.ndjson`). Saved profiles, heap snapshots and Chromium
+traces are separate and can be much larger. Log rotation leaves them intact.
+
 **Chromium performance trace** adds a rolling 32 MiB browser trace to
 renderer captures when enabled. Chromium stops tracing when the CPU sampler
 detects a trigger, preserving the available lead-in and activity at detection.

@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -191,6 +192,7 @@ describe("HotCpuProfiler", () => {
       },
       createProfilePath: (index) =>
         join(directoryPath, `renderer-hot-${String(index).padStart(4, "0")}.cpuprofile`),
+      writeProfile: (file, contents) => writeFile(file, contents, "utf8"),
       createHeapSnapshotPath: (index, phase) =>
         join(directoryPath, `renderer-hot-${index}-${phase}.heapsnapshot`),
       registerArtifact: async (filename) => {
