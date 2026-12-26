@@ -1,5 +1,6 @@
 // Shared main/renderer recorder, ported from PwrAgent. Retains bounded
 // pre-trigger history so short bursts are captured before CPU sampling notices.
+import fs from "node:fs/promises";
 import path from "node:path";
 import type { Profiler } from "node:inspector";
 import type { ProcessMetric } from "electron";
@@ -390,11 +391,9 @@ export class HotCpuProfiler {
       }
       this.sampleFailed = false;
     } catch (error) {
-      this.resetSamples();
       // A failed poll bypasses rotation. V8 keeps adding samples until stopped,
       // even if every subsequent poll fails. Release it before any more I/O.
-      await this.discardRecording();
-      this.detachDebugger();
+      this.abandonRecording();
       if (this.sampleFailed) return;
       this.sampleFailed = true;
       this.logger.error("sample failed", error);
@@ -461,6 +460,14 @@ export class HotCpuProfiler {
     this.recordingDeadline = null;
   }
 
+  private abandonRecording(): void {
+    // No profile to export. A wedged renderer may never reply to Profiler.stop.
+    this.recording = false;
+    this.previousRecording = null;
+    this.resetSamples();
+    this.detachDebugger();
+  }
+
   private limitRecording(durationMs: number): void {
     // A pending filesystem write or snapshot can prevent the sampling loop
     // from reaching rotation. Give it one extra window, then disconnect
@@ -469,10 +476,7 @@ export class HotCpuProfiler {
     this.recordingDeadline = setTimeout(() => {
       this.recordingDeadline = null;
       if (!this.recording) return;
-      this.recording = false;
-      this.previousRecording = null;
-      this.resetSamples();
-      this.detachDebugger();
+      this.abandonRecording();
       this.logger.warn("CPU recording expired while waiting for diagnostics");
     }, Math.max(1, durationMs + RECORDING_WINDOW_MS));
   }
@@ -596,7 +600,10 @@ export class HotCpuProfiler {
       }
       this.activeProfileHeapSnapshots = [];
       this.activeProfileTrigger = options.trigger;
-      this.limitRecording(this.config.profileDurationMs);
+      // The trigger, watchdog, and normal stop share a monotonic timeline.
+      // Setup time (including a heap snapshot) counts toward the follow-up.
+      const stopAt = options.capturedMonotonicMs + this.config.profileDurationMs;
+      this.limitRecording(stopAt - performance.now());
       this.profileCount += 1;
       const index = this.profileCount;
       this.lastProfileAtMonotonicMs = options.capturedMonotonicMs;
@@ -634,13 +641,14 @@ export class HotCpuProfiler {
         sessionDirectory: this.session.directoryPath,
       });
 
-      if (this.config.captureHeapSnapshot && this.target.takeHeapSnapshot) {
+      if (this.config.captureHeapSnapshot && this.target.takeHeapSnapshot && performance.now() < stopAt) {
         await this.captureHeapSnapshot(index, "start");
         if (this.stopped || !this.profiling) {
           return;
         }
         if (!this.recording) throw new Error("CPU recording interrupted during heap snapshot");
-        this.scheduleMidProfileHeapSnapshot(index);
+        const midAt = stopAt - this.config.profileDurationMs / 2;
+        if (performance.now() < midAt) this.scheduleMidProfileHeapSnapshot(index, midAt);
       }
 
       if (this.stopped || !this.profiling) {
@@ -648,7 +656,7 @@ export class HotCpuProfiler {
       }
       this.profileDurationTimer = setTimeout(
         () => this.stopProfile("duration-elapsed"),
-        this.config.profileDurationMs,
+        Math.max(0, stopAt - performance.now()),
       );
     } catch (error) {
       this.activeProfileTrigger = null;
@@ -726,9 +734,17 @@ export class HotCpuProfiler {
         await this.captureHeapSnapshot(index, "stop");
       }
       await this.drainActiveHeapSnapshotCaptures();
+      // Recovery may have recreated the directory after earlier snapshots.
+      // Only hand off paths that survived the deletion.
+      const heapSnapshotArtifacts = [];
+      for (const snapshot of this.activeProfileHeapSnapshots) {
+        if (await fs.stat(snapshot.path).then((stat) => stat.isFile(), () => false)) {
+          heapSnapshotArtifacts.push(snapshot);
+        }
+      }
       await this.onProfileWritten?.({
         capturedAt: this.now().toISOString(),
-        heapSnapshotArtifacts: [...this.activeProfileHeapSnapshots],
+        heapSnapshotArtifacts,
         profileFilename,
         profilePath,
         target: this.session.target ?? "renderer",
@@ -871,7 +887,7 @@ export class HotCpuProfiler {
     }
   }
 
-  private scheduleMidProfileHeapSnapshot(index: number): void {
+  private scheduleMidProfileHeapSnapshot(index: number, midAt: number): void {
     if (
       !this.config.captureHeapSnapshot ||
       !this.target.takeHeapSnapshot ||
@@ -885,7 +901,7 @@ export class HotCpuProfiler {
     this.heapSnapshotMidTimer = setTimeout(() => {
       this.heapSnapshotMidTimer = null;
       void this.captureHeapSnapshot(index, "mid");
-    }, Math.max(1, Math.floor(this.config.profileDurationMs / 2)));
+    }, Math.max(1, midAt - performance.now()));
   }
 
   private async notifyHeapSnapshotLimitReached(): Promise<void> {

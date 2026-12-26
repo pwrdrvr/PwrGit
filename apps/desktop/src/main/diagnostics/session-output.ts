@@ -7,14 +7,15 @@ function missing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException)?.code === "ENOENT";
 }
 
-/** One writer per live monitor. Serialize rotation and directory repair with
- * manifest updates so concurrent snapshots and samples cannot undo a repair. */
+/** Serialize each log independently of the manifest. A stalled event append
+ * must not hold up a triggered profile export during shutdown. */
 export function createSessionOutput(
   directoryPath: string,
   artifacts: string[],
   writeManifest: () => Promise<void>
 ) {
-  let pending = Promise.resolve();
+  let manifestWrites = Promise.resolve();
+  const logWrites = new Map<string, Promise<void>>();
   let needsRepair = false;
   const sizes = new Map<string, number>();
 
@@ -30,27 +31,30 @@ export function createSessionOutput(
     needsRepair = false;
   }
 
-  function write(operation: () => Promise<void>): Promise<void> {
-    const result = pending.then(async () => {
-      if (needsRepair) await repair();
-      try {
-        await operation();
-      } catch (error) {
-        if (!missing(error)) throw error;
-        // Retry only once. Another deletion or a persistent filesystem error
-        // must return control to the recorder so it can release the inspector.
-        await repair();
-        await operation();
-      }
-    });
-    pending = result.catch(() => {});
+  function updateManifest(operation: () => Promise<void>): Promise<void> {
+    const result = manifestWrites.then(operation);
+    manifestWrites = result.catch(() => {});
     return result;
+  }
+
+  async function write(operation: () => Promise<void>): Promise<void> {
+    if (needsRepair) await updateManifest(repair);
+    try {
+      await operation();
+    } catch (error) {
+      if (!missing(error)) throw error;
+      // Repair and registration share one queue. Never wait for this queue
+      // from inside a manifest update, even when a registration fails.
+      await updateManifest(repair);
+      await operation();
+    }
   }
 
   function append(file: string, record: unknown): Promise<void> {
     const line = `${JSON.stringify(record)}\n`;
     const bytes = Buffer.byteLength(line);
-    return write(async () => {
+    const previous = logWrites.get(file) ?? Promise.resolve();
+    const result = previous.then(() => write(async () => {
       let size = sizes.get(file) ?? 0;
       if (size > 0 && size + bytes > LOG_BYTES) {
         try {
@@ -64,17 +68,19 @@ export function createSessionOutput(
       }
       await fs.appendFile(file, line, "utf8");
       sizes.set(file, size + bytes);
-    });
+    }));
+    logWrites.set(file, result.catch(() => {}));
+    return result;
   }
 
   function registerArtifact(filename: string): Promise<void> {
-    return write(async () => {
+    return write(() => updateManifest(async () => {
       // A deletion between export and registration must not publish a
       // successful capture for a file that disappeared with the directory.
       await fs.access(path.join(directoryPath, filename));
       if (!artifacts.includes(filename)) artifacts.push(filename);
       await writeManifest();
-    });
+    }));
   }
 
   return { append, write, registerArtifact };

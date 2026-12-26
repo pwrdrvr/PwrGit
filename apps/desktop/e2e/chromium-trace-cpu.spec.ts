@@ -145,6 +145,7 @@ test("trace filtering cannot consume the main CPU trigger budget", async ({}, in
           session: {
             target: "main", id: label, directoryName: args.root, directoryPath: args.root,
             samplesPath: "", eventsPath: "", createProfilePath: () => join(args.root, label + ".cpuprofile"),
+            writeProfile: (file, contents) => fs.writeFile(file, contents, "utf8"),
             createHeapSnapshotPath: () => "", async registerArtifact() {},
             async appendSample(sample) { samples.push(sample); }, async appendEvent() {}
           },
