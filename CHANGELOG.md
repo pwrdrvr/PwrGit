@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.85.0 - 2026-12-26
+
+- CPU diagnostics - Limit memory use when a recording stalls and resume sampling when writes recover. Changing trigger rules keeps the next sample on schedule.
+- Diagnostics - Recreate deleted output folders on the next write and rotate long-running monitor logs while preserving saved profiles, heap snapshots, and traces.
+
 ## v0.84.0 - 2026-12-22
 
 - Remote branches - Use Check remotes to find branches that were just pushed. Fetch the branch you need from the branch switcher, the Branches and Remotes tabs, or the command palette for the focused repository.
