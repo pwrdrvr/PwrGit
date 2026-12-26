@@ -93,6 +93,8 @@ it("serializes manifest writes when trace and snapshot artifacts register togeth
   const persisted: string[][] = [];
   try {
     const captureSession = await session(directory);
+    await writeFile(join(captureSession.directoryPath, "capture.trace.json"), "{}");
+    await writeFile(join(captureSession.directoryPath, "capture.heapsnapshot"), "{}");
     vi.spyOn(fs, "writeFile").mockImplementation(async (_file, data) => {
       const { artifacts } = JSON.parse(String(data)) as { artifacts: string[] };
       if (artifacts.length === 1) {
@@ -579,6 +581,328 @@ it("records both matches in one profile, keeps its duration after reconfiguratio
 });
 
 describe("hot CPU recorder invariants", () => {
+  function hotMetric() {
+    return [{
+      pid: 42, cpu: { percentCPUUsage: 80, idleWakeupsPerSecond: 0 },
+      memory: { workingSetSize: 1, peakWorkingSetSize: 1 }
+    }] as ProcessMetric[];
+  }
+
+  it.each([5_000, 31_000])("counts %i ms of trigger setup toward the follow-up", async (setupMs) => {
+    const root = await mkdtemp(join(tmpdir(), "pwrgit-cpu-setup-"));
+    const capture = await session(root);
+    const target = recorder();
+    const written = vi.fn();
+    const profiler = new HotCpuProfiler({
+      config: { ...config(root), profileDurationMs: 15_000 }, logger,
+      session: {
+        ...capture, appendSample: async () => {},
+        appendEvent: async (event) => {
+          if (event.type === "profile-started") await new Promise<void>((resolve) => setTimeout(resolve, setupMs));
+        },
+        writeProfile: written, registerArtifact: async () => {}
+      },
+      target: { debugger: target.debugger, getOSProcessId: () => 42 }, getAppMetrics: hotMetric
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    try {
+      await profiler.start();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(profiler.hasTriggeredProfile()).toBe(true);
+      await vi.advanceTimersByTimeAsync(Math.max(setupMs, 15_000) + 1);
+      expect(written).toHaveBeenCalledOnce();
+      expect(profiler.hasTriggeredProfile()).toBe(false);
+    } finally {
+      await profiler.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("releases failed samples without waiting for a renderer stop reply", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pwrgit-cpu-unresponsive-"));
+    const target = recorder();
+    const send = target.debugger.sendCommand;
+    let unblock!: () => void;
+    const pending = new Promise<void>((resolve) => { unblock = resolve; });
+    target.debugger.sendCommand = async (method) => {
+      if (method === "Profiler.stop") await pending;
+      return send(method);
+    };
+    const appendSample = vi.fn(async () => {}).mockRejectedValueOnce(new Error("no space"));
+    const profiler = new HotCpuProfiler({
+      config: config(root), logger, getAppMetrics: hotMetric,
+      session: { ...await session(root), appendSample, appendEvent: async () => {} },
+      target: { debugger: target.debugger, getOSProcessId: () => 42 }
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    try {
+      await profiler.start();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(target.debugger.isAttached()).toBe(false);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(appendSample).toHaveBeenCalledTimes(2);
+      expect(target.debugger.isAttached()).toBe(true);
+    } finally {
+      unblock();
+      await profiler.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("persists a shutdown profile while the trigger event append is pending", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pwrgit-cpu-parallel-"));
+    const capture = await session(root);
+    const target = recorder();
+    let unblock!: () => void;
+    let reportBlocked!: () => void;
+    const pending = new Promise<void>((resolve) => { unblock = resolve; });
+    const blocked = new Promise<void>((resolve) => { reportBlocked = resolve; });
+    const append = fs.appendFile.bind(fs);
+    vi.spyOn(fs, "appendFile").mockImplementation(async (file, data, options) => {
+      if (file === capture.eventsPath && String(data).includes('"profile-started"')) {
+        reportBlocked();
+        await pending;
+      }
+      await append(file, data, options);
+    });
+    const profiler = new HotCpuProfiler({
+      config: config(root), logger, getAppMetrics: hotMetric,
+      session: { ...capture, appendSample: async () => {} },
+      target: { debugger: target.debugger, getOSProcessId: () => 42 }
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    try {
+      await profiler.start();
+      await vi.advanceTimersByTimeAsync(100);
+      await blocked;
+      const stopping = profiler.stop("app-quit");
+      await vi.waitFor(async () => {
+        expect(JSON.parse(await readFile(capture.createProfilePath(1), "utf8")).nodes).toHaveLength(1);
+        expect(JSON.parse(await readFile(join(capture.directoryPath, "session.json"), "utf8")).artifacts)
+          .toContain("renderer-hot-0001.cpuprofile");
+      });
+      unblock();
+      await stopping;
+    } finally {
+      unblock();
+      await profiler.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["sample", "trigger"] as const)("bounds native recording while a %s write stays pending", async (phase) => {
+    const root = await mkdtemp(join(tmpdir(), "pwrgit-cpu-pending-"));
+    const capture = await session(root);
+    const target = recorder();
+    let release!: () => void;
+    const write = new Promise<void>((resolve) => { release = resolve; });
+    let waiting = false;
+    const stall = async () => { waiting = true; await write; };
+    const profiler = new HotCpuProfiler({
+      config: { ...config(root), maxProfiles: 2 }, logger,
+      session: {
+        ...capture,
+        appendSample: async () => { if (phase === "sample") await stall(); },
+        appendEvent: async (event) => { if (event.type === "profile-started") await stall(); }
+      },
+      target: { debugger: target.debugger, getOSProcessId: () => 42 },
+      getAppMetrics: () => [{
+        pid: 42, cpu: { percentCPUUsage: 80, idleWakeupsPerSecond: 0 },
+        memory: { workingSetSize: 1, peakWorkingSetSize: 1 }
+      }] as ProcessMetric[]
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    try {
+      await profiler.start();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(waiting).toBe(true);
+      expect(target.debugger.isAttached()).toBe(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(target.debugger.isAttached()).toBe(false);
+      expect(target.commands.filter((command) => command === "Profiler.start")).toHaveLength(1);
+      release();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(target.debugger.isAttached()).toBe(true);
+      expect(profiler.hasTriggeredProfile()).toBe(false);
+    } finally {
+      release();
+      await profiler.stop();
+      expect(vi.getTimerCount()).toBe(0);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["edits", "longer window"])("preserves sampling cadence and history during rule changes (%s)", async (mode) => {
+    const root = await mkdtemp(join(tmpdir(), "pwrgit-cpu-rule-edits-"));
+    const profileConfig = { ...config(root), intervalMs: 2_000 };
+    const target = recorder();
+    const appendSample = vi.fn(async () => {});
+    const profiler = new HotCpuProfiler({
+      config: profileConfig, logger,
+      session: { ...await session(root), appendSample, appendEvent: async () => {} },
+      target: { debugger: target.debugger, getOSProcessId: () => 42 },
+      getAppMetrics: () => [{
+        pid: 42, cpu: { percentCPUUsage: 0, idleWakeupsPerSecond: 0 },
+        memory: { workingSetSize: 1, peakWorkingSetSize: 1 }
+      }] as ProcessMetric[]
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    try {
+      await profiler.start();
+      await vi.advanceTimersByTimeAsync(0);
+      for (let i = 1; i <= 60; i++) {
+        if (mode === "edits") {
+          profiler.reconfigureRules({
+            ...profileConfig,
+            rules: profileConfig.rules.map((rule) => ({ ...rule, durationMs: 2_000, thresholdPercent: 50 + i % 2 }))
+          });
+        } else if (i === 3) {
+          profiler.reconfigureRules({
+            ...profileConfig, triggerMode: "slowburn",
+            rules: [{ id: "slowburn", sampleCount: 30, thresholdPercent: 15, durationMs: 60_000 }]
+          });
+        }
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(appendSample).toHaveBeenCalledTimes(1 + Math.floor(i / 2));
+      }
+      expect(target.commands.filter((command) => command === "Profiler.stop")).toHaveLength(mode === "edits" ? 2 : 1);
+    } finally {
+      await profiler.stop();
+      expect(vi.getTimerCount()).toBe(0);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("releases the main inspector when the live session directory cannot be restored", async () => {
+    const { createMainProcessHotCpuTarget } = await import("./main-process-hot-cpu-target");
+    const root = await mkdtemp(join(tmpdir(), "pwrgit-cpu-missing-"));
+    const profileConfig = config(root);
+    const result = await createHotCpuProfileSession({ config: profileConfig, target: "main", versions });
+    if (!result.ok) throw new Error(result.message);
+    const target = createMainProcessHotCpuTarget();
+    let sampled: () => void;
+    const firstSample = new Promise<void>((resolve) => { sampled = resolve; });
+    const profiler = new HotCpuProfiler({
+      config: profileConfig, session: result.session, logger, target,
+      getAppMetrics: () => [{
+        pid: process.pid, creationTime: 1,
+        cpu: { cumulativeCPUUsage: 0, percentCPUUsage: 0, idleWakeupsPerSecond: 0 },
+        memory: { workingSetSize: 1, peakWorkingSetSize: 1 }
+      }] as ProcessMetric[],
+      onSampleCaptured: () => sampled()
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    try {
+      await profiler.start();
+      expect(target.debugger.isAttached()).toBe(true);
+      await rm(result.session.directoryPath, { recursive: true });
+      await writeFile(result.session.directoryPath, "blocked");
+      await vi.advanceTimersByTimeAsync(0);
+      await firstSample;
+      expect(target.debugger.isAttached()).toBe(false);
+      await expect(profiler.stop("app-quit")).resolves.toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      // A secondary shutdown write failure must not hide a failed ownership check.
+      await profiler.stop().catch(() => {});
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the active profile if output disappears during capture", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pwrgit-cpu-flush-"));
+    const capture = await session(root);
+    const target = recorder();
+    const notices: HotCpuProfileCapturedEvent[] = [];
+    let triggered!: () => void;
+    const captureStarted = new Promise<void>((resolve) => { triggered = resolve; });
+    const profiler = new HotCpuProfiler({
+      config: { ...config(root), captureHeapSnapshot: true, heapSnapshotLimit: 1 }, logger,
+      session: { ...capture, appendSample: async () => {} },
+      onProfileWritten: (event) => { notices.push(event); },
+      onSampleCaptured: () => { if (profiler.hasTriggeredProfile()) triggered(); },
+      target: { debugger: target.debugger, getOSProcessId: () => 42, takeHeapSnapshot: (file) => writeFile(file, "{}") },
+      getAppMetrics: () => [{
+        pid: 42, cpu: { percentCPUUsage: 80, idleWakeupsPerSecond: 0 },
+        memory: { workingSetSize: 1, peakWorkingSetSize: 1 }
+      }] as ProcessMetric[]
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    try {
+      await profiler.start();
+      await vi.advanceTimersByTimeAsync(0);
+      target.mark("beforeDeletion");
+      await vi.advanceTimersByTimeAsync(100);
+      await captureStarted;
+      expect(profiler.hasTriggeredProfile()).toBe(true);
+      expect(await readFile(capture.createHeapSnapshotPath(1, "start"), "utf8")).toBe("{}");
+      await rm(root, { recursive: true });
+      await profiler.stop();
+      expect(await readFile(capture.createProfilePath(1), "utf8")).toContain("beforeDeletion");
+      expect(JSON.parse(await readFile(join(capture.directoryPath, "session.json"), "utf8")))
+        .toMatchObject({ artifacts: ["renderer-hot-0001.cpuprofile"] });
+      expect(notices.map((event) => event.heapSnapshotArtifacts)).toEqual([[]]);
+    } finally {
+      await profiler.stop().catch(() => {});
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps no recording across failed samples and rearms after a successful retry", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pwrgit-cpu-retry-"));
+    const capture = await session(root);
+    const profileConfig = config(root);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    try {
+      await fc.assert(fc.asyncProperty(
+        fc.array(fc.constantFrom("ok", "metrics", "sample", "events"), { minLength: 1, maxLength: 15 }),
+        async (steps) => {
+          const target = recorder();
+          let step = "ok";
+          const error = vi.fn();
+          const profiler = new HotCpuProfiler({
+            config: profileConfig, logger: { ...logger, error },
+            session: {
+              ...capture,
+              appendSample: async () => {
+                if (step === "sample" || step === "events") throw new Error("sample failed");
+              },
+              appendEvent: async () => {
+                if (step === "events") throw new Error("event failed");
+              }
+            },
+            target: { debugger: target.debugger, getOSProcessId: () => 42 },
+            getAppMetrics: () => {
+              if (step === "metrics") throw new Error("metrics failed");
+              return [{
+                pid: 42, creationTime: 1,
+                cpu: { cumulativeCPUUsage: 0, percentCPUUsage: 0, idleWakeupsPerSecond: 0 },
+                memory: { workingSetSize: 1, peakWorkingSetSize: 1 }
+              }] as ProcessMetric[];
+            }
+          });
+          try {
+            await profiler.start();
+            await vi.advanceTimersByTimeAsync(0);
+            let failures = 0;
+            for (const next of [...steps, "ok"]) {
+              if (step === "ok" && next !== "ok") failures++;
+              step = next;
+              await vi.advanceTimersByTimeAsync(profileConfig.intervalMs);
+              expect(target.debugger.isAttached()).toBe(step === "ok");
+              expect(error).toHaveBeenCalledTimes(failures);
+            }
+          } finally {
+            step = "ok";
+            await profiler.stop();
+          }
+        }
+      ), { examples: [[["events", "events", "ok", "metrics", "sample"]]], numRuns: 30 });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   async function assertPollingFollowsQuota(maxProfiles: number) {
     const root = await mkdtemp(join(tmpdir(), "pwrgit-cpu-cap-"));
     const profileConfig = { ...config(root), maxProfiles, cooldownMs: 100 };

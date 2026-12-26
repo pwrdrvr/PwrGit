@@ -61,6 +61,7 @@ export class MainProcessHeapMonitor {
   private readonly writeSnapshot: (filePath: string) => string;
 
   private previousSample: HeapSessionSample | null = null;
+  private sampleFailed = false;
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
   private intervalTimer: ReturnType<typeof setTimeout> | null = null;
   private started = false;
@@ -192,6 +193,7 @@ export class MainProcessHeapMonitor {
       };
 
       await this.session.appendSample(sample);
+      this.sampleFailed = false;
       this.previousSample = sample;
 
       if (
@@ -202,6 +204,9 @@ export class MainProcessHeapMonitor {
         await this.handleThresholdCrossing(sample, deltaBytes);
       }
     } catch (error) {
+      this.previousSample = null;
+      if (this.sampleFailed) return;
+      this.sampleFailed = true;
       await this.appendEvent({
         source: "main",
         capturedAt,
@@ -318,6 +323,10 @@ export class MainProcessHeapMonitor {
   }
 
   private async appendEvent(event: HeapSessionEvent): Promise<void> {
-    await this.session.appendEvent(event);
+    try {
+      await this.session.appendEvent(event);
+    } catch (error) {
+      this.logger.warn("could not record heap event", event.type, error);
+    }
   }
 }

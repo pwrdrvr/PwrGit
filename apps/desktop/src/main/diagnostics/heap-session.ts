@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { HeapMonitorConfig } from "./heap-monitor-config";
+import { createSessionOutput } from "./session-output";
 
 export type HeapSessionSample = {
   source: "renderer" | "main";
@@ -79,12 +80,6 @@ function formatSessionPrefix(date: Date): string {
   return `${year}-${month}-${day}-${hours}${minutes}`;
 }
 
-function serializeNdjsonRecord(
-  record: HeapSessionSample | HeapSessionEvent
-): string {
-  return `${JSON.stringify(record)}\n`;
-}
-
 async function writeManifest(
   manifestPath: string,
   manifest: HeapSessionManifest
@@ -142,12 +137,7 @@ export async function createHeapSession(options: {
     };
   }
 
-  async function appendRecord(
-    targetPath: string,
-    record: HeapSessionSample | HeapSessionEvent
-  ): Promise<void> {
-    await fs.appendFile(targetPath, serializeNdjsonRecord(record), "utf8");
-  }
+  const output = createSessionOutput(directoryPath, manifest.snapshotFiles, () => writeManifest(manifestPath, manifest));
 
   return {
     ok: true,
@@ -157,16 +147,9 @@ export async function createHeapSession(options: {
       directoryPath,
       samplesPath,
       eventsPath,
-      appendSample: async (sample) => {
-        await appendRecord(samplesPath, sample);
-      },
-      appendEvent: async (event) => {
-        await appendRecord(eventsPath, event);
-      },
-      registerSnapshotFile: async (filename) => {
-        manifest.snapshotFiles.push(filename);
-        await writeManifest(manifestPath, manifest);
-      }
+      appendSample: (sample) => output.append(samplesPath, sample),
+      appendEvent: (event) => output.append(eventsPath, event),
+      registerSnapshotFile: output.registerArtifact
     }
   };
 }
