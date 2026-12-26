@@ -68,6 +68,7 @@ export class RendererHeapMonitor {
   private readonly now: () => Date;
 
   private previousSample: HeapSessionSample | null = null;
+  private sampleFailed = false;
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
   private intervalTimer: ReturnType<typeof setTimeout> | null = null;
   private started = false;
@@ -225,6 +226,7 @@ export class RendererHeapMonitor {
       };
 
       await this.session.appendSample(sample);
+      this.sampleFailed = false;
       this.previousSample = sample;
 
       if (
@@ -235,6 +237,9 @@ export class RendererHeapMonitor {
         await this.handleThresholdCrossing(sample, deltaBytes);
       }
     } catch (error) {
+      this.previousSample = null;
+      if (this.sampleFailed) return;
+      this.sampleFailed = true;
       await this.appendEvent({
         source: "renderer",
         capturedAt,
@@ -358,6 +363,10 @@ export class RendererHeapMonitor {
   }
 
   private async appendEvent(event: HeapSessionEvent): Promise<void> {
-    await this.session.appendEvent(event);
+    try {
+      await this.session.appendEvent(event);
+    } catch (error) {
+      this.logger.warn("could not record heap event", event.type, error);
+    }
   }
 }

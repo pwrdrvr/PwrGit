@@ -6,6 +6,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { HotCpuEffectiveRule, HotCpuRuleMatch } from "@pwrgit/shared";
 import type { HotCpuProfileConfig } from "./hot-cpu-profile-config";
+import { createSessionOutput } from "./session-output";
 
 export type HotCpuProfileSample = {
   capturedAt: string;
@@ -43,6 +44,7 @@ export type HotCpuProfileSession = {
   appendSample: (sample: HotCpuProfileSample) => Promise<void>;
   appendEvent: (event: HotCpuProfileEvent) => Promise<void>;
   createProfilePath: (index: number) => string;
+  writeProfile: (file: string, contents: string) => Promise<void>;
   createHeapSnapshotPath: (index: number, phase: string) => string;
   registerArtifact: (filename: string) => Promise<void>;
 };
@@ -90,12 +92,6 @@ function formatSessionPrefix(date: Date): string {
   return `${year}-${month}-${day}-${hours}${minutes}`;
 }
 
-function serializeNdjsonRecord(
-  record: HotCpuProfileSample | HotCpuProfileEvent
-): string {
-  return `${JSON.stringify(record)}\n`;
-}
-
 async function writeManifest(
   manifestPath: string,
   manifest: HotCpuProfileSessionManifest
@@ -123,7 +119,6 @@ export async function createHotCpuProfileSession(options: {
   const samplesPath = path.join(directoryPath, "samples.ndjson");
   const eventsPath = path.join(directoryPath, "events.ndjson");
   const artifacts: string[] = [];
-  let manifestWrites = Promise.resolve();
 
   const manifest: HotCpuProfileSessionManifest = {
     target,
@@ -164,21 +159,7 @@ export async function createHotCpuProfileSession(options: {
     };
   }
 
-  async function appendRecord(
-    targetPath: string,
-    record: HotCpuProfileSample | HotCpuProfileEvent
-  ): Promise<void> {
-    await fs.appendFile(targetPath, serializeNdjsonRecord(record), "utf8");
-  }
-
-  function registerArtifact(filename: string): Promise<void> {
-    const write = manifestWrites.then(() => {
-      artifacts.push(filename);
-      return writeManifest(manifestPath, manifest);
-    });
-    manifestWrites = write.catch(() => undefined);
-    return write;
-  }
+  const output = createSessionOutput(directoryPath, artifacts, () => writeManifest(manifestPath, manifest));
 
   return {
     ok: true,
@@ -189,8 +170,9 @@ export async function createHotCpuProfileSession(options: {
       directoryPath,
       samplesPath,
       eventsPath,
-      appendSample: async (sample) => appendRecord(samplesPath, sample),
-      appendEvent: async (event) => appendRecord(eventsPath, event),
+      appendSample: (sample) => output.append(samplesPath, sample),
+      appendEvent: (event) => output.append(eventsPath, event),
+      writeProfile: (file, contents) => output.write(() => fs.writeFile(file, contents, "utf8")),
       createProfilePath: (index) =>
         path.join(
           directoryPath,
@@ -201,7 +183,7 @@ export async function createHotCpuProfileSession(options: {
           directoryPath,
           `${target}-hot-${String(index).padStart(4, "0")}-${phase}.heapsnapshot`
         ),
-      registerArtifact
+      registerArtifact: output.registerArtifact
     }
   };
 }
