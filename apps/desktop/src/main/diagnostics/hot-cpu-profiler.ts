@@ -68,6 +68,7 @@ function artifactFilename(filePath: string): string {
 
 export class HotCpuProfiler {
   private readonly detachListener = (_event: unknown, reason: string) => {
+    this.clearRecordingDeadline();
     this.debuggerAttached = false;
     this.recording = false;
     this.previousRecording = null;
@@ -97,6 +98,7 @@ export class HotCpuProfiler {
 
   private startPromise: Promise<void> | null = null;
   private recording = false;
+  private recordingDeadline: ReturnType<typeof setTimeout> | null = null;
   private recordingStartedAtMs = 0;
   private recordingStartedAtMonotonicMs = 0;
   private previousRecording: Profiler.Profile | null = null;
@@ -104,7 +106,6 @@ export class HotCpuProfiler {
   private previousRecordingStartedAtMonotonicMs = 0;
   private readonly matcher = new HotCpuRuleMatcher();
   private ruleRevision = 0;
-  private waitingForFirstSample = true;
   private sampleFailed = false;
   private debuggerAttached = false;
   private heapSnapshotLimitReached = false;
@@ -219,12 +220,15 @@ export class HotCpuProfiler {
   }
 
   reconfigureRules(config: Extract<HotCpuProfileConfig, { enabled: true }>): void {
+    const previousWindow = this.recordingWindowMs();
     this.config = config;
     this.ruleRevision++;
     this.resetSamples();
-    if (this.intervalTimer && !this.waitingForFirstSample) {
-      clearTimeout(this.intervalTimer);
-      this.scheduleNextSample();
+    // Keep the pending tick. Restarting its timer on each slider change
+    // lets a stream of edits postpone rotation indefinitely.
+    if (this.recordingDeadline && !this.profiling && previousWindow !== this.recordingWindowMs()) {
+      const elapsed = performance.now() - this.recordingStartedAtMonotonicMs;
+      this.limitRecording(this.recordingWindowMs() - elapsed);
     }
     // The current profile owns its original trigger and companion until both
     // settle. The next sample uses the new rules and a fresh baseline.
@@ -308,7 +312,6 @@ export class HotCpuProfiler {
 
   private async captureSample(): Promise<void> {
     this.intervalTimer = null;
-    this.waitingForFirstSample = false;
 
     if (this.stopped || this.isTargetDestroyed()) {
       return;
@@ -453,6 +456,35 @@ export class HotCpuProfiler {
     );
   }
 
+  private clearRecordingDeadline(): void {
+    if (this.recordingDeadline) clearTimeout(this.recordingDeadline);
+    this.recordingDeadline = null;
+  }
+
+  private limitRecording(durationMs: number): void {
+    // A pending filesystem write or snapshot can prevent the sampling loop
+    // from reaching rotation. Give it one extra window, then disconnect
+    // without queuing another write or serializing an abandoned profile.
+    this.clearRecordingDeadline();
+    this.recordingDeadline = setTimeout(() => {
+      this.recordingDeadline = null;
+      if (!this.recording) return;
+      this.recording = false;
+      this.previousRecording = null;
+      this.resetSamples();
+      this.detachDebugger();
+      this.logger.warn("CPU recording expired while waiting for diagnostics");
+    }, Math.max(1, durationMs + RECORDING_WINDOW_MS));
+  }
+
+  private async beginRecording(startedAtMs: number): Promise<void> {
+    await this.target.debugger.sendCommand("Profiler.start");
+    this.recording = true;
+    this.recordingStartedAtMs = startedAtMs;
+    this.recordingStartedAtMonotonicMs = performance.now();
+    this.limitRecording(this.recordingWindowMs());
+  }
+
   private async maintainRecording(startedAtMs: number): Promise<void> {
     if (!this.canCaptureAnotherProfile()) {
       if (this.recording && !this.stopped) {
@@ -479,10 +511,7 @@ export class HotCpuProfiler {
       this.target.debugger.on("detach", this.detachListener);
       await this.target.debugger.sendCommand("Profiler.enable");
       if (this.stopped) return;
-      await this.target.debugger.sendCommand("Profiler.start");
-      this.recording = true;
-      this.recordingStartedAtMs = startedAtMs;
-      this.recordingStartedAtMonotonicMs = performance.now();
+      await this.beginRecording(startedAtMs);
     } catch (error) {
       this.recording = false;
       this.previousRecording = null;
@@ -497,6 +526,7 @@ export class HotCpuProfiler {
 
   private async finishRecording(): Promise<Profiler.Profile> {
     if (!this.recording) throw new Error("CPU recorder is not armed");
+    this.clearRecordingDeadline();
     const result = await this.target.debugger.sendCommand("Profiler.stop") as {
       profile: Profiler.Profile;
     };
@@ -510,10 +540,7 @@ export class HotCpuProfiler {
       this.previousRecordingStartedAtMs = this.recordingStartedAtMs;
       this.previousRecordingStartedAtMonotonicMs = this.recordingStartedAtMonotonicMs;
       if (this.stopped) return;
-      await this.target.debugger.sendCommand("Profiler.start");
-      this.recording = true;
-      this.recordingStartedAtMs = startedAtMs;
-      this.recordingStartedAtMonotonicMs = performance.now();
+      await this.beginRecording(startedAtMs);
     } catch (error) {
       this.recording = false;
       this.previousRecording = null;
@@ -569,6 +596,7 @@ export class HotCpuProfiler {
       }
       this.activeProfileHeapSnapshots = [];
       this.activeProfileTrigger = options.trigger;
+      this.limitRecording(this.config.profileDurationMs);
       this.profileCount += 1;
       const index = this.profileCount;
       this.lastProfileAtMonotonicMs = options.capturedMonotonicMs;
@@ -596,6 +624,8 @@ export class HotCpuProfiler {
             : this.recordingStartedAtMonotonicMs),
         },
       });
+      if (this.stopped || !this.profiling) return;
+      if (!this.recording) throw new Error("CPU recording interrupted before profile start");
       this.logger.warn("CPU profile started", {
         cpuPercent: options.trigger.triggerCpuPercent,
         matchedRules: options.trigger.matchedRules,
@@ -609,6 +639,7 @@ export class HotCpuProfiler {
         if (this.stopped || !this.profiling) {
           return;
         }
+        if (!this.recording) throw new Error("CPU recording interrupted during heap snapshot");
         this.scheduleMidProfileHeapSnapshot(index);
       }
 
@@ -884,6 +915,7 @@ export class HotCpuProfiler {
   }
 
   private detachDebugger(): void {
+    this.clearRecordingDeadline();
     if (this.isTargetDestroyed()) {
       this.debuggerAttached = false;
       return;

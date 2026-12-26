@@ -581,6 +581,89 @@ it("records both matches in one profile, keeps its duration after reconfiguratio
 });
 
 describe("hot CPU recorder invariants", () => {
+  it.each(["sample", "trigger"] as const)("bounds native recording while a %s write stays pending", async (phase) => {
+    const root = await mkdtemp(join(tmpdir(), "pwrgit-cpu-pending-"));
+    const capture = await session(root);
+    const target = recorder();
+    let release!: () => void;
+    const write = new Promise<void>((resolve) => { release = resolve; });
+    let waiting = false;
+    const stall = async () => { waiting = true; await write; };
+    const profiler = new HotCpuProfiler({
+      config: { ...config(root), maxProfiles: 2 }, logger,
+      session: {
+        ...capture,
+        appendSample: async () => { if (phase === "sample") await stall(); },
+        appendEvent: async (event) => { if (event.type === "profile-started") await stall(); }
+      },
+      target: { debugger: target.debugger, getOSProcessId: () => 42 },
+      getAppMetrics: () => [{
+        pid: 42, cpu: { percentCPUUsage: 80, idleWakeupsPerSecond: 0 },
+        memory: { workingSetSize: 1, peakWorkingSetSize: 1 }
+      }] as ProcessMetric[]
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    try {
+      await profiler.start();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(waiting).toBe(true);
+      expect(target.debugger.isAttached()).toBe(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(target.debugger.isAttached()).toBe(false);
+      expect(target.commands.filter((command) => command === "Profiler.start")).toHaveLength(1);
+      release();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(target.debugger.isAttached()).toBe(true);
+      expect(profiler.hasTriggeredProfile()).toBe(false);
+    } finally {
+      release();
+      await profiler.stop();
+      expect(vi.getTimerCount()).toBe(0);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["edits", "longer window"])("preserves sampling cadence and history during rule changes (%s)", async (mode) => {
+    const root = await mkdtemp(join(tmpdir(), "pwrgit-cpu-rule-edits-"));
+    const profileConfig = { ...config(root), intervalMs: 2_000 };
+    const target = recorder();
+    const appendSample = vi.fn(async () => {});
+    const profiler = new HotCpuProfiler({
+      config: profileConfig, logger,
+      session: { ...await session(root), appendSample, appendEvent: async () => {} },
+      target: { debugger: target.debugger, getOSProcessId: () => 42 },
+      getAppMetrics: () => [{
+        pid: 42, cpu: { percentCPUUsage: 0, idleWakeupsPerSecond: 0 },
+        memory: { workingSetSize: 1, peakWorkingSetSize: 1 }
+      }] as ProcessMetric[]
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    try {
+      await profiler.start();
+      await vi.advanceTimersByTimeAsync(0);
+      for (let i = 1; i <= 60; i++) {
+        if (mode === "edits") {
+          profiler.reconfigureRules({
+            ...profileConfig,
+            rules: profileConfig.rules.map((rule) => ({ ...rule, durationMs: 2_000, thresholdPercent: 50 + i % 2 }))
+          });
+        } else if (i === 3) {
+          profiler.reconfigureRules({
+            ...profileConfig, triggerMode: "slowburn",
+            rules: [{ id: "slowburn", sampleCount: 30, thresholdPercent: 15, durationMs: 60_000 }]
+          });
+        }
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(appendSample).toHaveBeenCalledTimes(1 + Math.floor(i / 2));
+      }
+      expect(target.commands.filter((command) => command === "Profiler.stop")).toHaveLength(mode === "edits" ? 2 : 1);
+    } finally {
+      await profiler.stop();
+      expect(vi.getTimerCount()).toBe(0);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("releases the main inspector when the live session directory cannot be restored", async () => {
     const { createMainProcessHotCpuTarget } = await import("./main-process-hot-cpu-target");
     const root = await mkdtemp(join(tmpdir(), "pwrgit-cpu-missing-"));
