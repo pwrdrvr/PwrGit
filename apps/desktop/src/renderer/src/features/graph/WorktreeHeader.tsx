@@ -833,6 +833,7 @@ function forkSyncReceipt(
 }
 
 type Busy = "fetch" | "pull" | "push" | null;
+const OPERATION_LABEL = { fetch: "Fetch", pull: "Pull", push: "Push" } as const;
 /** What an automatic remote check last concluded for a checkout's branch. */
 type SettledRemoteCheck = "checked" | "untracked" | "unavailable";
 
@@ -1064,6 +1065,9 @@ export function WorktreeHeader({
     recoveryOperation.current += 1;
     recoveryInFlight.current = null;
     setBusy(null);
+    if (flashTimeout.current !== null) clearTimeout(flashTimeout.current);
+    flashTimeout.current = null;
+    setFlash(null);
     setDivergence(null);
     setRecoveryBusy(null);
     setSshRecovery(null);
@@ -1225,6 +1229,22 @@ export function WorktreeHeader({
     });
   };
 
+  /** A failure whose checkout the reader has left. Nothing on this toolbar may
+   *  say so, and nothing else would: the live card went with the operation. */
+  const reportElsewhere = (kind: string, error: Pick<PwrGitError, "message" | "detail"> & { code?: string }): void => {
+    if (error.code === "canceled") return;
+    showErrorToast({
+      title: `${kind} failed`,
+      message: error.message.split("\n")[0],
+      detail: error.detail ?? error.message,
+      subject: { repoId: repo.id }
+    });
+  };
+
+  /** The same, for one that finished with something left to do. */
+  const reportAttention = (kind: string, message: string): void =>
+    showErrorToast({ title: `${kind} needs attention`, message, subject: { repoId: repo.id } });
+
   /**
    * Start counting one Fetch, Pull or Push. The returned guard answers whether
    * its outcome still belongs on screen: the same checkout, and nothing started
@@ -1279,7 +1299,10 @@ export function WorktreeHeader({
       ...targetParams
     });
     // Superseded: the reset effect has already cleared `busy` and the card.
-    if (!current()) return true;
+    if (!current()) {
+      reportElsewhere(OPERATION_LABEL[kind], error);
+      return true;
+    }
     if (!inspected.ok || inspected.value === null) return false;
     setBusy(null);
     status.dismiss();
@@ -1303,7 +1326,10 @@ export function WorktreeHeader({
     const current = beginOperation(worktreeId);
     setBusy(kind);
     const result = await fn();
-    if (!current()) return;
+    if (!current()) {
+      if (!result.ok) reportElsewhere(label, result.error);
+      return;
+    }
     if (
       !result.ok &&
       (await handOffToSshRecovery(kind, worktreeId, result.error, current))
@@ -1359,7 +1385,10 @@ export function WorktreeHeader({
           const inspected = await dispatch("remote:inspectDivergence", {
             worktreeId
           });
-          if (!current()) return;
+          if (!current()) {
+            reportElsewhere("Pull", result.error);
+            return;
+          }
           setBusy(null);
           if (inspected.ok) {
             // The dialog IS the outcome, and it is modal: a status card left
@@ -1371,7 +1400,10 @@ export function WorktreeHeader({
             return;
           }
         }
-        if (!current()) return;
+        if (!current()) {
+          reportElsewhere("Pull", result.error);
+          return;
+        }
         if (await handOffToSshRecovery("pull", worktreeId, result.error, current)) {
           return;
         }
@@ -1379,27 +1411,32 @@ export function WorktreeHeader({
         flashError("Pull", result.error);
         return;
       }
-      if (!current()) return;
-      setBusy(null);
       const { stashed, reappliedWithConflicts, recoveryStash } = result.value;
-      if (reappliedWithConflicts) {
+      // Work left to do in the checkout, which its card stands for.
+      const attention = reappliedWithConflicts
+        ? `Pulled. Your stashed changes came back with conflicts${recoveryStash === undefined ? "" : " · recovery stash kept in Stashes"}`
+        : result.value.trackingWarning
+          ? `Pulled${stashed ? " · local changes restored" : ""} · ${result.value.trackingWarning}`
+          : null;
+      if (!current()) {
+        if (attention !== null) reportAttention("Pull", attention);
+        return;
+      }
+      setBusy(null);
+      if (attention !== null) {
         showFlash(
-          { text: "pulled · resolve stash conflicts", tone: "warn" },
+          {
+            text: reappliedWithConflicts
+              ? "pulled · resolve stash conflicts"
+              : "pulled · check watched branches",
+            tone: "warn"
+          },
           4000
         );
         // Reported as a failure so the card stands until dismissed: there is
         // work left to do in the checkout, and a receipt that takes itself
         // away in four seconds is the wrong shape for that.
-        status.settle({
-          status: "error",
-          summary: `Pulled. Your stashed changes came back with conflicts${recoveryStash === undefined ? "" : " · recovery stash kept in Stashes"}`
-        });
-      } else if (result.value.trackingWarning) {
-        showFlash({ text: "pulled · check watched branches", tone: "warn" }, 4000);
-        status.settle({
-          status: "error",
-          summary: `Pulled${stashed ? " · local changes restored" : ""} · ${result.value.trackingWarning}`
-        });
+        status.settle({ status: "error", summary: attention });
       } else if (stashed) {
         showFlash({ text: "pulled · changes reapplied", tone: "ok" }, 2400);
         status.settle({
@@ -1479,7 +1516,14 @@ export function WorktreeHeader({
       sourceRef: fork.source.ref,
       push
     }).then(async (result) => {
-      if (!current()) return;
+      if (!current()) {
+        if (!result.ok) reportElsewhere("Pull", result.error);
+        else {
+          const receipt = forkSyncReceipt(result.value, fork.branch);
+          if (receipt.stands) reportAttention("Pull", receipt.summary);
+        }
+        return;
+      }
       if (!result.ok) {
         if (
           result.error.kind === "remote" &&
@@ -1491,7 +1535,10 @@ export function WorktreeHeader({
             push,
             current
           );
-          if (!current()) return;
+          if (!current()) {
+            reportElsewhere("Pull", result.error);
+            return;
+          }
           setBusy(null);
           if (reviewed.ok) {
             // Modal, and it IS the outcome — the same rule as Pull's own
@@ -1500,7 +1547,6 @@ export function WorktreeHeader({
             return;
           }
         }
-        if (!current()) return;
         const syncRemotes = [
           ...new Set([fork.tracked.remote, fork.source.remote])
         ];
@@ -1533,7 +1579,10 @@ export function WorktreeHeader({
           operation: op,
           remote: authFailedStep.remote
         });
-        if (!current()) return;
+        if (!current()) {
+          reportAttention("Pull", forkSyncReceipt(result.value, fork.branch).summary);
+          return;
+        }
         if (inspected.ok && inspected.value !== null) {
           setBusy(null);
           status.dismiss();
@@ -1571,6 +1620,17 @@ export function WorktreeHeader({
     }
     const worktreeId = id;
     const operation = ++recoveryOperation.current;
+    // The rebase stands; only the fork's branch was left behind, and it is the
+    // user's to push once they know why.
+    const reportUnpushed = (push: ForkSyncPush | null): void => {
+      if (push?.outcome !== "failed") return;
+      showErrorToast({
+        title: "Push failed",
+        message: `Rebased ${divergence.branch} onto ${divergence.upstream}, but pushing ${push.remote}/${push.branch} failed: ${push.message.split("\n")[0]}`,
+        detail: push.message,
+        subject: { repoId: repo.id }
+      });
+    };
     recoveryInFlight.current = worktreeId;
     setRecoveryBusy(action);
     const snapshot = {
@@ -1600,6 +1660,8 @@ export function WorktreeHeader({
       recoveryOperation.current !== operation ||
       activeWorktreeId.current !== worktreeId
     ) {
+      if (!result.ok) reportElsewhere(action === "rebase" ? "Rebase" : "Reset", result.error);
+      else reportUnpushed(result.value?.push ?? null);
       return;
     }
     recoveryInFlight.current = null;
@@ -1622,6 +1684,7 @@ export function WorktreeHeader({
           recoveryOperation.current !== operation ||
           activeWorktreeId.current !== worktreeId
         ) {
+          reportUnpushed(push);
           return;
         }
         if (inspected.ok && inspected.value !== null) {
@@ -1630,15 +1693,8 @@ export function WorktreeHeader({
           return;
         }
       }
-      // The rebase stands; only the fork's branch was left behind, and it is
-      // the user's to push once they know why.
       showFlash({ text: "rebased · push failed", tone: "warn" }, 4000);
-      showErrorToast({
-        title: "Push failed",
-        message: `Rebased ${divergence.branch} onto ${divergence.upstream}, but pushing ${push.remote}/${push.branch} failed: ${push.message.split("\n")[0]}`,
-        detail: push.message,
-        subject: { repoId: repo.id }
-      });
+      reportUnpushed(push);
       return;
     }
     showFlash(
@@ -1689,7 +1745,10 @@ export function WorktreeHeader({
       worktreeId,
       ...(publish === undefined ? {} : { publish })
     }).then(async (result) => {
-      if (!current()) return;
+      if (!current()) {
+        if (!result.ok) reportElsewhere("Push", result.error);
+        return;
+      }
       if (
         !result.ok &&
         (await handOffToSshRecovery(

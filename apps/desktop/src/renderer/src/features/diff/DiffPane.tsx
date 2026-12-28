@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -117,6 +118,12 @@ export function DiffPane({
     // in flight would otherwise render the newly opened side fully disabled.
     setApplying(false);
   }
+  // Counts the targets shown, so an apply that answers late settles only the
+  // file it was pressed on, and not the ticks of the one opened since.
+  const visit = useRef(0);
+  useLayoutEffect(() => {
+    visit.current += 1;
+  }, [worktreeId, key]);
 
   useEffect(() => {
     let active = true;
@@ -366,6 +373,7 @@ export function DiffPane({
       return;
     }
     setApplying(true);
+    const started = visit.current;
     void dispatch("changes:applySelection", {
       worktreeId,
       path: target.path,
@@ -373,8 +381,10 @@ export function DiffPane({
       fingerprint: selectionDiff.fingerprint,
       lineIds
     }).then((result) => {
-      setApplying(false);
-      setSelection(NO_SELECTION);
+      if (visit.current === started) {
+        setApplying(false);
+        setSelection(NO_SELECTION);
+      }
       if (!result.ok) {
         showErrorToast({
           title:
@@ -435,12 +445,15 @@ export function DiffPane({
   const applyFile = (): void => {
     if (target.kind !== "file" || applying) return;
     setApplying(true);
+    const started = visit.current;
     void dispatch(target.staged ? "changes:unstage" : "changes:stage", {
       worktreeId,
       paths: [target.path]
     }).then((result) => {
-      setApplying(false);
-      setSelection(NO_SELECTION);
+      if (visit.current === started) {
+        setApplying(false);
+        setSelection(NO_SELECTION);
+      }
       if (!result.ok) {
         showErrorToast({
           title: target.staged ? "Unstage failed" : "Stage failed",

@@ -81,10 +81,16 @@ export function StashesTab({
   const [busy, setBusy] = useState<string | null>(null);
   const tip = useViewportTooltip();
   const detailsGeneration = useRef(0);
+  // One number per visit to a worktree: coming back is a new one, so an
+  // operation started on the last visit cannot settle this one's controls.
+  const visit = useRef(0);
   const currentWorktreeId = useRef(worktree?.id ?? null);
   // Update during render rather than in an effect: an old promise can settle
   // after the selected prop changes but before effects for that render run.
-  currentWorktreeId.current = worktree?.id ?? null;
+  if (currentWorktreeId.current !== (worktree?.id ?? null)) {
+    currentWorktreeId.current = worktree?.id ?? null;
+    visit.current += 1;
+  }
 
   useEffect(() => {
     detailsGeneration.current += 1;
@@ -137,16 +143,20 @@ export function StashesTab({
     if (worktree === null || busy !== null) return;
     const worktreeId = worktree.id;
     const message = name.trim() || defaultStashName(new Date());
+    const started = visit.current;
     setBusy("create");
     const result = await dispatch("stash:create", {
       worktreeId,
       message,
       includeUntracked
     });
-    if (currentWorktreeId.current !== worktreeId) return;
-    setBusy(null);
-    await reload();
-    if (currentWorktreeId.current !== worktreeId) return;
+    if (visit.current === started) {
+      setBusy(null);
+      await reload();
+    }
+    // A failure is reported wherever the reader is by now: a stash that was
+    // kept or conflicted needs them. A success stays with its worktree.
+    if (result.ok && visit.current !== started) return;
     if (!result.ok) {
       showErrorToast({
         title: "Could not create stash",
@@ -171,7 +181,8 @@ export function StashesTab({
       message,
       subject: { worktreeId }
     });
-    setName("");
+    // A name typed since is for the next stash.
+    setName((current) => (current === name ? "" : current));
   };
 
   const restore = async (
@@ -181,15 +192,19 @@ export function StashesTab({
     if (worktree === null || busy !== null) return;
     if (command === "stash:pop" && entry.occurrenceCount > 1) return;
     const worktreeId = worktree.id;
+    const started = visit.current;
     setBusy(command + ":" + entry.hash);
     const result = await dispatch(command, {
       worktreeId,
       stashHash: entry.hash
     });
-    if (currentWorktreeId.current !== worktreeId) return;
-    setBusy(null);
-    await reload();
-    if (currentWorktreeId.current !== worktreeId) return;
+    if (visit.current === started) {
+      setBusy(null);
+      await reload();
+    }
+    // A failure is reported wherever the reader is by now: a stash that was
+    // kept or conflicted needs them. A success stays with its worktree.
+    if (result.ok && visit.current !== started) return;
     if (!result.ok) {
       showErrorToast({
         title:
@@ -219,6 +234,7 @@ export function StashesTab({
       return;
     }
     const worktreeId = worktree.id;
+    const started = visit.current;
     const confirmed = await confirmDialog({
       title: "Drop stash?",
       message:
@@ -228,16 +244,19 @@ export function StashesTab({
       confirmLabel: "Drop stash",
       danger: true
     });
-    if (!confirmed || currentWorktreeId.current !== worktreeId) return;
+    if (!confirmed || visit.current !== started) return;
     setBusy("stash:drop:" + entry.hash);
     const result = await dispatch("stash:drop", {
       worktreeId,
       stashHash: entry.hash
     });
-    if (currentWorktreeId.current !== worktreeId) return;
-    setBusy(null);
-    await reload();
-    if (currentWorktreeId.current !== worktreeId) return;
+    if (visit.current === started) {
+      setBusy(null);
+      await reload();
+    }
+    // A failure is reported wherever the reader is by now: a stash that was
+    // kept or conflicted needs them. A success stays with its worktree.
+    if (result.ok && visit.current !== started) return;
     if (!result.ok) {
       showErrorToast({
         title: "Could not drop stash",

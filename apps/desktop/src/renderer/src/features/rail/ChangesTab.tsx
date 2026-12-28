@@ -319,7 +319,9 @@ export function ChangesTab({
   const [ignoreTarget, setIgnoreTarget] = useState<{ path: string; directory: boolean } | null>(null);
   const [commitOutcome, setCommitOutcome] = useState<{ hooks: HookRun[] } | { error: PwrGitError; amend: boolean } | null>(null);
   const [message, setMessage] = useState("");
-  const [committing, setCommitting] = useState(false);
+  // By worktree: a commit runs its hooks for as long as they take, and the
+  // reader may have moved to another worktree by the time it answers.
+  const [committingIn, setCommittingIn] = useState<ReadonlySet<string>>(new Set());
   const messageRef = useRef<HTMLTextAreaElement>(null);
   const [menu, setMenu] = useState<{
     x: number;
@@ -339,6 +341,9 @@ export function ChangesTab({
   const [hasSubmoduleConcern, setHasSubmoduleConcern] = useState(false);
   const [listState, setListState] = useState<"loading" | "ready" | "failed">("loading");
   const wtId = worktree?.id ?? null;
+  const committing = wtId !== null && committingIn.has(wtId);
+  const shownWorktree = useRef(wtId);
+  shownWorktree.current = wtId;
   const identity = useCommitIdentity(wtId, worktree?.head ?? null);
   // Git would refuse: the one identity state that disables Commit and Amend.
   const identityBlocked = identity.inspection !== null && !identity.inspection.pwrgit.ok;
@@ -493,21 +498,24 @@ export function ChangesTab({
 
   const commit = (amend: boolean, noVerify = false): void => {
     if (wtId === null || message.trim() === "" || committing) return;
-    setCommitting(true);
+    setCommittingIn((running) => new Set(running).add(wtId));
     // A rejected dispatch must not leave Commit and Amend disabled for good.
-    void dispatch("changes:commit", { worktreeId: wtId, message, amend, noVerify }).finally(() => setCommitting(false)).then((r) => {
-      // Either way: a commit adds to "recent commits", and a refusal may mean
-      // the identity changed under the footer since it last resolved.
-      identity.refresh();
-      if (r.ok) {
-        setMessage("");
-        setCommitOutcome({ hooks: r.value.hooks });
-        return;
+    void dispatch("changes:commit", { worktreeId: wtId, message, amend, noVerify }).finally(() => {
+      setCommittingIn((running) => new Set([...running].filter((id) => id !== wtId)));
+    }).then((r) => {
+      // The answer belongs to the worktree it was made in: another one's
+      // message, receipt and identity are not its to change.
+      const shown = shownWorktree.current === wtId;
+      if (shown) {
+        // Either way: a commit adds to "recent commits", and a refusal may mean
+        // the identity changed under the footer since it last resolved.
+        identity.refresh();
+        // Words typed since are for the next commit.
+        if (r.ok) setMessage((current) => (current === message ? "" : current));
+        setCommitOutcome(r.ok ? { hooks: r.value.hooks } : { error: r.error, amend });
       }
-      setCommitOutcome({ error: r.error, amend });
-      if (r.error.hook === undefined) {
-        showErrorToast({ title: commitFailureTitle(r.error), message: r.error.message, detail: `changes:commit${amend ? " --amend" : ""}`, subject: { worktreeId: wtId } });
-      }
+      if (r.ok || (shown && r.error.hook !== undefined)) return;
+      showErrorToast({ title: commitFailureTitle(r.error), message: r.error.message, detail: `changes:commit${amend ? " --amend" : ""}`, subject: { worktreeId: wtId } });
     });
   };
 

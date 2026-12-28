@@ -988,14 +988,15 @@ describe("WorktreeHeader offers SSH when Git had no HTTPS credential", () => {
 
     expect(dialog()).toBeNull();
     expect(card()).toBeNull();
-    expect(showErrorToast).not.toHaveBeenCalled();
+    // The card went with the visit, so a toast says it instead.
+    expect(vi.mocked(showErrorToast).mock.calls.map(([toast]) => toast.title)).toEqual(["Push failed"]);
   });
 
   // `activeWorktreeId` reads the same again once the user is back, so only
   // the operation count can tell this fetch's outcome from the pull's. Without
   // it, the fetch would clear the pull's busy state and settle the pull's
   // card as "Fetch failed".
-  it("drops a failure from an earlier visit once this checkout has started something else", async () => {
+  it("keeps a failure from an earlier visit off the card once this checkout has started something else", async () => {
     let failFetch!: () => void;
     answer({
       "remote:fetch": () =>
@@ -1022,7 +1023,8 @@ describe("WorktreeHeader offers SSH when Git had no HTTPS credential", () => {
     expect(card()).not.toBeNull();
     expect(card()?.textContent).not.toContain("Fetch failed");
     expect(button("Pull")?.getAttribute("aria-busy")).toBe("true");
-    expect(showErrorToast).not.toHaveBeenCalled();
+    // The card went with the visit, so a toast says it instead.
+    expect(vi.mocked(showErrorToast).mock.calls.map(([toast]) => toast.title)).toEqual(["Fetch failed"]);
   });
 
   it("passes the chosen publish remote to SSH recovery when publishing an untracked branch fails auth", async () => {

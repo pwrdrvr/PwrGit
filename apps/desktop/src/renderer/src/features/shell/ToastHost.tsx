@@ -41,14 +41,16 @@ const cardKey = (toast: Toast): string => String(toast.key ?? toast.id);
  * countdown: nothing the reader is looking at moves unless they dismiss
  * something. Resting the pointer on any of them holds them all.
  */
-function useSharedCountdown(passing: readonly Toast[]): {
+function useSharedCountdown(toasts: readonly Toast[], passing: readonly Toast[]): {
   newestId: number | undefined;
   paused: boolean;
   hover: (key: string | null) => void;
 } {
   const [hovered, setHovered] = useState<string | null>(null);
   const newestId = passing.length === 0 ? undefined : Math.max(...passing.map(({ id }) => id));
-  // Read through the list: a card dismissed under the pointer sends no leave.
+  // A card dismissed under the pointer sends no leave. Let go of it here, or a
+  // later notice with the same key would hold every card, and never leave.
+  if (hovered !== null && !toasts.some((toast) => cardKey(toast) === hovered)) setHovered(null);
   const paused = passing.some((toast) => cardKey(toast) === hovered);
   const remaining = useRef({ id: newestId, ms: AUTO_DISMISS_MS });
   const ids = useRef<number[]>([]);
@@ -162,7 +164,7 @@ export function ToastHost({
 
   const seenGroups = new Set<string>();
   const passing = toasts.filter((toast) => toast.sticky !== true);
-  const countdown = useSharedCountdown(passing);
+  const countdown = useSharedCountdown(toasts, passing);
 
   return (
     <div className="toast-host" ref={hostRef}>

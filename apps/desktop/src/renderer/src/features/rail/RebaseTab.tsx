@@ -9,6 +9,7 @@ import type {
 } from "@pwrgit/shared";
 import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
+import { showErrorToast } from "../../lib/toast";
 import { RebaseGlyph } from "../../lib/RebaseGlyph";
 import {
   joinedSubjects,
@@ -307,7 +308,18 @@ export function RebaseTab({
       ...(program !== null ? { program } : {}),
       ...(unsigned ? { unsigned: true } : {})
     });
-    if (attempt !== applyAttempt.current) return;
+    if (attempt !== applyAttempt.current) {
+      // This tab has moved on, so its own error line cannot say it.
+      if (!result.ok) {
+        showErrorToast({
+          title: "Rebase failed",
+          message: result.error.message,
+          ...(result.error.detail === undefined ? {} : { detail: result.error.detail }),
+          subject: { worktreeId }
+        });
+      }
+      return;
+    }
     setApplying(false);
     if (result.ok) {
       setApplied(true);

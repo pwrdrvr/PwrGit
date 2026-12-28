@@ -11,6 +11,8 @@
  *   A late success must not land on a newer selection (or HEAD, or worktree).
  * - Clear (the 900 ms dismiss after Apply) fires only for that selection.
  * - Once unmounted, nothing asks main for anything and nothing calls Clear.
+ * - A failed Apply is always told: here while its selection is up, and in one
+ *   toast once it is not.
  */
 
 import { act } from "react";
@@ -21,8 +23,10 @@ import { err, ok } from "@pwrgit/shared";
 
 const mocks = vi.hoisted(() => ({
   dispatch: vi.fn(),
-  clear: vi.fn()
+  clear: vi.fn(),
+  showErrorToast: vi.fn()
 }));
+vi.mock("../../lib/toast", () => ({ showErrorToast: mocks.showErrorToast, showInfoToast: vi.fn() }));
 vi.mock("../../lib/pwrgit", () => ({
   dispatch: mocks.dispatch,
   subscribe: () => () => undefined,
@@ -62,6 +66,8 @@ type World = {
   unmounted: boolean;
   /** Contexts in which an Apply that was issued there resolved ok. */
   appliedIn: Set<number>;
+  /** Applies that failed after their selection had gone. */
+  strayFailures: number;
   violations: string[];
   counts: { apply: number; check: number };
 };
@@ -97,6 +103,8 @@ async function renderTab(w: World): Promise<void> {
 
 function assertInvariants(w: World): void {
   if (w.violations.length > 0) throw new Error(w.violations.join("\n"));
+  const told = mocks.showErrorToast.mock.calls.length;
+  if (told !== w.strayFailures) throw new Error(`${w.strayFailures} Applies failed elsewhere, ${told} were reported`);
   if (w.unmounted) return;
   if (w.container.querySelector(".rebase-applied") !== null && !w.appliedIn.has(w.context)) {
     throw new Error("shows Applied locally for a selection whose Apply never resolved");
@@ -135,6 +143,7 @@ function route(w: World, outcomes: Outcomes): void {
             : err({ kind: "git", code: outcome, message: `Apply ${outcome}.` });
         return w.s.schedule(Promise.resolve(value), `apply ${outcome}`).then((v) => {
           if (outcome === "ok") w.appliedIn.add(issuedIn);
+          else if (w.unmounted || w.context !== issuedIn) w.strayFailures += 1;
           return v;
         });
       }
@@ -252,6 +261,7 @@ async function runScenario(
 ): Promise<void> {
   mocks.dispatch.mockReset();
   mocks.clear.mockReset();
+  mocks.showErrorToast.mockReset();
   const container = document.createElement("div");
   document.body.append(container);
   const w: World = {
@@ -262,6 +272,7 @@ async function runScenario(
     context: 0,
     unmounted: false,
     appliedIn: new Set(),
+    strayFailures: 0,
     violations: [],
     counts: { apply: 0, check: 0 }
   };
@@ -343,6 +354,13 @@ describe("RebaseTab async lifecycle (shrunk counterexamples)", () => {
 
   it("Check, Apply, HEAD moves, Apply answers: no Applied and no Clear", async () => {
     await scenario([check, new Deliver(), apply, new Show({ sourceHead: "head-moved" }, "change HEAD"), new Deliver()]);
+  });
+
+  it("Check, Apply, change worktree, Apply fails: says so", async () => {
+    await scenario(
+      [check, new Deliver(), apply, new Show({ worktreeId: "wt-2" }, "select wt-2"), new Deliver()],
+      { apply: ["git_failed"] }
+    );
   });
 
   it("Check, Apply, unmount: the late success schedules no Clear", async () => {
