@@ -98,6 +98,25 @@ export function isInFolder(path: string, folder: string): boolean {
   return pathSegments(folder).every((segment, i) => segment === inside[i]);
 }
 
+/** How many of `paths` each folder holds. One look at each path, however many
+ *  folders there are. */
+export function countInFolders(
+  paths: readonly string[],
+  folders: readonly string[]
+): Map<string, number> {
+  const key = (segments: string[]): string => segments.join("\n");
+  const counts = new Map(folders.map((folder) => [key(pathSegments(folder)), 0]));
+  for (const path of paths) {
+    const segments = pathSegments(path);
+    for (let depth = 0; depth <= segments.length; depth += 1) {
+      const at = key(segments.slice(0, depth));
+      const count = counts.get(at);
+      if (count !== undefined) counts.set(at, count + 1);
+    }
+  }
+  return new Map(folders.map((folder) => [folder, counts.get(key(pathSegments(folder))) ?? 0]));
+}
+
 /** Show a full local path with the separator used by the target OS. Git often
  * returns forward slashes on Windows; keep that spelling in the underlying
  * value used for Git operations. */

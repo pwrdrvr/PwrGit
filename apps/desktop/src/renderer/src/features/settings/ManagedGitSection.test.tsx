@@ -390,4 +390,29 @@ describe("PwrGit’s Git", () => {
     await act(async () => button(`Use ${build(V5).path}`).click());
     expect(calls("git:selectRuntime").at(-1)).toEqual(["git:selectRuntime", { path: null, managed: build(V5).id }]);
   });
+
+  // The install finishes while a Re-check is still probing. That probe may have
+  // listed the Gits before the new build was there.
+  it("lists a build that landed while the Gits were being checked", async () => {
+    await render();
+    let finish!: () => void;
+    const before = runtime;
+    mocks.dispatch.mockImplementationOnce(
+      () => new Promise((resolve) => (finish = () => resolve(ok(before))))
+    );
+    await act(async () => button("Re-check").click());
+    const probes = calls("git:runtimeStatus").length;
+    runtime = {
+      ...RUNTIME,
+      candidates: [
+        ...RUNTIME.candidates,
+        { path: build(V5).path, source: "managed", git: `git version ${V5}`, lfs: "git-lfs/3.7.1", problem: null }
+      ]
+    };
+    await push({ phase: "ready", version: V5 });
+    expect(calls("git:runtimeStatus")).toHaveLength(probes);
+    await act(async () => finish());
+    expect(calls("git:runtimeStatus")).toHaveLength(probes + 1);
+    expect(container.querySelector("section[aria-label='Installs']")?.textContent).toContain(build(V5).path);
+  });
 });

@@ -389,4 +389,16 @@ describe("OnboardingWizard", () => {
     await click("Continue");
     expect(text()).toContain("1 repository and 2 worktrees in 1 folder.");
   });
+
+  it("does not count ~/code2 in ~/code", async () => {
+    const repo = { id: "r1", path: "/Users/dana/code2/api", worktrees: [] } as unknown as Repo;
+    await mount({
+      profile: { ...PROFILE, roots: ["/Users/dana/code", "/Users/dana/code2"] },
+      repos: [repo],
+      initialStep: "repos-scan"
+    });
+    expect(
+      [...container.querySelectorAll(".onboarding-wizard__root")].map((row) => row.textContent)
+    ).toEqual(["/Users/dana/code0 repos", "/Users/dana/code21 repo"]);
+  });
 });

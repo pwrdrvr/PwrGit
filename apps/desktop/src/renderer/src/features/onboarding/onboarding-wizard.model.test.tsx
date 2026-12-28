@@ -140,7 +140,10 @@ async function replay(ops: readonly Op[], start: "identity" | "repos-choose" = "
           ok(["projects", "github", "git"].map((leaf) => ({ name: leaf, path: `${HOME}/${leaf}`, display: `~/${leaf}`, exists: false })))
         );
       case "repo:searchHome":
-        return later(name, (how) => (how === "ok" ? ok(FOUND) : err(refusal)));
+        // Another view in this window can take the search over (`superseded`).
+        return later(name, (how) =>
+          how === "ok" ? ok(FOUND) : err({ ...refusal, code: "superseded", message: "A newer search replaced this one." })
+        );
       case "profile:createRoot": {
         // Main makes and adds the folder at once; the scan after it is slow.
         const path = `${HOME}/projects`;
@@ -361,6 +364,12 @@ describe("Setup", () => {
 
   it("says why when a search could not be asked for", async () => {
     const run = await replay([choose("find"), next, answer("throws")], "repos-choose");
+    expect(run.text()).toContain("Try again");
+  });
+
+  it("stops saying it is searching when another view took the search", async () => {
+    const run = await replay([choose("find"), next, answer("refused")], "repos-choose");
+    expect(run.text()).not.toContain("Searching");
     expect(run.text()).toContain("Try again");
   });
 });

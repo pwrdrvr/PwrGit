@@ -31,7 +31,7 @@ import { CloseGlyph } from "../../lib/CloseGlyph";
 import { CheckGlyph } from "../../lib/CheckGlyph";
 import { CloneGlyph } from "../../lib/CloneGlyph";
 import { InfoGlyph } from "../../lib/InfoGlyph";
-import { currentPlatform, isInFolder, pathLeaf } from "../../lib/platform";
+import { countInFolders, currentPlatform, pathLeaf } from "../../lib/platform";
 import { WarningGlyph } from "../../lib/WarningGlyph";
 import { RepoSearchView, addFoldersLabel, useRepoSearch } from "./RepoSearch";
 import { NewRootPicker, tildeFor, useSuggestedRoots } from "./NewRootPicker";
@@ -696,6 +696,7 @@ function ScanResultStep(props: {
   onFind: () => void;
 }) {
   const { roots, repos, scanning } = props;
+  const counts = useMemo(() => countInFolders(repos.map((r) => r.path), roots), [repos, roots]);
   const folders = `${roots.length} ${roots.length === 1 ? "folder" : "folders"}`;
   const result = scanning
     ? `Scanning ${folders}…`
@@ -713,7 +714,7 @@ function ScanResultStep(props: {
       </div>
       <ul className="onboarding-wizard__roots">
         {roots.map((root) => {
-          const count = repos.filter((r) => isInFolder(r.path, root)).length;
+          const count = counts.get(root) ?? 0;
           return (
             <li key={root} className="onboarding-wizard__root">
               <span className="onboarding-wizard__root-path">{root}</span>

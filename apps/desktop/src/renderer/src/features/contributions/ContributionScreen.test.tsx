@@ -352,6 +352,29 @@ describe("live Contributions window", () => {
     expect(total()).toBe("0");
   });
 
+  // Typing a date passes through an empty or impossible one.
+  it("keeps the last valid range on screen while a date is being typed", async () => {
+    await mount();
+    await click("Custom");
+    const before = total();
+    const from = container.querySelector<HTMLInputElement>('input[type="date"]')!;
+    const type = (value: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(from, value);
+        from.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const valid = from.value;
+    for (const value of ["", "2031-01-01", "1990-01-01"]) {
+      await type(value);
+      expect(container.querySelector(".activity-controls__custom [role=alert]")).not.toBeNull();
+      expect(total()).toBe(before);
+      expect(container.querySelector("#contributions-breakdown")).not.toBeNull();
+    }
+    await type(valid);
+    expect(container.querySelector(".activity-controls__custom [role=alert]")).toBeNull();
+    expect(total()).toBe(before);
+  });
+
   it("cycles a namespace from include to exclude to neutral without changing saved data", async () => {
     await mount();
     const first = container.querySelector<HTMLButtonElement>(

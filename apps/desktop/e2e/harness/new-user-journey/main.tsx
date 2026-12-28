@@ -259,7 +259,7 @@ const harness = {
     );
     await document.fonts.ready;
   })(),
-  mount(scene: string, theme: "light" | "dark", opts: { width?: number; step?: WizardStep; search?: SearchMode; roots?: string[] } = {}): void {
+  mount(scene: string, theme: "light" | "dark", opts: { width?: number; step?: WizardStep; search?: SearchMode; roots?: string[]; refuse?: boolean } = {}): void {
     root?.unmount();
     if (theme === "light") document.documentElement.dataset["theme"] = "light";
     else delete document.documentElement.dataset["theme"];
@@ -316,7 +316,7 @@ const harness = {
           isReplay
           {...(opts.step === undefined ? {} : { initialStep: opts.step })}
           pickDirectories={async () => [`${HOME}/code`]}
-          onSetRoots={async () => null}
+          onSetRoots={async () => (opts.refuse === true ? "~/code is already in the profile “Acme”." : null)}
           onSetIdentity={async () => null}
           onDismiss={noop}
           onOpenClone={noop}

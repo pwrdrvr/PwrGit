@@ -7,7 +7,7 @@ import { cleanEnv } from "./fixtures/electron-app";
 import { expectHoldsStill } from "./fixtures/holds-still";
 import { buildHarness } from "./harness/build";
 
-type MountOptions = { width?: number; step?: string; search?: string; roots?: string[] };
+type MountOptions = { width?: number; step?: string; search?: string; roots?: string[]; refuse?: boolean };
 type Harness = { ready: Promise<void>; mount: (scene: string, theme: string, opts?: MountOptions) => void; finishSearch: () => void };
 const mount = (page: Page, scene: string, theme: string, opts: MountOptions = {}): Promise<void> =>
   page.evaluate(
@@ -217,6 +217,12 @@ test("the wizard's frame, steps and footer hold still from Welcome to Done", asy
       await page.getByRole("button", { name: "Remove /Users/dana/code" }).click();
       await expect(page.getByText("No folders added")).toBeVisible();
     });
+    await mount(page, "wizard", "dark", { step: "repos-pick", refuse: true });
+    await expectHoldsStill(page, [...WIZARD, ".onboarding-wizard__add-folders"], async () => {
+      await page.getByRole("button", { name: "Add folders…" }).click();
+      await expect(page.getByRole("alert")).toContainText("already in the profile");
+    });
+    await shoot("step-pick-refused");
     await mount(page, "wizard", "dark", { step: "repos-choose" });
     await page.getByText("Start with a new folder").click();
     await to("Choose a folder for your repositories");

@@ -71,6 +71,8 @@ function useGitSettingsState(): GitSettingsState {
   const [selecting, setSelecting] = useState(false);
   const alive = useRef(true);
   const runtimeInFlight = useRef(false);
+  /** An install landed during a probe, which may have listed the Gits first. */
+  const runtimeStale = useRef(false);
   const cancelled = useRef(false);
 
   useEffect(() => {
@@ -83,6 +85,7 @@ function useGitSettingsState(): GitSettingsState {
   const requestRuntime = useCallback((): void => {
     if (runtimeInFlight.current) return;
     runtimeInFlight.current = true;
+    runtimeStale.current = false;
     setRuntimeError(null);
     setRuntimeChecking(true);
     void dispatch("git:runtimeStatus", undefined)
@@ -96,7 +99,9 @@ function useGitSettingsState(): GitSettingsState {
       })
       .finally(() => {
         runtimeInFlight.current = false;
-        if (alive.current) setRuntimeChecking(false);
+        if (!alive.current) return;
+        setRuntimeChecking(false);
+        if (runtimeStale.current) requestRuntime();
       });
   }, []);
 
@@ -127,7 +132,8 @@ function useGitSettingsState(): GitSettingsState {
         setManaged((current) => (current === null ? current : { ...current, progress }));
         if (progress.phase === "ready" || progress.phase === "failed" || progress.phase === "idle") {
           void readManaged();
-          if (progress.phase === "ready" && hadRuntime.current) requestRuntime();
+          if (progress.phase === "ready" && runtimeInFlight.current) runtimeStale.current = true;
+          else if (progress.phase === "ready" && hadRuntime.current) requestRuntime();
         }
       }),
     [readManaged, requestRuntime]
