@@ -20802,7 +20802,7 @@ button.consolidate__choice {
   position: relative;
   display: flex;
   /* One width for every notice, so paging leaves Previous and Next in place. */
-  width: min(420px, 100%);
+  width: 100%;
   max-height: min(360px, calc(100vh - 96px));
   flex-direction: column;
   gap: 2px;
