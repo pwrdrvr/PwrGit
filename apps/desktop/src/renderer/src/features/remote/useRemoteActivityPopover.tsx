@@ -458,7 +458,7 @@ export function useRemoteActivityPopover(
       // announced at all where the running one deliberately is not. The sync
       // chip beside it is the live region for "what is happening"; this is the
       // single sentence for "what happened".
-      announce(`${remoteActivityTitle(open.scope)} — ${settlement.summary}`);
+      announce(`${remoteActivityTitle(open.scope)}: ${settlement.summary}`);
       // The receipt's countdown begins now, so it begins un-held. A click
       // that landed while the operation was still running — Copy, or Cancel
       // itself — was not a click on a timer, because there was no timer yet;

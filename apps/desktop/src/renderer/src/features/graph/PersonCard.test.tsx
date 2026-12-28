@@ -152,7 +152,7 @@ describe("PersonCard", () => {
       "GitCafe can't link commits to accounts"
     );
     expect(personStatus({ state: "unsupported" }).text).toBe(
-      "This repository's remote has no accounts to check"
+      "No accounts to check on this remote"
     );
   });
 });

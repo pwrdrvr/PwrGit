@@ -24,8 +24,8 @@ function sparseChipPresentation(status: SparseCheckoutStatus): {
       label: "sparse · legacy",
       tone: "warn",
       tooltip:
-        "Legacy non-cone sparse-checkout patterns are active in this worktree. Click to inspect, restore a full checkout, or convert to cone mode.",
-      ariaLabel: "Sparse checkout: legacy non-cone rules — open sparse checkout settings"
+        "Sparse checkout with legacy non-cone rules",
+      ariaLabel: "Sparse checkout: legacy non-cone rules"
     };
   }
 
@@ -38,19 +38,16 @@ function sparseChipPresentation(status: SparseCheckoutStatus): {
     const listPreview =
       count === 0
         ? "Only root files are checked out."
-        : `Active cones: ${status.cones.slice(0, 5).join(", ")}${count > 5 ? ` (+${count - 5} more)` : ""}.`;
-    const indexNote = status.sparseIndexEnabled
-      ? " Sparse index is enabled."
-      : "";
+        : `Checked out: ${status.cones.slice(0, 5).join(", ")}${count > 5 ? ` (+${count - 5} more)` : ""}.`;
     const largeNote =
       status.cost.level === "large" && costText
-        ? ` Still large (${costText}) — narrow cones further if status feels slow.`
+        ? ` Still large: ${costText}.`
         : "";
     return {
       label: `sparse · ${countLabel}`,
       tone: status.cost.level === "large" ? "warn" : "ok",
-      tooltip: `${listPreview}${indexNote}${largeNote} Click to edit cones or restore a full checkout.`,
-      ariaLabel: `Sparse checkout: ${countLabel} — open sparse checkout settings`
+      tooltip: `${listPreview}${largeNote}`,
+      ariaLabel: `Sparse checkout: ${countLabel}`
     };
   }
 
@@ -58,8 +55,8 @@ function sparseChipPresentation(status: SparseCheckoutStatus): {
     return {
       label: "large checkout",
       tone: "warn",
-      tooltip: `${costText ? `${costText}. ` : ""}This full checkout is unusually large. Click to narrow this worktree to specific folder cones with Git sparse checkout.`,
-      ariaLabel: `Large checkout${costText ? ` (${costText})` : ""} — open sparse checkout`
+      tooltip: `${costText ? `${costText}. ` : ""}Sparse checkout can limit it to the folders you need.`,
+      ariaLabel: `Large checkout${costText ? ` (${costText})` : ""}. Set up sparse checkout`
     };
   }
 

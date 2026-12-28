@@ -94,7 +94,7 @@ export function ChangeRequestRail({
               </span>
             </div>
             {ready !== null && scope.kind === "all" && ready.patch === null ? (
-              <div className="cr-rail__note">Too large to list here. Pick a commit.</div>
+              <div className="cr-rail__note">Too large to list. Pick a commit.</div>
             ) : state.scopeError !== null ? (
               <div className="cr-rail__note">Couldn’t read this commit’s diff.</div>
             ) : patch === null ? (
@@ -178,7 +178,7 @@ export function ChangeRequestRail({
               );
             })}
             {ready?.commitsTruncated === true && (
-              <div className="cr-rail__note">Only the newest {commits.length} are listed.</div>
+              <div className="cr-rail__note">Showing the newest {commits.length}.</div>
             )}
           </div>
           {ready !== null && (

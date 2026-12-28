@@ -112,7 +112,7 @@ describe("OperationBanner", () => {
     // In the NAME: a disabled button announces its name, and AT reads that
     // over any hover card. (The card says it too, for the pointer.)
     expect(cont.getAttribute("aria-label")).toContain(
-      "stage all 3 conflicted paths"
+      "unavailable: 3 conflicted paths"
     );
     expect(button("Abort rebase").disabled).toBe(false);
   });
@@ -228,7 +228,7 @@ describe("OperationBanner", () => {
 
     expect(container.textContent).toContain("Unmerged index");
     expect(container.textContent).toContain("2 conflicted paths");
-    expect(container.textContent).toContain("no operation in progress");
+    expect(container.textContent).toContain("No operation is in progress");
     expect(container.querySelectorAll("button")).toHaveLength(0);
   });
 

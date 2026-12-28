@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { BranchCheckoutTarget, Commit } from "@pwrgit/shared";
 import { dispatch } from "../../lib/pwrgit";
+import { SteadyLabel } from "../../lib/BusyLabel";
 import { showErrorToast, showInfoToast } from "../../lib/toast";
+import { hoverTooltip, useViewportTooltip } from "../../lib/useViewportTooltip";
 import {
   branchNameProblem,
   initialCheckoutTarget,
@@ -57,6 +59,7 @@ export function BranchFromCommitDialog({
   const selected = useRef(false);
   /** Latest dismiss, so the one-shot key listener never calls a stale closure. */
   const dismissRef = useRef<() => void>(() => undefined);
+  const tip = useViewportTooltip();
   /** Whether the checkout target on screen is the user's pick or the fallback. */
   const picked = useRef(false);
 
@@ -205,7 +208,7 @@ export function BranchFromCommitDialog({
     problem === null || problem.kind === "empty"
       ? null
       : problem.kind === "taken"
-        ? `A branch named ${trimmed} already exists. Pick another name.`
+        ? `${trimmed} already exists.`
         : problem.message;
 
   const choice = (
@@ -232,7 +235,7 @@ export function BranchFromCommitDialog({
       />
       <span>
         {label}
-        <small>{detail}</small>
+        <small {...hoverTooltip(tip, detail === previewPath ? detail : undefined)}>{detail}</small>
       </span>
     </label>
   );
@@ -257,7 +260,7 @@ export function BranchFromCommitDialog({
         onClick={(event) => event.stopPropagation()}
       >
         <div className="modal__title" id="branch-from-title">
-          Branch from {commit.shortHash} · {repoName}
+          New branch in {repoName}
         </div>
 
         <div className="branch-from__start">
@@ -292,13 +295,17 @@ export function BranchFromCommitDialog({
             if (event.key === "Enter") void submit();
           }}
         />
+        {/* One held line, so a rejected name moves nothing. */}
+        <div className="modal__error branch-from__error" id="branch-from-name-error">
+          {nameError ?? error}
+        </div>
 
         <fieldset className="branch-from__targets">
           <legend>Check out</legend>
           {choice(
             "none",
             "Don't check out",
-            "Create the branch pointer only. Nothing on disk changes."
+            "Nothing on disk changes."
           )}
           {choice(
             "new-worktree",
@@ -309,37 +316,36 @@ export function BranchFromCommitDialog({
             "here",
             `In this worktree (${viewingBranch})`,
             canCheckoutHere
-              ? "Switches the branch checked out here."
+              ? "Switches this worktree to the new branch."
               : dirty === null
                 ? "Checking for uncommitted changes…"
-                : `Unavailable — ${viewingBranch} has uncommitted changes.`,
+                : `Unavailable: ${viewingBranch} has uncommitted changes.`,
             !canCheckoutHere
           )}
         </fieldset>
 
-        {nameError !== null && (
-          <div className="modal__error" id="branch-from-name-error">
-            {nameError}
-          </div>
-        )}
-        {error !== null && <div className="modal__error">{error}</div>}
-
         <div className="modal__actions">
           <button className="modal__cancel" onClick={dismiss}>
-            {busy ? "Close" : "Cancel"}
+            <SteadyLabel text={busy ? "Close" : "Cancel"} options={["Cancel", "Close"]} />
           </button>
           <button
             className="modal__create"
             disabled={busy || blocked}
             onClick={() => void submit()}
           >
-            {busy
-              ? "Creating…"
-              : target === "new-worktree"
-                ? "Create branch & worktree"
-                : "Create branch"}
+            <SteadyLabel
+              text={
+                busy
+                  ? "Creating…"
+                  : target === "new-worktree"
+                    ? "Create branch & worktree"
+                    : "Create branch"
+              }
+              options={["Creating…", "Create branch & worktree", "Create branch"]}
+            />
           </button>
         </div>
+        {tip.tooltipNode}
       </div>
     </div>
   );

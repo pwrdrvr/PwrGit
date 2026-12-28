@@ -72,7 +72,6 @@ function StackTallyCard({ stack, bucket }: { stack: RepositoryStack; bucket?: St
         <StackNode /><span /><span className="stack-tally-card__t">{stack.trunk.branch}</span>
       </li>
     </ol>
-    <p className="stack-tally-card__foot">Click to open the stack view</p>
   </div>;
 }
 
@@ -90,7 +89,7 @@ export function StacksSidebar({ repo, stacks, writable = false, recoverEmpty }: 
       void dispatch("stack:recover", { repoId: repo.id, profileId: repo.profileId }).then(result => {
         if (result.ok) {
           recoverEmpty();
-          showInfoToast({ title: "Interrupted stack operation recovered", message: "Local stack state refreshed", subject: { repoId: repo.id } });
+          showInfoToast({ title: "Stack recovered", message: "Cleared an interrupted operation.", subject: { repoId: repo.id } });
         } else showErrorToast({ title: "Could not recover stack", message: result.error.message, subject: { repoId: repo.id } });
       }).finally(() => setRecovering(false));
     }}>Recover stack operation</button>
@@ -183,9 +182,9 @@ export function StackView({ stack, repoId, onClose, onShowRail, toolbar, onPlan,
     </header>
     {stack.source !== "tracked" && <p className="stack-view__provenance prov">
       {stack.githubNumber !== undefined
-        ? `GitHub links these pull requests as ${stackName(stack)}. `
-        : "These pull requests target one another. "}
-      This clone doesn’t track the stack. Tracking writes to the local gh stack catalog and leaves the forge as it is.
+        ? `Linked on GitHub as ${stackName(stack)}.`
+        : "Inferred from pull request base branches."}{" "}
+      Not tracked in this clone.
     </p>}
     <ol ref={cards} className="stack-view__cards">
       {members.map(position => {
@@ -256,8 +255,8 @@ export function StackRail({ stack, branch, worktrees, writable = false, onCollap
         {(layer.behindParent ?? 0) > 0 && <><dt>Behind {layer.parent}</dt><dd>{layer.behindParent} commits</dd></>}
       </dl>
       {action && <p>{action.label === "Sync"
-        ? "The parent merged. Sync moves this branch and the branches above it onto trunk."
-        : "The parent moved. Restack replays this branch and the branches above it onto the updated parent."}</p>}
+        ? "The parent merged. Sync moves this branch and those above it onto trunk."
+        : "The parent moved. Restack replays this branch and those above it onto its new tip."}</p>}
       {pr && <button type="button" className="stack-button" onClick={() => void dispatch("shell:openExternal", { url: pr.url })}>Open PR #{pr.number}</button>}
     </div>}
   </aside>;

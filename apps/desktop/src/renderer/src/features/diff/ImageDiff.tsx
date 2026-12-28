@@ -13,7 +13,6 @@ import { planDiff } from "./pixel-diff";
 import { computePixelDiff } from "./pixel-diff-client";
 import type { DiffFile } from "./parse-diff";
 import {
-  hoverTooltip,
   useViewportTooltip
 } from "../../lib/useViewportTooltip";
 import {
@@ -236,7 +235,6 @@ function ImageSide({
           type="button"
           className="diff-image__frame"
           onClick={onOpen}
-          {...hoverTooltip(tip, "Open (zoom, pan, compare) · right-click to copy")}
         >
           <img
             className="diff-image__img"
@@ -297,17 +295,17 @@ function ImageNote({ state }: { state: SideState }) {
     case "tooLarge":
       return (
         <span className="diff-image__note">
-          {formatBytes(state.sizeBytes)} — too large to preview
+          {formatBytes(state.sizeBytes)}, too large to preview
         </span>
       );
     case "lfsPointer":
       return (
         <span className="diff-image__note">
-          Git LFS pointer — run `git lfs pull` to see the image
+          Git LFS pointer. Run `git lfs pull` to see the image.
         </span>
       );
     case "failed":
-      return <span className="diff-image__note">Could not read the image</span>;
+      return <span className="diff-image__note">Couldn’t read the image</span>;
     default:
       return null;
   }

@@ -398,10 +398,10 @@ describe("ChangesTab partially staged files", () => {
       });
     }
     expect(cards).toContain(
-      "Partly staged — this file also has unstaged changes"
+      "Also has unstaged changes"
     );
     expect(cards).toContain(
-      "Partly staged — this file also has staged changes"
+      "Also has staged changes"
     );
   });
 });
@@ -617,7 +617,7 @@ describe("ChangesTab folder actions", () => {
 
     expect(document.querySelector(".discovery-ignore")).not.toBeNull();
     // The global excludes file is named for the machine it lives on, not "this Mac" everywhere.
-    expect(document.querySelector(".discovery-ignore")?.textContent).toContain("Every repository on this PC, in PwrGit and in your terminal.");
+    expect(document.querySelector(".discovery-ignore")?.textContent).toContain("Every repository on this PC.");
     await act(async () => {
       const add = [...document.querySelectorAll(".discovery-ignore button")].find((button) => button.textContent === "Add ignore rule");
       if (!(add instanceof HTMLButtonElement)) throw new Error("no add button");

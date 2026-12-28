@@ -190,10 +190,11 @@ test("a pull that gets no answer says so, shows Git's command, and cancels", asy
   await expect(card).toBeVisible({ timeout: 10_000 });
   await expect(card).toContainText("Pull · svc · main");
 
-  // Phase next: the toolbar has to stop saying "Pull" and start saying what
+  // Phase next: the button says "Pulling…" and the chip beside it says what
   // Git is doing, without waiting for output that is never coming.
   const busy = window.locator('.wt-btn[aria-busy="true"]');
-  await expect(busy).toHaveAttribute("aria-label", "Fetching updates…", {
+  await expect(busy).toHaveAttribute("aria-label", "Pulling…");
+  await expect(window.locator(".sync-chip").first()).toContainText("Fetching updates…", {
     timeout: 20_000
   });
 
@@ -208,7 +209,7 @@ test("a pull that gets no answer says so, shows Git's command, and cancels", asy
     "git fetch --progress --no-prune --no-prune-tags --no-tags --no-write-fetch-head --refmap= -- origin +refs/heads/main:refs/remotes/origin/main"
   );
   await expect(await gitOutput(card)).toContainText(
-    "Git has produced no output yet."
+    "No output yet."
   );
 
   // Walking away does NOT take it away. A hover card belongs to the pointer; a
@@ -274,7 +275,8 @@ test("a wedged fetch opens its card from the click that started it", async () =>
   await fetch.click();
 
   const busy = window.locator('.wt-btn[aria-busy="true"]');
-  await expect(busy).toHaveAttribute("aria-label", "Fetching updates…", {
+  await expect(busy).toHaveAttribute("aria-label", "Fetching…");
+  await expect(window.locator(".sync-chip").first()).toContainText("Fetching updates…", {
     timeout: 20_000
   });
 
@@ -286,7 +288,7 @@ test("a wedged fetch opens its card from the click that started it", async () =>
     "git fetch --atomic --no-prune --no-prune-tags --no-write-fetch-head --no-tags --refmap= --stdin --progress origin"
   );
   await expect(await gitOutput(card)).toContainText(
-    "Git has produced no output yet."
+    "No output yet."
   );
 
   // Reachable means reachable all the way to the way out.
@@ -317,7 +319,8 @@ test("a wedged fetch opens its card for the keyboard, and Tab reaches Cancel", a
   await fetch.press("Enter");
 
   const busy = window.locator('.wt-btn[aria-busy="true"]');
-  await expect(busy).toHaveAttribute("aria-label", "Fetching updates…", {
+  await expect(busy).toHaveAttribute("aria-label", "Fetching…");
+  await expect(window.locator(".sync-chip").first()).toContainText("Fetching updates…", {
     timeout: 20_000
   });
 
@@ -359,7 +362,8 @@ test("a fetch clicked and walked away from keeps its card until a click elsewher
   await fetch.click();
 
   const busy = window.locator('.wt-btn[aria-busy="true"]');
-  await expect(busy).toHaveAttribute("aria-label", "Fetching updates…", {
+  await expect(busy).toHaveAttribute("aria-label", "Fetching…");
+  await expect(window.locator(".sync-chip").first()).toContainText("Fetching updates…", {
     timeout: 20_000
   });
 

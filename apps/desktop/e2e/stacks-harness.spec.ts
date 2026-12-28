@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron, expect, test } from "@playwright/test";
 import { cleanEnv } from "./fixtures/electron-app";
+import { expectHoldsStill } from "./fixtures/holds-still";
 import { buildHarness } from "./harness/build";
 
 test("shows stack positions and navigates between the stack and lineage", async () => {
@@ -84,11 +85,15 @@ test("shows stack positions and navigates between the stack and lineage", async 
       await page.getByRole("button", { name: "Open stack view" }).click();
       await page.evaluate(() => (window as unknown as { showOperations(): void }).showOperations());
       await page.getByRole("button", { name: "Restack", exact: true }).click();
-      await expect(page.getByRole("complementary", { name: "Stack operation plan" })).toBeVisible();
+      await expect(page.getByRole("complementary", { name: "Stack plan" })).toBeVisible();
       await expect(page.getByText("1 patch preserved")).toBeVisible();
       if (shots) await page.screenshot({ path: join(shots, "stack-after-plan.png"), animations: "disabled" });
-      await page.getByRole("button", { name: "Run locally" }).click();
-      await expect(page.getByRole("complementary", { name: "Proof ledger" })).toBeVisible();
+      // The plan's length never moves the buttons: they are the rail's footer.
+      await expectHoldsStill(page, [".stack-plan__actions", ".stack-plan .rail__bar"], async () => {
+        await page.getByRole("button", { name: "Apply locally" }).click();
+        await expect(page.getByRole("complementary", { name: "Stack result" })).toBeVisible();
+      });
+      await expect(page.getByRole("complementary", { name: "Stack result" })).toBeVisible();
       await expect(page.getByText("2 patches preserved")).toBeVisible();
       await expect(page.locator(".stack-group__caption").getByText("Restack")).toHaveCount(0);
       const undo = page.getByRole("button", { name: "Undo", exact: true });
@@ -96,7 +101,7 @@ test("shows stack positions and navigates between the stack and lineage", async 
       if (shots) await page.screenshot({ path: join(shots, "stack-after-proof.png"), animations: "disabled" });
       await undo.click();
       await expect(page.locator(".stack-group__caption").getByText("Restack")).toBeVisible();
-      await expect(page.getByRole("complementary", { name: "Proof ledger" })).toHaveCount(0);
+      await expect(page.getByRole("complementary", { name: "Stack result" })).toHaveCount(0);
       expect(errors).toEqual([]);
     } finally {
       await app.close();
