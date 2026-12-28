@@ -1,4 +1,5 @@
 import {
+  memo,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
   useCallback,
@@ -33,7 +34,7 @@ import {
   targetPaths,
   type ChangesRowTarget
 } from "./changes-row-menu";
-import { fileLabel } from "../file-tree/file-tree";
+import { fileLabel, type FileTreeFolder } from "../file-tree/file-tree";
 import { TreeFileDir, TreeFolderRow, treeDepthStyle } from "../file-tree/TreeFolderRow";
 import { useFileTree, type FileTreeView } from "../file-tree/useFileTree";
 
@@ -139,16 +140,23 @@ function TruncationNotice({
   );
 }
 
-function FileRow({
+/** Stable for the life of the tab, so a row redraws when its own file or mark
+ *  changes and not on every keystroke of the commit message beside it. */
+type RowActions = {
+  toggle: (staged: boolean, paths: string[]) => void;
+  open: (path: string, staged: boolean) => void;
+  discard: (target: ChangesRowTarget) => void;
+  menu: (event: ReactMouseEvent, target: ChangesRowTarget) => void;
+};
+
+const FileRow = memo(function FileRow({
   file,
   label,
   split,
   depth,
   tree,
-  onToggle,
-  onOpen,
-  onDiscard,
-  onContextMenu,
+  staged,
+  actions,
   selected
 }: {
   file: FileChange;
@@ -163,10 +171,9 @@ function FileRow({
   tree: boolean;
   /** This row is what the main pane is currently showing. */
   selected: boolean;
-  onToggle: () => void;
-  onOpen: () => void;
-  onDiscard: () => void;
-  onContextMenu: (event: ReactMouseEvent) => void;
+  /** The section the row is drawn in. */
+  staged: boolean;
+  actions: RowActions;
 }) {
   const tip = useViewportTooltip();
   return (
@@ -174,8 +181,8 @@ function FileRow({
       className={`file-row is-clickable${file.staged ? " is-staged" : ""}${split ? " is-split" : ""}${tree ? " tree-file" : ""}${selected ? " is-selected" : ""}`}
       style={tree ? treeDepthStyle(depth) : undefined}
       {...(selected ? { "aria-current": "true" as const } : {})}
-      onClick={onOpen}
-      onContextMenu={onContextMenu}
+      onClick={() => actions.open(file.path, staged)}
+      onContextMenu={(event) => actions.menu(event, { kind: "file", file })}
     >
       <span {...fileStatusChipProps(file.status)}>{file.status}</span>
       <TreeFileDir path={file.path} />
@@ -198,7 +205,7 @@ function FileRow({
           className="file-action file-action--discard"
           onClick={(e) => {
             e.stopPropagation();
-            onDiscard();
+            actions.discard({ kind: "file", file });
           }}
           {...hoverTooltip(tip, "Discard changes")}
           aria-label={`Discard changes to ${file.path}`}
@@ -209,7 +216,7 @@ function FileRow({
           className={`file-action file-action--${file.staged ? "unstage" : "stage"}`}
           onClick={(e) => {
             e.stopPropagation();
-            onToggle();
+            actions.toggle(staged, [file.path]);
           }}
           {...hoverTooltip(tip, file.staged ? "Unstage" : "Stage")}
           aria-label={`${file.staged ? "Unstage" : "Stage"} ${file.path}`}
@@ -220,53 +227,48 @@ function FileRow({
       {tip.tooltipNode}
     </div>
   );
-}
+});
 
 /** A Changes folder row: the shared tree row plus Stage/Unstage and Discard
  *  for every file beneath it. */
-function FolderRow({
-  dir,
-  label,
+const FolderRow = memo(function FolderRow({
+  folder,
   depth,
-  count,
   open,
   staged,
   onToggleOpen,
-  onToggle,
-  onDiscard,
-  onContextMenu
+  actions
 }: {
-  dir: string;
-  label: string;
+  folder: FileTreeFolder<FileChange>;
   depth: number;
-  count: number;
   open: boolean;
   /** The folder sits in the staged section, so its verb is "unstage". */
   staged: boolean;
-  onToggleOpen: () => void;
-  onToggle: () => void;
-  onDiscard: () => void;
-  onContextMenu: (event: ReactMouseEvent) => void;
+  onToggleOpen: (folder: FileTreeFolder<FileChange>, open: boolean) => void;
+  actions: RowActions;
 }) {
+  const { dir } = folder;
+  const count = folder.all.length;
+  const target: ChangesRowTarget = { kind: "folder", dir, files: folder.all };
   const verb = staged ? "Unstage" : "Stage";
   // A one-file folder is an ordinary tree row, so the count can be 1.
   const scope = count === 1 ? "the file" : `all ${count} files`;
   return (
     <TreeFolderRow
       dir={dir}
-      label={label}
+      label={folder.label}
       depth={depth}
       count={count}
       open={open}
-      onToggleOpen={onToggleOpen}
-      onContextMenu={onContextMenu}
+      onToggleOpen={() => onToggleOpen(folder, open)}
+      onContextMenu={(event) => actions.menu(event, target)}
       actions={(tip) => (
         <>
           <button
             className="file-action file-action--discard"
             onClick={(e) => {
               e.stopPropagation();
-              onDiscard();
+              actions.discard(target);
             }}
             {...hoverTooltip(tip, `Discard ${scope} in this folder`)}
             aria-label={`Discard ${scope} in ${dir}`}
@@ -277,7 +279,10 @@ function FolderRow({
             className={`file-action file-action--${staged ? "unstage" : "stage"}`}
             onClick={(e) => {
               e.stopPropagation();
-              onToggle();
+              // Every file beneath it by name, not the directory: past the
+              // render cap, `git add -- dir` would also sweep in files this
+              // list never showed.
+              actions.toggle(staged, folder.all.map((file) => file.path));
             }}
             {...hoverTooltip(tip, `${verb} ${scope} in this folder`)}
             aria-label={`${verb} ${scope} in ${dir}`}
@@ -288,7 +293,7 @@ function FolderRow({
       )}
     />
   );
-}
+});
 
 export function ChangesTab({
   worktree,
@@ -369,11 +374,21 @@ export function ChangesTab({
       return;
     }
     let active = true;
-    let request = 0;
+    // One read at a time, and one more if anything moved meanwhile. Each read
+    // is Git work queued for this worktree, ahead of the next Stage or Commit;
+    // a burst of events must not queue one each. Showing every answer also
+    // keeps the list moving while events outpace the reads.
+    let reading = false;
+    let moved = false;
     const load = (): void => {
-      const mine = ++request;
-      void dispatch("changes:list", { worktreeId: wtId }).then((r) => {
-        if (!active || mine !== request) return;
+      if (reading) {
+        moved = true;
+        return;
+      }
+      reading = true;
+      moved = false;
+      const list = dispatch("changes:list", { worktreeId: wtId }).then((r) => {
+        if (!active) return;
         // A refusal (the checkout is gone) must not leave the previous
         // selection's files on screen under this worktree's name.
         const next = r.ok ? r.value : null;
@@ -382,12 +397,16 @@ export function ChangesTab({
         changesRef.current = next;
         setChanges(next);
       });
-      void dispatch("changes:ignoredSummary", { worktreeId: wtId }).then((r) => {
-        if (!active || mine !== request) return;
+      const summary = dispatch("changes:ignoredSummary", { worktreeId: wtId }).then((r) => {
+        if (!active) return;
         const next = r.ok ? r.value : null;
         if (samePayload(ignoredRef.current, next)) return;
         ignoredRef.current = next;
         setIgnored(next);
+      });
+      void Promise.allSettled([list, summary]).then(() => {
+        reading = false;
+        if (active && moved) load();
       });
     };
     load();
@@ -563,6 +582,27 @@ export function ChangesTab({
     setIgnoreTarget(ignorePathFor(target));
   };
 
+  // Replaced after every commit, read when a row is pressed.
+  const handlers = useRef<RowActions | null>(null);
+  useEffect(() => {
+    handlers.current = {
+      toggle: (staged, paths) => run(staged ? "changes:unstage" : "changes:stage", paths),
+      open: onOpenDiff,
+      discard: (target) => void discardTarget(target),
+      menu: (event, target) => {
+        event.preventDefault();
+        event.stopPropagation();
+        setMenu({ x: event.clientX, y: event.clientY, target });
+      }
+    };
+  });
+  const [rowActions] = useState<RowActions>(() => ({
+    toggle: (staged, paths) => handlers.current?.toggle(staged, paths),
+    open: (path, staged) => handlers.current?.open(path, staged),
+    discard: (target) => handlers.current?.discard(target),
+    menu: (event, target) => handlers.current?.menu(event, target)
+  }));
+
   const discardAll = async (): Promise<void> => {
     if (wtId === null) return;
     await confirmAndDiscardAllChanges(wtId, changes);
@@ -667,66 +707,36 @@ export function ChangesTab({
     view: FileTreeView<FileChange>,
     keyPrefix: string,
     stagedSection: boolean
-  ): ReactNode[] => {
-    const command = stagedSection ? "changes:unstage" : "changes:stage";
-    const openMenu = (
-      event: ReactMouseEvent,
-      target: ChangesRowTarget
-    ): void => {
-      event.preventDefault();
-      event.stopPropagation();
-      setMenu({ x: event.clientX, y: event.clientY, target });
-    };
-    return view.rows.map((row) => {
-      if (row.kind === "file") {
-        const { file } = row;
-        const target: ChangesRowTarget = { kind: "file", file };
-        return (
-          <FileRow
-            key={`${keyPrefix}-f-${file.path}`}
-            file={file}
-            label={fileLabel(file.path)}
-            split={splitPaths.has(file.path)}
-            depth={row.depth}
-            tree={view.nested}
-            onToggle={() => run(command, [file.path])}
-            onOpen={() => onOpenDiff(file.path, stagedSection)}
-            onDiscard={() => void discardTarget(target)}
-            onContextMenu={(event) => openMenu(event, target)}
-            selected={
-              activeFile !== null &&
-              activeFile.path === file.path &&
-              effectiveActiveStaged === file.staged
-            }
-          />
-        );
-      }
-      const { folder, open } = row;
-      const target: ChangesRowTarget = {
-        kind: "folder",
-        dir: folder.dir,
-        files: folder.all
-      };
-      return (
-        <FolderRow
-          key={`${keyPrefix}-d-${folder.dir}`}
-          dir={folder.dir}
-          label={folder.label}
+  ): ReactNode[] =>
+    view.rows.map((row) =>
+      row.kind === "file" ? (
+        <FileRow
+          key={`${keyPrefix}-f-${row.file.path}`}
+          file={row.file}
+          label={fileLabel(row.file.path)}
+          split={splitPaths.has(row.file.path)}
           depth={row.depth}
-          count={folder.all.length}
-          open={open}
+          tree={view.nested}
           staged={stagedSection}
-          onToggleOpen={() => view.toggle(folder, open)}
-          // Every file beneath it by name, not the directory: past the render
-          // cap, `git add -- dir` would also sweep in files this list never
-          // showed.
-          onToggle={() => run(command, folder.all.map((f) => f.path))}
-          onDiscard={() => void discardTarget(target)}
-          onContextMenu={(event) => openMenu(event, target)}
+          actions={rowActions}
+          selected={
+            activeFile !== null &&
+            activeFile.path === row.file.path &&
+            effectiveActiveStaged === row.file.staged
+          }
         />
-      );
-    });
-  };
+      ) : (
+        <FolderRow
+          key={`${keyPrefix}-d-${row.folder.dir}`}
+          folder={row.folder}
+          depth={row.depth}
+          open={row.open}
+          staged={stagedSection}
+          onToggleOpen={view.toggle}
+          actions={rowActions}
+        />
+      )
+    );
 
   return (
     <div className="changes-pane">

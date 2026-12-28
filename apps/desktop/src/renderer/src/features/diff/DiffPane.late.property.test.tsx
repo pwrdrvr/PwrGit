@@ -1,13 +1,32 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import fc from "fast-check";
 import { err, ok, type PartialFileDiff, type Result } from "@pwrgit/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { TooltipHandle } from "../../lib/useViewportTooltip";
 
-const mocks = vi.hoisted(() => ({ dispatch: vi.fn(), showErrorToast: vi.fn() }));
-vi.mock("../../lib/pwrgit", () => ({ dispatch: mocks.dispatch, subscribe: () => () => undefined, windowProfileId: () => null }));
+const mocks = vi.hoisted(() => ({ dispatch: vi.fn(), showErrorToast: vi.fn(), rowDrawn: vi.fn(), changed: new Set<(payload: { worktreeId: string }) => void>() }));
+vi.mock("../../lib/pwrgit", () => ({ dispatch: mocks.dispatch,
+  subscribe: (_channel: string, handler: (payload: { worktreeId: string }) => void) => {
+    mocks.changed.add(handler);
+    return () => mocks.changed.delete(handler);
+  },
+  windowProfileId: () => null
+}));
 vi.mock("../../lib/toast", () => ({ showErrorToast: mocks.showErrorToast, showInfoToast: vi.fn() }));
+
+// Each new-side line draws its blame tooltip once per draw of its row.
+vi.mock("../../lib/useViewportTooltip", async (original) => {
+  const real = await original<typeof import("../../lib/useViewportTooltip")>();
+  return {
+    ...real,
+    hoverTooltip: (tip: TooltipHandle, content: ReactNode) => {
+      if (typeof content === "string" && content.startsWith("Blame from line")) mocks.rowDrawn();
+      return real.hoverTooltip(tip, content);
+    }
+  };
+});
 
 import { DiffPane } from "./DiffPane";
 
@@ -96,4 +115,40 @@ it("settles only the file that asked", async () => {
 
 it("keeps the next file's ticks when the last file finishes staging", async () => {
   await replay([{ kind: "stage" }, { kind: "open", path: "b.ts" }, { kind: "tick" }, { kind: "answer", at: 0, ok: true }]);
+});
+
+it("redraws only the rows a tick or a sweep moves, and none for an unrelated edit, however long the diff", async () => {
+  for (const count of [50, 100, 200]) {
+    const lines = Array.from({ length: count }, (_, i) =>
+      ({ id: `line-${i}`, kind: "add" as const, oldLine: null, newLine: i + 1, text: `row ${i}` }));
+    mocks.dispatch.mockImplementation(() => Promise.resolve(ok({
+      ...diff("a.ts"),
+      patch: `diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -0,0 +1,${count} @@\n${lines.map((line) => `+${line.text}`).join("\n")}\n`,
+      hunks: [{ id: "h", header: `@@ -0,0 +1,${count} @@`, lineSelection: true, lines: lines.map((line) => ({ ...line })) }]
+    })));
+    await act(async () => root.render(null));
+    await act(async () => root.render(
+      <DiffPane worktreeId="wt-a" target={{ kind: "file", path: "a.ts", staged: false }}
+        onOpenFile={() => undefined} onOpenFileInsight={() => undefined} onClose={() => undefined} />
+    ));
+    const rows = [...container.querySelectorAll<HTMLElement>(".diff-row")];
+    expect(rows).toHaveLength(count);
+    const ticks = () => container.querySelectorAll<HTMLButtonElement>(".diff-line-take");
+    const drawnBy = async (gesture: () => void): Promise<number> => {
+      mocks.rowDrawn.mockClear();
+      await act(async () => gesture());
+      return mocks.rowDrawn.mock.calls.length;
+    };
+    // The first tick also moves the whole hunk's rail to "part".
+    await act(async () => ticks()[0]!.click());
+    expect(await drawnBy(() => ticks()[1]!.click())).toBe(1);
+    const mouse = (type: string, row: number, buttons: number) =>
+      rows[row]!.querySelector(".diff-lane--line")!.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, buttons }));
+    await act(async () => { mouse("mousedown", 5, 1); });
+    expect(await drawnBy(() => mouse("mouseover", 6, 1))).toBe(1);
+    expect(await drawnBy(() => mouse("mouseover", 8, 1))).toBe(2);
+    await act(async () => { mouse("mouseup", 8, 0); });
+    expect(ticks()[8]!.getAttribute("aria-pressed")).toBe("true");
+    expect(await drawnBy(() => { for (const handler of [...mocks.changed]) handler({ worktreeId: "wt-a" }); })).toBe(0);
+  }
 });

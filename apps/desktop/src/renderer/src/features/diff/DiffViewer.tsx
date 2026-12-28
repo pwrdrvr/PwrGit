@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useMemo,
   useRef,
@@ -27,7 +28,8 @@ import type { SideSeed, SideStates } from "./use-image-revisions";
 import { type DiffFile, parseUnifiedDiff } from "./parse-diff";
 import {
   hoverTooltip,
-  useViewportTooltip
+  useViewportTooltip,
+  type TooltipHandle
 } from "../../lib/useViewportTooltip";
 import { CheckGlyph } from "../../lib/CheckGlyph";
 
@@ -429,6 +431,22 @@ function DiffFileView({
     selection.onToggleLine([id]);
   };
 
+  // One identity for the life of the file view, so ticking a line or sweeping
+  // past one redraws the rows that changed and not every row in the diff.
+  const handlers = useRef({ press, extend, activate, onBlameFrom });
+  useEffect(() => {
+    handlers.current = { press, extend, activate, onBlameFrom };
+  });
+  const rowActions = useMemo<RowActions>(
+    () => ({
+      press: (id, shiftKey) => handlers.current.press(id, shiftKey),
+      extend: (id, held) => handlers.current.extend(id, held),
+      activate: (id) => handlers.current.activate(id),
+      blame: (path, line) => handlers.current.onBlameFrom?.(path, line)
+    }),
+    []
+  );
+
   return (
     // `data-path` is how a file list beside a multi-file patch (the PR view's
     // rail) finds a file to bring into view.
@@ -474,13 +492,11 @@ function DiffFileView({
             key={hi}
             hunk={hunk}
             filePath={file.path}
-            {...(onBlameFrom === undefined ? {} : { onBlameFrom })}
+            blames={onBlameFrom !== undefined}
             selection={selection}
             byCoordinate={byCoordinate}
             preview={preview}
-            onPress={press}
-            onExtend={extend}
-            onActivate={activate}
+            actions={rowActions}
             onAnchor={(id) => {
               anchor.current = id;
             }}
@@ -498,24 +514,23 @@ function DiffHunkView({
   selection,
   byCoordinate,
   preview,
-  onPress,
-  onExtend,
-  onActivate,
+  actions,
   onAnchor,
-  onBlameFrom
+  blames
 }: {
   hunk: DiffFile["hunks"][number];
   filePath: string;
   selection: DiffSelectionControls | undefined;
   byCoordinate: Map<string, LineMeta>;
   preview: SweepPreview | null;
-  onPress: (id: string, shiftKey: boolean) => void;
-  onExtend: (id: string, held: boolean) => void;
-  onActivate: (id: string) => void;
+  actions: RowActions;
   onAnchor: (id: string) => void;
-  onBlameFrom?: (path: string, line: number) => void;
+  /** New-side line numbers open blame. */
+  blames: boolean;
 }) {
   const tip = useViewportTooltip();
+  // Its methods are stable for the hook's lifetime; the object is not.
+  const rowTip = useRef(tip).current;
   const metaFor = (line: DiffLine): LineMeta | undefined => {
     const coordinate = coordinateOf(line);
     return coordinate === null ? undefined : byCoordinate.get(coordinate);
@@ -598,120 +613,169 @@ function DiffHunkView({
       </div>
       {hunk.lines.map((line, index) => {
         const meta = metaFor(line);
-        const lineNo =
-          line.kind === "add"
-            ? line.newNo
-            : line.kind === "del"
-              ? line.oldNo
-              : null;
-        const isSelected = meta !== undefined && isTicked(meta.id);
-        const inSweep = meta !== undefined && preview?.ids.has(meta.id) === true;
-        // Drops while an apply is in flight, so the row stops advertising a
-        // control it would ignore.
-        const canTick =
-          meta !== undefined &&
-          meta.lineSelection &&
-          selection !== undefined &&
-          !selection.applying;
-        const takeId = canTick && meta !== undefined ? meta.id : null;
-        // One string, read twice: the blame gutter's accessible name and its
-        // card say the same sentence, and two copies of the template are two
-        // places to reword before they disagree.
-        const blameName =
-          line.kind === "del" ? undefined : `Blame from line ${line.newNo}`;
         return (
-          <div
+          <DiffRow
             key={index}
-            className={`diff-row diff-row--${line.kind}${isSelected ? " is-selected" : ""}${inSweep ? " is-sweeping" : ""}${canTick ? " is-tickable" : ""}`}
-            {...(takeId === null
-              ? {}
-              : {
-                  // The ROW is the target, not the 16px glyph and not the
-                  // 24px lane holding it. A lane-only press is a fifth of the
-                  // target this gutter had before the lanes existed, and a
-                  // lane-only extend stops tracking the moment a downward
-                  // drag drifts out of a 24px column — which is most of them.
-                  onMouseDown: (event: MouseEvent<HTMLDivElement>) => {
-                    if (event.button !== 0) return;
-                    if ((event.target as Element).closest(NOT_A_PRESS)) return;
-                    // Without this the press starts a text selection, and the
-                    // sweep drags a highlight across the code.
-                    event.preventDefault();
-                    onPress(takeId, event.shiftKey);
-                  },
-                  // mouseover, not mouseenter: enter/leave are synthesized by
-                  // React from delegated events, so a dispatched mouseenter
-                  // never reaches the handler and the gesture is untestable.
-                  // Bubbling is also what makes the whole row extend the run.
-                  onMouseOver: (event: MouseEvent<HTMLDivElement>) =>
-                    onExtend(takeId, event.buttons !== 0)
-                })}
-          >
-            {selectable && (
-              <>
-                <span className="diff-lane diff-lane--hunk" aria-hidden="true">
-                  <span className={`diff-rail diff-rail--${railState}`} />
-                </span>
-                <span className="diff-lane diff-lane--line">
-                  {meta !== undefined &&
-                    (meta.lineSelection ? (
-                      <button
-                        className={`diff-line-take${isSelected ? " is-on" : inSweep ? " is-ghost" : ""}`}
-                        disabled={selection?.applying === true}
-                        aria-pressed={isSelected}
-                        aria-label={`Select ${meta.kind === "add" ? "added" : "deleted"} line ${lineNo ?? ""}`}
-                        // Enter and Space only: a mouse click has already
-                        // been handled by the press/release pair above, and
-                        // running both would toggle the line twice.
-                        onClick={(event) => {
-                          if (event.detail === 0) onActivate(meta.id);
-                        }}
-                      >
-                        {isSelected ? "−" : "+"}
-                      </button>
-                    ) : (
-                      <span
-                        className="diff-line-take diff-line-take--atomic"
-                        {...hoverTooltip(tip, ATOMIC_LINE_TITLE)}
-                        aria-label={ATOMIC_LINE_TITLE}
-                        role="img"
-                      >
-                        ·
-                      </span>
-                    ))}
-                </span>
-              </>
-            )}
-            <span className="diff-gutter">
-              {line.kind === "add" ? "" : line.oldNo}
-            </span>
-            {onBlameFrom !== undefined && line.kind !== "del" ? (
-              // The union narrows: add and ctx rows both carry newNo.
-              <button
-                className="diff-gutter diff-gutter--blame"
-                onClick={() => onBlameFrom(filePath, line.newNo)}
-                /* The number is the whole button, so `title` was its only
-                   description — and an unreliable one, since a button's own
-                   text wins the name computation. An explicit name says it
-                   for AT; the card says it for the pointer. */
-                aria-label={blameName}
-                {...hoverTooltip(tip, blameName)}
-              >
-                {line.newNo}
-              </button>
-            ) : (
-              <span className="diff-gutter">
-                {line.kind === "del" ? "" : line.newNo}
-              </span>
-            )}
-            <span className="diff-sym">
-              {line.kind === "add" ? "+" : line.kind === "del" ? "−" : ""}
-            </span>
-            <span className="diff-text">{line.text === "" ? " " : line.text}</span>
-          </div>
+            line={line}
+            meta={meta}
+            filePath={filePath}
+            isSelected={meta !== undefined && isTicked(meta.id)}
+            inSweep={meta !== undefined && preview?.ids.has(meta.id) === true}
+            selectable={selectable}
+            applying={selection?.applying === true}
+            railState={railState}
+            blames={blames}
+            actions={actions}
+            tip={rowTip}
+          />
         );
       })}
       {tip.tooltipNode}
     </div>
   );
 }
+
+type RowActions = {
+  press: (id: string, shiftKey: boolean) => void;
+  extend: (id: string, held: boolean) => void;
+  activate: (id: string) => void;
+  blame: (path: string, line: number) => void;
+};
+
+/** One line. Memoized: a tick or a sweep moves a few rows of what can be
+ *  thousands, on every row the pointer crosses. */
+const DiffRow = memo(function DiffRow({
+  line,
+  meta,
+  filePath,
+  isSelected,
+  inSweep,
+  selectable,
+  applying,
+  railState,
+  blames,
+  actions,
+  tip
+}: {
+  line: DiffLine;
+  meta: LineMeta | undefined;
+  filePath: string;
+  isSelected: boolean;
+  inSweep: boolean;
+  selectable: boolean;
+  applying: boolean;
+  railState: "full" | "part" | "idle";
+  blames: boolean;
+  actions: RowActions;
+  tip: TooltipHandle;
+}) {
+  const lineNo =
+    line.kind === "add"
+      ? line.newNo
+      : line.kind === "del"
+        ? line.oldNo
+        : null;
+  // Drops while an apply is in flight, so the row stops advertising a
+  // control it would ignore.
+  const canTick =
+    meta !== undefined &&
+    meta.lineSelection &&
+    selectable &&
+    !applying;
+  const takeId = canTick && meta !== undefined ? meta.id : null;
+  // One string, read twice: the blame gutter's accessible name and its
+  // card say the same sentence, and two copies of the template are two
+  // places to reword before they disagree.
+  const blameName =
+    line.kind === "del" ? undefined : `Blame from line ${line.newNo}`;
+  return (
+    <div
+      className={`diff-row diff-row--${line.kind}${isSelected ? " is-selected" : ""}${inSweep ? " is-sweeping" : ""}${canTick ? " is-tickable" : ""}`}
+      {...(takeId === null
+        ? {}
+        : {
+            // The ROW is the target, not the 16px glyph and not the
+            // 24px lane holding it. A lane-only press is a fifth of the
+            // target this gutter had before the lanes existed, and a
+            // lane-only extend stops tracking the moment a downward
+            // drag drifts out of a 24px column — which is most of them.
+            onMouseDown: (event: MouseEvent<HTMLDivElement>) => {
+              if (event.button !== 0) return;
+              if ((event.target as Element).closest(NOT_A_PRESS)) return;
+              // Without this the press starts a text selection, and the
+              // sweep drags a highlight across the code.
+              event.preventDefault();
+              actions.press(takeId, event.shiftKey);
+            },
+            // mouseover, not mouseenter: enter/leave are synthesized by
+            // React from delegated events, so a dispatched mouseenter
+            // never reaches the handler and the gesture is untestable.
+            // Bubbling is also what makes the whole row extend the run.
+            onMouseOver: (event: MouseEvent<HTMLDivElement>) =>
+              actions.extend(takeId, event.buttons !== 0)
+          })}
+    >
+      {selectable && (
+        <>
+          <span className="diff-lane diff-lane--hunk" aria-hidden="true">
+            <span className={`diff-rail diff-rail--${railState}`} />
+          </span>
+          <span className="diff-lane diff-lane--line">
+            {meta !== undefined &&
+              (meta.lineSelection ? (
+                <button
+                  className={`diff-line-take${isSelected ? " is-on" : inSweep ? " is-ghost" : ""}`}
+                  disabled={applying}
+                  aria-pressed={isSelected}
+                  aria-label={`Select ${meta.kind === "add" ? "added" : "deleted"} line ${lineNo ?? ""}`}
+                  // Enter and Space only: a mouse click has already
+                  // been handled by the press/release pair above, and
+                  // running both would toggle the line twice.
+                  onClick={(event) => {
+                    if (event.detail === 0) actions.activate(meta.id);
+                  }}
+                >
+                  {isSelected ? "−" : "+"}
+                </button>
+              ) : (
+                <span
+                  className="diff-line-take diff-line-take--atomic"
+                  {...hoverTooltip(tip, ATOMIC_LINE_TITLE)}
+                  aria-label={ATOMIC_LINE_TITLE}
+                  role="img"
+                >
+                  ·
+                </span>
+              ))}
+          </span>
+        </>
+      )}
+      <span className="diff-gutter">
+        {line.kind === "add" ? "" : line.oldNo}
+      </span>
+      {blames && line.kind !== "del" ? (
+        // The union narrows: add and ctx rows both carry newNo.
+        <button
+          className="diff-gutter diff-gutter--blame"
+          onClick={() => actions.blame(filePath, line.newNo)}
+          /* The number is the whole button, so `title` was its only
+             description — and an unreliable one, since a button's own
+             text wins the name computation. An explicit name says it
+             for AT; the card says it for the pointer. */
+          aria-label={blameName}
+          {...hoverTooltip(tip, blameName)}
+        >
+          {line.newNo}
+        </button>
+      ) : (
+        <span className="diff-gutter">
+          {line.kind === "del" ? "" : line.newNo}
+        </span>
+      )}
+      <span className="diff-sym">
+        {line.kind === "add" ? "+" : line.kind === "del" ? "−" : ""}
+      </span>
+      <span className="diff-text">{line.text === "" ? " " : line.text}</span>
+    </div>
+  );
+});

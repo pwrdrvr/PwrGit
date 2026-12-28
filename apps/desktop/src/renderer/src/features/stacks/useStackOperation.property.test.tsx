@@ -13,7 +13,8 @@ import { useStackOperation, type StackOperationControls } from "./useStackOperat
 
 type Step =
   | { kind: "select"; stack: "stack-a" | "stack-b" }
-  | { kind: "plan" | "apply" }
+  | { kind: "plan" }
+  | { kind: "apply" }
   | { kind: "answer"; at: number; ok: boolean };
 
 const repo = { id: "repo-1", profileId: "profile-1" } as Repo;
@@ -93,7 +94,8 @@ async function replay(steps: readonly Step[]): Promise<void> {
 it("shows only what the stack on screen was last asked", async () => {
   const step: fc.Arbitrary<Step> = fc.oneof(
     fc.record({ kind: fc.constant("select" as const), stack: fc.constantFrom("stack-a" as const, "stack-b" as const) }),
-    fc.record({ kind: fc.constantFrom("plan" as const, "apply" as const) }),
+    fc.record({ kind: fc.constant("plan" as const) }),
+    fc.record({ kind: fc.constant("apply" as const) }),
     fc.record({ kind: fc.constant("answer" as const), at: fc.nat(3), ok: fc.boolean() })
   );
   await fc.assert(fc.asyncProperty(fc.array(step, { minLength: 2, maxLength: 16 }), replay), { numRuns: 100 });

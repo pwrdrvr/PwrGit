@@ -10,6 +10,7 @@ import {
 import type { FileInsightContext, PartialFileDiff } from "@pwrgit/shared";
 import { copyText } from "../../lib/copyText";
 import { dispatch, subscribe } from "../../lib/pwrgit";
+import { samePayload } from "../../lib/samePayload";
 import { showErrorToast } from "../../lib/toast";
 import { DiffViewer } from "./DiffViewer";
 import type { ImageDiffRevisions } from "./ImageDiff";
@@ -159,7 +160,9 @@ export function DiffPane({
       setFailed(false);
       if (target.kind === "file") {
         const value = r.value as PartialFileDiff;
-        setSelectionDiff(value);
+        // The watcher is worktree-wide, so most refreshes leave this file as it
+        // was. Keeping the same object keeps its rows from being redrawn.
+        setSelectionDiff((shown) => (samePayload(shown, value) ? shown : value));
         setPatch(value.patch);
         // The Changes list omits child-only submodule edits. Check the live
         // patch first, and keep the pane if the other side still has changes.

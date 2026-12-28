@@ -63,7 +63,7 @@ it("cards exactly the operations elsewhere that have run long enough, and clears
           });
           await emit();
         } else if (next.kind === "phase" && live.has(next.id)) {
-          live.set(next.id, { ...live.get(next.id)!, phase: "integrate", phaseSince: Date.now() });
+          live.set(next.id, { ...live.get(next.id)!, phase: "push", phaseSince: Date.now() });
           await emit();
         } else if (next.kind === "finish") {
           live.delete(next.id);

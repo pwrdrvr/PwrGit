@@ -6,7 +6,8 @@ import {
   ok,
   type ChangeSet,
   type IgnoredSummary,
-  type Result
+  type Result,
+  type Worktree
 } from "@pwrgit/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -16,8 +17,15 @@ const channels = new Map<string, Set<Listener>>();
 const mocks = vi.hoisted(() => ({
   dispatch: vi.fn(),
   subscribe: vi.fn(),
-  windowProfileId: vi.fn(() => "personal")
+  windowProfileId: vi.fn(() => "personal"),
+  rowDrawn: vi.fn()
 }));
+
+// Each file row asks for its status chip once per draw.
+vi.mock("../../lib/fileStatus", async (original) => {
+  const real = await original<typeof import("../../lib/fileStatus")>();
+  return { ...real, fileStatusChipProps: (status: string) => { mocks.rowDrawn(); return real.fileStatusChipProps(status); } };
+});
 
 vi.mock("../../lib/pwrgit", () => ({
   dispatch: mocks.dispatch,
@@ -83,112 +91,90 @@ const dirtyChanges = (paths: string[]): ChangeSet => ({
 const emptyIgnored = (): IgnoredSummary => ({ count: 0, rules: [], worktreeCount: 1 });
 
 describe("ChangesTab async ordering and equivalence properties", () => {
-  it("never lets an older changes:list reply overwrite a newer clean or updated reply", async () => {
-    await fc.assert(
-      fc.asyncProperty(
-        fc.array(fc.constantFrom("a.ts", "b.ts", "c.ts"), { minLength: 1, maxLength: 3 }),
-        fc.integer({ min: 2, max: 5 }),
-        async (staleFiles, overlappingCount) => {
-          const listResolvers: Array<(res: Result<ChangeSet>) => void> = [];
-          const ignoredResolvers: Array<(res: Result<IgnoredSummary>) => void> = [];
-
-          mocks.dispatch.mockImplementation((name: string) => {
-            if (name === "changes:list") {
-              return new Promise<Result<ChangeSet>>((resolve) => {
-                listResolvers.push(resolve);
-              });
-            }
-            if (name === "changes:ignoredSummary") {
-              return new Promise<Result<IgnoredSummary>>((resolve) => {
-                ignoredResolvers.push(resolve);
-              });
-            }
-            return Promise.resolve(ok(null));
-          });
-
-          const uniqueStale = [...new Set(staleFiles)];
-          try {
+  // Git is the oracle: `disk` is what a read started now would see. Each
+  // answer carries what the disk held when its read was asked for.
+  it("ends on what Git last held, with one read in flight and none queued per event", async () => {
+    type Step = { kind: "edit"; files: string[]; events: number } | { kind: "answer" };
+    const replay = async (steps: readonly Step[]): Promise<void> => {
+      let disk = ["start.ts"];
+      let version = 0;
+      const reads: { version: number; answer: () => void }[] = [];
+      let summaries = 0;
+      let asked = 0;
+      mocks.dispatch.mockImplementation((name: string) => {
+        if (name === "changes:ignoredSummary") { summaries += 1; return Promise.resolve(ok(emptyIgnored())); }
+        if (name !== "changes:list") return Promise.resolve(ok(null));
+        asked += 1;
+        const seen = dirtyChanges(disk);
+        return new Promise<Result<ChangeSet>>((resolve) => reads.push({ version, answer: () => resolve(ok(seen)) }));
+      });
+      let bursts = 1;
+      const answer = () => act(async () => reads.shift()?.answer());
+      try {
+        await act(async () => root.render(
+          <ChangesTab worktree={{ id: "wt-1" } as Worktree} activeEmail="test@example.test" activeFile={null}
+            onOpenDiff={() => undefined} onOpenFileInsight={() => undefined} />
+        ));
+        for (const step of steps) {
+          if (step.kind === "answer") await answer();
+          else {
+            disk = step.files;
+            version += 1;
+            bursts += 1;
             await act(async () => {
-              root.render(
-                <ChangesTab
-                  worktree={{
-                    id: "wt-1",
-                    repoId: "repo-1",
-                    path: "/sandbox/repo-1",
-                    branch: "main",
-                    dirty: 0,
-                    ahead: 0,
-                    behind: 0,
-                    behindDefault: 0,
-                    defaultBranch: "main",
-                    mergedIntoDefault: false,
-                    divergedFromDefault: false,
-                    isDefaultBranch: true,
-                    isPrimary: true,
-                    pinned: false
-                  }}
-                  activeEmail="test@example.test"
-                  activeFile={null}
-                  onOpenDiff={() => undefined}
-                  onOpenFileInsight={() => undefined}
-                />
-              );
-            });
-
-            // Trigger overlapping refreshes (e.g. worktree:changed + changes:changed).
-            await act(async () => {
-              for (let i = 1; i < overlappingCount; i++) {
-                emit(i % 2 === 0 ? "changes:changed" : "worktree:changed", {
-                  worktreeId: "wt-1"
-                });
+              for (let i = 0; i < step.events; i++) {
+                emit(i % 2 === 0 ? "changes:changed" : "worktree:changed", { worktreeId: "wt-1" });
               }
             });
-            expect(listResolvers).toHaveLength(overlappingCount);
-
-            // Newest reply lands clean first.
-            const newestList = listResolvers.pop()!;
-            const newestIgnored = ignoredResolvers.pop()!;
-            await act(async () => {
-              newestList(ok(emptyChanges()));
-              newestIgnored(ok(emptyIgnored()));
-            });
-            expect(container.textContent).toContain("No changes");
-
-            // Every older in-flight reply resolves late with stale dirty files.
-            while (listResolvers.length > 0) {
-              const staleList = listResolvers.pop()!;
-              const staleIgnored = ignoredResolvers.pop()!;
-              await act(async () => {
-                staleList(ok(dirtyChanges(uniqueStale)));
-                staleIgnored(
-                  ok({
-                    count: 5,
-                    rules: [
-                      {
-                        source: ".git/info/exclude",
-                        line: 1,
-                        pattern: "*.log",
-                        count: 5,
-                        destination: "exclude"
-                      }
-                    ],
-                    worktreeCount: 1
-                  })
-                );
-              });
-              expect(container.textContent).toContain("No changes");
-              for (const file of uniqueStale) {
-                expect(container.textContent).not.toContain(file);
-              }
-            }
-          } finally {
-            act(() => root.unmount());
-            root = createRoot(container);
           }
+          expect(reads.length).toBeLessThanOrEqual(1);
         }
-      ),
-      { numRuns: 15, seed: 2026112606 }
-    );
+        while (reads.length > 0) await answer();
+        const shown = [...container.querySelectorAll(".file-path")].map((row) => row.textContent);
+        expect(shown.sort()).toEqual([...disk].sort());
+        // A burst costs one read of its own and one for what moved during it.
+        expect(asked).toBeLessThanOrEqual(bursts * 2);
+        expect(summaries).toBe(asked);
+      } finally {
+        await act(async () => root.unmount());
+        root = createRoot(container);
+      }
+    };
+    await fc.assert(fc.asyncProperty(fc.array(fc.oneof(
+      fc.record({
+        kind: fc.constant("edit" as const),
+        files: fc.uniqueArray(fc.constantFrom("a.ts", "b.ts", "c.ts"), { maxLength: 3 }),
+        events: fc.integer({ min: 1, max: 12 })
+      }),
+      fc.record({ kind: fc.constant("answer" as const) })
+    ), { minLength: 1, maxLength: 10 }), replay), { numRuns: 40 });
+    // The shrunk case: ten events behind one read.
+    await replay([{ kind: "edit", files: ["a.ts"], events: 10 }]);
+  });
+
+  it("redraws no file row while the commit message is typed, whatever the number of files", async () => {
+    for (const count of [50, 100, 200]) {
+      const files = Array.from({ length: count }, (_, i) => `src/part-${i % 5}/file-${i}.ts`);
+      mocks.dispatch.mockImplementation((name: string) => Promise.resolve(
+        name === "changes:list" ? ok(dirtyChanges(files)) : name === "changes:ignoredSummary" ? ok(emptyIgnored()) : ok(null)));
+      const render = (active: string | null) => act(async () => root.render(
+        <ChangesTab worktree={{ id: `wt-${count}` } as Worktree} activeEmail="test@example.test"
+          activeFile={active === null ? null : { path: active, staged: false }}
+          onOpenDiff={() => undefined} onOpenFileInsight={() => undefined} />
+      ));
+      await render(null);
+      const box = container.querySelector<HTMLTextAreaElement>('[aria-label="Commit message"]')!;
+      mocks.rowDrawn.mockClear();
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "Tidy");
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(box.value).toBe("Tidy");
+      expect(mocks.rowDrawn).not.toHaveBeenCalled();
+      // Opening a file marks its row, and only its row.
+      await render("src/part-0/file-0.ts");
+      expect(mocks.rowDrawn).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("retains ignored summary when switching between worktrees with identical ignored payloads", async () => {
