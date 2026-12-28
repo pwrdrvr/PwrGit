@@ -39,7 +39,7 @@ describe("retrackChoices", () => {
       ["keep", "none", false],
       ["move", "reset", false]
     ]);
-    expect(onUpstream[1]?.detail).toBe("The 2 commits leave main and remain on origin/main.");
+    expect(onUpstream[1]?.detail).toBe("The 2 commits leave main. origin/main still has them.");
   });
 
   it("keeps a copy when a leaving commit is on no remote", () => {

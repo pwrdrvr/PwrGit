@@ -157,7 +157,7 @@ test("06 a branch stack with a restack preview", async () => {
   await expect(page.getByRole("region", { name: "Stack", exact: true })).toBeVisible();
   await page.evaluate(() => (window as unknown as { showOperations(): void }).showOperations());
   await page.getByRole("button", { name: "Restack", exact: true }).click();
-  await expect(page.getByRole("complementary", { name: "Stack operation plan" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Stack plan" })).toBeVisible();
   await expect(page.getByText("1 patch preserved")).toBeVisible();
   await shoot(page, "06-stack-restack-preview");
 });

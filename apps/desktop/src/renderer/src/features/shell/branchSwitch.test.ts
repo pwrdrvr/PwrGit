@@ -168,10 +168,10 @@ describe("askDirtyIntent", () => {
       "Leave my changes on main"
     ]);
     expect(opts.choices[0].detail).toBe(
-      "They stay in the folder. PwrGit asks first if feature/x changed the same files."
+      "You'll be asked first if feature/x changed the same files."
     );
     expect(opts.choices[1].detail).toBe(
-      "Stashed. PwrGit offers them back when you return to main."
+      "Stashed until you return to main."
     );
   });
 

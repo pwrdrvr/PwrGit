@@ -159,7 +159,7 @@ export function PullMenu({
           )}
           <span className="pull-menu__detail">
             {radio && item.key === kept && (
-              <span className="pull-menu__kept">Your default for this repo. </span>
+              <span className="pull-menu__kept">Default for this repo. </span>
             )}
             {item.detail}
           </span>
@@ -174,11 +174,11 @@ export function PullMenu({
         ref={btnRef}
         type="button"
         className="wt-btn wt-split__caret"
-        aria-label="More pull options"
+        aria-label="Pull options"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-disabled={disabled}
-        {...hoverTooltip(tip, open ? undefined : "Choose what Pull does")}
+        {...hoverTooltip(tip, open ? undefined : "Pull options")}
         onClick={toggle}
       >
         <ChevronGlyph up={open} />

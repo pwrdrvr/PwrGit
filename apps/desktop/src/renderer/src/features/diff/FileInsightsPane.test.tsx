@@ -15,6 +15,7 @@ vi.mock("../../lib/pwrgit", () => ({
   subscribe: subscribeMock
 }));
 
+import { dismissToast, subscribeToasts } from "../../lib/toast";
 import { FileInsightsPane, insightContextKey } from "./FileInsightsPane";
 
 const HASH_A = "a".repeat(40);
@@ -82,6 +83,20 @@ const blameHunk = (overrides: Record<string, unknown> = {}) => ({
   uncommitted: false,
   ...overrides
 });
+
+/** What the app's toasts say now, taking them down as it reads. */
+const toastMessages = (): string[] => {
+  const messages: string[] = [];
+  const ids: number[] = [];
+  subscribeToasts((toasts) => {
+    for (const toast of toasts) {
+      messages.push(toast.message);
+      ids.push(toast.id);
+    }
+  })();
+  for (const id of ids) dismissToast(id);
+  return messages;
+};
 
 beforeEach(() => {
   container = document.createElement("div");
@@ -432,7 +447,6 @@ describe("FileInsightsPane", () => {
       context: { kind: "commit", hash: HASH_C }
     });
     expect(container.textContent).toContain(`before ${HASH_B.slice(0, 7)}`);
-    expect(container.textContent).toContain(`Commit ${HASH_C.slice(0, 7)}`);
 
     // Escape unwinds one level rather than closing the pane outright.
     await pressEscape();
@@ -491,7 +505,7 @@ describe("FileInsightsPane", () => {
     );
     await act(async () => before?.click());
     await settle();
-    expect(container.textContent).toContain("has no parent commit");
+    expect(toastMessages()).toEqual([expect.stringContaining("has no parent commit")]);
   });
 
   it("keeps both panels mounted so switching tabs re-runs no Git read", async () => {
@@ -1081,7 +1095,7 @@ describe("FileInsightsPane", () => {
     const alerts = [...container.querySelectorAll("[role=alert]")].map(
       (node) => node.textContent
     );
-    expect(alerts.join(" ")).toContain("Earlier blame lines couldn’t be loaded");
+    expect(alerts.join(" ")).toContain("Couldn’t load earlier lines");
     expect(container.querySelector(".file-insight__more--earlier")).not.toBeNull();
     expect(
       [...container.querySelectorAll(".file-insight__more")].some((button) =>
@@ -1158,8 +1172,8 @@ describe("FileInsightsPane", () => {
     });
     await settle();
 
-    expect(container.textContent).toContain("Binary files don’t have a text view.");
-    expect(container.textContent).not.toContain("Blame isn’t");
+    expect(container.textContent).toContain("Binary file");
+    expect(container.textContent).not.toContain("no blame");
   });
 
   it("shows bounded binary and load-error states", async () => {
@@ -1195,7 +1209,7 @@ describe("FileInsightsPane", () => {
     });
     await settle();
     expect(container.textContent).toContain(
-      "Blame isn’t available for binary files."
+      "Binary file, no blame"
     );
 
     dispatchMock.mockImplementation((name: string) =>
@@ -1208,7 +1222,7 @@ describe("FileInsightsPane", () => {
     await act(async () => tabButton("History")?.click());
     await settle();
     expect(container.textContent).toContain(
-      "File history couldn’t be loaded. bad revision"
+      "Couldn’t load history. bad revision"
     );
     expect(container.querySelector("[role=alert]")).not.toBeNull();
   });
@@ -1289,8 +1303,6 @@ describe("FileInsightsPane", () => {
     await act(async () => lineage?.click());
 
     expect(container.querySelector("[data-testid=file-history]")).not.toBeNull();
-    expect(container.textContent).toContain(
-      "older than the loaded lineage window"
-    );
+    expect(toastMessages()).toEqual([expect.stringContaining("older than the loaded history")]);
   });
 });

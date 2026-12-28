@@ -86,12 +86,12 @@ test("manages the Git-native repository stash stack across worktrees", async () 
   await older.getByRole("button", { name: "Pop" }).click();
   // The success toast also names the popped stash.
   await expect(older).toHaveCount(0, { timeout: 10_000 });
-  await expect(window.getByText("Repository stack · 2")).toBeVisible();
+  await expect(window.getByText("Stashes · 2")).toBeVisible();
   expect(sandbox.git(repo.path, "stash", "list", "--format=%H").split(/\r?\n/))
     .toEqual(beforePop.slice(0, 2));
 
   // Create a named entry from the UI; it is immediately ordinary-Git visible.
-  await window.getByLabel("Name this stash").fill("saved from PwrGit");
+  await window.getByLabel("Stash name").fill("saved from PwrGit");
   await window.getByRole("button", { name: "Stash changes" }).click();
   await expect(
     window.getByRole("button", { name: "Inspect saved from PwrGit" })

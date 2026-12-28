@@ -148,7 +148,7 @@ describe("StashesTab", () => {
   };
 
   it("labels repository/worktree scope and PwrGit pull recovery entries", async () => {
-    expect(container.textContent).toContain("Repository stack · 2");
+    expect(container.textContent).toContain("Stashes · 2");
     expect(container.textContent).toContain("Shared by every worktree");
 
     // The chip sits outside the truncating name, so it can never be the part
@@ -167,7 +167,7 @@ describe("StashesTab", () => {
     if (inspect === null) throw new Error("inspect button missing");
     await act(async () => inspect.click());
     expect(container.querySelector(".stash-entry__target")?.textContent).toContain(
-      "Apply and Pop restore into main"
+      "Restores into main"
     );
   });
 
@@ -257,7 +257,7 @@ describe("StashesTab", () => {
     });
     expect(mocks.showInfoToast).toHaveBeenCalledWith(
       expect.objectContaining({
-        message: "Stash 2026-01-05 07:04 was added to the repository stack."
+        message: "Stash 2026-01-05 07:04"
       })
     );
   });
@@ -272,7 +272,7 @@ describe("StashesTab", () => {
 
     expect(mocks.confirmDialog).toHaveBeenCalledWith(
       expect.objectContaining({
-        title: "Drop repository stash?",
+        title: "Drop stash?",
         message: expect.stringContaining("shared by every worktree")
       })
     );
@@ -382,14 +382,14 @@ describe("StashesTab", () => {
 
     expect(
       container.querySelector(".stash-details__duplicate")?.textContent
-    ).toContain("This stash is listed twice, as stash@{0} and stash@{2}.");
+    ).toContain("Listed twice, as stash@{0} and stash@{2}.");
     // aria-disabled rather than `disabled`, so the pointer still gets the
     // tooltip saying why — and a click is refused by the handler.
     expect(button("Pop").getAttribute("aria-disabled")).toBe("true");
     expect(button("Drop").getAttribute("aria-disabled")).toBe("true");
     expect(button("Apply").hasAttribute("aria-disabled")).toBe(false);
     expect(container.querySelector(".stash-entry__target")?.textContent).toContain(
-      "Apply restores into main"
+      "Restores into main"
     );
     await act(async () => button("Pop").click());
     await act(async () => button("Drop").click());
@@ -495,7 +495,7 @@ describe("StashesTab", () => {
 
     const alert = container.querySelector('[role="alert"]');
     expect(alert?.textContent).toBe(
-      "Could not read the stash stack. The worktree folder is missing."
+      "Couldn't read stashes. The worktree folder is missing."
     );
     expect(container.textContent).not.toContain("No stashes yet");
   });

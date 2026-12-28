@@ -62,7 +62,6 @@ export function CommitTab({
         <button
           className="commit-tab__close"
           onClick={onClose}
-          {...hoverTooltip(tip, "Back to working-tree changes")}
         >
           ‹ Changes
         </button>
@@ -76,7 +75,6 @@ export function CommitTab({
             ? { "aria-current": "true" as const }
             : {})}
           onClick={onOpenFullDiff}
-          {...hoverTooltip(tip, "Open the whole commit as one diff")}
         >
           Full diff
         </button>
@@ -118,7 +116,6 @@ export function CommitTab({
                   style={nested ? treeDepthStyle(row.depth) : undefined}
                   {...(selected ? { "aria-current": "true" as const } : {})}
                   onClick={() => onOpenFile(f.path)}
-                  {...hoverTooltip(tip, "View this file's changes in the commit")}
                 >
                   <span {...fileStatusChipProps(f.status)}>{f.status}</span>
                   <TreeFileDir path={f.path} />
@@ -129,7 +126,7 @@ export function CommitTab({
               );
             })}
             {files.length === 0 && (
-              <div className="changes-section">No files (empty commit).</div>
+              <div className="changes-section">Empty commit</div>
             )}
           </>
         )}

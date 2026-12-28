@@ -62,10 +62,10 @@ describe("holderPhrase", () => {
 });
 
 describe("provenanceOf", () => {
-  it("says a head that is not here can be fetched, and that nothing gets checked out", () => {
+  it("says a head that is not here can be fetched", () => {
     const answer = provenanceOf({ state: "needsFetch", entry: wt, what: "origin/fix/audit" });
     expect(answer.tone).toBe("muted");
-    expect(answer.text).toContain("origin/fix/audit is not in this checkout yet");
+    expect(answer.text).toContain("origin/fix/audit hasn't been fetched");
     expect(answer.fetch).toBe("Fetch");
   });
 
@@ -121,7 +121,7 @@ describe("provenanceOf", () => {
       })
     );
     expect(answer.text).toBe(
-      "Worktree feat/plan holds 1111111. GitHub shows 2222222, which is not fetched here."
+      "Worktree feat/plan holds 1111111. GitHub shows 2222222, which hasn't been fetched."
     );
     expect(answer.toggle).toEqual({ label: "Fetch GitHub's head", show: "forge" });
   });
