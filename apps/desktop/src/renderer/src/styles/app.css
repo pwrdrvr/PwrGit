@@ -7344,7 +7344,7 @@ a.forge-chip:focus-visible {
 
 /* A run, minimised (BulkSyncToast). Bottom-left, under the sidebar that
    started it and clear of the bottom-right error stack. Above that stack
-   (90) and below dialogs (110). design/Fetch Toast and Scope - UX
+   (90) and below dialogs (100). design/Fetch Toast and Scope - UX
    Review.dc.html, 2c–2e. */
 .bulk-sync-toast {
   position: fixed;
@@ -7352,7 +7352,7 @@ a.forge-chip:focus-visible {
   overflow: hidden;
   left: 16px;
   bottom: 48px;
-  z-index: 100;
+  z-index: 95;
   width: min(340px, calc(100vw - 32px));
   padding: 10px 10px 10px 12px;
   border: 1px solid var(--border-default);
@@ -22687,11 +22687,15 @@ button.consolidate__choice {
 .onboarding-wizard-overlay {
   position: fixed;
   inset: 0;
-  z-index: 200;
+  z-index: 100;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 24px;
+}
+/* Holds focus on open so Tab starts inside; it is the window, not a control. */
+.onboarding-wizard-overlay:focus {
+  outline: none;
 }
 .onboarding-wizard-overlay__scrim {
   position: absolute;

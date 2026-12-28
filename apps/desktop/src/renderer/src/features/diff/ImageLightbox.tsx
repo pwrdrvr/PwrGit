@@ -31,6 +31,8 @@ import {
   type SideState
 } from "./use-image-revisions";
 import { useZoomPan } from "./use-zoom-pan";
+import { useModalLayer } from "../../lib/modalLayer";
+import { isTopModal } from "../../lib/openModals";
 import { useFocusTrap } from "../../lib/useFocusTrap";
 import {
   hoverTooltip,
@@ -195,6 +197,7 @@ export function ImageLightbox({
   // already on the frame when the trap's initial focus runs, and that focus is
   // a no-op rather than a second, scrolling one. The copy menu portals outside
   // the frame; Tab there closes it, and the trap lands focus back in here.
+  useModalLayer(frameRef);
   useFocusTrap({ open: true, containerRef: frameRef, initialFocusRef: frameRef });
 
   // `click` fires on the common ancestor of press and release, so a pan that
@@ -213,6 +216,8 @@ export function ImageLightbox({
       // the pan and the position in the walk. Exactly the defect this file's
       // AGENTS.md records against DiffPane, one layer further in.
       if (menu !== null) return;
+      // Nor for a dialog on top: one Escape closed both, and its digits zoomed.
+      if (event.defaultPrevented || !isTopModal(frameRef.current)) return;
       if (event.key === "Escape") {
         // Claims the key, per the contract DiffPane documents.
         event.preventDefault();

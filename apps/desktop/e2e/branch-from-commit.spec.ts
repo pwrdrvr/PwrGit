@@ -105,7 +105,7 @@ test("checks a branch created from a commit out into a new worktree", async () =
   );
 });
 
-test("closes rather than act on a worktree switched under it", async () => {
+test("keeps the worktree it was opened from: ⌘F waits until it closes", async () => {
   sandbox = createGitSandbox();
   const repo = sandbox.makeRepo("switcheroo");
   sandbox.commit(repo.path, "one.txt", "the branch point");
@@ -117,9 +117,16 @@ test("closes rather than act on a worktree switched under it", async () => {
   await branchRow(window, "main").first().click();
   await openBranchDialog(window, "the branch point");
 
-  // ⌘F reaches past the dialog's backdrop, so the selection can move out from
-  // under it. The dialog's commit, dirty check and branch list all belong to
-  // the worktree it was opened from, so it must not survive the switch.
+  // The dialog's commit, dirty check and branch list all belong to the worktree
+  // it was opened from, so nothing may move the selection out from under it.
+  await window.keyboard.press("Meta+f");
+  await window.keyboard.press("Meta+k");
+  await expect(window.locator(".branch-from")).toBeVisible();
+  await expect(window.locator(".overlay-search input")).toHaveCount(0);
+  await expect(window.locator(".wt-row.is-selected")).toContainText("main");
+
+  await window.keyboard.press("Escape");
+  await expect(window.locator(".branch-from")).toBeHidden();
   await window.keyboard.press("Meta+f");
   await window.locator(".overlay-search input").fill("feature/elsewhere");
   await expect(window.locator(".overlay-result").first()).toContainText(
@@ -131,7 +138,6 @@ test("closes rather than act on a worktree switched under it", async () => {
     "feature/elsewhere",
     { timeout: GRAPH_MS }
   );
-  await expect(window.locator(".branch-from")).toBeHidden();
 });
 
 test("checks out in place only while the worktree is clean", async () => {
