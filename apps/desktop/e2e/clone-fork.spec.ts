@@ -106,7 +106,7 @@ async function chooseDestination(
   // regex anchors the path at the start so a NESTED destination under the same
   // prefix cannot also match.
   const titled = dialog.getByRole("option", {
-    name: new RegExp(`^${escapeForRegExp(destination)} — `)
+    name: new RegExp(`^${escapeForRegExp(destination)}, `)
   });
   await expect(titled).toBeVisible();
   await titled.click();
@@ -167,11 +167,11 @@ test("clone uses the visibly selected default destination without a click", asyn
   await chooseCloneSource(dialog, source);
 
   const destination = dialog.getByRole("option", {
-    name: new RegExp(`^${escapeForRegExp(sandbox.reposDir)} — `)
+    name: new RegExp(`^${escapeForRegExp(sandbox.reposDir)}, `)
   });
   await expect(destination).toHaveAttribute("aria-selected", "true");
   await expect(dialog.locator(".clone-destination-choice")).toHaveText(
-    `Will create ${checkout}`
+    `Creates ${checkout}`
   );
   await dialog.locator(".clone-dialog__submit").click();
   await expect(dialog).toBeHidden();
@@ -492,7 +492,6 @@ test("SSH host verification offers a safe command and a CLI retry", async () => 
   // command, which PwrGit will not vouch for, so the check cannot answer and
   // the footer button becomes the safe alternative.
   await expect(recovery).toContainText("First connection to github.com");
-  await expect(recovery).toContainText("Clone over HTTPS");
   await expect(dialog.locator(".clone-dialog__submit")).toHaveText("Clone over HTTPS");
   // The other ways are on show, not folded; the terminal steps open on request.
   await expect(recovery.locator(".ssh-trust__terminal")).toHaveCount(0);

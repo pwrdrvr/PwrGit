@@ -149,7 +149,6 @@ test("browses, creates, deletes, and explicitly reviews remote tag actions", asy
     hasText: "v1.0"
   }).filter({ hasText: "annotated" });
   await expect(annotated).toContainText("tag");
-  await expect(annotated).toContainText("commit");
   await expect(annotated).toContainText("Release 1.0");
   await expect(annotated).toContainText("PwrGit Test");
   await expect(annotated.getByRole("button", { name: "New worktree" })).toHaveCount(

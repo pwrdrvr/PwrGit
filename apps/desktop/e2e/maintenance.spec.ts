@@ -126,7 +126,11 @@ test("collects all repositories and reviews stale local branches without touchin
     animations: "disabled",
     path: testInfo.outputPath("maintenance-closed.png")
   });
-  await expect(window.getByRole("tooltip")).toHaveCount(0);
+  // The opener's tooltip stays away. Whatever row the pointer now rests on may
+  // show its own.
+  await expect(
+    window.getByRole("tooltip").filter({ hasText: "Repository maintenance" })
+  ).toHaveCount(0);
 });
 
 for (const [width, height] of [

@@ -388,7 +388,7 @@ test("browses local branches and nested remotes, then pushes to a test target", 
   await equalPush.getByRole("textbox", { name: "Destination branch" })
     .fill("playwright/main");
   await equalPush.getByRole("button", { name: "Review push" }).click();
-  await expect(equalPush.getByText("Up to date")).toBeVisible({ timeout: 20_000 });
+  await expect(equalPush.getByText("Up to date", { exact: true })).toBeVisible({ timeout: 20_000 });
   await expect(
     equalPush.getByRole("button", { name: "Nothing to push" })
   ).toBeDisabled();

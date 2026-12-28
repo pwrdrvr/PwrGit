@@ -31,7 +31,11 @@ const mocks = vi.hoisted(() => ({
   subscribe: vi.fn(() => () => undefined),
   error: vi.fn()
 }));
-vi.mock("../../lib/pwrgit", () => ({ dispatch: mocks.dispatch, subscribe: mocks.subscribe }));
+vi.mock("../../lib/pwrgit", () => ({
+  dispatch: mocks.dispatch,
+  subscribe: mocks.subscribe,
+  windowProfileId: () => "p"
+}));
 vi.mock("../../lib/toast", async (original) => ({
   ...(await original<typeof import("../../lib/toast")>()),
   showErrorToast: mocks.error,
@@ -128,6 +132,7 @@ beforeEach(() => {
           : ok(answers[name]!(request as never)))
       }));
     }
+    if (name === "remote:activities") return Promise.resolve(ok([]));
     if (name === "repo:setup") return Promise.resolve(ok(setup));
     if (name === "worktree:sparseInspect") return Promise.resolve(ok(sparseStatus));
     if (name === "worktree:sparseListDirs") {
