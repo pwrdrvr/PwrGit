@@ -46,7 +46,7 @@ BSD-3-Clause
 ~~~~~~~~~~~~
 - fast-uri@3.1.9 | https://github.com/fastify/fast-uri
 - qs@6.17.0 | https://github.com/ljharb/qs
-- stream-chain@4.4.2 | https://github.com/uhop/stream-chain
+- stream-chain@4.4.3 | https://github.com/uhop/stream-chain
 - stream-json@3.9.0 | https://github.com/uhop/stream-json
 
 GPL-2.0-only
@@ -7173,14 +7173,14 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-stream-chain@4.4.2 (BSD-3-Clause)
+stream-chain@4.4.3 (BSD-3-Clause)
 ---------------------------------
 
 Applies to:
-- stream-chain@4.4.2 (BSD-3-Clause)
+- stream-chain@4.4.3 (BSD-3-Clause)
 - stream-json@3.9.0 (BSD-3-Clause)
 
-Representative file: stream-chain@4.4.2/LICENSE
+Representative file: stream-chain@4.4.3/LICENSE
 
 Copyright 2005-2026 Eugene Lazutkin
 
