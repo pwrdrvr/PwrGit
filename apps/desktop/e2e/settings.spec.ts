@@ -170,7 +170,7 @@ test("menu opens the Settings window; panes render and settings persist", async 
   // from "Loading…" to whatever the slot resolved to.
   await settings.locator(".settings-nav__button", { hasText: "Updates" }).click();
   const slot = (train: string, channel: string) =>
-    settings.locator(`.settings-slot[aria-label^="${train} ${channel} "]`);
+    settings.locator(`.settings-slot[aria-label^="${train} ${channel},"]`);
   await expect(settings.locator(".settings-slot")).toHaveCount(4);
   await expect(slot("Stable", "Latest")).toHaveAttribute(
     "aria-checked",

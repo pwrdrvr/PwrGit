@@ -113,8 +113,8 @@ async function mount(
         repos={[]}
         isReplay={false}
         pickDirectories={vi.fn(async () => [])}
-        onSetRoots={vi.fn(async () => undefined)}
-        onSetIdentity={vi.fn(async () => undefined)}
+        onSetRoots={vi.fn(async () => null)}
+        onSetIdentity={vi.fn(async () => null)}
         onDismiss={onDismiss}
         {...overrides}
       />
@@ -205,7 +205,7 @@ describe("OnboardingWizard", () => {
   // missing instead, and a half-filled pair is not written to the profile.
   it("lets Continue through Identity with a blank field, and does not save it", async () => {
     identity = { name: null, email: null, conditionalDirs: [] };
-    const onSetIdentity = vi.fn(async () => undefined);
+    const onSetIdentity = vi.fn(async () => null);
     const { onDismiss } = await mount({ onSetIdentity });
     await click("Continue");
     expect(button("Continue").disabled).toBe(false);
@@ -251,7 +251,7 @@ describe("OnboardingWizard", () => {
         })
       ]
     };
-    const onSetRoots = vi.fn(async () => undefined);
+    const onSetRoots = vi.fn(async () => null);
     await mount({ onSetRoots });
     await toStep3();
     await click("Continue");
@@ -272,7 +272,7 @@ describe("OnboardingWizard", () => {
       ...EMPTY_SEARCH,
       folders: [folder("/Users/dana/code", ["api"]), folder("/Users/dana/work", ["billing"])]
     };
-    const onSetRoots = vi.fn(async () => undefined);
+    const onSetRoots = vi.fn(async () => null);
     await mount({ onSetRoots });
     await toStep3();
     await click("Continue");
@@ -311,8 +311,8 @@ describe("OnboardingWizard", () => {
   it("says Scanning until the scan reports, then the count", async () => {
     let finish: () => void = () => undefined;
     const onSetRoots = vi.fn(
-      () => new Promise<void>((resolve) => {
-        finish = resolve;
+      () => new Promise<null>((resolve) => {
+        finish = () => resolve(null);
       })
     );
     const pickDirectories = vi.fn(async () => ["/Users/dana/code"]);

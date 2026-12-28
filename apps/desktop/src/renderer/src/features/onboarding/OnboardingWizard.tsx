@@ -31,10 +31,11 @@ import { CloseGlyph } from "../../lib/CloseGlyph";
 import { CheckGlyph } from "../../lib/CheckGlyph";
 import { CloneGlyph } from "../../lib/CloneGlyph";
 import { InfoGlyph } from "../../lib/InfoGlyph";
-import { currentPlatform, pathLeaf } from "../../lib/platform";
+import { currentPlatform, isInFolder, pathLeaf } from "../../lib/platform";
 import { WarningGlyph } from "../../lib/WarningGlyph";
 import { RepoSearchView, addFoldersLabel, useRepoSearch } from "./RepoSearch";
 import { NewRootPicker, tildeFor, useSuggestedRoots } from "./NewRootPicker";
+import { useFolderSaves, withFolders } from "./useFolderSaves";
 
 export type OnboardingWizardProps = {
   profile: Profile;
@@ -45,11 +46,13 @@ export type OnboardingWizardProps = {
   /** Where to open: Welcome, or the first step "Finish setup" named. */
   initialStep?: WizardStep;
   pickDirectories: () => Promise<string[]>;
-  onSetRoots: (profileId: string, roots: string[]) => Promise<unknown>;
+  /** Null once saved and scanned, else why main refused the list. */
+  onSetRoots: (profileId: string, roots: string[]) => Promise<string | null>;
+  /** Null once saved, else why it was not. */
   onSetIdentity: (
     profileId: string,
     identity: { authorName: string; email: string }
-  ) => Promise<void>;
+  ) => Promise<string | null>;
   /** Clear the overlay. `persistCompleted` is false only for a replay. */
   onDismiss: (persistCompleted: boolean) => void;
   /** Done with no repositories: close and open the clone dialog (card 3c). */
@@ -57,16 +60,30 @@ export type OnboardingWizardProps = {
 };
 
 export function OnboardingWizard(props: OnboardingWizardProps) {
-  const { profile, repos, isReplay, onDismiss } = props;
+  const { profile, repos, isReplay, onDismiss, onSetRoots, onSetIdentity, pickDirectories } = props;
   const [step, setStep] = useState<WizardStep>(props.initialStep ?? "welcome");
+  // Counts the moves, so work that finishes late can tell the reader has left
+  // the step that started it.
+  const visit = useRef(0);
+  const goTo = useCallback((next: WizardStep) => {
+    visit.current += 1;
+    setStep(next);
+  }, []);
+  const closed = useRef(false);
   const [choice, setChoice] = useState<RepoChoice>("find");
   const [identity, setIdentity] = useState<GitIdentityRead | null>(null);
   const [authorName, setAuthorName] = useState(profile.authorName ?? "");
   const [email, setEmail] = useState(profile.email);
-  const [roots, setRoots] = useState<string[]>(profile.roots);
-  const [busy, setBusy] = useState(false);
-  /** Scans started by this wizard that have not reported yet. */
-  const [scansPending, setScansPending] = useState(0);
+  /** Fields the reader has typed in: theirs, even when left blank. */
+  const typed = useRef({ name: false, email: false });
+  const folders = useFolderSaves(
+    profile.roots,
+    useCallback((next) => onSetRoots(profile.id, next), [onSetRoots, profile.id])
+  );
+  const { roots, scanning, save: saveFolders, create: createFolder } = folders;
+  /** The step whose button is waiting on main. */
+  const [busy, setBusy] = useState<WizardStep | null>(null);
+  const [finishError, setFinishError] = useState<string | null>(null);
   const [homeChoice, setHomeChoice] = useState<NewRootChoice>({
     kind: "suggested",
     name: SUGGESTED_ROOTS[0]
@@ -79,16 +96,18 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
 
   // Asked of git, not parsed out of ~/.gitconfig — the seed that filled this
   // profile is not section-aware and does not follow `include`, so it can hold
-  // a forge handle, or nothing while git answers fine. Only fills blanks: a
-  // value the user has already set for this profile is theirs.
+  // a forge handle, or nothing while git answers fine. Only fills blanks the
+  // reader has not touched.
   useEffect(() => {
     let live = true;
     void dispatch("git:readIdentity", undefined).then((result) => {
       if (!live || !result.ok) return;
       setIdentity(result.value);
-      setAuthorName((prev) => (prev.trim() === "" ? result.value.name ?? "" : prev));
-      setEmail((prev) => (prev.trim() === "" ? result.value.email ?? "" : prev));
-    });
+      const fill = (field: "name" | "email") => (prev: string) =>
+        prev.trim() === "" && !typed.current[field] ? result.value[field] ?? "" : prev;
+      setAuthorName(fill("name"));
+      setEmail(fill("email"));
+    }, () => undefined);
     return () => {
       live = false;
     };
@@ -117,59 +136,37 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     [authorName, forgeSummary, roots]
   );
 
-  /** Save the folders and scan them. The scan step says it is scanning until
-   *  this reports. */
-  const saveRoots = useCallback(
-    async (next: string[]) => {
-      setRoots(next);
-      setScansPending((n) => n + 1);
-      try {
-        await props.onSetRoots(profile.id, next);
-      } finally {
-        setScansPending((n) => n - 1);
-      }
-    },
-    [profile.id, props]
-  );
-
-  const finish = useCallback(async () => {
-    setBusy(true);
-    try {
-      // Identity no longer blocks Continue (card 3d), so a half-filled pair is
-      // not written: the start screen names what is still missing instead.
-      if (identityComplete) {
-        await props.onSetIdentity(profile.id, {
+  /** Save the commit author and close; false when setup stays open. */
+  const finish = useCallback(async (): Promise<boolean> => {
+    setBusy("done");
+    setFinishError(null);
+    // Identity no longer blocks Continue (card 3d), so a half-filled pair is
+    // not written: the start screen names what is still missing instead.
+    const refusal = identityComplete
+      ? await onSetIdentity(profile.id, {
           authorName: authorName.trim(),
           email: email.trim()
-        });
-      }
-      onDismiss(!isReplay);
-    } finally {
-      setBusy(false);
+        }).catch((cause: unknown) => (cause instanceof Error ? cause.message : String(cause)))
+      : null;
+    setBusy(null);
+    if (closed.current) return false;
+    if (refusal !== null) {
+      setFinishError(refusal);
+      return false;
     }
-  }, [
-    authorName,
-    email,
-    identityComplete,
-    isReplay,
-    onDismiss,
-    profile.id,
-    props
-  ]);
+    closed.current = true;
+    onDismiss(!isReplay);
+    return true;
+  }, [authorName, email, identityComplete, isReplay, onDismiss, onSetIdentity, profile.id]);
 
   const addFolders = useCallback(async () => {
-    const picked = await props.pickDirectories();
-    if (picked.length === 0) return;
-    const merged = [...roots];
-    for (const p of picked) if (!merged.includes(p)) merged.push(p);
-    await saveRoots(merged);
-  }, [props, roots, saveRoots]);
+    const picked = await pickDirectories().catch(() => []);
+    await saveFolders((current) => withFolders(current, picked));
+  }, [pickDirectories, saveFolders]);
 
   const removeRoot = useCallback(
-    async (root: string) => {
-      await saveRoots(roots.filter((r) => r !== root));
-    },
-    [roots, saveRoots]
+    (root: string) => saveFolders((current) => current.filter((r) => r !== root)),
+    [saveFolders]
   );
 
   /** Go to one of step 3's answers, doing what its button promised. */
@@ -177,36 +174,31 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     (picked: RepoChoice) => {
       setChoice(picked);
       if (picked === "find") {
-        setStep("repos-find");
+        goTo("repos-find");
         search.start(false);
       } else if (picked === "pick") {
-        setStep("repos-pick");
+        goTo("repos-pick");
         void addFolders();
       } else {
-        setStep("repos-home");
+        goTo("repos-home");
       }
     },
-    [addFolders, search]
+    [addFolders, goTo, search]
   );
 
   const createHomeFolder = useCallback(async () => {
-    setBusy(true);
+    setBusy("repos-home");
     setHomeError(null);
-    try {
-      const result = await dispatch("profile:createRoot", {
-        profileId: profile.id,
-        root: homeChoice
-      });
-      if (!result.ok) {
-        setHomeError(result.error.message);
-        return;
-      }
-      setRoots((prev) => (prev.includes(result.value.path) ? prev : [...prev, result.value.path]));
-      setStep("done");
-    } finally {
-      setBusy(false);
-    }
-  }, [homeChoice, profile.id]);
+    const from = visit.current;
+    const result = await createFolder(() =>
+      dispatch("profile:createRoot", { profileId: profile.id, root: homeChoice })
+    );
+    setBusy(null);
+    // The folder is the profile's either way; the step is the reader's.
+    if (visit.current !== from) return;
+    if (result.ok) goTo("done");
+    else setHomeError(result.error.message);
+  }, [createFolder, goTo, homeChoice, profile.id]);
 
   const advance = useCallback(() => {
     if (step === "repos-choose") {
@@ -214,11 +206,9 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       return;
     }
     if (step === "repos-find") {
-      const add = search.checkedPaths();
-      const merged = [...roots];
-      for (const p of add) if (!merged.includes(p)) merged.push(p);
-      setStep("repos-scan");
-      void saveRoots(merged);
+      const found = search.checkedPaths();
+      goTo("repos-scan");
+      void saveFolders((current) => withFolders(current, found));
       return;
     }
     if (step === "repos-home") {
@@ -230,20 +220,22 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       void finish();
       return;
     }
-    setStep(next);
-  }, [choice, createHomeFolder, enterChoice, finish, roots, saveRoots, search, step]);
+    goTo(next);
+  }, [choice, createHomeFolder, enterChoice, finish, goTo, saveFolders, search, step]);
 
   const goBack = useCallback(() => {
     const prev = previousStep(step, choice);
     if (prev === null) return;
     if (step === "repos-find") search.reset();
-    setStep(prev);
-  }, [choice, search, step]);
+    goTo(prev);
+  }, [choice, goTo, search, step]);
 
   // Close and Skip are the same act. A wizard that re-fires because you closed
   // it is a wizard you close harder — so both persist completion, except on a
   // replay, which is a look rather than a run.
   const skip = useCallback(() => {
+    if (closed.current) return;
+    closed.current = true;
     onDismiss(!isReplay);
   }, [isReplay, onDismiss]);
 
@@ -252,7 +244,6 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   const frameRef = useRef<HTMLDivElement | null>(null);
   const modalRef = useModal<HTMLDivElement>({ onClose: skip, initialFocusRef: frameRef });
 
-  const scanning = scansPending > 0;
   const noRepos = repos.length === 0 && !scanning;
   // "Continue", except where the button itself adds or creates something.
   const nextLabel =
@@ -264,7 +255,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
           ? "Done"
           : "Continue";
   const nextDisabled =
-    busy ||
+    busy === step ||
     (step === "repos-find" &&
       (search.state.status !== "done" || search.state.checked.size === 0));
 
@@ -320,8 +311,14 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
               authorName={authorName}
               email={email}
               identity={identity}
-              onAuthorName={setAuthorName}
-              onEmail={setEmail}
+              onAuthorName={(value) => {
+                typed.current.name = true;
+                setAuthorName(value);
+              }}
+              onEmail={(value) => {
+                typed.current.email = true;
+                setEmail(value);
+              }}
             />
           )}
           {step === "forges" && <ForgesStep forges={forges} />}
@@ -338,6 +335,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
           {step === "repos-pick" && (
             <FolderPickStep
               roots={roots}
+              error={folders.error}
               onAdd={() => void addFolders()}
               onRemove={(r) => void removeRoot(r)}
             />
@@ -351,7 +349,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
                 setHomeChoice(c);
                 setHomeError(null);
               }}
-              pickDirectories={props.pickDirectories}
+              pickDirectories={pickDirectories}
               error={homeError}
             />
           )}
@@ -360,6 +358,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
               roots={roots}
               repos={repos}
               scanning={scanning}
+              error={folders.error}
               onFind={() => enterChoice("find")}
             />
           )}
@@ -372,13 +371,16 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
                   ? {}
                   : {
                       onClone: () => {
-                        void finish().then(() => props.onOpenClone?.());
+                        void finish().then((done) => {
+                          if (done) props.onOpenClone?.();
+                        });
                       }
                     })}
               />
             ) : (
               <DoneStep roots={roots} repos={repos} />
             ))}
+          {step === "done" && <StepError message={finishError} />}
         </div>
 
         <footer className="onboarding-wizard__footer">
@@ -411,6 +413,16 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         </footer>
       </div>
     </div>
+  );
+}
+
+/** Last on its step, so it moves nothing when it appears. */
+function StepError(props: { message: string | null }): ReactElement | null {
+  if (props.message === null) return null;
+  return (
+    <p className="onboarding-wizard__hint new-root__error" role="alert">
+      {props.message}
+    </p>
   );
 }
 
@@ -571,6 +583,7 @@ function RepoChoiceStep(props: {
 
 function FolderPickStep(props: {
   roots: string[];
+  error: string | null;
   onAdd: () => void;
   onRemove: (root: string) => void;
 }) {
@@ -625,6 +638,7 @@ function FolderPickStep(props: {
           </div>
         </div>
       )}
+      <StepError message={props.error} />
       {tip.tooltipNode}
     </div>
   );
@@ -678,6 +692,7 @@ function ScanResultStep(props: {
   roots: string[];
   repos: Repo[];
   scanning: boolean;
+  error: string | null;
   onFind: () => void;
 }) {
   const { roots, repos, scanning } = props;
@@ -698,7 +713,7 @@ function ScanResultStep(props: {
       </div>
       <ul className="onboarding-wizard__roots">
         {roots.map((root) => {
-          const count = repos.filter((r) => r.path.startsWith(root)).length;
+          const count = repos.filter((r) => isInFolder(r.path, root)).length;
           return (
             <li key={root} className="onboarding-wizard__root">
               <span className="onboarding-wizard__root-path">{root}</span>
@@ -714,6 +729,7 @@ function ScanResultStep(props: {
           Search my home folder
         </button>
       )}
+      <StepError message={props.error} />
     </div>
   );
 }

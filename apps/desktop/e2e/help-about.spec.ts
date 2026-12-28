@@ -123,7 +123,7 @@ test("Help and About expose identity, canonical support links, and recovery", as
   expect(DESKTOP_VERSION).not.toBe(runtime.electronVersion);
   await expect(about).toContainText(`v${DESKTOP_VERSION}`);
   await expect(about).toContainText(DESKTOP_RELEASE_NAME);
-  await expect(about).toContainText("Development build");
+  await expect(about.locator(".settings-field", { hasText: "Build type" })).toContainText("Development");
   await expect(about).toContainText(`${runtime.platformVersion} (${runtime.arch})`);
   await expect(about).toContainText(`Electron ${runtime.electronVersion}`);
   await expect(about).toContainText(PWRGIT_LINKS.source);

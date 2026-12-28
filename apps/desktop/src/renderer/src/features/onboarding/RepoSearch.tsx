@@ -7,6 +7,7 @@ import {
 } from "@pwrgit/shared";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { FolderGlyph } from "../../lib/FolderGlyph";
+import { isInFolder } from "../../lib/platform";
 import { SearchGlyph } from "../../lib/SearchGlyph";
 
 /**
@@ -106,9 +107,16 @@ export function useRepoSearch(profileId: string): RepoSearch {
                 folders: checked.size
               }
             });
-          } else if (answer.error.code !== "superseded") {
+          } else {
+            // Superseded too: another view in this window took the search, and
+            // main will answer this one nothing more.
             setState({ status: "error", message: answer.error.message });
           }
+        },
+        (cause: unknown) => {
+          if (current.current !== searchId) return;
+          current.current = null;
+          setState({ status: "error", message: cause instanceof Error ? cause.message : String(cause) });
         }
       );
     },
@@ -187,7 +195,7 @@ export function folderCount(folder: ProposedFolder): string {
 /** The detail column of one row: what is in it, or why it starts unchecked. */
 export function folderDetail(folder: ProposedFolder, home: string): string {
   const tilde = (p: string): string =>
-    p === home ? "~" : p.startsWith(home) ? `~${p.slice(home.length)}` : p;
+    isInFolder(p, home) ? `~${p.slice(home.length)}` : p;
   switch (folder.note?.kind) {
     case "worktrees-of":
       return folder.note.repositoryFolders.length === 0

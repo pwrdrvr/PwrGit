@@ -229,8 +229,8 @@ const harness = {
         isReplay
         initialStep="forges"
         pickDirectories={async () => []}
-        onSetRoots={async () => undefined}
-        onSetIdentity={async () => undefined}
+        onSetRoots={async () => null}
+        onSetIdentity={async () => null}
         onDismiss={noop}
         onOpenClone={noop}
       />

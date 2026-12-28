@@ -17,8 +17,10 @@ test("Settings › Git runs bundled Git and LFS by default and lists the Gits it
     await page.locator(".settings-nav__button", { hasText: /^Git$/ }).click();
     const section = page.locator('section[aria-label="In use"]');
     const installs = page.locator('section[aria-label="Installs"]');
-    // The header's chip, not the install rows' own "Using" chip.
-    await expect(section.locator(".settings-panel__header .settings-card__chip")).toHaveText("Bundled");
+    // The rows name the Git that runs, so the header carries a chip only when
+    // something is wrong with it.
+    await expect(section.locator(".settings-field__value").first()).toHaveText(/^\d+\.\d+/);
+    await expect(section.locator(".settings-panel__header .settings-card__chip")).toHaveCount(0);
     // The in-use rows show the version the probe parsed out of the real
     // `git --version` / `git lfs version`, and LFS keeps its build tail beneath.
     const values = section.locator(".settings-field__value");

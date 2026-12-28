@@ -1237,14 +1237,14 @@ function worktreeAdminDir(worktreePath: string): string | null {
  */
 export type WorktreeRemoveError = PwrGitError & { lead?: string };
 
-/** errno → [lead, why this item could not be deleted]. */
+/** errno → [lead, what to know or do after it]. */
 const DELETE_REASONS: Record<string, [string, string]> = {
-  EACCES: ["Permission denied", "permission denied. It is read-only or in use"],
-  EPERM: ["Permission denied", "permission denied. It is read-only or in use"],
-  EBUSY: ["A file is in use", "another app is using it. Close that app, then retry"],
-  ETXTBSY: ["A file is in use", "another app is using it. Close that app, then retry"],
-  ENOTEMPTY: ["Something kept writing", "something kept writing to it"],
-  EROFS: ["The volume is read-only", "the volume is read-only"]
+  EACCES: ["Permission denied", "It is read-only or in use."],
+  EPERM: ["Permission denied", "It is read-only or in use."],
+  EBUSY: ["A file is in use", "Close the app that uses it, then retry."],
+  ETXTBSY: ["A file is in use", "Close the app that uses it, then retry."],
+  ENOTEMPTY: ["Something kept writing", "Stop what writes to it, then retry."],
+  EROFS: ["The volume is read-only", "Nothing on it can be deleted."]
 };
 
 /** Say what stopped a delete in words, and keep the errno for Details. */
@@ -1268,10 +1268,9 @@ export function describeDeleteFailure(
       detail: `${worktreePath}: ${raw}\n${left}`
     };
   }
-  const [lead, rest] = (cause.code === undefined
-    ? undefined
-    : DELETE_REASONS[cause.code]) ?? ["Couldn’t delete the folder", "see Details"];
   const what = cause.relativePath === "" ? "the folder" : cause.relativePath;
+  const known = cause.code === undefined ? undefined : DELETE_REASONS[cause.code];
+  const lead = known?.[0] ?? `Couldn’t delete ${what}`;
   const why =
     cause.cause instanceof Error ? cause.cause.message : String(cause.cause);
   const items = cause.itemsDeleted === 1 ? "1 item was" : `${cause.itemsDeleted} items were`;
@@ -1279,7 +1278,9 @@ export function describeDeleteFailure(
     kind: "repo",
     code,
     lead,
-    message: `Couldn’t delete ${what}: ${rest}.`,
+    // The dialog sets `lead` in bold only when the message opens with it.
+    message:
+      known === undefined ? `${lead}. See Details.` : `${lead}: couldn’t delete ${what}. ${known[1]}`,
     detail: `${why}\n${items} deleted before it stopped. ${left}`
   };
 }
@@ -1412,7 +1413,7 @@ export async function worktreeRemove(
       return err({
         kind: "repo",
         code: "not_a_worktree",
-        lead: "Folder is no longer registered",
+        lead: "Git no longer lists this folder",
         message: "Git no longer lists this folder as a worktree, so it was left in place. Delete it yourself.",
         detail: `${worktreePath} is not listed by git worktree list for this repository.`
       });

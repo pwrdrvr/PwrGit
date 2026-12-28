@@ -324,12 +324,22 @@ export function App() {
   } = useRepoTree(activeProfile?.id ?? null);
 
   // Add one or more folders to the active profile in a single native dialog.
+  // Main refuses a folder another profile has. Where nothing on screen is left
+  // to say so, a toast does.
+  const setRootsOrSay = useCallback(
+    async (profileId: string, roots: string[]): Promise<string | null> => {
+      const refusal = await setRoots(profileId, roots);
+      if (refusal !== null) showErrorToast({ title: "Couldn’t add folders", message: refusal });
+      return refusal;
+    },
+    [setRoots]
+  );
   const addFolders = useCallback(async () => {
     if (activeProfile === null) return;
     const picked = await pickDirectories();
     if (picked.length === 0) return;
-    await setRoots(activeProfile.id, [...activeProfile.roots, ...picked]);
-  }, [activeProfile, pickDirectories, setRoots]);
+    await setRootsOrSay(activeProfile.id, [...activeProfile.roots, ...picked]);
+  }, [activeProfile, pickDirectories, setRootsOrSay]);
   // Add ▾ → Rescan folders: look through the profile's folders now rather
   // than waiting for main's next walk, and say what turned up.
   const rescanFolders = useCallback(async () => {
@@ -422,13 +432,12 @@ export function App() {
     async (
       profileId: string,
       identity: { authorName: string; email: string }
-    ): Promise<void> => {
-      await updateProfile({
+    ): Promise<string | null> =>
+      updateProfile({
         profileId,
         authorName: identity.authorName,
         email: identity.email
-      });
-    },
+      }),
     [updateProfile]
   );
 
@@ -1536,7 +1545,7 @@ export function App() {
               onSearchingChange={setFindOpen}
               onAddFolders={() => void addFolders()}
               onClone={() => setCloneOpen(true)}
-              onSetRoots={setRoots}
+              onSetRoots={setRootsOrSay}
               unanswered={unanswered}
               onFinishSetup={finishSetup}
             />
@@ -1809,7 +1818,7 @@ export function App() {
       {findOpen && !showStartScreen && activeProfile !== null && (
         <FindRepositoriesDialog
           profile={activeProfile}
-          onSetRoots={setRoots}
+          onSetRoots={setRootsOrSay}
           onChooseMyself={() => void addFolders()}
           onClose={() => setFindOpen(false)}
         />

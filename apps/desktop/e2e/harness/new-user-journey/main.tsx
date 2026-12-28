@@ -238,7 +238,7 @@ function Window(props: { profile: Profile; searching: boolean; width: number }) 
             onSearchingChange={noop}
             onAddFolders={noop}
             onClone={noop}
-            onSetRoots={async () => undefined}
+            onSetRoots={async () => null}
             unanswered={unanswered}
             onFinishSetup={noop}
           />
@@ -284,7 +284,7 @@ const harness = {
               onSearchingChange={noop}
               onAddFolders={noop}
               onClone={noop}
-              onSetRoots={async () => undefined}
+              onSetRoots={async () => null}
               unanswered={unansweredSteps({ authorName: null, email: "", forgeConnected: false, gitIdentity: { name: null, email: null } })}
               onFinishSetup={noop}
             />
@@ -316,8 +316,8 @@ const harness = {
           isReplay
           {...(opts.step === undefined ? {} : { initialStep: opts.step })}
           pickDirectories={async () => [`${HOME}/code`]}
-          onSetRoots={async () => undefined}
-          onSetIdentity={async () => undefined}
+          onSetRoots={async () => null}
+          onSetIdentity={async () => null}
           onDismiss={noop}
           onOpenClone={noop}
         />
@@ -326,7 +326,7 @@ const harness = {
       root.render(
         <FindRepositoriesDialog
           profile={profile}
-          onSetRoots={async () => undefined}
+          onSetRoots={async () => null}
           onChooseMyself={noop}
           onClose={noop}
         />

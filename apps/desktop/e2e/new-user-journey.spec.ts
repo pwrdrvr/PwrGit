@@ -129,7 +129,7 @@ test("the new-user journey's surfaces render and say what the board says", async
       await expect(page.getByText("No repositories found")).toBeVisible();
       await shootLocator(`wizard-2c-nothing-${theme}`, ".onboarding-wizard", 0);
 
-      // 3b: "I do not have any" picks and creates a folder, then 3c.
+      // 3b: "Start with a new folder" picks and creates a folder, then 3c.
       await mount(page, "wizard", theme, { step: "repos-choose" });
       await page.getByText("Start with a new folder").click();
       await expect(page.getByRole("radio", { name: /Start with a new folder/ })).toBeChecked();

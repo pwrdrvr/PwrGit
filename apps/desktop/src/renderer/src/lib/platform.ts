@@ -91,6 +91,13 @@ export function pathLeaf(path: string): string {
   return pathSegments(path).pop() ?? path;
 }
 
+/** Whether `path` is `folder` or inside it, by whole segments: `~/code2` is
+ *  not in `~/code`, and Git's forward slashes match a `C:\\` folder. */
+export function isInFolder(path: string, folder: string): boolean {
+  const inside = pathSegments(path);
+  return pathSegments(folder).every((segment, i) => segment === inside[i]);
+}
+
 /** Show a full local path with the separator used by the target OS. Git often
  * returns forward slashes on Windows; keep that spelling in the underlying
  * value used for Git operations. */
