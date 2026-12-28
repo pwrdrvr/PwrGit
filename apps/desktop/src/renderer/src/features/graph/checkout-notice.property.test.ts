@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import type { PrSummary, Worktree, WorktreeState } from "@pwrgit/shared";
-import { checkoutNotice } from "./checkout-notice";
+import type { BranchRef, PrSummary, Worktree, WorktreeState } from "@pwrgit/shared";
+import { checkoutNotice, defaultTrackingRef } from "./checkout-notice";
 
 const HEAD = "a".repeat(40);
 const merged: PrSummary = {
@@ -86,5 +86,31 @@ describe("checkoutNotice", () => {
   it("names the merged change request behind a deleted upstream", () => {
     expect(checkoutNotice({ ...snapshot, upstreamGone: true }, { ...row, pr: merged }))
       .toEqual({ kind: "gone", branch: "feature", defaultBranch: "main", pr: merged });
+  });
+});
+
+describe("defaultTrackingRef", () => {
+  const local = (name: string): BranchRef => ({ name, isRemote: false, isCurrent: false });
+  const copy = (remote: string, name: string): BranchRef => ({
+    name: `${remote}/${name}`, isRemote: true, isCurrent: false, remote, remoteBranch: name
+  });
+  const refs = fc.uniqueArray(
+    fc.oneof(
+      fc.constantFrom("main", "feature").map(local),
+      fc.tuple(fc.constantFrom("origin", "upstream", "team/fork"), fc.constantFrom("main", "feature", "team/main"))
+        .map(([remote, name]) => copy(remote, name))
+    ),
+    { selector: (ref) => ref.name }
+  );
+
+  it("names one remote copy exactly when there is no local branch, origin's first", () => {
+    fc.assert(fc.property(refs, (branches) => {
+      const names = branches.map((b) => b.name);
+      const copies = ["origin/main", "upstream/main", "team/fork/main"].filter((name) => names.includes(name));
+      const ref = defaultTrackingRef(branches, "main");
+      if (names.includes("main") || copies.length === 0) expect(ref).toBeUndefined();
+      else if (copies.includes("origin/main")) expect(ref).toBe("refs/remotes/origin/main");
+      else expect(copies.map((name) => `refs/remotes/${name}`)).toContain(ref);
+    }));
   });
 });

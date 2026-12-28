@@ -13,12 +13,20 @@ function Sentence({ notice }: { notice: CheckoutNotice }) {
     pr === undefined
       ? null
       : `${changeRequestSigil(pr.forge ?? ASSUMED_FORGE_KIND)}${pr.number}`;
+  if (kind === "gone" && ref !== null) {
+    return (
+      <>
+        <code>{branch}</code> was deleted from the remote after {ref} merged, so
+        there is nothing to pull.
+      </>
+    );
+  }
+  // Only the local tracking ref is known to be missing, so say no more.
   if (kind === "gone") {
     return (
       <>
-        <code>{branch}</code> was deleted from the remote
-        {ref === null ? "" : ` after ${ref} merged`}, so there is nothing to
-        pull.
+        The upstream of <code>{branch}</code> is gone, most likely deleted from
+        the remote.
       </>
     );
   }
@@ -52,7 +60,8 @@ export function CheckoutNoticeStrip({
   /** A fetch, pull or push is running here. */
   blocked: boolean;
   onSwitch: () => void;
-  onHide: () => void;
+  /** `byKeyboard`: focus was on the button, which is about to go. */
+  onHide: (byKeyboard: boolean) => void;
   /** The header's own tooltip handlers for the hide button. */
   hideTip: HTMLAttributes<HTMLElement>;
 }) {
@@ -90,7 +99,8 @@ export function CheckoutNoticeStrip({
           className="checkout-notice__hide"
           aria-label="Don't show this for this repository"
           {...hideTip}
-          onClick={onHide}
+          // A keyboard activation reports no click count.
+          onClick={(event) => onHide(event.detail === 0)}
         >
           <CloseGlyph size={12} />
         </button>

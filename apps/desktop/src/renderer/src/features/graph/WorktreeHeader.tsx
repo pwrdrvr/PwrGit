@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -67,6 +68,7 @@ import {
 } from "./pull-choice";
 import {
   checkoutNotice,
+  defaultTrackingRef,
   hideAside,
   readAsideHidden,
   type CheckoutNotice
@@ -1164,25 +1166,36 @@ export function WorktreeHeader({
   }, [status.dismiss, worktree.id]);
 
   const notice = checkoutNotice(state, worktree);
-  const [asideHidden, setAsideHidden] = useState(() => readAsideHidden(repo.id));
-  useEffect(() => setAsideHidden(readAsideHidden(repo.id)), [repo.id]);
-  /** The checkout being switched, not a flag: the header stays mounted while
-   *  the selection moves, and another checkout is not the one switching. */
-  const [switchingId, setSwitchingId] = useState<string | null>(null);
+  /** Read while rendering, not in an effect: another repository's answer must
+   *  never paint, not even for a frame. */
+  const [hides, setHides] = useState(0);
+  const asideHidden = useMemo(() => readAsideHidden(repo.id), [repo.id, hides]);
+  /** Checkouts being switched. The header stays mounted while the selection
+   *  moves, so one can start while another is still running. */
+  const switching = useRef(new Set<string>()).current;
+  const [, redrawSwitching] = useState(0);
   const switchToDefault = async (target: CheckoutNotice): Promise<void> => {
-    if (switchingId !== null) return;
-    setSwitchingId(worktree.id);
+    const worktreeId = worktree.id;
+    if (switching.has(worktreeId)) return;
+    switching.add(worktreeId);
+    redrawSwitching((n) => n + 1);
     try {
+      const listed = await dispatch("branch:list", { worktreeId });
+      const trackingRef = listed.ok
+        ? defaultTrackingRef(listed.value, target.defaultBranch)
+        : undefined;
       await switchWorktreeToBranch({
         repoId: repo.id,
-        worktreeId: worktree.id,
+        worktreeId,
         worktreeLabel: lastSegment(worktree.path),
         fromBranch: target.branch,
         branch: target.defaultBranch,
+        ...(trackingRef === undefined ? {} : { trackingRef }),
         onRevealWorktree: (holder) => onRevealWorktree?.(holder)
       });
     } finally {
-      setSwitchingId(null);
+      switching.delete(worktreeId);
+      redrawSwitching((n) => n + 1);
     }
   };
 
@@ -2871,14 +2884,16 @@ export function WorktreeHeader({
     {notice !== null && !(notice.kind === "aside" && asideHidden) && (
       <CheckoutNoticeStrip
         notice={notice}
-        switching={switchingId === worktree.id}
+        switching={switching.has(worktree.id)}
         blocked={running !== null}
         onSwitch={() => void switchToDefault(notice)}
         hideTip={hoverTooltip(tip, "Don't show this for this repository")}
-        onHide={() => {
+        onHide={(byKeyboard) => {
           tip.hide();
           hideAside(repo.id);
-          setAsideHidden(true);
+          setHides((n) => n + 1);
+          // The button goes with the strip; do not drop focus to <body>.
+          if (byKeyboard) pullButton.current?.focus();
         }}
       />
     )}
