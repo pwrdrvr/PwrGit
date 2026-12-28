@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import {
   GENERAL_DEFAULTS,
@@ -250,6 +252,8 @@ function Window(props: { profile: Profile; searching: boolean; width: number }) 
 }
 
 let root: Root | null = null;
+/** Drawn before `mount` returns, so a check right after it has something to measure. */
+const show = (scene: ReactNode): void => flushSync(() => root!.render(scene));
 const harness = {
   ready: (async () => {
     await Promise.all(
@@ -271,10 +275,10 @@ const harness = {
       ...(scene === "window-folder" ? { email: "dana@example.com", authorName: "Dana Whitfield" } : {})
     };
     if (scene === "window" || scene === "window-folder" || scene === "window-search") {
-      root.render(<Window profile={profile} searching={scene === "window-search"} width={opts.width ?? 1100} />);
+      show(<Window profile={profile} searching={scene === "window-search"} width={opts.width ?? 1100} />);
     } else if (scene === "pane") {
       // The start screen alone in a narrow main pane (sidebar collapsed).
-      root.render(
+      show(
         <div className="app" style={{ width: opts.width ?? 420, height: 640 }}>
           <main className="pane pane--main" style={{ height: "100%" }}>
             <StartScreen
@@ -292,7 +296,7 @@ const harness = {
         </div>
       );
     } else if (scene === "menu") {
-      root.render(
+      show(
         <div className="pane pane--sidebar" style={{ width: 320 }}>
           <SidebarToolbar
             hasProfile
@@ -309,7 +313,7 @@ const harness = {
         </div>
       );
     } else if (scene === "wizard") {
-      root.render(
+      show(
         <OnboardingWizard
           profile={{ ...profile, email: "dana@example.com", authorName: "Dana Whitfield" }}
           repos={[]}
@@ -323,7 +327,7 @@ const harness = {
         />
       );
     } else if (scene === "find") {
-      root.render(
+      show(
         <FindRepositoriesDialog
           profile={profile}
           onSetRoots={async () => null}
@@ -332,7 +336,7 @@ const harness = {
         />
       );
     } else if (scene === "clone") {
-      root.render(
+      show(
         <CloneRepoDialog profile={profile} onCloned={noop} onReveal={noop} onClose={noop} />
       );
     }
