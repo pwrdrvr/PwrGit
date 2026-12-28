@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { isModalOpen } from "../../lib/openModals";
 import { currentPlatform, hasPrimaryModifier } from "../../lib/platform";
 
 type ChordEvent = Pick<
@@ -47,15 +48,12 @@ export function matchHistoryNavChord(
   return null;
 }
 
-/** A dialog is up: history must not move the window out from under it. */
-const modalOpen = (): boolean =>
-  document.querySelector('[aria-modal="true"]') !== null;
-
 /**
  * The one window-level listener pair for history: the chords above and a
  * mouse's thumb buttons (Chromium reports them as buttons 3 and 4). Bound
  * once, from App, so they work whatever has focus. A ref carries the latest
- * handlers so the listeners never rebind.
+ * handlers so the listeners never rebind. Both stand down while a dialog is up:
+ * history must not move the window out from under it.
  */
 export function useHistoryNavHotkeys(handlers: {
   onBack: () => void;
@@ -70,7 +68,7 @@ export function useHistoryNavHotkeys(handlers: {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented) return;
       const chord = matchHistoryNavChord(event);
-      if (chord === null || modalOpen()) return;
+      if (chord === null || isModalOpen()) return;
       event.preventDefault();
       if (chord === "back") handlersRef.current.onBack();
       else handlersRef.current.onForward();
@@ -80,7 +78,7 @@ export function useHistoryNavHotkeys(handlers: {
       // The renderer has no webContents history, so without this the thumb
       // buttons would be dead clicks.
       event.preventDefault();
-      if (modalOpen()) return;
+      if (isModalOpen()) return;
       if (event.button === 3) handlersRef.current.onBack();
       else handlersRef.current.onForward();
     };

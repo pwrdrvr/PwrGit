@@ -5,6 +5,7 @@ import {
   type ShallowHistory,
   type SshRemoteRecovery
 } from "@pwrgit/shared";
+import { ModalPortal } from "../../lib/ModalPortal";
 import { dispatch } from "../../lib/pwrgit";
 import { hoverTooltip, useViewportTooltip } from "../../lib/useViewportTooltip";
 import { showErrorToast, showInfoToast } from "../../lib/toast";
@@ -132,13 +133,15 @@ export function ShallowHistoryNote({
         </div>
       )}
       {sshRecovery !== null && (
-        <SshRemoteRecoveryDialog
-          worktreeId={worktreeId}
-          operation="fetch"
-          recovery={sshRecovery}
-          onClose={() => setSshRecovery(null)}
-          onChanged={() => setSshRecovery(null)}
-        />
+        <ModalPortal>
+          <SshRemoteRecoveryDialog
+            worktreeId={worktreeId}
+            operation="fetch"
+            recovery={sshRecovery}
+            onClose={() => setSshRecovery(null)}
+            onChanged={() => setSshRecovery(null)}
+          />
+        </ModalPortal>
       )}
       {tip.tooltipNode}
     </div>

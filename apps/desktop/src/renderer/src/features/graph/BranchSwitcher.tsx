@@ -7,6 +7,7 @@ import type {
   WorktreeId
 } from "@pwrgit/shared";
 import { dispatch } from "../../lib/pwrgit";
+import { useModal } from "../../lib/useModal";
 import { useRelativeClock } from "../../lib/useRelativeClock";
 import { ChevronGlyph } from "../../lib/ChevronGlyph";
 import { CheckGlyph } from "../../lib/CheckGlyph";
@@ -107,6 +108,22 @@ export function BranchSwitcher({
       mountedRef.current = false;
     };
   }, []);
+
+  // Escape steps out one level at a time, wherever focus is in the picker.
+  const surfaceRef = useModal<HTMLDivElement>({
+    initialFocusRef: inputRef,
+    onClose: () => {
+      if (review !== null) {
+        setReview(null);
+        requestAnimationFrame(() => inputRef.current?.focus());
+      } else if (menu !== null) {
+        setMenu(null);
+        inputRef.current?.focus();
+      } else {
+        onClose();
+      }
+    }
+  });
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -292,18 +309,15 @@ export function BranchSwitcher({
           className="overlay-panel retrack"
           // Holds focus while the review is up, so Esc reaches it: the
           // search field that had focus is gone with the list.
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Track ${review.pick.ref}`}
           tabIndex={-1}
           ref={(el) => {
+            surfaceRef.current = el;
             if (el !== null && !el.contains(document.activeElement)) el.focus();
           }}
           onClick={(e) => e.stopPropagation()}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.preventDefault();
-              setReview(null);
-              requestAnimationFrame(() => inputRef.current?.focus());
-            }
-          }}
         >
           <RetrackReview
             worktreeId={worktreeId}
@@ -424,7 +438,12 @@ export function BranchSwitcher({
   return (
     <div className="overlay-backdrop" onClick={onClose}>
       <div
+        ref={surfaceRef}
         className="overlay-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Switch branch"
+        tabIndex={-1}
         onClick={(e) => {
           e.stopPropagation();
           setMenu(null);
@@ -466,7 +485,7 @@ export function BranchSwitcher({
                   e.preventDefault();
                   const choice = menuList[menuSel];
                   if (choice !== undefined) choose(menuRow, choice);
-                } else if (e.key === "ArrowLeft" || e.key === "Escape") {
+                } else if (e.key === "ArrowLeft") {
                   e.preventDefault();
                   setMenu(null);
                 }
@@ -491,8 +510,6 @@ export function BranchSwitcher({
                 else if (selectedDiscovered !== undefined && busy === null) {
                   void activateDiscovered(selectedDiscovered);
                 }
-              } else if (e.key === "Escape") {
-                onClose();
               }
             }}
           />

@@ -33,6 +33,7 @@ import type {
 } from "@pwrgit/shared";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { ChevronGlyph } from "../../lib/ChevronGlyph";
+import { ModalPortal } from "../../lib/ModalPortal";
 import { PullGlyph } from "../../lib/PullGlyph";
 import { RefreshGlyph } from "../../lib/RefreshGlyph";
 import { ContextMenu } from "../shell/ContextMenu";
@@ -2682,120 +2683,130 @@ export function WorktreeHeader({
         <span ref={fitEndRef} className="wt-header__fit-end" aria-hidden="true" />
       </div>
       {sshRecovery !== null && (
-        <SshRemoteRecoveryDialog
-          worktreeId={id}
-          operation={sshRecovery.operation}
-          recovery={sshRecovery.recovery}
-          onClose={() => setSshRecovery(null)}
-          onChanged={() => {
-            setSshRecovery(null);
-            showFlash(
-              {
-                text: `${sshRecovery.recovery.remote} now uses SSH`,
-                tone: "ok"
-              },
-              2400
-            );
-          }}
-        />
+        <ModalPortal>
+          <SshRemoteRecoveryDialog
+            worktreeId={id}
+            operation={sshRecovery.operation}
+            recovery={sshRecovery.recovery}
+            onClose={() => setSshRecovery(null)}
+            onChanged={() => {
+              setSshRecovery(null);
+              showFlash(
+                {
+                  text: `${sshRecovery.recovery.remote} now uses SSH`,
+                  tone: "ok"
+                },
+                2400
+              );
+            }}
+          />
+        </ModalPortal>
       )}
       {publishing !== null && worktree.branch !== null && (
-        <PublishBranchDialog
-          branch={worktree.branch}
-          remotes={publishing}
-          identity={repo.identity}
-          onFork={() => {
-            // Forked from here, the question comes back afterwards with the
-            // fork as origin — the publish the user set out to do.
-            publishAfterFork.current = true;
-            setPublishing(null);
-            setForkPrompt({ tracking: null });
-          }}
-          onClose={() => setPublishing(null)}
-          onPublish={(target) => {
-            setPublishing(null);
-            // The card hangs off the button that asked, exactly as it would
-            // have for a plain push — opened now, because this is the moment
-            // something starts running.
-            const from = pushTarget.current;
-            if (from !== null && from.isConnected) pinStatus("push", from);
-            onPush(target);
-          }}
-        />
+        <ModalPortal>
+          <PublishBranchDialog
+            branch={worktree.branch}
+            remotes={publishing}
+            identity={repo.identity}
+            onFork={() => {
+              // Forked from here, the question comes back afterwards with the
+              // fork as origin — the publish the user set out to do.
+              publishAfterFork.current = true;
+              setPublishing(null);
+              setForkPrompt({ tracking: null });
+            }}
+            onClose={() => setPublishing(null)}
+            onPublish={(target) => {
+              setPublishing(null);
+              // The card hangs off the button that asked, exactly as it would
+              // have for a plain push — opened now, because this is the moment
+              // something starts running.
+              const from = pushTarget.current;
+              if (from !== null && from.isConnected) pinStatus("push", from);
+              onPush(target);
+            }}
+          />
+        </ModalPortal>
       )}
       {forkPrompt !== null && forkPrompt.tracking !== null && (
-        <ForkTrackingRecoveryDialog
-          repo={repo}
-          worktreeId={worktree.id}
-          entry={forkPrompt.tracking}
-          forkBranch={routeBranch(worktree)}
-          onClose={() => setForkPrompt(null)}
-          onRepaired={(done) => {
-            const refused = forkPrompt.tracking?.from === "push";
-            setForkPrompt(null);
-            showTrackingReceipt(done, refused ? () => {
-              // Only for the checkout it repaired, through the button's own
-              // click path: busy guards, the publish question, the card.
-              if (shownWorktreeId.current === worktree.id) pushButton.current?.click();
-            } : null);
-          }}
-          onForked={() => {
-            setForkPrompt(null);
-            showFlash({ text: "origin is now your fork", tone: "ok" }, 2600);
-          }}
-        />
+        <ModalPortal>
+          <ForkTrackingRecoveryDialog
+            repo={repo}
+            worktreeId={worktree.id}
+            entry={forkPrompt.tracking}
+            forkBranch={routeBranch(worktree)}
+            onClose={() => setForkPrompt(null)}
+            onRepaired={(done) => {
+              const refused = forkPrompt.tracking?.from === "push";
+              setForkPrompt(null);
+              showTrackingReceipt(done, refused ? () => {
+                // Only for the checkout it repaired, through the button's own
+                // click path: busy guards, the publish question, the card.
+                if (shownWorktreeId.current === worktree.id) pushButton.current?.click();
+              } : null);
+            }}
+            onForked={() => {
+              setForkPrompt(null);
+              showFlash({ text: "origin is now your fork", tone: "ok" }, 2600);
+            }}
+          />
+        </ModalPortal>
       )}
       {forkPrompt !== null && forkPrompt.tracking === null && (
-        <ForkCheckoutDialog
-          profileId={repo.profileId}
-          repoId={repo.id}
-          repoName={repo.identity?.nameWithOwner ?? repo.name}
-          branch={routeBranch(worktree)}
-          onClose={() => {
-            publishAfterFork.current = false;
-            setForkPrompt(null);
-          }}
-          onForked={() => {
-            setForkPrompt(null);
-            if (publishAfterFork.current) {
+        <ModalPortal>
+          <ForkCheckoutDialog
+            profileId={repo.profileId}
+            repoId={repo.id}
+            repoName={repo.identity?.nameWithOwner ?? repo.name}
+            branch={routeBranch(worktree)}
+            onClose={() => {
               publishAfterFork.current = false;
-              void askWhereToPublish();
-            }
-            // The repo row is unchanged — same folder, same name — so the
-            // flash names the thing that did move.
-            showFlash({ text: "origin is now your fork", tone: "ok" }, 2600);
-          }}
-        />
+              setForkPrompt(null);
+            }}
+            onForked={() => {
+              setForkPrompt(null);
+              if (publishAfterFork.current) {
+                publishAfterFork.current = false;
+                void askWhereToPublish();
+              }
+              // The repo row is unchanged — same folder, same name — so the
+              // flash names the thing that did move.
+              showFlash({ text: "origin is now your fork", tone: "ok" }, 2600);
+            }}
+          />
+        </ModalPortal>
       )}
       {divergence !== null && (
-        <PullDivergenceDialog
-          divergence={divergence}
-          busy={recoveryBusy}
-          onClose={() => {
-            setDivergence(null);
-            setDivergenceFork(null);
-          }}
-          onRebase={() => void recover("rebase")}
-          onReset={() => void recover("reset")}
-          onResetElsewhere={() => {
-            setDivergence(null);
-            setDivergenceFork(null);
-            openResetToRemote({ worktree });
-          }}
-          {...(divergenceFork === null
-            ? {}
-            : {
-                fork: {
-                  pushTo:
-                    divergenceFork.pushTo === null
-                      ? null
-                      : {
-                          label: divergenceFork.pushTo.label,
-                          head: divergenceFork.pushTo.head
-                        }
-                }
-              })}
-        />
+        <ModalPortal>
+          <PullDivergenceDialog
+            divergence={divergence}
+            busy={recoveryBusy}
+            onClose={() => {
+              setDivergence(null);
+              setDivergenceFork(null);
+            }}
+            onRebase={() => void recover("rebase")}
+            onReset={() => void recover("reset")}
+            onResetElsewhere={() => {
+              setDivergence(null);
+              setDivergenceFork(null);
+              openResetToRemote({ worktree });
+            }}
+            {...(divergenceFork === null
+              ? {}
+              : {
+                  fork: {
+                    pushTo:
+                      divergenceFork.pushTo === null
+                        ? null
+                        : {
+                            label: divergenceFork.pushTo.label,
+                            head: divergenceFork.pushTo.head
+                          }
+                  }
+                })}
+          />
+        </ModalPortal>
       )}
       {tip.tooltipNode}
     </div>

@@ -14,6 +14,8 @@ Rules that always apply here:
   hand-roll a keydown effect.
 - **A `window` keydown handler calls `preventDefault` when it spends a key,
   and skips a key that is `defaultPrevented`.**
+- **A window-level command returns early on `isModalOpen()`**, and work that
+  finishes later opens through `whenNoModal`. See "One dialog is on top".
 - **Pass `subject` on every toast about a repository.**
 - **Never list remote branches or tags whole.** Page them through main.
 
@@ -68,6 +70,16 @@ second keydown handler for Tab.
 Read [Overlays, Escape and focus
 traps](../../../../../../docs/guides/renderer-lib/overlays-and-focus.md#click-opened-overlays-go-through-usedismissable--usemodal)
 before building a menu, dialog, tablist or focus trap, or handling Escape.
+
+## One dialog is on top, and commands behind it stand down
+
+Every `aria-modal` surface registers through `useModal`, or `useModalLayer` when
+it owns its keys. That raises it over open dialogs and closes menus beneath it.
+Never pick a z-index for a dialog.
+Read [Overlays, Escape and focus
+traps](../../../../../../docs/guides/renderer-lib/overlays-and-focus.md#one-dialog-is-on-top-and-commands-behind-it-stand-down)
+before adding a dialog, a window shortcut, a menu command or a late-opening
+prompt.
 
 ## `useAutoPaging` re-observes on `loading`, never on `error`
 
