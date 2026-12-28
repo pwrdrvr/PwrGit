@@ -323,7 +323,6 @@ export function App() {
     refreshRepoWorktrees
   } = useRepoTree(activeProfile?.id ?? null);
 
-  // Add one or more folders to the active profile in a single native dialog.
   // Main refuses a folder another profile has. Where nothing on screen is left
   // to say so, a toast does.
   const setRootsOrSay = useCallback(
@@ -334,6 +333,7 @@ export function App() {
     },
     [setRoots]
   );
+  // Add one or more folders to the active profile in a single native dialog.
   const addFolders = useCallback(async () => {
     if (activeProfile === null) return;
     const picked = await pickDirectories();

@@ -3,6 +3,7 @@ import type {
   HotCpuStartDelayMs
 } from "@pwrgit/shared";
 import { HEAP_MONITOR_TUNING, HOT_CPU_TUNING } from "@pwrgit/shared";
+import { revealPathLabel } from "../../lib/platform";
 import { dispatch } from "../../lib/pwrgit";
 import {
   SettingsField,
@@ -86,7 +87,7 @@ export function DiagnosticsSettings(props: {
             <button
               className="settings-pathlink"
               type="button"
-              {...hoverTooltip(tip, "Show in folder")}
+              {...hoverTooltip(tip, revealPathLabel())}
               onClick={() => {
                 void dispatch("shell:revealPath", {
                   path: props.snapshot.diagnosticsOutputRoot

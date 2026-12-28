@@ -3,7 +3,7 @@ import {
   localContributionDate,
   type ContributionLedger
 } from "@pwrgit/shared";
-import { lineCoverage } from "./contribution-view";
+import { lineCoverage, prCount } from "./contribution-view";
 
 const TERMS: readonly (readonly [string, string])[] = [
   ["Merged by me", "PRs you merged, whoever wrote them."],
@@ -39,7 +39,7 @@ export function ContributionAbout(props: {
         {props.saved.map((ledger) => {
           const lines = lineCoverage([ledger]);
           const facts = [
-            `${lines.total.toLocaleString()} PRs`,
+            prCount(lines.total),
             `${lines.counted.toLocaleString()} with line counts`,
             ...(lines.commits
               ? [

@@ -71,7 +71,7 @@ export function AgentAccessSection() {
       {snapshot?.listening ? <>
         {connectionRecipes(snapshot.executable, snapshot.platform).map(recipe => <div className="agent-connect-recipe" key={recipe.name}>
           <b>{recipe.name}</b><pre className="selectable">{recipe.command}</pre>
-          <CopyButton ariaLabel={`Copy ${recipe.name} command`} className="settings-button" copy={() => copyText(recipe.command)} label="Copy command" />
+          <CopyButton ariaLabel={`Copy command: ${recipe.name}`} className="settings-button" copy={() => copyText(recipe.command)} label="Copy command" />
         </div>)}
         <p className="settings-empty">To allow reading only, add <code>--role builtin.local-reader</code> to the command.</p>
       </> : <p className="settings-empty">Allow local agents to see the commands.</p>}

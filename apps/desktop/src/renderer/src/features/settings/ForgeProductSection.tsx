@@ -887,7 +887,7 @@ function ForgeHostAccountNote(props: {
 /** The per-host sign-in command. Exported because the row RENDERS it and the
  *  pane's Copy button puts it on the clipboard — two places that must never
  *  print different commands. */
-export function signInCommand(row: ForgeHostRow): string {
+function signInCommand(row: ForgeHostRow): string {
   return forgeSignInCommand(row.kind, row.host);
 }
 

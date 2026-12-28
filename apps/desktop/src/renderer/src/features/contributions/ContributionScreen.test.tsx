@@ -301,6 +301,48 @@ describe("live Contributions window", () => {
     );
   });
 
+  // The timer is the oracle: the stamp may promise updates only if it syncs.
+  it.each([
+    ["nothing", [], true],
+    ["Stop", ["stop"], false],
+    ["Clear", ["clear"], false],
+    ["Stop, then Refresh", ["stop", "refresh"], true]
+  ] as const)("says whether the page updates itself after %s", async (_name, steps, updates) => {
+    const base = mocks.dispatchOrThrow.getMockImplementation()!;
+    let finish = (_: ContributionLedger | null) => {};
+    mocks.dispatchOrThrow.mockImplementation(async (name, ...rest) => {
+      if (name === "contribution:ledger-cancel") return finish(null);
+      if (name === "contribution:ledger-clear") return null;
+      return base(name, ...rest);
+    });
+    await mount();
+    for (const step of steps) {
+      if (step === "clear") {
+        await click("Clear saved data…");
+        await click("Clear saved data");
+        continue;
+      }
+      if (step === "stop") syncResult = () => new Promise((resolve) => (finish = resolve));
+      await click("Refresh");
+      if (step === "stop") {
+        await click("Refresh options");
+        const stop = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((item) =>
+          item.textContent?.startsWith("Stop")
+        )!;
+        await act(async () => stop.click());
+        syncResult = async () => fixture;
+      }
+    }
+    const stamp = container.querySelector(".activity-stamp small")!.textContent;
+    mocks.dispatchOrThrow.mockClear();
+    await act(async () => vi.advanceTimersByTimeAsync(300_000));
+    const synced = mocks.dispatchOrThrow.mock.calls.some(
+      ([name]) => name === "contribution:ledger-sync"
+    );
+    expect(synced).toBe(updates);
+    expect(stamp).toBe(updates ? "Updates while open" : "Updates paused");
+  });
+
   it("keeps saved activity visible when a running pass is stopped and sync resolves to null", async () => {
     await mount();
     const beforeTotal = total();

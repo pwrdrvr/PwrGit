@@ -421,6 +421,10 @@ export function summarizeCollectionProgress(
   };
 }
 
+export function prCount(count: number): string {
+  return `${count.toLocaleString()} ${count === 1 ? "PR" : "PRs"}`;
+}
+
 export function formatProgressStamp(progress: ContributionProgress): string {
   const { stage, completed, total } = progress;
   const count = completed.toLocaleString();

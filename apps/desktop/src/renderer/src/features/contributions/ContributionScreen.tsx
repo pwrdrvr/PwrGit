@@ -53,6 +53,7 @@ import {
   contributionView,
   formatProgressStamp,
   lineCoverage,
+  prCount,
   prepareContributionAccounts,
   summarizeCollectionProgress,
   type OrgFilter
@@ -1830,7 +1831,7 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                     ? formatProgressStamp(activeProgress)
                     : initialCollection
                       ? "Finding repos…"
-                      : unavailable
+                      : unavailable || selected.some((account) => account.autoPaused)
                         ? "Updates paused"
                         : "Updates while open"}
               </small>
@@ -2117,7 +2118,7 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                 type="button"
                 key={org.id}
                 data-filter={filters.get(org.id)}
-                aria-label={`${org.name}, ${lineUnit ? `${org.added} lines added, ${org.deleted} deleted${org.counted < org.total ? `, ${org.counted} of ${org.total} counted` : ""}` : `${org.total} PRs`}, ${filters.get(org.id) ?? "unfiltered"}`}
+                aria-label={`${org.name}, ${lineUnit ? `${org.added} lines added, ${org.deleted} deleted${org.counted < org.total ? `, ${org.counted} of ${org.total} counted` : ""}` : prCount(org.total)}, ${filters.get(org.id) ?? "unfiltered"}`}
                 {...hoverTooltip(
                   tip,
                   filters.get(org.id) === "include"

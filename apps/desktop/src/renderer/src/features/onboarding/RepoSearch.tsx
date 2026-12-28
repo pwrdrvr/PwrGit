@@ -359,7 +359,7 @@ function SearchNotes(props: { result: RepoSearchResult; canAskProtected: boolean
   if (result.stoppedEarly !== null) {
     lines.push(
       <span key="stop">
-        Stopped after {result.foldersOpened.toLocaleString()} folders. There may be more.
+        Stopped after {plural(result.foldersOpened, "folder", "folders")}. There may be more.
       </span>
     );
   }

@@ -14,6 +14,7 @@ import { CloseButton } from "../../lib/CloseButton";
 import { SteadyLabel } from "../../lib/BusyLabel";
 import { useModal } from "../../lib/useModal";
 import { copyPngToClipboard } from "../diff/image-clipboard";
+import { prCount } from "./contribution-view";
 import { downloadFile } from "./download";
 import {
   SHARE_IMAGE_HEIGHT,
@@ -354,7 +355,7 @@ export function ShareImageDialog({
                           <small>
                             {mode === "mask"
                               ? `Shown as “${ownerLabels.get(owner.ownerId)}”`
-                              : `${owner.viewer ? "Your namespace · " : ""}${owner.total} PRs`}
+                              : `${owner.viewer ? "Your namespace · " : ""}${prCount(owner.total)}`}
                           </small>
                         </span>
                         <Segments

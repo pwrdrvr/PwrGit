@@ -259,7 +259,7 @@ function safePullError(
     default:
       return {
         ...base,
-        message: `Pull failed during ${pullPhaseDescription(phase)} after ${elapsed}. See Logs, then retry.`,
+        message: `Pull failed during ${pullPhaseDescription(phase)} after ${elapsed}.`,
         detail
       };
   }
@@ -1872,7 +1872,7 @@ export function registerRemoteHandlers(
         return err({
           kind: "remote",
           code: "pull_failed",
-          message: `Pull failed during ${pullPhaseDescription(currentPhase)} after ${formatPullDuration(Date.now() - startedAt)}. See Logs, then retry.`,
+          message: `Pull failed during ${pullPhaseDescription(currentPhase)} after ${formatPullDuration(Date.now() - startedAt)}.`,
           detail: activity.recentOutput()
         });
       }
