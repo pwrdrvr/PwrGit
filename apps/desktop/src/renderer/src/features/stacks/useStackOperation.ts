@@ -21,7 +21,22 @@ export function useStackOperation(
   const profileId = repo?.profileId;
   const key = JSON.stringify([profileId, repoId, stackId]);
   const active = useRef(key);
-  active.current = key;
+  // One number per visit to a stack: coming back is a new one, so an answer
+  // asked for on the last visit cannot settle this one's.
+  const visit = useRef(0);
+  if (active.current !== key) {
+    active.current = key;
+    visit.current += 1;
+  }
+  /** Taken when an operation starts: whether its stack is still on screen. */
+  const track = () => {
+    const started = visit.current;
+    return () => visit.current === started;
+  };
+  /** A failure with no rail left to say it on. */
+  const reportElsewhere = (title: string, message: string) => {
+    if (repoId) showErrorToast({ title, message, subject: { repoId } });
+  };
   const stillSelected = () => active.current === key;
   const [savedStage, setStage] = useState<Stage>(IDLE);
   const stage = savedStage.phase === "done" && savedStage.key !== key ? IDLE : savedStage;
@@ -80,14 +95,14 @@ export function useStackOperation(
     const title = applied.plan.action.kind === "restack" ?
       `Restacked ${count} ${count === 1 ? "branch" : "branches"}` : "Stack updated";
     showInfoToast({
-      title, message: applied.checkoutWarning ?? "Local changes applied",
+      title, message: applied.checkoutWarning ?? "Nothing was pushed.",
       subject: { repoId },
       action: {
         label: "Undo", run: () => void dispatch("stack:undo", { repoId, profileId, operationId: applied.operationId })
           .then(result => {
             if (result.ok) {
               if (stillSelected() || active.current === JSON.stringify([profileId, repoId, applied.stack?.id])) setStage(IDLE);
-              showInfoToast({ title: "Stack operation undone", message: "Previous branch tips restored", subject: { repoId } });
+              showInfoToast({ title: "Stack operation undone", message: "Previous branch tips restored.", subject: { repoId } });
             } else showErrorToast({ title: "Could not undo stack operation", message: result.error.message, subject: { repoId } });
           }),
       },
@@ -96,20 +111,22 @@ export function useStackOperation(
 
   const requested = async (action: StackAction) => {
     if (!repoId || !profileId || !stackId || pending) return;
+    const here = track();
     setPending("plan");
     setError(null);
     setStage(IDLE);
     showRail();
     try {
       const result = await dispatch("stack:plan", { repoId, profileId, stackId, action });
-      if (!stillSelected()) return;
+      if (!here()) return;
       if (result.ok) setStage({ phase: "plan", plan: result.value });
       else setError(result.error.message);
-    } finally { if (stillSelected()) setPending(null); }
+    } finally { if (here()) setPending(null); }
   };
 
   const run = async (cleanPrefix: boolean, worktreeId: string | undefined) => {
     if (!repoId || !profileId || pending || stage.phase !== "plan") return;
+    const here = track();
     setPending("run");
     setError(null);
     try {
@@ -117,46 +134,56 @@ export function useStackOperation(
         repoId, profileId, planId: stage.plan.id, cleanPrefix, ...(worktreeId ? { worktreeId } : {}),
       });
       if (result.ok) report(result.value);
-      else if (stillSelected()) setError(result.error.message);
-    } finally { if (stillSelected()) setPending(null); }
+      else if (here()) setError(result.error.message);
+      else reportElsewhere("Could not update stack", result.error.message);
+    } finally { if (here()) setPending(null); }
   };
 
   const resolve = async () => {
     if (!repoId || !profileId || pending || stage.phase !== "plan") return;
+    const here = track();
     setPending("run");
     setError(null);
     try {
       const result = await dispatch("stack:resolve", { repoId, profileId, planId: stage.plan.id });
-      if (!stillSelected()) return;
+      if (!here()) {
+        if (!result.ok) reportElsewhere("Could not open conflicts", result.error.message);
+        return;
+      }
       if (result.ok) setStage({ phase: "conflict", conflict: result.value });
       else setError(result.error.message);
-    } finally { if (stillSelected()) setPending(null); }
+    } finally { if (here()) setPending(null); }
   };
 
   const finish = async (close = false) => {
     if (!repoId || !profileId || pending || stage.phase !== "conflict") return;
+    const here = track();
     setPending("run");
     setError(null);
     try {
       const result = await dispatch("stack:finishConflict", { repoId, profileId, planId: stage.conflict.plan.id, ...(close ? { close } : {}) });
       if (result.ok && result.value.applied) report(result.value.applied);
-      else if (stillSelected()) {
+      else if (here()) {
         if (!result.ok) setError(result.error.message);
         else setStage(result.value.plan ? { phase: "plan", plan: result.value.plan } : IDLE);
-      }
-    } finally { if (stillSelected()) setPending(null); }
+      } else if (!result.ok) reportElsewhere("Could not update stack", result.error.message);
+    } finally { if (here()) setPending(null); }
   };
 
   const recover = async () => {
     if (!repoId || !profileId || pending) return;
+    const here = track();
     setPending("run");
     setError(null);
     showRail();
     try {
       const result = await dispatch("stack:recover", { repoId, profileId });
-      if (!result.ok && stillSelected()) setError(result.error.message);
-      if (result.ok) showInfoToast({ title: "Interrupted stack operation recovered", message: "Local stack state refreshed", subject: { repoId } });
-    } finally { if (stillSelected()) setPending(null); }
+      if (!result.ok) {
+        if (here()) setError(result.error.message);
+        else reportElsewhere("Could not recover stack", result.error.message);
+      }
+      if (result.ok) showInfoToast({ title: "Stack recovered", message: "Cleared an interrupted operation.", subject: { repoId } });
+    } finally { if (here()) setPending(null); }
   };
 
   return { stage, pending, error, operation, requested, run, resolve, finish, loadConflict, recover,

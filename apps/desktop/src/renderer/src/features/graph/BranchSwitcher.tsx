@@ -308,7 +308,7 @@ export function BranchSwitcher({
     return (
       <div className="overlay-backdrop" onClick={onClose}>
         <div
-          className="overlay-panel retrack"
+          className="overlay-panel branch-switcher retrack"
           // Holds focus while the review is up, so Esc reaches it: the
           // search field that had focus is gone with the list.
           role="dialog"
@@ -330,6 +330,7 @@ export function BranchSwitcher({
               setReview(null);
               requestAnimationFrame(() => inputRef.current?.focus());
             }}
+            onClose={onClose}
             onDone={(done) => void retracked(done, row?.ref.isCurrent ?? false)}
           />
         </div>
@@ -441,7 +442,7 @@ export function BranchSwitcher({
     <div className="overlay-backdrop" onClick={onClose}>
       <div
         ref={surfaceRef}
-        className="overlay-panel"
+        className="overlay-panel branch-switcher"
         role="dialog"
         aria-modal="true"
         aria-label="Switch branch"
@@ -617,7 +618,7 @@ export function BranchSwitcher({
                   className="branch-item__name"
                   {...hoverTooltip(
                     tip,
-                    `${branch.qualifiedName} · not fetched locally yet`
+                    branch.qualifiedName
                   )}
                 >
                   {branch.qualifiedName}
@@ -710,20 +711,8 @@ export function BranchSwitcher({
 
         {error !== null ? (
           <div className="overlay-foot overlay-foot--error">{error}</div>
-        ) : menu !== null ? (
-          <div className="overlay-foot">
-            <span style={{ flex: 1 }} />
-            <span>
-              {rows.length} {rows.length === 1 ? "branch" : "branches"}
-            </span>
-          </div>
         ) : (
           <div className="overlay-foot">
-            {selectedDiscovered !== undefined ? (
-              <span>Fetches this branch first</span>
-            ) : selected !== undefined && pickFor(selected) !== null ? (
-              <span>Changes what this branch tracks</span>
-            ) : null}
             {repoId !== undefined && (
               <button
                 type="button"

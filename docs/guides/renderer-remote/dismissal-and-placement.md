@@ -13,7 +13,6 @@ Code paths in backticks are relative to [apps/desktop/src/renderer/src/features/
 card ends on:
 
 - Escape, or the always-present ✕;
-- the Close button on a failure;
 - a `mousedown` outside the card and outside its trigger;
 - the rail running out.
 
@@ -51,7 +50,7 @@ the same hook, the elsewhere-toast (`RemoteActivityToast`), and
 `PushRefsDialog`. Share the card; do not add variants.
 
 - `compact` removes the Git-output block for the toast.
-- `onClose` draws the ✕ and the Close button. Pass it only where dismissal is
+- `onClose` draws the close button. Pass it only where dismissal is
   the user's decision.
 
 ### `PushRefsDialog`

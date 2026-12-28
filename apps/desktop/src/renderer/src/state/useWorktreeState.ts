@@ -48,5 +48,7 @@ export function useWorktreeState(
     };
   }, [worktreeId]);
 
-  return state;
+  // Until the newly selected worktree answers, and if it never does, the last
+  // one's state is still held here. It is not this one's to show.
+  return state?.worktreeId === worktreeId ? state : null;
 }

@@ -34,23 +34,21 @@ function versionLabel(version: string | undefined): string {
 function storyLine(subject: string, status: RequiredLfsStatus): string {
   if (isGitLfsReady(status)) {
     return (
-      `${subject} stores large files with Git LFS. ` +
-      `${versionLabel(status.version)} is available to PwrGit and the ` +
-      `Git LFS filters are configured.`
+      `${subject} uses Git LFS. ` +
+      `${versionLabel(status.version)} is installed and configured.`
     );
   }
   const problems = [
-    !status.installed && "PwrGit cannot run Git LFS",
-    !status.configured && "the Git LFS filters are not configured"
+    !status.installed && "can't be run",
+    !status.configured && "its filters aren't configured"
   ]
     .filter(Boolean)
     .join(" and ");
-  return `${subject} stores large files with Git LFS, but ${problems}.`;
+  return `${subject} uses Git LFS, but ${status.installed ? "" : "it "}${problems}.`;
 }
 
 const POINTER_WARNING =
-  "Until this is fixed, large files may remain small text pointer files " +
-  "instead of their real contents.";
+  "Large files may be text pointers, not their real contents.";
 
 /** The probe uses PwrGit's runtime, not the user's terminal Git. Always
  * check the terminal prerequisite, even when bundled LFS is available. */
@@ -216,7 +214,7 @@ export function GitLfsChip({
 
   if (status === null || !status.required) return null;
 
-  if (hooksShadowed) return <button type="button" className="lfs-chip lfs-chip--shadowed" title="Git LFS hooks are shadowed by core.hooksPath. Open Repository setup to inspect them." onClick={onOpenSetup}>LFS · hooks off</button>;
+  if (hooksShadowed) return <button type="button" className="lfs-chip lfs-chip--shadowed" {...hoverTooltip(tip, "core.hooksPath hides the Git LFS hooks")} onClick={onOpenSetup}>LFS · hooks off{tip.tooltipNode}</button>;
 
   if (isGitLfsReady(status)) {
     return (
@@ -229,7 +227,7 @@ export function GitLfsChip({
             focusable nor named; hand the accessibility tree the same sentence
             the old banner used to keep in the DOM. */}
         <span className="a11y-sr-only">
-          {` — ${storyLine("This repository", status)}`}
+          {`. ${storyLine("This repository", status)}`}
         </span>
         {tip.tooltipNode}
       </span>
@@ -242,11 +240,10 @@ export function GitLfsChip({
       // aria-busy, not disabled: disabling mid-probe would blur a keyboard
       // user's focus to <body> on every re-check.
       aria-busy={checking}
-      aria-label="Git LFS setup needed — check again"
+      aria-label="Git LFS setup needed. Check again"
       {...hoverTooltip(
         tip,
-        `${storyLine("This repository", status)} ${POINTER_WARNING} ` +
-          `Click to check again.`
+        `${storyLine("This repository", status)} ${POINTER_WARNING}`
       )}
       onClick={() => {
         if (!checking) void check();

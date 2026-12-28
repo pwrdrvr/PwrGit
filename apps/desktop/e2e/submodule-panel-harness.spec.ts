@@ -37,14 +37,14 @@ test("keeps passive submodules collapsed below Changes while auto-expanding acti
       const activeChange = page.locator('[data-scene="active-change"]');
 
       await expect(
-        passiveDefault.getByText("Worktree is clean.")
+        passiveDefault.getByText("No changes")
       ).toBeVisible();
       await expect(
         passiveDefault.locator(".submodule-panel__toggle")
       ).toHaveAttribute("aria-expanded", "false");
       await expect(
         passiveDefault.locator(".submodule-panel__count")
-      ).toHaveText("0");
+      ).toHaveCount(0);
       await expect(
         passiveDefault.locator(".submodule-panel").getByText("2 unconfigured")
       ).toBeVisible();
@@ -70,7 +70,7 @@ test("keeps passive submodules collapsed below Changes while auto-expanding acti
       ).toHaveCount(1);
 
       await expect(
-        activeChange.getByText("Parent files are clean.")
+        activeChange.getByText("No changes")
       ).toBeVisible();
       await expect(
         activeChange.locator(".submodule-panel__toggle")

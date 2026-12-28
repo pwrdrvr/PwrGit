@@ -103,7 +103,7 @@ function leaveChoice(fromBranch: string): {
     : {
         id: "leave",
         label: `Leave my changes on ${here}`,
-        detail: `Stashed. PwrGit offers them back when you return to ${here}.`
+        detail: `Stashed until you return to ${here}.`
       };
 }
 
@@ -131,7 +131,7 @@ export async function askDirtyIntent(
       {
         id: "bring",
         label: `Bring my changes to ${branch}`,
-        detail: `They stay in the folder. PwrGit asks first if ${branch} changed the same files.`
+        detail: `You'll be asked first if ${branch} changed the same files.`
       },
       leaveChoice(fromBranch)
     ],

@@ -126,7 +126,12 @@ export function dismissToastGroup(key: string): void {
 }
 
 export function dismissToast(id: number): void {
-  toasts = toasts.filter((toast) => toast.id !== id);
+  dismissToasts([id]);
+}
+
+/** Several at once, in one update: the transients that expire together. */
+export function dismissToasts(ids: readonly number[]): void {
+  toasts = toasts.filter((toast) => !ids.includes(toast.id));
   notify();
 }
 

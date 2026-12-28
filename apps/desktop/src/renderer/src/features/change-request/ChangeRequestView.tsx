@@ -107,7 +107,7 @@ export function ChangeRequestView({
 
   const provenance: Provenance =
     fetching !== null
-      ? { tone: "busy", text: `Fetching ${fetching}… Nothing gets checked out.` }
+      ? { tone: "busy", text: `Fetching ${fetching}…` }
       : error !== null
         ? { tone: "bad", text: error }
         : view === null
@@ -136,7 +136,7 @@ export function ChangeRequestView({
           {verb?.kind === "goto" && (
             <button
               className="wt-btn cr-view__verb"
-              {...hoverTooltip(tip, "Go to the worktree with this head checked out")}
+              {...hoverTooltip(tip, "Open the worktree that has this branch")}
               onClick={() => onGoToWorktree(verb.worktreeId)}
             >
               <WorktreeGlyph />
@@ -146,7 +146,7 @@ export function ChangeRequestView({
           {verb?.kind === "create" && (
             <button
               className="wt-btn cr-view__verb"
-              {...hoverTooltip(tip, "New worktree on this change request's head")}
+              {...hoverTooltip(tip, "New worktree on this branch")}
               onClick={() => onCreateWorktree(shown)}
             >
               <PlusGlyph />
@@ -244,12 +244,12 @@ export function ChangeRequestView({
         ) : ready !== null && patch !== null ? (
           <DiffViewer
             patch={patch}
-            emptyLabel="No changes between the merge base and this head."
+            emptyLabel="No changes"
             {...(images === undefined ? {} : { images })}
           />
         ) : ready !== null && scope.kind === "all" && ready.patch === null ? (
           <div className="diff-empty">
-            This change request is too large to draw here. Its commits are in the panel, one at a time.
+            Too large to show at once. Pick a commit in the panel.
           </div>
         ) : view === null || fetching !== null || (ready !== null && patch === null) ? (
           <div className="cr-view__skeleton" aria-hidden="true">

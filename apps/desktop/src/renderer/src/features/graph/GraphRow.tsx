@@ -45,7 +45,7 @@ const LANE_COLORS = [
   "var(--lane-8)"
 ];
 export const SHALLOW_BOUNDARY_TIP =
-  "History cut \u2014 this repository has no commits older than this one on this line. Its parents weren\u2019t downloaded (limited-history clone). Fetch older commits from the note under History.";
+  "Older commits weren\u2019t downloaded";
 
 export const laneColor = (i: number): string =>
   LANE_COLORS[i % LANE_COLORS.length] ?? "var(--lane-1)";
@@ -295,7 +295,7 @@ export function GraphRow({
           type="button"
           className="commit-tag commit-tag--tag is-moved"
           aria-label={`${kind} ${tag.name}, moved on ${remote} to ${targetId.slice(0, 7)}. Take ${remote}'s…`}
-          {...(browser === undefined && hoverTooltip(tip, `${remote}'s ${tag.name} is at ${targetId.slice(0, 12)}\nClick to take ${remote}'s.`))}
+          {...(browser === undefined && hoverTooltip(tip, `${remote}'s ${tag.name} is at ${targetId.slice(0, 12)}`))}
           onClick={(event) => {
             event.stopPropagation();
             browser?.close();
@@ -325,7 +325,7 @@ export function GraphRow({
         type="button"
         className="commit-tag commit-tag--tag is-published"
         aria-label={`${remote}'s ${moved.name} points here; local ${moved.name} is at ${moved.local.targetId.slice(0, 7)}. Take ${remote}'s…`}
-        {...(browser === undefined && hoverTooltip(tip, `${remote}'s ${moved.name} points here\nLocal ${moved.name} is at ${moved.local.targetId.slice(0, 12)}\nClick to take ${remote}'s.`))}
+        {...(browser === undefined && hoverTooltip(tip, `${remote}'s ${moved.name} points here\nLocal ${moved.name} is at ${moved.local.targetId.slice(0, 12)}`))}
         onClick={(event) => {
           event.stopPropagation();
           browser?.close();
@@ -365,7 +365,7 @@ export function GraphRow({
           <button
             type="button"
             className="ref-wt"
-            {...(browser === undefined && hoverTooltip(tip, "Checked out in a worktree — click to open it"))}
+            {...(browser === undefined && hoverTooltip(tip, "Open its worktree"))}
             aria-label={`Open the ${name} worktree`}
             onClick={(event) => {
               event.stopPropagation();
@@ -706,7 +706,7 @@ const GraphLaneSegments = memo(function GraphLaneSegments({
           strokeDasharray="2 2"
           opacity={0.9}
         >
-          <title>{`PR #${s.number} landed without a Git parent edge`}</title>
+          <title>{`PR #${s.number} landed here`}</title>
         </path>
       ))}
       {prLanding?.bottom.map((s, i) => (
@@ -720,7 +720,7 @@ const GraphLaneSegments = memo(function GraphLaneSegments({
           strokeDasharray="2 2"
           opacity={0.9}
         >
-          <title>{`PR #${s.number} landed without a Git parent edge`}</title>
+          <title>{`PR #${s.number} landed here`}</title>
         </path>
       ))}
       {[...passThrough].map(([k, dashed]) => (

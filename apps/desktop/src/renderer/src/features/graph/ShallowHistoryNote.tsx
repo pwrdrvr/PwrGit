@@ -12,23 +12,19 @@ import { hoverTooltip, useViewportTooltip } from "../../lib/useViewportTooltip";
 import { showErrorToast, showInfoToast } from "../../lib/toast";
 import { SshRemoteRecoveryDialog } from "./SshRemoteRecoveryDialog";
 
-const FULL_HISTORY_TIP =
-  "Download every older commit of each fetched branch. Can be a large download; afterwards history, blame and merges work without limits.";
+const FULL_HISTORY_TIP = "May be a large download";
 
 /** What the note says about where history ends and what is missing. */
 export function shallowHistorySentence(shallow: ShallowHistory): string {
-  const ends =
-    shallow.boundaries.length > 0
-      ? "Commits older than the ones marked “history cut” weren’t downloaded."
-      : "Commits older than the ones drawn here weren’t downloaded.";
+  const ends = "Older commits weren’t downloaded.";
   const scope =
     shallow.remote === null || shallow.fetchesOnly === null
       ? ""
       : shallow.fetchesOnly.length === 0
-        ? ` ${shallow.remote}’s fetch settings name no branches, so fetching brings no other branches.`
-        : ` This clone also fetches only ${shallow.fetchesOnly.join(", ")} from ${shallow.remote}, so other branches aren’t in PwrGit.`;
+        ? ` ${shallow.remote} is set to fetch no branches.`
+        : ` Only ${shallow.fetchesOnly.join(", ")} is fetched from ${shallow.remote}.`;
   const remote =
-    shallow.remote === null ? " This repository has no remote to fetch them from." : "";
+    shallow.remote === null ? " There is no remote to fetch them from." : "";
   return `${ends}${scope}${remote}`;
 }
 
@@ -73,7 +69,7 @@ export function ShallowHistoryNote({
       const result = await dispatch("remote:deepenHistory", { repoId, worktreeId: targetWorktreeId, remote, mode });
       if (!result.ok) {
         if (result.error.code === "aborted") {
-          showInfoToast({ key, title: "Stopped", message: `${result.error.message} ${repoName}’s history is as it was.` });
+          showInfoToast({ key, title: "Stopped", message: `${result.error.message} ${repoName}’s history is unchanged.` });
         } else if (
           currentWorktreeRef.current === targetWorktreeId &&
           result.error.kind === "remote" &&
@@ -100,7 +96,7 @@ export function ShallowHistoryNote({
         title: result.value.fetched ? "Fetched older history" : "Already complete",
         message: !result.value.shallow
           ? `${repoName} now has its full history.`
-          : `${repoName} still has limited history: up to ${DEEPEN_STEP} more commits were fetched behind each boundary.`,
+          : `${repoName} still has limited history.`,
         subject: { repoId }
       });
     } finally {
@@ -120,7 +116,11 @@ export function ShallowHistoryNote({
             disabled={running !== null}
             onClick={() => void run({ kind: "deepen", commits: DEEPEN_STEP })}
           >
-            {running === "deepen" ? "Fetching older commits…" : `Fetch ${DEEPEN_STEP} older commits`}
+            <BusyLabel
+              busy={running === "deepen"}
+              idle={`Fetch ${DEEPEN_STEP} older commits`}
+              working="Fetching older commits…"
+            />
           </button>
           <button
             type="button"

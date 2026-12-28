@@ -154,6 +154,6 @@ test("shows the route for a disabled sole fork", async () => {
       path: join(shotsDir, "pull-disabled.png")
     });
   }
-  await expect(menu).toContainText("No fork remotes are enabled for push.");
+  await expect(menu).toContainText("No fork is enabled for push.");
   await expect(menu.getByRole("menuitemcheckbox")).toHaveCount(0);
 });

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { GitOperation, OperationState } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
 import { showErrorToast, showInfoToast } from "../../lib/toast";
 import { confirmDialog } from "../shell/dialogs";
@@ -44,7 +45,7 @@ export function OperationBanner({
     const verb = noun(operation);
     const yes = await confirmDialog({
       title: `Continue ${verb}?`,
-      message: `PwrGit will run git ${verb} --continue. Git hooks may run, and Git may stop again on the next conflict.`,
+      message: `It may stop again on the next conflict.`,
       confirmLabel: `Continue ${verb}`
     });
     if (!yes) return;
@@ -70,7 +71,7 @@ export function OperationBanner({
       ...(result.value.kind === "completed"
         ? {
             title: `${operation.label} completed`,
-            message: `Git finished the ${verb}.`
+            message: `The ${verb} is finished.`
           }
         : {
             title: `${operation.label} advanced`,
@@ -85,7 +86,7 @@ export function OperationBanner({
     const verb = noun(operation);
     const yes = await confirmDialog({
       title: `Abort ${verb}?`,
-      message: `PwrGit will run git ${verb} --abort. Git restores the state from before the ${verb}, and refuses if it cannot do so safely.`,
+      message: `Restores the state from before the ${verb}.`,
       confirmLabel: `Abort ${verb}`,
       danger: true
     });
@@ -107,7 +108,7 @@ export function OperationBanner({
     }
     showInfoToast({
       title: `${operation.label} aborted`,
-      message: `Git restored the state from before the ${verb}.`,
+      message: `Restored the state from before the ${verb}.`,
       subject: { worktreeId }
     });
   };
@@ -137,10 +138,10 @@ export function OperationBanner({
 
       <p className="op-banner__hint">
         {operation === null
-          ? "Git has unmerged index entries but no operation in progress — this can follow a conflicted stash apply or a squashed merge. Resolve each path, then stage it."
+          ? "No operation is in progress. Resolve each file, then stage it."
           : blocked
-            ? "Resolve the conflicted files in your editor or agent, then stage each one from the Changes tab."
-            : `Everything is staged. Continue to let Git finish the ${noun(operation)}.`}
+            ? "Resolve each file, then stage it."
+            : "Everything is staged."}
       </p>
 
       {operation !== null && (
@@ -150,7 +151,7 @@ export function OperationBanner({
             onClick={() => void runAbort()}
             disabled={busy !== null}
           >
-            {busy === "abort" ? "Aborting…" : `Abort ${noun(operation)}…`}
+            <BusyLabel busy={busy === "abort"} idle={`Abort ${noun(operation)}…`} working="Aborting…" />
           </button>
           <button
             className="op-banner__continue"
@@ -160,19 +161,21 @@ export function OperationBanner({
                still announces its name, and AT reads that over a card. */
             aria-label={
               blocked
-                ? `Continue ${noun(operation)}… — unavailable, stage all ${conflictsLabel(conflictCount)} first`
+                ? `Continue ${noun(operation)}, unavailable: ${conflictsLabel(conflictCount)}`
                 : undefined
             }
             {...hoverTooltip(
               tip,
               blocked
-                ? `Stage all ${conflictsLabel(conflictCount)} before continuing.`
+                ? `Stage ${conflictsLabel(conflictCount)} first`
                 : undefined
             )}
           >
-            {busy === "continue"
-              ? "Continuing…"
-              : `Continue ${noun(operation)}…`}
+            <BusyLabel
+              busy={busy === "continue"}
+              idle={`Continue ${noun(operation)}…`}
+              working="Continuing…"
+            />
           </button>
         </div>
       )}

@@ -101,7 +101,7 @@ test("limited-history clone surfaces render and say what the board says", async 
       await shoot(`graph-shallow-${theme}`, ".graph-harness");
 
       await mount(page, "graph-single", theme);
-      await expect(page.locator(".graph-shallow-note")).toContainText("fetches only main from origin");
+      await expect(page.locator(".graph-shallow-note")).toContainText("Only main is fetched from origin.");
       await shoot(`graph-single-${theme}`, ".graph-harness");
 
       await mount(page, "graph-complete", theme);
