@@ -543,6 +543,45 @@ describe("targeted bulk sync, with real Git as the oracle", () => {
     }
   });
 
+  // The remote is the oracle: `ls-remote` answers without the branch, answers
+  // with it, or does not answer. Neither Pull path may guess from local refs.
+  it("Pull calls the upstream gone exactly when the remote answers without it", async () => {
+    const f = createManyBranchRepo(0);
+    const url = git(f.local, "remote", "get-url", "origin");
+    const head = git(f.local, "rev-parse", "HEAD");
+    for (const remote of ["present", "deleted", "unreachable"] as const) {
+      git(f.local, "remote", "set-url", "origin", remote === "unreachable" ? join(f.dir, "gone.git") : url);
+      if (remote === "deleted") git(f.publisher, "push", "origin", "--delete", "active-1");
+      for (const local of ["kept", "pruned"] as const) {
+        for (const route of ["single", "batch", "batch with a watched branch"] as const) {
+          git(f.local, "reset", "--hard", head);
+          if (local === "kept") git(f.local, "update-ref", "refs/remotes/origin/active-1", f.base);
+          else git(f.local, "update-ref", "-d", "refs/remotes/origin/active-1");
+          f.input.selection = {
+            focusedPath: f.local, activity: new Map(),
+            tracked: route === "batch with a watched branch" ? [{ remote: "origin", branch: "active-2" }] : []
+          };
+          const pulled = await pullFastForward(systemGit, f.local, undefined, route === "single" ? {} : {
+            fetchSelection: async (exec, tracking) => {
+              const batch = await fetchButtonBranches(exec, f.input, new AbortController().signal, tracking);
+              return batch.ok ? { ok: true, value: undefined } : batch;
+            }
+          });
+          const advertised = await systemGit(["ls-remote", "--heads", "origin", "refs/heads/active-1"], f.local);
+          const gone = advertised.ok && advertised.value.exitCode === 0 && advertised.value.stdout === "";
+          const label = `${remote}, tracking ref ${local}, ${route}`;
+          expect.soft(gone, label).toBe(remote === "deleted");
+          expect.soft(pulled.ok, label).toBe(remote === "present");
+          expect.soft(!pulled.ok && pulled.error.code === "upstream_branch_gone", label).toBe(gone);
+          if (!pulled.ok && gone) {
+            expect.soft(pulled.error.message, label).toContain("active-1 no longer exists on origin");
+          }
+          expect.soft(git(f.local, "rev-parse", "HEAD"), label).toBe(remote === "present" ? f.newActive1 : head);
+        }
+      }
+    }
+  });
+
   it("reuses absence only while the retained tip is unchanged and the branch is unwatched", async () => {
     const f = createManyBranchRepo(0);
     git(f.publisher, "push", "origin", "--delete", "active-2");

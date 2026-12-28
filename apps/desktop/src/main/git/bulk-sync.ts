@@ -36,7 +36,7 @@ import {
   parseGitBoolean,
   readScopedConfigurationResult
 } from "./checkout-config-variance";
-import { listRemoteEndpoints, type PullTracking } from "./git-service";
+import { listRemoteEndpoints, pullUpstreamGone, type PullTracking } from "./git-service";
 import {
   caseFoldingRefStore, foldRefName, followReviewedRemoteHead, includeUnresolvedTrackingRefs, parseRemoteBranchTips, parseTrackingRefs,
   remoteHeadMode, reviewedFetchBlock, planReviewedRemoteFetch,
@@ -2358,6 +2358,10 @@ export async function fetchButtonBranches(
     message: failedRow.message ?? "Could not fetch selected branches."
   };
   if (failure && (required || !results.some(row => row.outcome === "fetched"))) return err(failure);
+  // Set only after `ls-remote` answered without the branch, never by a failure.
+  if (required && reviewed.get(required.remote)?.absentRefs?.has(required.destination)) {
+    return pullUpstreamGone(required);
+  }
   if (required && reviewed.get(required.remote)?.fetchedRefs.get(required.destination) !== required.source) {
     return failed("The current upstream was missing or could not be fetched safely.");
   }
