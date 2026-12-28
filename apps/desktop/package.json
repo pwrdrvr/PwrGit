@@ -44,7 +44,7 @@
   "dependencies": {
     "@fontsource/geist-mono": "^5.3.1",
     "@fontsource/geist-sans": "^5.3.1",
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@octokit/graphql": "^8.2.1",
     "@pwrgit/mcp-server": "workspace:*",
     "@pwrgit/shared": "workspace:*",
