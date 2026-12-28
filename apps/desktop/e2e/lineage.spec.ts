@@ -528,7 +528,7 @@ test("caps drawn branches and clips the lane gutter on branch-heavy repos", asyn
     { timeout: 20_000 }
   );
   await window.locator(".graph-branches").click();
-  await expect(window.locator(".branch-pop__more")).toContainText("+1 more");
+  await expect(window.locator(".branch-pop__more")).toHaveText("Showing the 30 most recent of 31");
   await window.keyboard.press("Escape");
   await window.locator(".branch-pop__backdrop").click({ force: true }).catch(() => undefined);
 
