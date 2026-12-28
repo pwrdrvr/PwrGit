@@ -149,7 +149,7 @@ describe("RemoveRepositoryDialog", () => {
     );
     expect(text()).toContain("3 uncommitted files · 2 unpushed commits");
     expect(text()).toContain(
-      "Push first is off: it would save the 2 commits but not the 3 uncommitted files."
+      "Can’t push first: 3 uncommitted files"
     );
     expect(text()).toContain("1 needs a choice · 1 safe");
     expect(dangerButton().disabled).toBe(true);
@@ -157,7 +157,7 @@ describe("RemoveRepositoryDialog", () => {
     await act(async () => radio("What to do with feat/dirty", "Keep").click());
     // Keeping a worktree keeps the main checkout: a partial removal, which
     // here removes nothing at all.
-    expect(text()).toContain("harbor-api stays in PwrGit");
+    expect(text()).toContain("harbor-api stays: it holds work you’re keeping.");
     expect(dangerButton().disabled).toBe(true);
 
     await act(async () => radio("What to do with feat/dirty", "Discard").click());
@@ -213,7 +213,7 @@ describe("RemoveRepositoryDialog", () => {
         primary
       ])
     );
-    expect(text()).toContain("Finish or abort the rebase first.");
+    expect(text()).toContain("Finish or abort it first.");
     expect(text()).toContain("1 blocked · 1 safe");
     const openButton = [...container.querySelectorAll("button")].find(
       (b) => b.textContent === "Open worktree"
@@ -315,7 +315,7 @@ describe("RemoveRepositoryDialog", () => {
 
     const keepAll = [...container.querySelectorAll("button")].find((b) => b.textContent === "Keep all")!;
     await act(async () => keepAll.click());
-    expect(text()).toContain("PwrAgent stays in PwrGit");
+    expect(text()).toContain("PwrAgent stays: it holds work you’re keeping.");
     expect(container.querySelector(".remove-repo__discards")).toBeNull();
   });
 

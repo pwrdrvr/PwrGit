@@ -85,7 +85,7 @@ describe("cloneHistoryChoice", () => {
 
   it("names the GitCafe CLI as the reason, and lets SSH and other CLIs through", () => {
     const on = { ...INITIAL_CLONE_HISTORY, on: true };
-    expect(cloneHistoryChoice(on, { ...ssh, protocol: "cli", host: "gitcafe" }).error).toContain("GitCafe CLI");
+    expect(cloneHistoryChoice(on, { ...ssh, protocol: "cli", host: "gitcafe" }).error).toBe("Needs SSH or HTTPS.");
     expect(cloneHistoryChoice(on, { ...ssh, host: "gitcafe" }).history).toBeDefined();
     expect(cloneHistoryChoice(on, { ...ssh, protocol: "cli", host: "gitlab" }).history).toBeDefined();
   });

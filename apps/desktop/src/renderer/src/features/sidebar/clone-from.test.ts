@@ -11,8 +11,7 @@ import {
   forkCardPill,
   forkCardState,
   forkOriginRepository,
-  offersCloneFrom,
-  originalCardDetail
+  offersCloneFrom
 } from "./clone-from";
 
 const source: CloneRepository = {
@@ -80,7 +79,7 @@ describe("forkCardState", () => {
   it("is unavailable with no account to fork into, before the forge answers", () => {
     expect(state(null, [])).toEqual({
       kind: "unavailable",
-      message: "Sign in with the GitHub CLI to fork from here."
+      message: "Sign in with the GitHub CLI to fork."
     });
   });
 
@@ -200,12 +199,10 @@ describe("forkOriginRepository", () => {
 });
 
 describe("card copy", () => {
-  it("names the forge and the upstream", () => {
+  it("names the forge, and says only what the card does not", () => {
     expect(forkCardPill({ kind: "exists" }, "github").label).toBe("on GitHub");
-    expect(forkCardDetail({ kind: "create" }, "github", "octo-labs/sparkline")).toBe(
-      "Created on GitHub first. octo-labs/sparkline is kept as upstream."
-    );
-    expect(originalCardDetail(false)).toBe("You can read it. Pushes will be refused.");
+    expect(forkCardDetail({ kind: "create" })).toBeNull();
+    expect(forkCardDetail({ kind: "checked_out", path: "/src/sparkline" })).toBe("Checked out at /src/sparkline");
   });
 });
 
@@ -239,7 +236,7 @@ describe("upstream for a clone of a fork", () => {
       "acme/sparkline"
     ]);
     expect([0, 1].map(cloneUpstreamChoiceDetail)).toEqual([
-      "the repository you forked",
+      "forked from",
       "root of the fork network"
     ]);
     expect(

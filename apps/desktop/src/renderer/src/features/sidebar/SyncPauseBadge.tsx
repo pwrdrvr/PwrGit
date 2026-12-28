@@ -50,9 +50,7 @@ export function SyncPauseCard({
     <div className="sync-pause-card">
       <strong>Scheduled sync paused</strong>
       <p>
-        {manual
-          ? "Timed fetch and pull skip this repository until you resume. "
-          : "Git used significant CPU while PwrGit synced this repository on a schedule, so timed fetch and pull skip it until you resume. "}
+        {manual ? "" : "Scheduled syncs used too much CPU. "}
         {PAUSE_MANUAL_SYNC_NOTE}
       </p>
       <dl>
@@ -73,7 +71,7 @@ export function SyncPauseCard({
       </dl>
       <div className="sync-pause-card__actions">
         <button type="button" onClick={onResume}>
-          Resume scheduled sync
+          Resume
         </button>
       </div>
     </div>

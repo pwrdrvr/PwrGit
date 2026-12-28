@@ -215,7 +215,7 @@ const REVIEW_PLAN: SparseCheckoutPlan = {
     {
       code: "ignored_files_will_be_deleted",
       message:
-        "Local gitignored files inside hidden folders will be removed from disk in this worktree. Tracked files stay safely in Git and come back if you expand or restore a full checkout, but ignored files (such as .env, caches, or build output) aren't stored in Git and cannot be restored by Git once removed.",
+        "Ignored files in the removed folders will be deleted, and Git can’t restore them.",
       paths: ["packages/core/.env", "packages/ui/build/"]
     }
   ],
@@ -374,7 +374,7 @@ function dialogGeometry() {
   const stage = document.querySelector<HTMLElement>("[data-testid='dialog-stage']");
   const dialog = document.querySelector<HTMLElement>(".sparse-dialog");
   const body = document.querySelector<HTMLElement>(".sparse-dialog__body");
-  const foot = document.querySelector<HTMLElement>(".sparse-dialog__foot");
+  const foot = document.querySelector<HTMLElement>(".sparse-dialog .modal__actions");
   if (!stage || !dialog || !body || !foot) return null;
   const sRect = stage.getBoundingClientRect();
   const dRect = dialog.getBoundingClientRect();

@@ -216,7 +216,7 @@ export function sourceEmptyMessage(input: {
   owners: string[];
 }): string | null {
   if (input.catalogError !== null) return input.catalogError;
-  if (!input.catalogLoaded) return "Checking which forges are signed in…";
+  if (!input.catalogLoaded) return "Checking forges…";
   const block = input.hostname === undefined
     ? forgeSaasBlock(input.status)
     : forgeBlockAt(input.status, input.hostname);
@@ -224,15 +224,15 @@ export function sourceEmptyMessage(input: {
   if (block === "host_off") {
     // They are signed in; they switched the host off. "Sign in" would name a
     // remedy that cannot change this.
-    return `Turn this host on in Settings → Forges to search.`;
+    return "This host is off in Settings → Forges.";
   }
   if (block === "signed_out") {
     return `Sign in with the ${input.cliLabel} to search.`;
   }
   if (input.query.trim() === "") {
     return input.owners.length === 0
-      ? "Type a name to search, or paste owner/name."
-      : `Type to search ${ownersPhrase(input.owners)}, or paste any owner/name.`;
+      ? null
+      : `Searches ${ownersPhrase(input.owners)}. Enter owner/name for any other.`;
   }
   if (input.searching) return "Searching…";
   if (input.searchError !== null) return input.searchError;

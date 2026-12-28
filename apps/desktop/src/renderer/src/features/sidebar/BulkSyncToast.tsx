@@ -80,7 +80,7 @@ export function BulkSyncToast({
     : live
       ? activity
       : phase === "cancelled"
-        ? `${title} — cancelled`
+        ? `${title} cancelled`
         : finishedHeadline(mode, total, counts.success + counts.partial);
   const tone = error !== null || (!live && hasFailures)
     ? " is-failed"

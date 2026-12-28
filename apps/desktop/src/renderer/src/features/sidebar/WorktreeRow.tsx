@@ -185,13 +185,13 @@ export function WorktreeRow({
         {...hoverTooltip(
           tip,
           dragProps.draggable
-            ? `Drag to reorder — or ${shortcutLabel(
+            ? `Reorder (${shortcutLabel(
                 { key: "ArrowUp", shift: true },
                 platform
               )} / ${shortcutLabel(
                 { key: "ArrowDown", shift: true },
                 platform
-              )} from the keyboard`
+              )})`
             : undefined
         )}
       >
@@ -350,10 +350,7 @@ export function WorktreeRow({
               className="wt-tag wt-tag--merged"
               {...hoverTooltip(
                 tip,
-                "Its commits are already in the default branch, so this " +
-                  "worktree is usually safe to remove.\n\n" +
-                  "Detected by ancestry, not by a merged PR — a squash or " +
-                  "rebase merge rewrites the commits and won't show here."
+                "Every commit is already in the default branch"
               )}
             >
               in default
@@ -364,7 +361,7 @@ export function WorktreeRow({
               className="wt-tag wt-tag--diverged"
               {...hoverTooltip(
                 tip,
-                "No shared history with the default branch (rewritten or orphaned)"
+                "No shared history with the default branch"
               )}
             >
               diverged
@@ -415,7 +412,7 @@ export function WorktreeRow({
             className="wt-row__folder"
             {...hoverTooltip(
               tip,
-              `${worktree.branch}\nWorktree folder — ${elidePathMiddle(
+              `${worktree.branch}\n${elidePathMiddle(
                 worktree.path
               )}`
             )}

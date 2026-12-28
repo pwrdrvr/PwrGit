@@ -227,7 +227,7 @@ function locationTag(location: ChangeRequestLocation): {
         className: "is-fork",
         hint: location.fetchable
           ? `From ${location.headRepoPath}. Switching fetches it as ${location.localBranch}.`
-          : `From ${location.headRepoPath}. This forge publishes no ref to fetch it by.`
+          : `From ${location.headRepoPath}. This forge can’t fetch fork branches.`
       };
     case "missing":
       return {
@@ -442,7 +442,7 @@ export function ChangeRequestTable({
         const reason =
           location.kind === "missing"
             ? `its branch no longer exists`
-            : "this forge publishes no ref to fetch a fork's head by";
+            : "this forge can’t fetch fork branches";
         const pending = fetching === rowKey;
         const switchingThis = switching === rowKey;
         const quiet = pr.state !== "open";
@@ -525,9 +525,9 @@ export function ChangeRequestTable({
                     className={`refs-row-action${quiet ? " refs-row-action--quiet" : ""}`}
                     aria-label={
                       unreachable
-                        ? `Switch to #${pr.number} — unavailable, ${reason}`
+                        ? `Switch to #${pr.number}, unavailable: ${reason}`
                         : focusedWorktree === null
-                          ? `Switch to #${pr.number} — unavailable, nothing in this repository is the working target`
+                          ? `Switch to #${pr.number}, unavailable: no worktree selected`
                           : `Switch ${lastSegment(focusedWorktree.path)} to #${pr.number}`
                     }
                     {...hoverTooltip(
@@ -568,7 +568,7 @@ export function ChangeRequestTable({
                     className="refs-row-action refs-row-action--quiet"
                     aria-label={
                       unreachable
-                        ? `New worktree for #${pr.number} — unavailable, ${reason}`
+                        ? `New worktree for #${pr.number}, unavailable: ${reason}`
                         : `New worktree for #${pr.number}`
                     }
                     disabled={unreachable}

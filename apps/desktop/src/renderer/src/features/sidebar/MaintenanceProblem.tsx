@@ -105,7 +105,7 @@ export function ProblemCard({
 }: {
   tone?: "alert" | "note";
   headline: ReactNode;
-  sub: ReactNode;
+  sub?: ReactNode;
   action?: ReactNode;
   listLabel?: string;
   children: ReactNode;
@@ -131,7 +131,7 @@ export function ProblemCard({
         <span className="maintenance__problem-mark"><Icon name={tone === "note" ? "info" : "alert"} /></span>
         <div>
           <strong id={named ? id : undefined}>{headline}</strong>
-          <span>{sub}</span>
+          {sub !== undefined && <span>{sub}</span>}
         </div>
         {action}
       </div>

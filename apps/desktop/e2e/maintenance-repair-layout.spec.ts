@@ -90,7 +90,7 @@ async function replayRepairReceipt(page: Page, results: MaintenanceRepoResult[],
   const dialog = page.getByRole("dialog", { name: "Repository maintenance" });
   await expect(dialog.getByRole("checkbox", { name: "Repair broken worktree links" })).toBeChecked();
   await expect(dialog.locator(".maintenance__footer-lead")).toHaveText(
-    `${repos.length} ${repos.length === 1 ? "repository" : "repositories"} · runs without stopping`);
+    `${repos.length} ${repos.length === 1 ? "repository" : "repositories"}`);
   await page.evaluate(async () => {
     await document.fonts.ready;
     await Promise.all(document.getAnimations().map((animation) => animation.finished));
@@ -101,15 +101,16 @@ async function replayRepairReceipt(page: Page, results: MaintenanceRepoResult[],
     window.__repairHarness.progress({ phase: "starting", repos });
     for (const repo of repos) window.__repairHarness.progress({ phase: "repo_started", repo });
   }, repos);
-  const count = dialog.locator(".bulk-sync__count");
-  await expect(count).toHaveText(`0 / ${results.length}`);
+  const count = dialog.locator(".bulk-sync__status");
+  const finished = (n: number) => `${n} of ${results.length} ${results.length === 1 ? "repository" : "repositories"}`;
+  await expect(count).toContainText(finished(0));
   const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
   await settlePaint(page);
   const pending = await reachableBox(cancel);
   expect(pending.reachable).toBe(true);
   for (const [index, completed] of completionOrder.entries()) {
     await page.evaluate((result) => window.__repairHarness.progress({ phase: "repo_completed", repo: result.repo, result }), results[completed]);
-    await expect(count).toHaveText(`${index + 1} / ${results.length}`);
+    await expect(count).toContainText(finished(index + 1));
     await settlePaint(page);
     expect(await reachableBox(cancel)).toEqual(pending);
   }
@@ -122,12 +123,12 @@ async function replayRepairReceipt(page: Page, results: MaintenanceRepoResult[],
   const body = dialog.locator(".maintenance__body");
   const horizontalOverflow = () => body.evaluate((node) => node.scrollWidth - node.clientWidth);
   expect(await horizontalOverflow()).toBeLessThanOrEqual(1);
-  const collapsedFooter = await reachableBox(close);
-  expect(collapsedFooter.reachable).toBe(true);
+  const collapsedClose = await reachableBox(close);
+  expect(collapsedClose.reachable).toBe(true);
   await show.click();
   await expect(step.getByRole("button", { name: "Hide", exact: true })).toBeVisible();
   await settlePaint(page);
-  expect(await reachableBox(close)).toEqual(collapsedFooter);
+  expect(await reachableBox(close)).toEqual(collapsedClose);
 
   const shots = process.env["PWRGIT_HARNESS_SHOTS"];
   if (shots) {

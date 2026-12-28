@@ -425,7 +425,7 @@ export function RepoIndex({
               const current = entry.id === spy.current;
               const paused = entry.syncPaused === true;
               const cut = paused
-                ? hoverTooltip(tip, `${entry.name} — Scheduled sync paused`)
+                ? hoverTooltip(tip, `${entry.name}\nScheduled sync paused`)
                 : gatedTooltip(tip, entry.name, (el) =>
                     isCutShort(
                       el.querySelector<HTMLElement>(".repo-index__name") ?? el

@@ -194,7 +194,7 @@ it("offers to create a folder when the profile has none, and sends it with the c
   });
   await openAndPick(vi.fn(), []);
 
-  expect(container.textContent).toContain("Where should it go?");
+  expect(container.textContent).toContain("Check out to a new repo folder");
   expect(container.textContent).toContain("create and add to Test");
   expect(container.textContent).not.toContain("Add a repo folder");
   const github = [...container.querySelectorAll<HTMLInputElement>('input[name="clone-new-root"]')][1]!;
@@ -221,7 +221,7 @@ it.each([true, false])("creates a fork with default branch only set to %s", asyn
   mockForge(preflight());
   await openAndPick();
   await act(async () => card("Your fork").click());
-  const scope = container.querySelector<HTMLInputElement>("#clone-from-hint input")!;
+  const scope = container.querySelector<HTMLInputElement>(".clone-from__branch input")!;
   expect(scope.checked).toBe(true);
   if (!only) await act(async () => scope.click());
   await act(async () => submit().click());
@@ -281,7 +281,7 @@ it("offers no pair for a repository you own", async () => {
   })(dispatchMock.getMockImplementation()!));
   await openAndPick();
 
-  expect(container.querySelector(".clone-from")).toBeNull();
+  expect(container.querySelector("button.clone-from__card")).toBeNull();
   expect(submit().textContent).toBe("Clone repository");
 });
 
@@ -322,7 +322,7 @@ it("offers no pair when the account lookup fails", async () => {
   })(dispatchMock.getMockImplementation()!));
   await openAndPick();
 
-  expect(container.querySelector(".clone-from")).toBeNull();
+  expect(container.querySelector("button.clone-from__card")).toBeNull();
   expect(submit().textContent).toBe("Clone repository");
 });
 
@@ -360,7 +360,7 @@ it("keeps your fork's parent as upstream unless you opt out", async () => {
   await openAndPick();
 
   // Your own fork: no Clone from pair, just the option row.
-  expect(container.querySelector(".clone-from")).toBeNull();
+  expect(container.querySelector("button.clone-from__card")).toBeNull();
   expect(upstreamOption()?.checked).toBe(true);
   expect(container.querySelector(".fork-option")?.textContent).toContain(
     "Add upstream → octo-labs/sparkline"
@@ -880,7 +880,7 @@ it("does not offer recent history only while cloning your fork, and never sends 
   await openAndPick();
   expect(card("Your fork").getAttribute("aria-pressed")).toBe("true");
   expect(historyBox().disabled).toBe(true);
-  expect(historyRow().textContent).toContain("Not available when cloning your fork");
+  expect(historyRow().textContent).toContain("Your fork is cloned with full history.");
   await act(async () => submit().click());
   const request = dispatchMock.mock.calls.find(([channel]) => channel === "repo:fork")?.[1];
   expect(request).not.toHaveProperty("history");
@@ -978,15 +978,13 @@ it("lists every instance before anything is typed, the skipped ones with the rea
   mockTwoInstances();
   await openDialog();
   const preview = container.querySelector<HTMLElement>(".clone-scope-preview")!;
-  expect(preview.querySelector(".clone-scope-preview__lead")?.textContent).toBe("Searches 2 signed-in instances");
-  expect([...preview.querySelectorAll(".clone-instance.is-searched")].map((n) => n.textContent))
+    expect([...preview.querySelectorAll(".clone-instance.is-searched")].map((n) => n.textContent))
     .toEqual(["GitHubgithub.com", `GitHub${LAB_HOST}`]);
   expect([...preview.querySelectorAll(".clone-instance:not(.is-searched)")].map((n) => n.textContent))
     .toEqual(["GitHubgithub.quarry.example · signed out"]);
   const scope = container.querySelector<HTMLSelectElement>("[data-clone-scope]")!;
   await setValue(scope, LAB_HOST);
-  expect(preview.querySelector(".clone-scope-preview__lead")?.textContent).toBe(`Searches ${LAB_HOST} only`);
-  expect([...preview.querySelectorAll(".clone-instance.is-searched")].map((n) => n.textContent))
+    expect([...preview.querySelectorAll(".clone-instance.is-searched")].map((n) => n.textContent))
     .toEqual([`GitHub${LAB_HOST}`]);
 });
 
@@ -1092,7 +1090,7 @@ it("explains when a profile has no forges selected instead of asking to sign in 
   });
   await advance(0);
   expect(container.querySelector(".clone-empty")?.textContent).toContain(
-    "No forges are enabled for this profile"
+    "This profile has no forges turned on."
   );
 });
 

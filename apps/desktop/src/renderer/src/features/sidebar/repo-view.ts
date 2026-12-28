@@ -70,13 +70,13 @@ export function lensIsAvailable(
  */
 export const LENS_EMPTY_COPY: Record<Lens, string> = {
   Focused:
-    "No focused repos yet. Browse All, then open or pin what matters.",
-  Pinned: "Nothing pinned yet. Star a repo to keep it here.",
+    "No focused repos yet. Open or pin one from All.",
+  Pinned: "Nothing pinned yet.",
   Behind:
-    "No repo is behind its upstream. PwrGit compares each one with its upstream as you open its row.",
+    "No repo is behind its upstream.",
   Stale:
-    "No worktrees look safe to prune. PwrGit works out what's prunable as you open each repo's row — or open Repository maintenance → Worktrees to check every repository at once.",
-  All: "No repos yet — add a folder and PwrGit will scan it for repositories."
+    "No finished worktrees found yet. Repository maintenance → Worktrees checks every repository.",
+  All: "No repositories yet. Add a folder to find some."
 };
 
 /**

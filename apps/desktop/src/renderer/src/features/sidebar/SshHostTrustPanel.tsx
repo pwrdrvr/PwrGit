@@ -91,14 +91,14 @@ export function describeKeyExchange(kx: SshKeyExchange | null, hostname: string)
   if (kx.algorithm === null) {
     return kx.clientSupportsPostQuantum
       ? null
-      : { postQuantum: false, text: "This computer’s SSH has no post-quantum key exchange. OpenSSH 9.0 or later adds one." };
+      : { postQuantum: false, text: "Post-quantum key exchange needs OpenSSH 9.0 or later on this computer." };
   }
   if (kx.postQuantum) {
-    return { postQuantum: true, text: `Post-quantum key exchange (${kexName(kx.algorithm)}). Traffic recorded today stays private from a future quantum computer.` };
+    return { postQuantum: true, text: `Post-quantum key exchange (${kexName(kx.algorithm)}).` };
   }
   return kx.clientSupportsPostQuantum
-    ? { postQuantum: false, text: `Classical key exchange (${kx.algorithm}). ${hostname} doesn’t offer a post-quantum one yet.` }
-    : { postQuantum: false, text: `Classical key exchange (${kx.algorithm}). This computer’s SSH has no post-quantum method; OpenSSH 9.0 or later adds one.` };
+    ? { postQuantum: false, text: `Classical key exchange (${kx.algorithm}). ${hostname} offers no post-quantum one.` }
+    : { postQuantum: false, text: `Classical key exchange (${kx.algorithm}). Post-quantum needs OpenSSH 9.0 or later on this computer.` };
 }
 
 /** The key's algorithm as people know it. */
@@ -243,29 +243,26 @@ export function SshHostTrustCard(props: {
       : changed ? `${hostname}’s key has changed` : `First connection to ${hostname}`;
 
   const lead = (() => {
-    if (state.phase === "checking") {
-      return changed ? `SSH remembers a different key for ${hostname}.` : "SSH asks once before it remembers a new server.";
-    }
+    // The checking line below stands where the lead will.
+    if (state.phase === "checking") return null;
     if (state.phase === "failed" || proposal === null) {
-      return `${state.error ?? "The host key could not be checked."} Check it in a terminal, or clone over HTTPS.`;
+      return state.error ?? "The host key could not be checked.";
     }
     switch (proposal.verification) {
       case "published-match":
-        return `SSH asks once before it remembers a new server. PwrGit checked the key ${hostname} sent against the list ${forgeName} publishes, and it matches.`;
+        return null;
       case "changed-published":
-        return proposal.canTrust
-          ? `SSH remembers a different key for ${hostname}. ${forgeName} publishes the new one, and it matches, so the server’s key was rotated.`
-          : `${forgeName} publishes ${hostname}’s new key, and it matches. ${proposal.message}`;
+        return proposal.canTrust ? "SSH has a different key saved for this server." : proposal.message;
       case "changed-unverified":
         return proposal.canTrust
-          ? `SSH remembers a different key for ${hostname}. The server may have been rebuilt, or someone may be intercepting the connection. Nothing can vouch for the new key, so confirm the change with the server’s administrator before you replace it.`
-          : `SSH remembers a different key for ${hostname}. ${proposal.message}`;
+          ? "The server may have been rebuilt, or someone may be intercepting the connection."
+          : proposal.message;
       case "lookup-failed":
-        return `PwrGit couldn’t reach ${forgeName}’s published key list, so it can’t vouch for this key. Compare the fingerprint with ${forgeName}’s, or clone over HTTPS.`;
+        return `Compare the fingerprint with the one ${forgeName} publishes.`;
       case "unpublished":
-        return "SSH asks once before it remembers a new server. Nothing publishes this server’s key, so compare its fingerprint with the server’s administrator before you trust it.";
+        return "Confirm the fingerprint with the server’s administrator.";
       case "mismatch":
-        return `Something between this computer and ${forgeName} may be intercepting the connection. PwrGit won’t trust this key. Clone over HTTPS, or try again from another network.`;
+        return "Someone may be intercepting the connection. Clone over HTTPS, or try another network.";
       default:
         return proposal.message;
     }
@@ -278,8 +275,6 @@ export function SshHostTrustCard(props: {
         return { cls: "ok", text: `Matches ${forgeName}’s published key` };
       case "lookup-failed":
         return { cls: "warn", text: `Couldn’t check against ${forgeName}’s list` };
-      case "mismatch":
-        return { cls: "bad", text: `Not on ${forgeName}’s published list` };
       default:
         return null;
     }
@@ -291,12 +286,12 @@ export function SshHostTrustCard(props: {
   return (
     <div className={`ssh-trust ssh-trust--${tone}`}>
       <strong className="ssh-trust__title" role="alert">{title}</strong>
-      <p className="ssh-trust__lead">{lead}</p>
+      {lead !== null && <p className="ssh-trust__lead">{lead}</p>}
       {state.phase === "checking" && (
         <p className="ssh-trust__checking" role="status">
           <span className="ssh-trust__spin" aria-hidden="true" />
           {forge !== null && stance === "check-published"
-            ? `Checking ${hostname}’s key against the list ${forge} publishes…`
+            ? `Checking ${hostname}’s key with ${forge}…`
             : `Reading ${hostname}’s key…`}
         </p>
       )}
@@ -354,8 +349,8 @@ export function SshHostTrustCard(props: {
           {proposal.canTrust && (
             <p className="ssh-trust__note">
               {replaces(proposal)
-                ? `Replacing removes the old key for ${hostname} from ~/.ssh/known_hosts and adds this one. The previous file is kept as known_hosts.old.`
-                : `Trusting adds this one key to ~/.ssh/known_hosts. SSH will still refuse any other key for ${hostname}.`}
+                ? "Replaces the key in ~/.ssh/known_hosts. The previous file is kept as known_hosts.old."
+                : "Saved to ~/.ssh/known_hosts when you trust it."}
             </p>
           )}
         </div>
@@ -381,8 +376,8 @@ export function SshHostTrustCard(props: {
         <div className="ssh-trust__terminal">
           <p>
             {changed
-              ? "Find out why the key changed before you replace it. Then remove the old key with the first command, and run the second to see the new fingerprint. Answer yes only if it is right, then retry."
-              : "Run this, compare the fingerprint SSH prints with the server’s published one, answer yes only if it is right, then retry."}
+              ? "Remove the old key, connect, and compare the new fingerprint before answering yes. Then retry."
+              : "Compare the fingerprint SSH prints before answering yes. Then retry."}
           </p>
           {changed && (
             <code className="selectable">

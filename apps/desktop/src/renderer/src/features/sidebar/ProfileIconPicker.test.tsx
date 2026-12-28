@@ -75,7 +75,6 @@ describe("ProfileIconPicker", () => {
     await lookupFinishes(READY);
     expect(tiles()).toHaveLength(3);
     expect(chosen()).toEqual(["pwrdrvr.com icon: icon · SVG (best)"]);
-    expect(container.textContent).toContain("Automatic: pwrdrvr.com’s icon.");
 
     await act(async () => tiles()[2]!.click());
     expect(seen.at(-1)).toEqual({ kind: "domain-icon", iconId: PNG_ID });

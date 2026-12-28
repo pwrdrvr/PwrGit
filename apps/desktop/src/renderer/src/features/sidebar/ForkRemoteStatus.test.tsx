@@ -78,7 +78,7 @@ it("draws the route and repairs the primary checkout through the reviewed dialog
     .toBe("main pulls from and pushes to team/widget. me/widget is not used.");
   expect(container.querySelector(".fork-route__node--unused")?.textContent).toContain("me/widget");
   expect(container.querySelector(".fork-route__arrow--bad")).toBeNull();
-  expect(container.textContent).toContain("main pulls from and pushes to the original instead of your fork, me/widget.");
+  expect(container.textContent).toContain("main pulls from and pushes to the original, not your fork.");
   // Nothing changes from the card itself: it opens the same review Push and
   // Pull open.
   await click("Use your fork for main…");
@@ -102,7 +102,7 @@ it("draws a healthy fork's route every time, with Sync only where the original h
     remotes: refs.remotes.map((remote) => remote.name === "upstream" ? { ...remote, defaultBranch: "main" } : remote)
   };
   await render(repo, healthy);
-  expect(container.textContent).toContain("main pulls from and pushes to your fork. Sync in the Pull menu brings in the original's new work.");
+  expect(container.textContent).toContain("main pulls from and pushes to your fork.");
   expect(container.querySelector(".fork-route__grid")?.getAttribute("aria-label"))
     .toBe("main pulls from and pushes to me/widget. Sync in the Pull menu brings in team/widget.");
   expect(container.querySelector(".fork-route__arrow--ghost")?.textContent).toContain("Sync");
@@ -135,7 +135,7 @@ it("draws a healthy fork's route every time, with Sync only where the original h
 it("draws nothing for a branch that follows neither the fork nor its parent", async () => {
   await render(repo, { ...refs, branches: [{ ...refs.branches[0]!, upstream: "elsewhere/main" }] });
   expect(container.querySelector(".fork-route")).toBeNull();
-  expect(container.textContent).toContain("me/widget is recognized as a fork.");
+  expect(container.textContent).toContain("Fork of team/widget");
 });
 
 it("recognizes an old fork through an explicit re-check even if no metadata was stored", async () => {
@@ -165,7 +165,7 @@ it("does not report retained metadata as a successful signed-out refresh", async
   dispatchMock.mockResolvedValue(ok({ changed: 0, outcomes: [{ repoId: repo.id, status: "signed_out", identity }] }));
   await render();
   await click("Re-check origin");
-  expect(container.textContent).toContain("Sign in in Settings");
+  expect(container.textContent).toContain("Sign in under Settings → Forges");
   expect(container.textContent).not.toContain("Fork relationship refreshed.");
 });
 

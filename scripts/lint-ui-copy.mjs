@@ -33,9 +33,6 @@ const PENDING = [
   "features/rail/",
   "features/stacks/",
 
-  // sidebar
-  "features/sidebar/",
-
   // windows
   "features/contributions/",
   "features/identity/",

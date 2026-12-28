@@ -33,7 +33,7 @@ Keep: anything that changes a decision. Data loss, a force push, a guessed ident
 ## Holding still
 
 1. **A button never changes size.** `BusyLabel` for "Fetch" → "Fetching…", `SteadyLabel` for more than two labels (`lib/BusyLabel.tsx`).
-2. **A dialog never changes size while it is open**, including between tabs and steps. Give it a fixed height within the viewport and scroll its body. The header, tabs and footer stay put. Assert it with `expectHoldsStill` (`e2e/fixtures/holds-still.ts`).
+2. **A dialog never changes size while it is open**, including between tabs and steps. Give it a fixed height within the viewport and scroll its body. The header, tabs and footer stay put. `modal--framed` does this (`--dialog-height` sets the height), and `DialogHead` is its header. Assert it with `expectHoldsStill` (`e2e/fixtures/holds-still.ts`).
 3. **Late content lands in space already held for it.** Counts, chips, avatars, statuses and list rows reserve their box. A result never pushes a control down.
 4. **Errors and progress have a reserved line**, or cover something. They don't push the button that raised them.
 5. **Expanding is the exception.** Something a person opened may push what is *below* it, never the control they clicked.

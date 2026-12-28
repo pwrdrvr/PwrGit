@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { RemoteSummary, Repo } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
 import { useModal } from "../../lib/useModal";
 
@@ -71,7 +72,7 @@ export function RemoteEditorDialog({
             autoFocus
             value={name}
             onChange={(event) => setName(event.target.value)}
-            placeholder="origin, upstream, mac-tests…"
+            placeholder="upstream"
           />
         </label>
         <label className="refs-field">
@@ -90,10 +91,9 @@ export function RemoteEditorDialog({
             placeholder="Same as fetch URL"
           />
         </label>
-        <div className="modal__hint">
-          Leave Push URL empty to use the Fetch URL for both directions.
+        <div className="modal__error modal__error--line" role="alert">
+          {error}
         </div>
-        {error !== null && <div className="modal__error">{error}</div>}
         <div className="modal__actions">
           <button className="modal__cancel" onClick={onClose}>
             Cancel
@@ -103,7 +103,7 @@ export function RemoteEditorDialog({
             disabled={busy || name.trim() === "" || fetchUrl.trim() === ""}
             onClick={() => void save()}
           >
-            {busy ? "Saving…" : editing ? "Save remote" : "Add remote"}
+            <BusyLabel busy={busy} idle={editing ? "Save remote" : "Add remote"} working="Saving…" />
           </button>
         </div>
       </div>

@@ -128,7 +128,7 @@ export function PrChip({
         tabIndex={0}
         aria-label={`${changeRequestLabel(
           pr.forge ?? ASSUMED_FORGE_KIND
-        )} #${pr.number} (${status.label}) — Enter opens in browser`}
+        )} #${pr.number} (${status.label})`}
         ref={chipRef}
         // Back onto the chip while its card waits out its grace: that card is
         // this chip's (each chip owns its own), so keep it rather than let the

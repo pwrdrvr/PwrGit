@@ -313,5 +313,5 @@ export function rootOverlapMessage(overlap: RootOverlap): string {
       : overlap.relation === "inside"
         ? `${overlap.root} is inside ${overlap.otherRoot}, a folder of “${overlap.profileName}”.`
         : `${overlap.root} contains ${overlap.otherRoot}, a folder of “${overlap.profileName}”.`;
-  return `${where} A repository can belong to one profile, and its Git identity to one email.`;
+  return `${where} A folder can belong to one profile.`;
 }

@@ -20,6 +20,7 @@ import type {
   Repo
 } from "@pwrgit/shared";
 import { BusyLabel } from "../../lib/BusyLabel";
+import { CloseButton } from "../../lib/CloseButton";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { readMovedOnAnswer, readPullChoice } from "../graph/pull-choice";
 import { displayPath } from "../../lib/platform";
@@ -279,7 +280,7 @@ function overallSummary(summary: BulkSyncSummary): string {
     `${updated} worktree${updated === 1 ? "" : "s"} updated`,
     `${upToDate} already current`,
     nothingToPull > 0 ? `${nothingToPull} with nothing to pull` : null,
-    skipped > 0 ? `${skipped} safely skipped` : null,
+    skipped > 0 ? `${skipped} skipped` : null,
     failed > 0 ? `${failed} failed` : null,
     cancelled > 0 ? `${cancelled} cancelled` : null
   ]
@@ -352,7 +353,7 @@ function RepoResultDetails({ result, includeAll = false }: {
                 : worktree.reason === undefined
                   ? worktree.outcome
                   : WORKTREE_REASON[worktree.reason]}
-            {worktree.message === undefined ? "" : ` — ${worktree.message}`}
+            {worktree.message === undefined ? "" : `${worktree.outcome === "updated" ? ", " : ": "}${worktree.message}`}
           </li>
         );
       })}
@@ -388,8 +389,8 @@ export function livePathLine(
 export function runTitle(mode: BulkSyncMode, scope: FetchScope = "all"): string {
   if (mode === "soft-pull") {
     return scope === "recent"
-      ? "Try to pull recent repositories safely"
-      : "Try to pull all safely";
+      ? "Pull recent repositories"
+      : "Pull all repositories";
   }
   return scope === "recent"
     ? "Fetch recent repositories"
@@ -529,8 +530,6 @@ export function BulkSyncDialog({
     showDetails ? progress.subscribeDetails : progress.subscribeSummary,
     showDetails ? progress.getDetailVersion : progress.getSummaryVersion
   );
-  const completed = summary?.results.length ?? progress.completed;
-  const total = summary?.results.length ?? progress.total;
   // The live clock's origin. The operation launches one microtask after
   // mount, so this is its start to well inside the clock's one-second grain.
   const [startedAt] = useState(() => Date.now());
@@ -829,29 +828,20 @@ export function BulkSyncDialog({
       after={tip.tooltipNode}
     >
           <div className="bulk-sync__head">
-            <div>
-              <h2>{title}</h2>
-              <p>
-                {mode === "fetch"
-                  ? automatic || scope === "recent"
-                    ? "Fetch watched branches and up to 20 recently active worktree branches per repository. Local branches stay in place."
-                    : "Configured remotes are fetched with --prune once per repository. This removes stale remote-tracking references; local branches are kept. One failure does not stop the rest."
-                  : "Only clean, attached branches with a proven fast-forward are updated. PwrGit never stashes, merges histories, rebases, resets, or discards work here."}
-              </p>
-            </div>
-            <span className="bulk-sync__count" aria-live="polite">
-              {completed} / {total}
-            </span>
-            {canMinimize && (
+            <h2>{title}</h2>
+            {/* One slot: Minimise while the run is live, then Close. */}
+            {canMinimize ? (
               <button
                 type="button"
                 className="bulk-sync__minimize"
                 aria-label="Minimise to a toast"
-                {...hoverTooltip(tip, "Minimise — the run keeps going in a toast")}
+                {...hoverTooltip(tip, "Minimise (Esc)")}
                 onClick={() => switchView("toast")}
               >
                 <MinimizeGlyph />
               </button>
+            ) : (
+              <CloseButton onClose={onClose} disabled={running} />
             )}
           </div>
 
@@ -876,6 +866,16 @@ export function BulkSyncDialog({
               queued={queuedCount}
               startedAt={startedAt}
               durationMs={summary === null ? null : runDurationMs(summary)}
+              action={running && (
+                <button
+                  className="refs-row-action refs-row-action--quiet"
+                  disabled={cancelling}
+                  onClick={() => void cancel()}
+                  autoFocus
+                >
+                  <BusyLabel busy={cancelling} idle="Cancel" working="Cancelling…" />
+                </button>
+              )}
             />
           )}
           {notice !== null && <div className="modal__error">{notice}</div>}
@@ -894,22 +894,6 @@ export function BulkSyncDialog({
             ))}
           </div>
 
-          <div className="modal__actions">
-            {running ? (
-              <button
-                className="modal__cancel"
-                disabled={cancelling}
-                onClick={() => void cancel()}
-                autoFocus
-              >
-                <BusyLabel busy={cancelling} idle="Cancel" working="Cancelling…" />
-              </button>
-            ) : (
-              <button className="modal__create" onClick={onClose} autoFocus>
-                Close
-              </button>
-            )}
-          </div>
     </ModalSurface>
   );
 }

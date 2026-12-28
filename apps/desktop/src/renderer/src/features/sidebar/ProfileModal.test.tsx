@@ -103,7 +103,7 @@ describe("ProfileModal — folders and Git identity", () => {
     root = createRoot(container);
     await renderWith({ folderSync: true });
     expect(container.querySelector(".profile-modal__git-note")?.textContent).toContain(
-      "Git outside PwrGit follows this profile."
+      "Also updates your global Git config"
     );
   });
 

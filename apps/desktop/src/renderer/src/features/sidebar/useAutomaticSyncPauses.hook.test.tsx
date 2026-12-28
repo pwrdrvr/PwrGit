@@ -233,8 +233,8 @@ describe("useAutomaticSyncPauses", () => {
       sticky: true,
       subject: { repoId: "atlas" }
     });
-    expect(toast?.message).toContain("Git used significant CPU while syncing atlas");
-    expect(toast?.message).toContain("Fetch and Pull still work when you run them yourself.");
+    expect(toast?.message).toContain("Syncing atlas used too much CPU.");
+    expect(toast?.message).toContain("You can still fetch and pull it yourself.");
     expect(toast?.facts).toContainEqual({ label: "CPU time", value: "18.4 CPU-seconds" });
   });
 
@@ -287,7 +287,7 @@ describe("useAutomaticSyncPauses", () => {
 
     await act(async () => badge("atlas")!.click());
     const resume = [...document.querySelectorAll("button")].find(
-      (button) => button.textContent === "Resume scheduled sync"
+      (button) => button.textContent === "Resume"
     );
     expect(resume).toBeDefined();
     expect(document.activeElement).toBe(resume);
@@ -340,10 +340,10 @@ describe("useAutomaticSyncPauses", () => {
     expect(pauseToasts()).toEqual([]);
 
     await act(async () => badge("atlas")!.click());
-    expect(document.body.textContent).toContain("Timed fetch and pull skip this repository until you resume.");
+    expect(document.body.textContent).toContain("You can still fetch and pull it yourself.");
     expect(document.body.textContent).not.toContain("CPU-seconds");
     const resume = [...document.querySelectorAll("button")].find(
-      (button) => button.textContent === "Resume scheduled sync"
+      (button) => button.textContent === "Resume"
     );
     await act(async () => resume!.click());
     await flush();

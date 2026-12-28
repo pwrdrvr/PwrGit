@@ -50,7 +50,6 @@ import {
   forkAction,
   forkTargets,
   FORK_PROGRESS_LABELS,
-  ownerKindLabel,
   sourceEmptyMessage,
   statusFor,
   forgeCanAnswerDialog
@@ -63,16 +62,13 @@ import {
   cloneUpstream,
   cloneUpstreamChoiceDetail,
   cloneUpstreamChoices,
-  forkCardDetail,
-  forkCardPill,
   forkCardState,
   forkOriginRepository,
   offersCloneFrom,
-  originalCardDetail,
   type CloneFrom,
-  type ForkCardState,
   viewerForkIn
 } from "./clone-from";
+import { CloneFromSection, KeepUpstreamOption } from "./CloneFrom";
 import {
   cloneSourceMenuItems,
   cloneSourceOpenLabel,
@@ -118,7 +114,7 @@ function CloneIcon() {
 
 function destinationMeta(destination: CloneDestination): string {
   if (destination.lastUsedAt !== undefined) return "recent";
-  if (destination.relativePath === "") return "registered root";
+  if (destination.relativePath === "") return "repo folder";
   return `${destination.repoCount} ${
     destination.repoCount === 1 ? "repo" : "repos"
   }`;
@@ -144,10 +140,8 @@ function protocolDetail(
   hostname?: string
 ): string {
   if (repository === null) {
-    if (host === null) {
-      if (protocol === "cli") return "Repository’s forge CLI";
-      return protocol === "ssh" ? "SSH clone URL" : "HTTPS clone URL";
-    }
+    // Nothing to add to the label yet; the line keeps its height.
+    if (host === null) return "\u00a0";
     if (protocol === "ssh") return `git@${hostname ?? defaultHostname(host)}`;
     if (protocol === "https") return `https://${hostname ?? defaultHostname(host)}`;
     return cliProtocolLabel(host).detail("owner/name");
@@ -215,212 +209,6 @@ function prependLeadingCloneRows(
     leading.push(row);
   }
   return leading.length > 0 ? [...leading, ...ranked.rows] : ranked.rows;
-}
-
-function CloneFromSection({
-  selectedRepository,
-  forking,
-  busy,
-  tip,
-  originalCanPush,
-  forkCard,
-  forkPreflight,
-  forkTarget,
-  forkTargetList,
-  forkUpstream,
-  defaultBranchOnly,
-  setDefaultBranchOnly,
-  onSelectTarget,
-  onSelectFrom
-}: {
-  selectedRepository: CloneRepository;
-  forking: boolean;
-  busy: boolean;
-  tip: ReturnType<typeof useViewportTooltip>;
-  originalCanPush: boolean | undefined;
-  forkCard: ForkCardState;
-  forkPreflight: ForkPreflight | null;
-  forkTarget: ForgeOwner | null;
-  forkTargetList: ForgeOwner[] | null;
-  forkUpstream: string | null;
-  defaultBranchOnly: boolean | undefined;
-  setDefaultBranchOnly: (checked: boolean) => void;
-  onSelectTarget: (owner: ForgeOwner) => void;
-  onSelectFrom: (choice: CloneFrom) => void;
-}) {
-  const pill = forkCardPill(forkCard, selectedRepository.host);
-  return (
-    <section className="clone-section">
-      <div className="clone-label clone-from__label">
-        <span id="clone-from-label">Clone from</span>
-        <span className="clone-label__hint" id="clone-from-hint">
-          {forking && forkPreflight && !forkPreflight.existing && defaultBranchOnly !== undefined ? (
-            <label>
-              <input
-                type="checkbox"
-                checked={defaultBranchOnly}
-                disabled={busy}
-                onChange={(event) => setDefaultBranchOnly(event.target.checked)}
-              /> Copy the default branch only
-            </label>
-          ) : "origin is the one you pick"}
-        </span>
-        {/* Only where there is a choice to make, and only once it is
-            the fork being cloned. Renaming stays in Fork…, where the
-            name field and its collision check live. It sits on the
-            label's line, which it fits, and keeps its place hidden
-            while the original is chosen: preflight can switch the
-            default to an existing fork ~1s after the pick, and a row
-            appearing under the cards then moved everything below. */}
-        {forkTargetList !== null && forkTargetList.length > 1 && (
-          <span
-            className={`clone-from__into${forking ? "" : " is-held"}`}
-            aria-hidden={forking ? undefined : true}
-            inert={!forking}
-          >
-            {/* A select, not a pill per account: an account in a dozen
-                organizations drew a line of pills ~1,000px wide, and
-                while held it was invisible but still scrolled the
-                dialog sideways. */}
-            <label htmlFor="clone-fork-into">Fork into</label>
-            <select
-              id="clone-fork-into"
-              className="clone-from__select"
-              disabled={busy}
-              value={forkTarget?.login ?? ""}
-              {...hoverTooltip(
-                tip,
-                forkTarget === null ? "" : ownerKindLabel(forkTarget)
-              )}
-              onChange={(event) => {
-                const owner = forkTargetList.find(
-                  (candidate) => candidate.login === event.target.value
-                );
-                if (owner !== undefined) onSelectTarget(owner);
-              }}
-            >
-              {forkTargetList.map((owner) => (
-                <option key={owner.login} value={owner.login}>
-                  {viewerForkIn(selectedRepository.viewerForks, owner.login) === null
-                    ? owner.login
-                    : `${owner.login} · has fork`}
-                </option>
-              ))}
-            </select>
-          </span>
-        )}
-      </div>
-      {/* Two cards that show both answers, the way the protocol cards
-          below do — never one toggle that swaps its own label. */}
-      <div
-        className="clone-from"
-        role="group"
-        aria-labelledby="clone-from-label clone-from-hint"
-      >
-        <button
-          type="button"
-          className={`clone-from__card${forking ? "" : " is-active"}`}
-          aria-pressed={!forking}
-          disabled={busy}
-          onClick={() => onSelectFrom("original")}
-        >
-          <span className="clone-from__top">
-            <span className="clone-from__radio" aria-hidden="true" />
-            <strong>The original</strong>
-            {originalCanPush === false && (
-              <span className="clone-chip clone-chip--nopush">read-only</span>
-            )}
-            {originalCanPush === true && (
-              <span className="clone-chip clone-chip--muted">can push</span>
-            )}
-          </span>
-          <code className="clone-from__slug">
-            {selectedRepository.nameWithOwner}
-          </code>
-          <small>{originalCardDetail(originalCanPush)}</small>
-        </button>
-        <button
-          type="button"
-          className={`clone-from__card${forking ? " is-active" : ""}`}
-          aria-pressed={forking}
-          disabled={busy || forkCard.kind === "unavailable"}
-          onClick={() => onSelectFrom("fork")}
-        >
-          <span className="clone-from__top">
-            <span className="clone-from__radio" aria-hidden="true" />
-            <strong>Your fork</strong>
-            <span
-              className={
-                pill.tone === "accent"
-                  ? "clone-chip"
-                  : `clone-chip clone-chip--${pill.tone}`
-              }
-            >
-              {pill.label}
-            </span>
-          </span>
-          <code className="clone-from__slug">
-            {forkPreflight?.target.nameWithOwner ??
-              `${forkTarget?.login ?? "you"}/${selectedRepository.name}`}
-          </code>
-          <small>
-            {forkCardDetail(forkCard, selectedRepository.host, forkUpstream)}
-          </small>
-        </button>
-      </div>
-    </section>
-  );
-}
-
-function KeepUpstreamOption({
-  keepUpstream, setKeepUpstream, upstreamPending, upstreamChoices, busy
-}: {
-  keepUpstream: boolean;
-  setKeepUpstream: (checked: boolean) => void;
-  upstreamPending: boolean;
-  upstreamChoices: { nameWithOwner: string }[];
-  busy: boolean;
-}) {
-  return (
-    <label className={`fork-option${keepUpstream ? " is-on" : ""}`}>
-      <input
-        type="checkbox"
-        checked={keepUpstream}
-        disabled={busy}
-        onChange={(event) => setKeepUpstream(event.target.checked)}
-      />
-      <span>
-        <strong>
-          Add <code>upstream</code>
-          {upstreamPending ? (
-            <>
-              {" → "}
-              {/* Same element and line box as the slug it
-                  stands in for, so the answer changes words,
-                  not the row's height. */}
-              <code className="fork-option__target is-pending">
-                checking…
-              </code>
-            </>
-          ) : upstreamChoices.length === 1 && (
-            <>
-              {" → "}
-              <code className="fork-option__target">
-                {upstreamChoices[0]!.nameWithOwner}
-              </code>
-            </>
-          )}
-        </strong>
-        <small>
-          {upstreamPending || upstreamChoices.length === 1
-            ? "The repository this one was forked from. "
-            : ""}
-          Fetch and rebase on it without leaving PwrGit.{" "}
-          <code>origin</code> stays your fork.
-        </small>
-      </span>
-    </label>
-  );
 }
 
 export function CloneRepoDialog({
@@ -1213,8 +1001,8 @@ export function CloneRepoDialog({
     inventory.length === 0 &&
     profile.forgeHosts !== undefined
       ? profile.forgeHosts.length === 0
-        ? "No forges are enabled for this profile. Edit the profile to choose forges, or paste a clone URL."
-        : "Selected forges for this profile are unavailable. Edit the profile or check Settings → Forges."
+        ? "This profile has no forges turned on. Edit the profile, or paste a clone URL."
+        : "This profile’s forges are unavailable. Check Settings → Forges."
       : null;
   const emptyMessage =
     checkError ??
@@ -1254,13 +1042,6 @@ export function CloneRepoDialog({
     showInventory || (checking && selectedRepository === null)
       ? null
       : skippedInstancesLine(search.skipped);
-  const scopeLead = instances.length === 0
-    ? "No signed-in forge to search"
-    : scope !== undefined && instances.length > 1
-      ? `Searches ${scope.hostname} only`
-      : instances.length === 1
-        ? `Searches ${instances[0]!.hostname}`
-        : `Searches ${instances.length} signed-in instances`;
   const allLabel = catalog === null
     ? "Checking forges…"
     : instances.length === 0
@@ -1555,15 +1336,7 @@ export function CloneRepoDialog({
   const submitLabel = clonedRepo !== null
     ? "Show repository"
     : busy
-    ? operation === "fork"
-      ? `${FORK_PROGRESS_LABELS[cloneProgress?.phase ?? "starting"]}${
-          typeof cloneProgress?.percent === "number"
-            ? ` ${cloneProgress.percent}%`
-            : ""
-        }…`
-      : typeof cloneProgress?.percent === "number"
-        ? `Cloning ${cloneProgress.percent}%…`
-        : "Cloning…"
+    ? operation === "fork" ? "Forking…" : "Cloning…"
     : forking
       ? forkStep.label
       : "Clone repository";
@@ -1576,7 +1349,7 @@ export function CloneRepoDialog({
       <div
         ref={modalRef}
         tabIndex={-1}
-        className="overlay-panel clone-dialog"
+        className="overlay-panel clone-dialog clone-dialog--framed"
         role="dialog"
         aria-modal="true"
         aria-label="Clone a repository"
@@ -1585,14 +1358,7 @@ export function CloneRepoDialog({
           <span className="clone-dialog__icon">
             <CloneIcon />
           </span>
-          <span>
-            <strong>Clone a repository</strong>
-            <small className="clone-search-summary">
-              {instances.length > 0
-                ? `Search ${scopeHostname ?? scope?.hostname ?? instances.map((i) => i.hostname).join(" · ")}`
-                : "Search for a repository or paste a clone URL"}
-            </small>
-          </span>
+          <strong>Clone a repository</strong>
           <CloseButton disabled={busy} onClose={onClose} />
         </div>
 
@@ -1600,7 +1366,6 @@ export function CloneRepoDialog({
           <section className="clone-section">
             <div className="clone-label clone-label--source">
               <label htmlFor="clone-source">Repository</label>
-              {searchOwners.length > 0 && <span className="clone-label__hint">{searchOwners.join(" · ")}</span>}
               {/* Drawn from the first frame at one fixed size, whatever the
                   inventory holds: discovery that lands while the dialog is
                   open changes its options, never the field under it. It
@@ -1632,7 +1397,7 @@ export function CloneRepoDialog({
                 disabled={busy}
                 autoComplete="off"
                 spellCheck={false}
-                placeholder="Search, enter owner/name, or paste a local path…"
+                placeholder="Name, owner/name, URL or local path"
                 onChange={(event) => {
                   const next = event.target.value;
                   setSourceQuery(next);
@@ -1761,7 +1526,7 @@ export function CloneRepoDialog({
                             </span>
                           )}
                           <span className="clone-source-row__description">
-                            {repository.description ?? "Forge repository"}
+                            {repository.description ?? ""}
                           </span>
                         </small>
                       </span>
@@ -1808,7 +1573,6 @@ export function CloneRepoDialog({
                   DOM for assistive tech and in the tooltip. */}
               {showInventory && (
                 <div className="clone-scope-preview">
-                  <span className="clone-scope-preview__lead">{scopeLead}</span>
                   <span className="clone-scope-preview__list">
                     {inventory.map((instance) => {
                       const inScope =
@@ -1820,7 +1584,7 @@ export function CloneRepoDialog({
                           className={`clone-instance${inScope ? " is-searched" : ""}`}
                           {...hoverTooltip(
                             tip,
-                            instance.hint ?? (inScope ? `Searched with the ${cliProtocolLabel(instance.host).label}` : "Not in this search")
+                            instance.hint ?? (inScope ? undefined : "Not in this search")
                           )}
                         >
                           <span className="clone-instance__forge">{forgeLabel(instance.host)}</span>
@@ -1831,7 +1595,7 @@ export function CloneRepoDialog({
                       );
                     })}
                   </span>
-                  <span className="clone-scope-preview__hint">{emptyMessage}</span>
+                  {emptyMessage !== null && <span className="clone-scope-preview__hint">{emptyMessage}</span>}
                 </div>
               )}
               {!showInventory && sourceResults.length === 0 && slotMessage !== null && (
@@ -1875,27 +1639,27 @@ export function CloneRepoDialog({
             )}
           </section>
 
-          {offerPair && selectedRepository !== null && (
-            <CloneFromSection
-              selectedRepository={selectedRepository}
-              forking={forking}
-              busy={busy}
-              tip={tip}
-              originalCanPush={originalCanPush}
-              forkCard={forkCard}
-              forkPreflight={forkPreflight}
-              forkTarget={forkTarget}
-              forkTargetList={forkTargetList}
-              forkUpstream={forkUpstream}
-              defaultBranchOnly={offerScope ? defaultBranchOnly : undefined}
-              setDefaultBranchOnly={setDefaultBranchOnly}
-              onSelectTarget={(owner) => setForkTargetPick({ source: forkSourceKey, owner })}
-              onSelectFrom={(choice) => {
-                setCloneFromPick(choice);
-                clearSubmitError();
-              }}
-            />
-          )}
+          {/* Also while revealing: the original is still a pick away. */}
+          <CloneFromSection
+            repository={selectedRepository}
+            forking={forking}
+            busy={busy}
+            tip={tip}
+            originalCanPush={originalCanPush}
+            fork={offerPair ? {
+              card: forkCard,
+              preflight: forkPreflight,
+              target: forkTarget,
+              targetList: forkTargetList,
+              defaultBranchOnly: offerScope ? defaultBranchOnly : undefined
+            } : null}
+            setDefaultBranchOnly={setDefaultBranchOnly}
+            onSelectTarget={(owner) => setForkTargetPick({ source: forkSourceKey, owner })}
+            onSelectFrom={(choice) => {
+              setCloneFromPick(choice);
+              clearSubmitError();
+            }}
+          />
 
           {((upstreamChoices.length > 0 && lineageSource !== null) || upstreamPending) && (
             <section className="clone-section">
@@ -1909,10 +1673,6 @@ export function CloneRepoDialog({
                 />
                 {keepUpstream && upstreamChoices.length > 1 && (
                   <div className="fork-upstream">
-                    <div className="fork-upstream__lead">
-                      {lineageSource?.parent?.nameWithOwner} is itself a fork — which
-                      repository should <code>upstream</code> point at?
-                    </div>
                     {upstreamChoices.map((choice, index) => (
                       <label
                         key={choice.nameWithOwner}
@@ -1975,12 +1735,12 @@ export function CloneRepoDialog({
                          `detail`, which `.clone-protocol small` ellipsises. */
                       aria-label={
                         disabled
-                          ? `${label} — unavailable, ${label} must be installed and signed in`
+                          ? `${label}, unavailable: not installed or not signed in`
                           : undefined
                       }
                       {...hoverTooltip(
                         tip,
-                        disabled ? `${label} must be installed and signed in` : detail
+                        disabled ? "Not installed or not signed in" : detail
                       )}
                       onClick={() => { setProtocol(candidate); clearSubmitError(); }}
                     >
@@ -2028,9 +1788,6 @@ export function CloneRepoDialog({
                 <>
               <label className="clone-label" htmlFor="clone-destination">
                 Check out to
-                <span className="clone-label__hint">
-                  inside a registered repo folder
-                </span>
               </label>
               <div className="clone-input-wrap">
                 <svg
@@ -2057,7 +1814,7 @@ export function CloneRepoDialog({
                   disabled={busy || selectedRepository === null}
                   autoComplete="off"
                   spellCheck={false}
-                  placeholder="Type to find a root or nested prefix…"
+                  placeholder="Filter folders"
                   onChange={(event) => {
                     setDestinationQuery(event.target.value);
                     setSelectedDestination(null);
@@ -2124,7 +1881,7 @@ export function CloneRepoDialog({
                        across registered roots. That ambiguity was why the path
                        was sitting in a `title` — an attribute no screen reader
                        reads off a named button, and no keyboard user can open. */
-                    aria-label={`${destination.path} — ${destinationMeta(destination)}`}
+                    aria-label={`${destination.path}, ${destinationMeta(destination)}`}
                     {...destinationTip(destination)}
                     // The row already moves the selection on enter, so the
                     // card's own handler is called rather than spread over it —
@@ -2155,36 +1912,29 @@ export function CloneRepoDialog({
                   destinationsError === null &&
                   destinations.length === 0 && (
                     <div className="clone-empty">
-                      Add a repo folder to this profile before cloning.
+                      This profile has no repo folders.
                     </div>
                   )}
                 {!destinationsLoading &&
                   destinations.length > 0 &&
                   destinationResults.length === 0 && (
                     <div className="clone-empty">
-                      No checkout folders match “{destinationQuery}”.
+                      No folders match “{destinationQuery}”.
                     </div>
-                )}
-                {destinationsLoading && (
-                  <div className="clone-destination-progress" role="status">
-                    <span className="clone-destination-progress__dot" />
-                    Finding more checkout folders…
-                  </div>
                 )}
               </div>
                 </>
               )}
+              <div className="clone-destination-choice" role="status">
               {activeDestination !== null && originRepository !== null && (
                 <div
                   id="clone-destination-choice"
-                  className="clone-destination-choice"
-                  role="status"
                   {...hoverTooltip(
                     tip,
                     checkoutPath(activeDestination, originRepository)
                   )}
                 >
-                  Will create{" "}
+                  Creates{" "}
                   <strong>
                     {checkoutPath(activeDestination, originRepository)}
                   </strong>
@@ -2196,6 +1946,7 @@ export function CloneRepoDialog({
                   )}
                 </div>
               )}
+              </div>
             </section>
           )}
 

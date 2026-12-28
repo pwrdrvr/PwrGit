@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { Repo, TagDetails } from "@pwrgit/shared";
 import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { showErrorToast, showInfoToast } from "../../lib/toast";
 import { useModal } from "../../lib/useModal";
+import { DialogHead } from "../../lib/DialogHead";
 import { confirmDialog } from "../shell/dialogs";
 import { CopyTarget } from "../shell/CopyTarget";
 import { checkedAgo } from "./TagSourceStrip";
@@ -30,6 +31,7 @@ export function TagDetailsDialog({
   const [details, setDetails] = useState<TagDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const titleId = useId();
   const modalRef = useModal<HTMLDivElement>({ onClose });
   const request = useRef(0);
 
@@ -81,8 +83,8 @@ export function TagDetailsDialog({
       title: `Restore ${name} to ${short(objectId)}?`,
       message:
         current === null
-          ? `This recreates local ${name} at the value PwrGit kept.`
-          : `Local ${name} now names ${short(current.objectId)}. PwrGit keeps that value under refs/pwrgit/replaced-tags/ first, so this can be undone the same way.`,
+          ? `Local ${name} does not exist now.`
+          : `Local ${name} is at ${short(current.objectId)}. That value is kept, so you can restore it too.`,
       confirmLabel: "Restore tag"
     });
     if (!confirmed) return;
@@ -113,12 +115,13 @@ export function TagDetailsDialog({
         ref={modalRef}
         aria-modal="true"
         tabIndex={-1}
-        className="modal refs-tag-dialog refs-tag-details"
+        className="modal modal--framed refs-tag-dialog refs-tag-details"
         role="dialog"
-        aria-label={`${name} across sources`}
+        aria-labelledby={titleId}
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="modal__title">{name} across sources</div>
+        <DialogHead titleId={titleId} onClose={onClose}>{name}</DialogHead>
+        <div className="modal__body">
         {error !== null && <div className="modal__error">{error}</div>}
         {details === null && error === null && <div className="modal__hint">Reading&hellip;</div>}
         {details !== null && (
@@ -134,7 +137,7 @@ export function TagDetailsDialog({
                 <span role="cell" className="refs-tag-compare__source">
                   Local<small>refs/tags/{name}</small>
                 </span>
-                <span role="cell">{local?.kind ?? "—"}</span>
+                <span role="cell">{local?.kind}</span>
                 <span role="cell" className="refs-tag-compare__target">
                   {local === null ? (
                     "no local tag"
@@ -160,10 +163,10 @@ export function TagDetailsDialog({
                       {remote.checkedAt === null ? "not checked" : `checked ${checkedAgo(remote.checkedAt, now)}`}
                     </small>
                   </span>
-                  <span role="cell">{remote.value?.kind ?? "—"}</span>
+                  <span role="cell">{remote.value?.kind}</span>
                   <span role="cell" className="refs-tag-compare__target">
                     {remote.value === null ? (
-                      remote.checkedAt === null ? "—" : "not on this remote"
+                      remote.checkedAt === null ? "" : "not on this remote"
                     ) : (
                       <>
                         <CopyTarget
@@ -230,10 +233,6 @@ export function TagDetailsDialog({
             )}
           </>
         )}
-        <div className="modal__actions">
-          <button className="modal__cancel" onClick={onClose}>
-            Close
-          </button>
         </div>
       </div>
     </div>

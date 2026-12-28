@@ -8,7 +8,7 @@ describe("rescanFoldersToast", () => {
     expect(rescanFoldersToast([], 4)).toMatchObject({
       key: RESCAN_FOLDERS_TOAST_KEY,
       title: "No new repositories",
-      message: "Looked through 4 folders. Everything there is already listed."
+      message: "Checked 4 folders."
     });
     expect(rescanFoldersToast([], 1).message).toContain("1 folder.");
   });

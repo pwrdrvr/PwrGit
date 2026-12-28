@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { formatElapsed } from "../remote/remote-activity";
 import { useSecondsClock } from "../../state/useRemoteActivity";
 import {
@@ -38,7 +38,8 @@ export function BulkSyncStatus({
   startedAt,
   durationMs,
   compactWhenFinished = false,
-  estimateRemaining = true
+  estimateRemaining = true,
+  action = null
 }: {
   phase: BulkSyncStatusPhase;
   /** Whether the ended run failed anywhere; picks the mark that replaces the spinner. */
@@ -58,6 +59,8 @@ export function BulkSyncStatus({
   /** Off where repositories differ too much in size for a per-repository
    *  average to mean anything (Clones: one can hold 400 worktrees). */
   estimateRemaining?: boolean;
+  /** Sits after the clock. The strip is as tall with it as without. */
+  action?: ReactNode;
 }): ReactElement {
   const live = phase === "running" || phase === "cancelling";
   const finished = finishedCount(counts);
@@ -112,6 +115,7 @@ export function BulkSyncStatus({
             </span>
           )
         )}
+        {action}
       </div>
 
       {total > 0 && (live || !compactWhenFinished) && (

@@ -47,9 +47,8 @@ test("creating a profile opens its own window with repos from all roots", async 
   await window.locator(".profile-menu__action", { hasText: "New profile" }).click();
 
   // Fill identity.
-  // Full placeholder — the shorter "e.g. Acme" also matches "e.g. acme-inc"
-  // (placeholder matching is case-insensitive), tripping strict mode.
-  await window.getByPlaceholder("e.g. Acme or Personal").fill("Acme");
+  // Exact: "Acme" also matches the organization's "acme-inc".
+  await window.getByPlaceholder("Acme", { exact: true }).fill("Acme");
   await window.getByPlaceholder("you@company.com").fill("harold@acme.dev");
 
   // Add both folders in one native dialog.
@@ -171,7 +170,7 @@ test("a profile can override the app theme and return to inheritance live", asyn
     .locator(".profile-menu__action", { hasText: "New profile" })
     .click();
   const modal = mainWindow.locator(".modal--profile");
-  await modal.getByPlaceholder("e.g. Acme or Personal").fill("Light workspace");
+  await modal.getByPlaceholder("Acme", { exact: true }).fill("Light workspace");
   await modal.getByPlaceholder("you@company.com").fill("light@example.com");
   await modal.getByRole("radio", { name: "Light" }).click();
 
@@ -274,7 +273,7 @@ test("deleting an active profile closes its window but keeps its repositories", 
     .locator(".profile-menu__action", { hasText: "New profile" })
     .click();
   await personalWindow
-    .getByPlaceholder("e.g. Acme or Personal")
+    .getByPlaceholder("Acme", { exact: true })
     .fill("Acme");
   await personalWindow
     .getByPlaceholder("you@company.com")
@@ -345,7 +344,7 @@ test("a cross-profile remote branch opens its new-worktree flow in the owning wi
   const { window } = handle;
   await window.locator(".profile-chip").click();
   await window.locator(".profile-menu__action", { hasText: "New profile" }).click();
-  await window.getByPlaceholder("e.g. Acme or Personal").fill("Remote team");
+  await window.getByPlaceholder("Acme", { exact: true }).fill("Remote team");
   await window.getByPlaceholder("you@company.com").fill("remote@example.com");
   await handle.setPickDirectory(boxA.reposDir);
   await window.locator(".modal--profile .rootlist__add").click();
@@ -385,7 +384,7 @@ test("a queued cross-profile reveal wins over a stale restored worktree", async 
   await window
     .locator(".profile-menu__action", { hasText: "New profile" })
     .click();
-  await window.getByPlaceholder("e.g. Acme or Personal").fill("Queued team");
+  await window.getByPlaceholder("Acme", { exact: true }).fill("Queued team");
   await window.getByPlaceholder("you@company.com").fill("queued@example.com");
   await handle.setPickDirectory(boxA.reposDir);
   await window.locator(".modal--profile .rootlist__add").click();

@@ -42,7 +42,7 @@ function visibilityTitle(
   hostname: string
 ): string {
   if (visibility === "unknown") {
-    return `PwrGit could not read this repository's visibility on ${hostname}`;
+    return `Visibility unknown on ${hostname}`;
   }
   return `${VISIBILITY_LABEL[visibility]} on ${hostname}`;
 }
@@ -276,7 +276,7 @@ export function NoPushMark({
         type="button"
         className="repo-mark repo-mark--nopush is-actionable"
         aria-label={`${title} Fork it now.`}
-        {...hoverTooltip(tip, `${title} Click to fork it.`)}
+        {...hoverTooltip(tip, title)}
         onClick={(event) => {
           event.stopPropagation();
           tip.hide();
@@ -345,12 +345,12 @@ export function RepoIdentityGlyphs({
           // The host main gated on, not the one in the stored row: those differ
           // whenever `origin` has moved, and naming the stored one sends the
           // user to a switch that is already on.
-          ? `${outcome?.hostname ?? identity.hostname} is switched off in Settings → Forges, so its visibility was not re-read.`
+          ? `${outcome?.hostname ?? identity.hostname} is off in Settings → Forges.`
           : outcome?.status === "signed_out"
-            ? "Sign in to the forge in Settings → Forges, then refresh visibility again."
+            ? "Sign in under Settings → Forges, then refresh again."
             : unresolved
-              ? "Visibility is still unknown. Check Settings → Forges or Logs."
-              : "Repository visibility refreshed.";
+              ? "Visibility is still unknown. Check Settings → Forges."
+              : "Visibility refreshed.";
       setFeedback(message);
       const subject = { repoId };
       if (!result.ok || unresolved) {
@@ -359,7 +359,7 @@ export function RepoIdentityGlyphs({
         showInfoToast({ title: "Repository visibility", message, subject });
       }
     } catch {
-      const message = "Could not refresh visibility. Check Settings → Forges or Logs.";
+      const message = "Couldn’t refresh visibility. See Logs.";
       setFeedback(message);
       showErrorToast({
         title: "Repository visibility",
@@ -383,8 +383,8 @@ export function RepoIdentityGlyphs({
   const tip = useViewportTooltip();
   const parent = identity.parent;
   const visibilityTip = busy
-    ? "Refreshing repository visibility…"
-    : `${visibilityTitle(identity.visibility, identity.hostname)}. ${feedback ?? "Click to refresh visibility."}`;
+    ? "Refreshing visibility…"
+    : `${visibilityTitle(identity.visibility, identity.hostname)}${feedback === null ? "" : `. ${feedback}`}`;
   return (
     <>
       {/* A button once there is somewhere to go. It stated a problem and

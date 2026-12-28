@@ -96,7 +96,7 @@ describe("RepositorySetupSheet GitHub CLI actions", () => {
     window.localStorage.setItem("pwrgit.forkMovedOn.r1", "tracked");
     mocks.dispatch.mockImplementation(async (name: string) => name === "repo:setup" ? ok(setToOriginal) : ok(null));
     await act(async () => root.render(<RepositorySetupSheet repo={{ id: "r1", name: "disktree", path: "/repo" }} initialPage="gh" onClose={vi.fn()} />));
-    expect(container.querySelector(".repository-setup__warning strong")?.textContent).toBe("gh still targets the repository this fork moved on from");
+    expect(container.querySelector(".repository-setup__warning strong")?.textContent).toBe("gh still targets the original repository");
     expect(container.querySelector(".repository-setup__fix code")?.textContent).toBe("gh repo set-default pwrdrvr/PwrDisk");
   });
 });

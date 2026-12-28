@@ -94,7 +94,7 @@ const LABELS = [
 ];
 const HINTS = [
   "Nothing has run yet",
-  "At most hourly. Never changes a tag.",
+  "At most hourly",
   "Paused after Git used 4m 12s of CPU",
   "Fast-forward clean fork branches during Pull"
 ];

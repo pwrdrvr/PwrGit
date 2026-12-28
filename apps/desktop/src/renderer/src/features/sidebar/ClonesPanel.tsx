@@ -92,12 +92,10 @@ const markFor = (outcome: MaintenanceRepoResult["outcome"]): "ok" | "failed" | "
 export function ClonesPanel({
   profileId,
   platform,
-  onClose,
   onBusyChange
 }: {
   profileId: string;
   platform: string;
-  onClose: () => void;
   onBusyChange: (busy: boolean) => void;
 }) {
   const { support, error: supportError } = useReflinkSupport();
@@ -117,7 +115,7 @@ export function ClonesPanel({
   /** Main has said whether a run is here to reattach to. */
   const [attachChecked, setAttachChecked] = useState(false);
   const operation = useRef<string | null>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
+  const receiptRef = useRef<HTMLDivElement>(null);
   const live = useRef(true);
   const repos = view.repos;
   const noWorktrees = view.noWorktrees ?? [];
@@ -132,10 +130,11 @@ export function ClonesPanel({
   }, []);
 
   useEffect(() => onBusyChange(running), [running, onBusyChange]);
-  // A finished run hands focus to Close, as the other maintenance tabs do.
+  // A finished run hands focus to its receipt, as the other tabs hand it to
+  // the dialog: Cancel, which held it, is gone.
   const hasReceipt = summary !== null;
   useEffect(() => {
-    if (hasReceipt && !running) closeRef.current?.focus({ preventScroll: true });
+    if (hasReceipt && !running) receiptRef.current?.focus({ preventScroll: true });
   }, [hasReceipt, running]);
 
   // A window reload loses this panel but not main's run: pick a live
@@ -245,7 +244,7 @@ export function ClonesPanel({
   return (
     <>
       {summary !== null && headline !== null ? (
-        <div className={`maintenance__done-status${counts.failed + counts.partial > 0 || summary.cancelled ? " is-stopped" : ""}`}>
+        <div ref={receiptRef} tabIndex={-1} className={`maintenance__done-status${counts.failed + counts.partial > 0 || summary.cancelled ? " is-stopped" : ""}`}>
           <StatusMark mark={summary.cancelled ? "cancelled" : counts.failed + counts.partial > 0 ? "failed" : "ok"} />
           <div>
             <strong>{summary.cancelled ? `Stopped · ${headline.title}` : headline.title}</strong>
@@ -284,22 +283,16 @@ export function ClonesPanel({
             {supportError !== null && <div className="modal__error">{supportError}</div>}
             {unavailable ? (
               <div className="maintenance__clones-block" role="note">
-                <strong>Refreshing clones needs PwrGit’s Git</strong>
-                <p>
-                  The Git in use{version === null ? "" : ` (${version})`} has no <code>git worktree reflink</code>.
-                  {support.support.checkout
-                    ? " It clones files on checkout, but re-sharing a worktree needs PwrGit’s Git 2.56.0-dev-pwrgit.2 or newer."
-                    : " Choose PwrGit’s Git in Settings › Git."}
-                </p>
+                <strong>Refreshing clones needs {support.support.checkout ? "a newer PwrGit Git" : "PwrGit’s Git"}</strong>
+                {version !== null && <p>You’re using {version}.</p>}
                 <button className="maintenance__clones-link" type="button" onClick={openSettings}>
                   Open Git settings
                 </button>
               </div>
             ) : (
-              <p className="maintenance__clones-lead">
-                Turn files every worktree holds <strong>unchanged</strong> back into copy-on-write clones of
-                its main checkout, so they share disk space again. Edited, untracked and ignored files stay
-                exactly as they are: Git compares the bytes before it shares anything.
+              <p className="maintenance__help">
+                Worktrees share disk space with their main checkout again. Edited, untracked and ignored
+                files aren’t touched.
               </p>
             )}
             <div className="maintenance__options">
@@ -312,10 +305,7 @@ export function ClonesPanel({
                 />
                 <span>
                   Update main checkouts first
-                  <small>
-                    Fetch, then fast-forward a main checkout that is clean and on its default branch, as Try
-                    pull does. Any other main checkout is left as it is.
-                  </small>
+                  <small>Fetches, then fast-forwards clean checkouts on their default branch.</small>
                 </span>
               </label>
               <label>
@@ -325,20 +315,9 @@ export function ClonesPanel({
                   disabled={unavailable}
                   onChange={(event) => setAllProfiles(event.target.checked)}
                 />
-                <span>
-                  Include all profiles
-                  <small>
-                    {allProfiles
-                      ? "Every known repository across all profiles."
-                      : "Every known repository in this window’s profile."}
-                  </small>
-                </span>
+                <span>Include all profiles</span>
               </label>
             </div>
-            <p className="maintenance__help">
-              Runs on every linked worktree, with no age or Focused filter. Missing and locked worktrees are
-              listed and left alone. Cancel stops after the worktrees already running.
-            </p>
           </>
         )}
         {error !== null && started && <div className="modal__error">{error}</div>}
@@ -361,23 +340,20 @@ export function ClonesPanel({
           <details className="maintenance__clones-none">
             <summary>
               {noWorktrees.length.toLocaleString("en-US")} {noWorktrees.length === 1 ? "repository has" : "repositories have"} no
-              linked worktrees, so nothing to share
+              linked worktrees
             </summary>
             <p>{noWorktrees.map((repo) => repo.name).join(" · ")}</p>
           </details>
         )}
         {summary !== null && (
-          <p className="maintenance__help">
-            Git counts file data that stopped being private. Free space can differ: deleting a clone frees
-            nothing, and a local Time Machine snapshot keeps old blocks until it expires.
-          </p>
+          <p className="maintenance__help">Free space can lag behind until local snapshots expire.</p>
         )}
       </div>
       <div className="modal__actions">
         {running ? (
           <>
             {foreign && !cancelling && (
-              <span className="maintenance__footer-lead">Started in another window, which alone can cancel it.</span>
+              <span className="maintenance__footer-lead">Started in another window. Cancel it there.</span>
             )}
             <button className="modal__cancel" disabled={cancelling || foreign} onClick={cancel}>
               <BusyLabel busy={cancelling} idle="Cancel" working="Cancelling…" />
@@ -385,7 +361,6 @@ export function ClonesPanel({
           </>
         ) : (
           <>
-            {summary === null && <button className="modal__cancel" onClick={onClose}>Close</button>}
             <button
               className={summary === null ? "modal__create" : "modal__cancel"}
               disabled={support === null || unavailable || !attachChecked}
@@ -393,8 +368,6 @@ export function ClonesPanel({
             >
               {summary === null ? "Refresh clones" : "Run again"}
             </button>
-            {/* Once the run is over, Close is the primary: last, in the CTA colour. */}
-            {summary !== null && <button ref={closeRef} className="modal__create" onClick={onClose}>Close</button>}
           </>
         )}
       </div>

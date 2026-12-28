@@ -10,6 +10,7 @@ import {
   type Page
 } from "@playwright/test";
 import { cleanEnv } from "./fixtures/electron-app";
+import { expectHoldsStill } from "./fixtures/holds-still";
 import { buildHarness } from "./harness/build";
 import type { Mode, projectMirrorsHarness } from "./harness/project-mirrors/main";
 
@@ -56,6 +57,8 @@ test.afterAll(async () => {
 const mount = async (mode: Mode, theme: "dark" | "light" = "dark"): Promise<void> => {
   await page.evaluate(([m, t]) => window.projectMirrorsHarness.mount(m as Mode, t as "dark" | "light"), [mode, theme]);
 };
+
+const CONSOLIDATE_FRAME = [".modal--consolidate", ".modal--consolidate .close-button"];
 
 const shot = async (selector: string, name: string): Promise<void> => {
   if (shotsDir === undefined) return;
@@ -107,7 +110,7 @@ test("the index marks a project checked out twice", async () => {
 test("the consolidate dialog shows the plan, its blockers, the diverged question and the receipt", async () => {
   await mount("dialog-plan");
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("Consolidate lumen into one checkout");
+  await expect(dialog).toContainText("Consolidate lumen");
   await expect(page.locator(".consolidate__step")).toHaveCount(5);
   await expect(page.locator(".consolidate__mirror input")).toBeChecked();
   await expect(dialog.getByRole("button", { name: "Consolidate", exact: true })).toBeEnabled();
@@ -119,12 +122,21 @@ test("the consolidate dialog shows the plan, its blockers, the diverged question
   await shot(".modal--consolidate", "consolidate-blocked");
 
   await mount("dialog-diverged");
-  await expect(dialog).toContainText("Which checkout stays?");
+  await expect(dialog).toContainText("Continue to plan");
   await shot(".modal--consolidate", "consolidate-diverged");
 
+  await expectHoldsStill(page, CONSOLIDATE_FRAME, async () => {
+    await dialog.getByRole("radio").first().check();
+    await dialog.getByRole("button", { name: "Continue to plan" }).click();
+    await expect(page.locator(".consolidate__step")).toHaveCount(5);
+  });
+
   await mount("dialog-plan");
-  await dialog.getByRole("button", { name: "Consolidate", exact: true }).click();
-  await expect(dialog).toContainText("lumen is one checkout now");
+  await expect(page.locator(".consolidate__step")).toHaveCount(5);
+  await expectHoldsStill(page, CONSOLIDATE_FRAME, async () => {
+    await dialog.getByRole("button", { name: "Consolidate", exact: true }).click();
+    await expect(dialog).toContainText("Consolidated lumen");
+  });
   await shot(".modal--consolidate", "consolidate-receipt");
 });
 

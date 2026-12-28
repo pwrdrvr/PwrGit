@@ -1334,10 +1334,7 @@ export function RepoSwitcherOverlay({
           <CloseButton onClose={onClose} />
         </div>
 
-        {branchError !== null && (
-          <div className="modal__error" role="alert">{branchError}</div>
-        )}
-        {showSetupCommand && <button ref={setupCommandRef} type="button" className="repository-setup__command" onClick={onOpenSetup}>Repository setup… <span>Hooks and ignore rules for this repository</span></button>}
+        {showSetupCommand && <button ref={setupCommandRef} type="button" className="repository-setup__command" onClick={onOpenSetup}>Repository setup… <span>Hooks and ignore rules</span></button>}
         <div
           className="overlay-results"
           id={resultsId}
@@ -1386,10 +1383,7 @@ export function RepoSwitcherOverlay({
             }
             if (item.kind === "file") {
               const file = item.hit;
-              const rowTip = hoverTooltip(
-                tip,
-                `${file.path} — open its history and blame`
-              );
+              const rowTip = hoverTooltip(tip, file.path);
               return (
                 <div
                   key={`file:${file.path}`}
@@ -1505,7 +1499,7 @@ export function RepoSwitcherOverlay({
                   </span>
                   <span style={{ flex: 1 }} />
                   {hiddenItem && (
-                    <span className="overlay-result__meta">Return to unhide</span>
+                    <span className="overlay-result__meta">Unhide</span>
                   )}
                 </div>
               );
@@ -1584,7 +1578,7 @@ export function RepoSwitcherOverlay({
                         className="overlay-result__folder"
                         {...hoverTooltip(
                           tip,
-                          `${r.name}\nWorktree folder — ${r.path}`
+                          `${r.name}\n${r.path}`
                         )}
                       >
                         <svg
@@ -1680,12 +1674,15 @@ export function RepoSwitcherOverlay({
           {items.length === 0 && !showSetupCommand && (
             <div className="overlay-empty">
               {query.trim() === ""
-                ? "No repos indexed yet"
+                ? "No repositories yet"
                 : `Nothing matches "${query}"`}
             </div>
           )}
         </div>
 
+        {branchError !== null && (
+          <div className="modal__error repo-switcher__error" role="alert">{branchError}</div>
+        )}
         {showRemoteCheck && commitContext !== null && (
           <div className="overlay-remote-check">
             <button
@@ -1707,19 +1704,16 @@ export function RepoSwitcherOverlay({
                     : `Check remotes in ${commitContext.repoName}`}
               </span>
               <span className="overlay-remote-check__meta">
-                {discoveringRemotes
-                  ? "names only"
-                  : activeAdvertised?.checkedLive && activeAdvertised.rows.length === 0
-                    ? `Checked ${activeAdvertised.remotesChecked.join(", ") || "remotes"} · none unfetched`
-                    : "names only · fetch on select"}
+                {!discoveringRemotes &&
+                  activeAdvertised?.checkedLive &&
+                  activeAdvertised.rows.length === 0 &&
+                  "No unfetched branches"}
               </span>
             </button>
           </div>
         )}
 
         <div className="overlay-foot">
-          {items[sel]?.kind === "remote-advertised" && <span>Fetches this branch first</span>}
-          <span style={{ flex: 1 }} />
           <span>
             {items.length + (showSetupCommand ? 1 : 0)} {items.length + (showSetupCommand ? 1 : 0) === 1 ? "result" : "results"}
           </span>

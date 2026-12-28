@@ -116,14 +116,14 @@ describe("remoteChanges", () => {
         remote: "origin",
         nameWithOwner: "huntharo/dugite",
         url: "git@github.com:huntharo/dugite.git",
-        note: "your fork — where pushes go",
+        note: "your fork",
         unchanged: false
       },
       {
         remote: "upstream",
         nameWithOwner: "desktop/dugite",
         url: "git@github.com:desktop/dugite.git",
-        note: "the original — fetch and rebase on it",
+        note: "the original",
         unchanged: false
       }
     ]);
@@ -176,7 +176,7 @@ describe("remoteChanges", () => {
     expect(rows[1]).toMatchObject({
       remote: "original",
       unchanged: true,
-      note: "already points there — left alone"
+      note: "unchanged"
     });
   });
 
@@ -221,7 +221,7 @@ describe("forkCheckoutLead", () => {
     unknown.fork.source = { ...source };
     delete unknown.fork.source.viewerCanPush;
     expect(forkCheckoutLead(unknown)).toBe(
-      "Fork desktop/dugite and point this checkout at your own copy."
+      "Points origin at your fork of desktop/dugite."
     );
   });
 });

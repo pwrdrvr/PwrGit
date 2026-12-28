@@ -7,15 +7,16 @@ import { cleanEnv } from "./fixtures/electron-app";
 import { buildHarness } from "./harness/build";
 
 /**
- * Repository maintenance keeps one frame from open to close, and every
- * footer ends with its primary action. Walks every screen the dialog can
+ * Repository maintenance keeps one frame from open to close, and a footer
+ * with something left to do ends with its primary action. Walks every screen the dialog can
  * reach against a fake bridge (`harness/maintenance`) and checks, on each:
  *
- * - the dialog's box is the first screen's box, to the pixel, and the
- *   footer lies inside it;
+ * - the dialog, its tabs and its close button are where the first screen
+ *   drew them, to the pixel, and the footer lies inside the dialog;
  * - no secondary button follows a primary (`modal__create`) one, and the
  *   last button is a primary;
- * - on a screen that ends the job, that last button is Close.
+ * - on a screen that ends the job, no button is primary and none closes: the
+ *   header's close button is the way out.
  *
  * Design: "Maintenance Steady Height - UX Review", turns 1 and 2.
  * `PWRGIT_HARNESS_SHOTS=<dir>` writes each screen as a PNG.
@@ -23,7 +24,7 @@ import { buildHarness } from "./harness/build";
 type Box = { x: number; y: number; width: number; height: number };
 
 for (const [width, height] of [[1100, 900], [1000, 650]]) {
-  test(`maintenance keeps one frame and ends each footer with its primary at ${width}x${height}`, async () => {
+  test(`maintenance keeps one frame and its tabs in place at ${width}x${height}`, async () => {
     test.setTimeout(120_000);
     const out = mkdtempSync(join(tmpdir(), "pwrgit-maintenance-steady-"));
     const html = await buildHarness("maintenance", join(out, "dist"));
@@ -46,12 +47,18 @@ for (const [width, height] of [[1100, 900], [1000, 650]]) {
       await expect(button("Start")).toBeEnabled();
 
       let frame: Box | undefined;
+      let head: (Box | null)[] | undefined;
+      const close = dialog.getByRole("button", { name: "Close", exact: true });
+      const tabs = dialog.getByRole("group", { name: "Maintenance task" }).getByRole("button");
       const seen: string[] = [];
       const check = async (screen: string, end: boolean) => {
         await settle(page);
         const box = (await dialog.boundingBox())!;
         frame ??= box;
         expect.soft(box, `${screen}: dialog box`).toEqual(frame);
+        const drawn = await Promise.all([close, ...(await tabs.all())].map((part) => part.boundingBox()));
+        head ??= drawn;
+        expect.soft(drawn, `${screen}: tabs and close button`).toEqual(head);
         // The footer sits whole inside the frame: content scrolls, never pushes it out.
         const actions = (await dialog.locator(".modal__actions:visible").last().boundingBox())!;
         expect.soft(actions.y + actions.height, `${screen}: footer inside the dialog`).toBeLessThanOrEqual(box.y + box.height);
@@ -60,8 +67,8 @@ for (const [width, height] of [[1100, 900], [1000, 650]]) {
         const firstPrimary = footer.findIndex((item) => item.primary);
         expect.soft(footer.slice(firstPrimary < 0 ? footer.length : firstPrimary).every((item) => item.primary),
           `${screen}: no secondary after a primary in ${JSON.stringify(footer)}`).toBe(true);
-        expect.soft(footer.at(-1)?.primary, `${screen}: last button is primary in ${JSON.stringify(footer)}`).toBe(true);
-        if (end) expect.soft(footer.at(-1)?.name, `${screen}: an end screen closes last`).toBe("Close");
+        expect.soft(footer.at(-1)?.primary, `${screen}: last button's emphasis in ${JSON.stringify(footer)}`).toBe(!end);
+        expect.soft(footer.map((item) => item.name), `${screen}: one way to close`).not.toContain("Close");
         seen.push(screen);
         await shot(page, `maintenance-steady-${width}-${seen.length}-${screen}`);
       };
@@ -82,7 +89,7 @@ for (const [width, height] of [[1100, 900], [1000, 650]]) {
       await button("Review local branches").click();
       await expect(dialog.getByText("27 of 27 selected")).toBeVisible();
       await check("branches-review", false);
-      await dialog.getByRole("button", { name: /^Delete 27 selected/ }).click();
+      await dialog.getByRole("button", { name: /^Delete 27 branches/ }).click();
       await expect(dialog.locator(".bulk-sync__status")).toContainText("Finished");
       await check("branches-finished", true);
       await tab("Garbage collection").click();

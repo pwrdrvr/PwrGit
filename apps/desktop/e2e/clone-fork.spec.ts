@@ -492,7 +492,7 @@ test("SSH host verification offers a safe command and a CLI retry", async () => 
   // command, which PwrGit will not vouch for, so the check cannot answer and
   // the footer button becomes the safe alternative.
   await expect(recovery).toContainText("First connection to github.com");
-  await expect(recovery).toContainText("Check it in a terminal, or clone over HTTPS.");
+  await expect(recovery).toContainText("Clone over HTTPS");
   await expect(dialog.locator(".clone-dialog__submit")).toHaveText("Clone over HTTPS");
   // The other ways are on show, not folded; the terminal steps open on request.
   await expect(recovery.locator(".ssh-trust__terminal")).toHaveCount(0);

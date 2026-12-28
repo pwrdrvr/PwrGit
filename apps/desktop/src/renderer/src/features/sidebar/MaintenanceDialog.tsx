@@ -22,6 +22,7 @@ import {
   type WorktreeFinishedAfterDays
 } from "@pwrgit/shared";
 import { BusyLabel } from "../../lib/BusyLabel";
+import { CloseButton } from "../../lib/CloseButton";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { displayPath } from "../../lib/platform";
 import { useModal } from "../../lib/useModal";
@@ -250,7 +251,9 @@ export function MaintenanceDialog({
   }, []);
 
   useEffect(() => {
-    if (action !== null) footerFocus.current?.focus({ preventScroll: true });
+    // Cancel while a run is live; once it ends, the dialog itself, so Return
+    // never starts the run again.
+    if (action !== null) (footerFocus.current ?? modalRef.current)?.focus({ preventScroll: true });
   }, [running, action]);
 
   useEffect(() => {
@@ -858,18 +861,8 @@ export function MaintenanceDialog({
           onClick={(event) => event.stopPropagation()}
         >
           <div className="bulk-sync__head">
-            <div>
-              <h2>Repository maintenance</h2>
-              <p>
-                Clean up finished worktrees, leftover local branches and Git storage
-                across your repositories.
-              </p>
-            </div>
-            {action !== null && (
-              <span className="bulk-sync__count">
-                {tab === "combined" && workflowStep === "done" ? scopeRepoCount ?? repos.length : results.size} / {tab === "combined" && workflowStep === "done" ? scopeRepoCount ?? repos.length : repos.length}
-              </span>
-            )}
+            <h2>Repository maintenance</h2>
+            <CloseButton onClose={onClose} disabled={running || worktreesBusy} />
           </div>
           <div
             className="maintenance__tabs"
@@ -913,7 +906,7 @@ export function MaintenanceDialog({
           </div>
           {tab === "combined" && workflowStep !== "setup" && workflowStep !== "done" &&
             <MaintenanceSteps plan={runPlan} current={workflowStep} results={stepResults} branchMode={branchMode}
-              gcMode={mode} progress={railProgress} clonesAvailable={clonesSupport === "available"} />}
+              progress={railProgress} clonesAvailable={clonesSupport === "available"} />}
           {!attachChecked ? (
             <div className="maintenance__body" aria-busy="true" />
           ) : tab === "combined" && workflowStep === "setup" ? (
@@ -926,20 +919,18 @@ export function MaintenanceDialog({
                 onOpenGitSettings={openGitSettings} />
               {error !== null && <div className="modal__error">{error}</div>}
               <div className="modal__actions">
-                <span className="maintenance__footer-lead">{scopeRepoCount === null ? "This profile" : `${scopeRepoCount} ${scopeRepoCount === 1 ? "repository" : "repositories"}`} · {plan.worktrees && plan.branches && branchMode === "review" ? "stops twice for you" : plan.worktrees || plan.branches && branchMode === "review" ? "stops once for you" : "runs without stopping"}</span>
-                <button className="modal__cancel" onClick={onClose}>Close</button>
+                <span className="maintenance__footer-lead">{scopeRepoCount === null ? "This profile" : `${scopeRepoCount} ${scopeRepoCount === 1 ? "repository" : "repositories"}`} {plan.worktrees && plan.branches && branchMode === "review" ? " · pauses twice for review" : plan.worktrees || plan.branches && branchMode === "review" ? " · pauses once for review" : ""}</span>
                 <button className="modal__create"
                   disabled={!optionsLoaded || !canStart}
                   onClick={analyze}>Start</button>
               </div>
             </>
           ) : tab === "clones" ? (
-            <ClonesPanel profileId={profileId} platform={platform} onClose={onClose} onBusyChange={setClonesBusy} />
+            <ClonesPanel profileId={profileId} platform={platform} onBusyChange={setClonesBusy} />
           ) : tab === "worktrees" || (tab === "combined" && workflowStep === "worktrees") ? (
             <PruneWorktreesPanel
               profileId={profileId}
               onRemove={onRemoveWorktrees}
-              onClose={onClose}
               onBusyChange={setWorktreesBusy}
               onCandidateCount={setWorktreeCandidateCount}
               autoStart={tab === "combined"}
@@ -983,13 +974,13 @@ export function MaintenanceDialog({
                   </article>;
                 })}
               </div>
-              {(runPlan.branches || runPlan.worktrees) && <p className="maintenance__help">Restore recreates a branch at the tip it had when it was deleted, for as long as Git still holds that commit. Removed worktrees cannot be restored.</p>}
+              {(runPlan.branches || runPlan.worktrees) && <p className="maintenance__help">A deleted branch can be restored until Git expires its commits. A removed worktree can’t.</p>}
             </div>
             <div className="modal__actions"><button className="modal__cancel" onClick={() => {
               // The offer ran Clones alone; a new plan starts from the usual one.
               if (initialPlan !== undefined) setPlan(DEFAULT_MAINTENANCE_PLAN);
               restartWorkflow();
-            }}>New plan</button><button ref={footerFocus} className="modal__create" onClick={onClose}>Close</button></div>
+            }}>New plan</button></div>
           </> : <>
           {(running || complete) && (
             <BulkSyncStatus
@@ -1007,7 +998,7 @@ export function MaintenanceDialog({
               title={
                 running
                   ? cancelling
-                    ? "Stopping after active repository operations…"
+                    ? "Stopping after the current repositories…"
                     : current.size > 1
                       ? `${repairing ? "Repairing worktree links in" : collecting ? "Collecting" : deleting ? "Deleting branches in" : sharing ? "Refreshing clones in" : "Reviewing"} ${current.size} repositories`
                       : currentRepo
@@ -1035,7 +1026,12 @@ export function MaintenanceDialog({
                     : null
                   : {
                       kind: "summary",
-                      text: scanComplete ? `${repos.length} reviewed · ${counts.failed + counts.partial} need attention · ${summary?.results.reduce((total, row) => total + (row.kept?.length ?? 0), 0) ?? 0} kept` : `${counts.success} succeeded · ${counts.skipped} skipped · ${counts.failed + counts.partial} need attention`
+                      text: outcomeLine([
+                        [counts.success, scanComplete ? "reviewed" : "succeeded"],
+                        [counts.skipped, "skipped"],
+                        [counts.failed + counts.partial, "with problems"],
+                        [scanComplete ? summary?.results.reduce((total, row) => total + (row.kept?.length ?? 0), 0) ?? 0 : 0, "kept"]
+                      ])
                     }
               }
               counts={counts}
@@ -1051,14 +1047,18 @@ export function MaintenanceDialog({
           )}
           <div className="maintenance__body">
             {tab === "combined" && problems}
-            {tab !== "combined" && <>
-            {repoScope === undefined ? (
-              <>
+            {/* In every state: a review deletes from this repository alone. */}
+            {tab !== "combined" && repoScope !== undefined && (
+              <p className="maintenance__help">
+                <strong>{repoScope.name}</strong> only
+              </p>
+            )}
+            {tab !== "combined" && action === null && <>
+            {repoScope === undefined && (
                 <label className="maintenance__scope">
                   <input
                     type="checkbox"
                     checked={allProfiles}
-                    disabled={running}
                     onChange={(event) => {
                       setAllProfiles(event.target.checked);
                       reset();
@@ -1066,25 +1066,12 @@ export function MaintenanceDialog({
                   />{" "}
                   Include all profiles
                 </label>
-                <p className="maintenance__help">
-                  {allProfiles
-                    ? "Every known repository across all profiles."
-                    : "Every known repository in this window’s profile."}{" "}
-                  Shared object stores are processed once per scan or collection.
-                </p>
-              </>
-            ) : (
-              <p className="maintenance__help">
-                Only <strong>{repoScope.name}</strong>, from its branch list.
-              </p>
             )}
-            {taskTab === "repair" ? <p className="maintenance__help">Reconnect known worktrees after their repository moves. Files and branches stay unchanged. Missing folders remain registered; a worktree that also moved needs its new location supplied to Git.</p> : taskTab === "gc" ? (
+            {taskTab === "repair" ? <p className="maintenance__help">Reconnects worktrees to a repository that moved. Skips worktrees that moved too.</p> : taskTab === "gc" ? (
               <fieldset
                 className="maintenance__options"
-                disabled={running}
-                hidden={action !== null}
               >
-                <legend>Garbage collection options</legend>
+                <legend>Mode</legend>
                 <label>
                   <input
                     type="radio"
@@ -1094,11 +1081,7 @@ export function MaintenanceDialog({
                   />
                   <span>
                     <strong>Standard (recommended)</strong>
-                    <small>
-                      <code>git gc</code> repacks objects and expires unused
-                      history according to your Git retention settings. Start here
-                      for routine cleanup.
-                    </small>
+                    <small>Follows your Git retention settings.</small>
                   </span>
                 </label>
                 <label>
@@ -1110,11 +1093,7 @@ export function MaintenanceDialog({
                   />
                   <span>
                     <strong>Keep the largest pack</strong>
-                    <small>
-                      <code>--keep-largest-pack</code> leaves the largest pack
-                      intact to reduce repacking work. It may leave more storage
-                      in use.
-                    </small>
+                    <small>Faster, but can leave more storage in use.</small>
                   </span>
                 </label>
                 <label>
@@ -1126,11 +1105,7 @@ export function MaintenanceDialog({
                   />
                   <span>
                     <strong>Aggressive compression</strong>
-                    <small>
-                      <code>--aggressive</code> recalculates compression more
-                      thoroughly. It can take much longer and use more CPU and
-                      memory, with no guaranteed size reduction.
-                    </small>
+                    <small>Much slower, and may not save more.</small>
                   </span>
                 </label>
               </fieldset>
@@ -1138,8 +1113,6 @@ export function MaintenanceDialog({
               <>
                 <fieldset
                   className="maintenance__options"
-                  disabled={running}
-                  hidden={action !== null}
                 >
                   <legend>Finished branches</legend>
                   <label>
@@ -1153,9 +1126,8 @@ export function MaintenanceDialog({
                     <span>
                       <strong>Count a merged pull request as proof</strong>
                       <small>
-                        Finds squash and rebase merges. Offered only when the
-                        branch’s tip is the pull request’s final head commit, so
-                        nothing added after merging is lost.
+                        Finds squash and rebase merges. Skips branches with
+                        commits added after the merge.
                       </small>
                     </span>
                   </label>
@@ -1179,7 +1151,7 @@ export function MaintenanceDialog({
                         <select
                           aria-label="Age guard"
                           value={options.keepDays ?? lastKeepDays}
-                          disabled={running || options.keepDays === null}
+                          disabled={options.keepDays === null}
                           onChange={(event) =>
                             changeOptions({
                               ...options,
@@ -1196,75 +1168,22 @@ export function MaintenanceDialog({
                           ))}
                         </select>
                       </span>
-                      <small>
-                        Touched is the newest of the last commit and the last
-                        checkout. Remembered for next time.
-                      </small>
+                      <small>By last commit or checkout.</small>
                     </span>
                   </div>
                 </fieldset>
-                {action === null && (
-                  <div className="maintenance__never">
-                    <em>Never offered</em>
-                    <span>
-                      Branches that were never pushed, or have commits no merged
-                      pull request or HEAD contains
-                    </span>
-                    <span>Branches checked out in any worktree</span>
-                    <span>
-                      main, master, trunk, develop, and each remote’s default
-                      branch
-                    </span>
-                  </div>
-                )}
-                {action === null && (
-                  <p className="maintenance__help">
-                    Only local branch names are removed; nothing on a remote is
-                    deleted. Each branch is checked again at its reviewed tip just
-                    before deletion. Fetch all repos first if remote information
-                    is stale — PwrGit’s fetches prune deleted remote branches,
-                    which is what marks a branch gone.
-                  </p>
-                )}
+                <div className="maintenance__never">
+                  <em>Never deleted</em>
+                  <span>Unpushed branches, and commits not in HEAD or a merged pull request</span>
+                  <span>Branches checked out in a worktree</span>
+                  <span>main, master, trunk, develop and each remote’s default branch</span>
+                </div>
+                <p className="maintenance__help">
+                  Deletes local branches only. Fetch first if your remotes are out of date.
+                </p>
               </>
             )}
-            {taskTab === "gc" && action === null && (
-              <details className="maintenance__help">
-                <summary>What gets cleaned up?</summary>
-                <p>
-                  Pack files compress commits, file contents, and directory
-                  information. Repacking reorganizes them; pruning expires
-                  unreachable objects. Files in retained history still take space
-                  even if you deleted them in a later commit.
-                </p>
-                <p>
-                  Git normally runs some maintenance automatically. PwrGit runs
-                  collection in the foreground with up to four repositories at a
-                  time, capped at half the available CPU cores (at least one). It
-                  preserves missing-worktree registrations. It does not request
-                  immediate object pruning or force a competing collection. Your
-                  existing Git retention configuration still applies.
-                </p>
-                <p>
-                  Storage figures measure loose objects and pack files, not free
-                  disk space. Temporary repacking needs extra space; snapshots and
-                  shared blocks can delay space returning to the volume. Garbage
-                  collection does not remove local branch names.
-                </p>
-              </details>
-            )}
             </>}
-            {action?.kind === "gc" && (
-              <p className="maintenance__help">
-                {mode === "standard"
-                  ? "Standard collection"
-                  : mode === "keep-largest"
-                    ? "Keeping the largest pack"
-                    : "Aggressive compression"}
-                . Git retention settings apply; missing-worktree registrations are
-                preserved. Sizes measure object storage, not free disk space.
-              </p>
-            )}
             {tab !== "combined" && collectedFinished > 0 && !running && (
               <div className="maintenance__offer">
                 <div>
@@ -1275,8 +1194,7 @@ export function MaintenanceDialog({
                     {collectedRepos === 1 ? "repository" : "repositories"}
                   </strong>
                   <small>
-                    Their pull requests merged or their commits are already in
-                    HEAD. Garbage collection never removes branch names.
+                    Their pull requests merged, or their commits are already in HEAD.
                   </small>
                 </div>
                 <button className="modal__create" onClick={reviewCollected}>
@@ -1313,14 +1231,14 @@ export function MaintenanceDialog({
             )}
             {complete && repos.length === 0 && (
               <p className="maintenance__help">
-                No known repositories in the selected scope.
+                No repositories in this scope.
               </p>
             )}
             {scanComplete && candidates.length === 0 && (
               <p className="maintenance__help">
                 {counts.failed > 0 || summary?.cancelled
-                  ? "No eligible branches were reported by completed reviews. Resolve failures or cancellation and review again."
-                  : "No finished branches found. Fetch first if remote information is stale; each kept branch says why it was kept."}
+                  ? "No finished branches in the repositories that were reviewed."
+                  : "No finished branches. Fetch first if your remotes are out of date."}
               </p>
             )}
             <div className="maintenance__results" aria-label="Repository results">
@@ -1455,7 +1373,7 @@ export function MaintenanceDialog({
                 ref={footerFocus}
                 className="modal__cancel"
                 aria-disabled={cancelling || foreign}
-                title={foreign ? "Started in another window, which alone can cancel it." : undefined}
+                title={foreign ? "Started in another window. Cancel it there." : undefined}
                 onClick={() => void cancel()}
               >
                 <BusyLabel busy={cancelling} idle="Cancel" working="Cancelling…" />
@@ -1463,7 +1381,6 @@ export function MaintenanceDialog({
             ) : tab === "combined" ? (
               <>
                 {workflowStep === "branches" && scanComplete && <span className="maintenance__footer-lead">{selected.size} selected · {runPlan.clones ? "then clones" : runPlan.gc ? "then garbage collection" : "last step"}</span>}
-                {!scanComplete && <button ref={footerFocus} className="modal__cancel" onClick={onClose}>Close</button>}
                 {workflowStep === "branches" && scanComplete ? (
                   <>
                     <button className="modal__cancel" onClick={() => {
@@ -1477,27 +1394,18 @@ export function MaintenanceDialog({
                 ) : null}
               </>
             ) : finished ? (
-              // The job is done: running it again is secondary, and Close is
-              // the primary, last and in the CTA colour.
+              // The job is done: running it again is secondary.
               <>
-                {tab === "gc" && <button className="modal__cancel" onClick={reset}>Change options</button>}
+                {!scanComplete && <button className="modal__cancel" onClick={reset}>Change options</button>}
                 <button className="modal__cancel" onClick={() => void run(
                   taskTab === "repair" ? { kind: "repair-worktrees" }
                     : taskTab === "gc" ? { kind: "gc", mode, branchOptions: options }
                       : { kind: "scan-branches", options }
                 )}>{taskTab === "repair" ? "Repair worktree links" : taskTab === "gc" ? "Run garbage collection" : "Review again"}</button>
-                <button ref={footerFocus} className="modal__create" onClick={onClose}>Close</button>
               </>
             ) : (
               <>
-                <button
-                  ref={footerFocus}
-                  className="modal__cancel"
-                  onClick={onClose}
-                >
-                  Close
-                </button>
-                {action !== null && tab === "gc" && (
+                {action !== null && !scanComplete && (
                   <button className="modal__cancel" onClick={reset}>
                     Change options
                   </button>
@@ -1533,8 +1441,7 @@ export function MaintenanceDialog({
                           })
                         }
                       >
-                        Delete {selected.size} selected local{" "}
-                        {selected.size === 1 ? "branch" : "branches"}
+                        Delete {selected.size} {selected.size === 1 ? "branch" : "branches"}
                       </button>
                     )}
                   </>
@@ -1549,6 +1456,11 @@ export function MaintenanceDialog({
       </div>
     );
   }
+}
+
+/** "2 succeeded · 1 skipped": only the counts that are not zero. */
+function outcomeLine(counts: [number, string][]): string {
+  return counts.filter(([count]) => count > 0).map(([count, label]) => `${count} ${label}`).join(" · ");
 }
 
 /** Keep this component at module scope so updates preserve its mounted tree. */

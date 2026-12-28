@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   canonicalForgeHostList,
   comparableRoot,
@@ -13,11 +13,13 @@ import {
   type ProfileThemeOverride,
   type UpdateProfileRequest
 } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { currentPlatform } from "../../lib/platform";
 import { SettingsSegmented } from "../settings/SettingsLayout";
 import { PlusGlyph } from "../../lib/PlusGlyph";
 import { dispatch } from "../../lib/pwrgit";
 import { useModal } from "../../lib/useModal";
+import { DialogHead } from "../../lib/DialogHead";
 import {
   hoverTooltip,
   useViewportTooltip
@@ -229,6 +231,7 @@ export function ProfileModal({
     onClose();
   };
 
+  const titleId = useId();
   const modalRef = useModal<HTMLDivElement>({ onClose });
 
   return (
@@ -237,35 +240,31 @@ export function ProfileModal({
         role="dialog"
         aria-modal="true"
         tabIndex={-1}
-        className="modal modal--profile" onClick={(e) => e.stopPropagation()}>
-        <div className="modal__title">
+        aria-labelledby={titleId}
+        className="modal modal--framed modal--profile" onClick={(e) => e.stopPropagation()}>
+        <DialogHead titleId={titleId} onClose={onClose}>
           {mode === "create"
             ? "New profile"
             : `Edit ${profile?.name ?? "profile"}`}
-        </div>
+        </DialogHead>
+        <div className="modal__body">
 
         <label className="field">
           <span className="field__label">
-            Profile name{" "}
-            <span className="field__hint">
-              · a workspace label (window title, Profiles menu) — not your name
-            </span>
+            Profile name
           </span>
           <input
             className="modal__input"
             autoFocus
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Acme or Personal"
+            placeholder="Acme"
           />
         </label>
 
         <div className="field">
           <span className="field__label">
-            Window theme{" "}
-            <span className="field__hint">
-              · App setting follows General → Theme
-            </span>
+            Window theme
           </span>
           <SettingsSegmented
             aria-label="Profile color theme"
@@ -278,8 +277,7 @@ export function ProfileModal({
 
         <label className="field">
           <span className="field__label">
-            Commit email{" "}
-            <span className="field__hint">· used for commits made in PwrGit</span>
+            Commit email
           </span>
           <input
             className="modal__input"
@@ -301,9 +299,7 @@ export function ProfileModal({
         />
         {folderSync && (
           <p className="profile-modal__git-note">
-            <strong>Git outside PwrGit follows this profile.</strong>{" "}
-            {mode === "create" ? "Creating it adds" : "Saving updates"} the include PwrGit keeps in your
-            global Git config, so Terminal and coding agents in these folders commit as this email too.
+            Also updates your global Git config, so terminals and agents in these folders commit as this email.
           </p>
         )}
 
@@ -329,17 +325,14 @@ export function ProfileModal({
               className="modal__input"
               value={org}
               onChange={(e) => setOrg(e.target.value)}
-              placeholder="e.g. acme-inc"
+              placeholder="acme-inc"
             />
           </label>
         </div>
 
         <div className="field">
           <span className="field__label">
-            Forges{" "}
-            <span className="field__hint">
-              · which discovered forge hosts appear in Clone and Fork
-            </span>
+            Forges in Clone and Fork
           </span>
           <SettingsSegmented
             aria-label="Profile forge hosts"
@@ -348,14 +341,9 @@ export function ProfileModal({
             value={forgeScope}
             onChange={chooseForgeScope}
           />
-          {forgeScope === "all" ? (
-            <p className="profile-forgelist__note">
-              Uses every enabled forge from Settings → Forges.
-            </p>
-          ) : discoveredHosts.length === 0 && orphanedForgeHosts.length === 0 ? (
+          {forgeScope === "all" ? null : discoveredHosts.length === 0 && orphanedForgeHosts.length === 0 ? (
             <div className="rootlist__empty">
-              No forge hosts discovered yet. Sign in with a forge CLI or add one
-              in Settings → Forges.
+              No forges found. Add one under Settings → Forges.
             </div>
           ) : (
             <>
@@ -397,8 +385,7 @@ export function ProfileModal({
               </div>
               {selectedForgeHosts.length === 0 && (
                 <p className="profile-forgelist__note">
-                  No forges selected — Clone will only accept pasted URLs and
-                  local paths.
+                  None selected. Clone will only take URLs and local paths.
                 </p>
               )}
             </>
@@ -410,8 +397,7 @@ export function ProfileModal({
           <div className="rootlist">
             {roots.length === 0 && (
               <div className="rootlist__empty">
-                No folders yet — add the directories that hold this profile's
-                repos (each is scanned recursively).
+                No folders. Repositories in a folder’s subfolders are found too.
               </div>
             )}
             {roots.map((r) => (
@@ -441,7 +427,8 @@ export function ProfileModal({
           </button>
         </div>
 
-        {error !== null && <div className="modal__error">{error}</div>}
+        </div>
+        {error !== null && <div className="modal__error" role="alert">{error}</div>}
 
         <div className="modal__actions">
           <button className="modal__cancel" onClick={onClose}>
@@ -452,7 +439,7 @@ export function ProfileModal({
             disabled={busy || !canSave}
             onClick={() => void save()}
           >
-            {busy ? "Saving…" : mode === "create" ? "Create profile" : "Save"}
+            <BusyLabel busy={busy} idle={mode === "create" ? "Create profile" : "Save"} working="Saving…" />
           </button>
         </div>
       </div>

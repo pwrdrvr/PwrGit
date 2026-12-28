@@ -10,6 +10,7 @@ import { useModal } from "../../lib/useModal";
 import { ForkCheckoutDialog } from "./ForkCheckoutDialog";
 import { ForkRoute, splitSlug, type RouteRepo } from "./ForkRoute";
 import { GitForkIcon } from "./RepoIdentityMarks";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { CloseButton } from "../../lib/CloseButton";
 
 /** Where the dialog was opened. Only a refused push proves the original is
@@ -73,7 +74,7 @@ export function ForkTrackingRecoveryDialog({
     })().catch(() => {
       if (!active) return;
       setChecking(false);
-      setError("Could not check fork tracking. Re-check or see Logs.");
+      setError("Couldn’t check fork tracking.");
     });
     return () => { active = false; };
   }, [repo.id, repo.profileId, worktreeId, epoch]);
@@ -92,7 +93,7 @@ export function ForkTrackingRecoveryDialog({
       if (result.ok) onRepaired({ branch: offer.branch, parent: offer.parent, target });
       else setError(result.error.message);
     } catch {
-      setError("Could not repair fork tracking. Re-check or see Logs.");
+      setError("Couldn’t change the upstream.");
     } finally {
       pending.current = false;
       setBusy(false);
@@ -142,7 +143,6 @@ function ForkTrackingRecoveryPanel({
   const refused = entry.from === "push";
   const several = offer !== null && offer.targets.length > 1;
   const chosen = offer?.targets[pick] ?? offer?.targets[0];
-  const branch = offer?.branch;
   const title = offer === null || chosen === undefined
     ? "Check fork tracking"
     : refused
@@ -151,12 +151,8 @@ function ForkTrackingRecoveryPanel({
   const lead = offer === null
     ? null
     : refused
-      ? <><b>{offer.branch}</b> sends its pushes to <b>the original</b>, which your account can't write to. {several
-        ? "These forks will take them."
-        : "Your fork is already set up here, so point the branch at it."}</>
-      : <><b>{offer.branch}</b> pulls from and pushes to <b>the original</b>. {several
-        ? "Forks you can push to are set up here, and the branch uses none of them."
-        : "Your fork is set up here, but the branch doesn't use it."}</>;
+      ? <><b>{offer.branch}</b> sends its pushes to <b>the original</b>, which you can't push to.</>
+      : <><b>{offer.branch}</b> pulls from and pushes to <b>the original</b>.</>;
   const original: RouteRepo | null = offer === null
     ? null
     : { slug: offer.parent, remote: offer.upstreamRemote, role: "The original" };
@@ -167,12 +163,12 @@ function ForkTrackingRecoveryPanel({
   // No backdrop dismissal, like ForkCheckoutDialog, which this flow can hand
   // off to: a stray click past the edge would drop the fork you picked.
   return <div className="overlay-backdrop">
-    <div ref={modalRef} className="overlay-panel clone-dialog fork-checkout-dialog fork-tracking-dialog"
+    <div ref={modalRef} className="overlay-panel clone-dialog clone-dialog--framed fork-tracking-dialog"
       role="dialog" aria-modal="true" aria-label={title}>
       <div className="clone-dialog__title">
         <span className="clone-dialog__icon"><GitForkIcon size={17} /></span>
         <span><strong>{title}</strong>
-          <small>{checking ? "Checking where this branch pulls and pushes…" : `${branch ?? "This branch"} in ${repoName}`}</small></span>
+          <small>{checking ? "Checking…" : repoName}</small></span>
         <CloseButton disabled={busy} onClose={onClose} />
       </div>
       <div className="clone-dialog__body fork-tracking-dialog__body">
@@ -204,23 +200,19 @@ function ForkTrackingRecoveryPanel({
             fork={forkNode(chosen)} refused={refused} />}
           <ForkRoute phase="after" branch={offer.branch} original={original}
             fork={forkNode(chosen)} refused={refused} />
-          <p className="fork-tracking-dialog__quiet">Only {offer.branch}'s settings change. Your commits and files stay where they are, and nothing is pushed until you push.</p>
-          <details className="fork-tracking-terms">
-            <summary>In Git terms</summary>
-            <p>Sets {offer.branch}'s upstream to <code>{chosen.ref}</code>, the same as <code>git branch --set-upstream-to={chosen.ref} {offer.branch}</code>. In this checkout <code>{chosen.remote}</code> is {chosen.nameWithOwner} and <code>{offer.upstreamRemote}</code> is {offer.parent}.</p>
-          </details>
+          <p className="fork-tracking-dialog__quiet"><code>git branch --set-upstream-to={chosen.ref} {offer.branch}</code></p>
         </>}
         {!checking && offer === null && error === null && <p className="fork-tracking-dialog__lead">
-          Nothing to change: this branch no longer tracks the original, or its remotes changed. Re-check after fetching.
+          Nothing to change. This branch no longer tracks the original.
         </p>}
         {error !== null && <div className="clone-submit-error" role="alert">{error}</div>}
       </div>
       <div className="clone-dialog__foot">
         <span className="clone-dialog__spacer" />
-        <button className="modal__cancel" disabled={busy} onClick={onClose}>{offer === null && !checking ? "Close" : "Cancel"}</button>
+        {(checking || offer !== null) && <button className="modal__cancel" disabled={busy} onClick={onClose}>Cancel</button>}
         {(error !== null || (!checking && offer === null)) && <button className="modal__cancel" disabled={busy} onClick={onRecheck}>Re-check</button>}
         {offer !== null && chosen !== undefined && <button className="modal__create clone-dialog__submit" disabled={busy || checking} onClick={onApply}>
-          {busy ? "Updating…" : several ? `Use ${chosen.nameWithOwner}` : "Use my fork"}
+          <BusyLabel busy={busy} idle={several ? `Use ${chosen.nameWithOwner}` : "Use my fork"} working="Updating…" />
         </button>}
       </div>
     </div>

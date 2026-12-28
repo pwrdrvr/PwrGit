@@ -27,11 +27,11 @@ describe("the offer's words", () => {
     expect(files).toMatch(/^3,412 unchanged files in your worktrees/);
     expect(files).not.toMatch(/\d B|iB/);
   });
-  it("always says it is compatible, and never 'freed'", () => {
+  it("says what it leaves alone, and never 'freed'", () => {
     for (const offer of [{ kind: "bytes", bytes: GIB, atLeast: false }, { kind: "files", files: 900 }] as ClonesOffer[]) {
       const { title, message } = clonesOfferCopy(offer);
       expect(title).toBe("Save disk space");
-      expect(message).toContain("Fully compatible with Git and every other tool");
+      expect(message).toContain("Edited and untracked files aren’t touched.");
       expect(`${title} ${message}`).not.toMatch(/free/i);
     }
   });

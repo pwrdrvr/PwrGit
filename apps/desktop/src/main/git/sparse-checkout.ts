@@ -959,7 +959,7 @@ async function planSparseCheckoutWithStatus(
     warnings.push({
       code: "untracked_outside_cone",
       message:
-        "Untracked files outside the selected folders are kept on disk, but leaving them outside the cone forces Git to expand the sparse index.",
+        "Untracked files outside the selected folders stay on disk.",
       paths: untrackedOutside.slice(0, MAX_SAMPLE_PATHS)
     });
   }
@@ -968,7 +968,7 @@ async function planSparseCheckoutWithStatus(
     warnings.push({
       code: "legacy_non_cone_conversion",
       message:
-        "This worktree currently uses legacy non-cone sparse-checkout rules. Applying cone mode replaces those custom patterns."
+        "Replaces this worktree’s legacy non-cone patterns."
     });
   }
 
@@ -986,7 +986,7 @@ async function planSparseCheckoutWithStatus(
       warnings.push({
         code: "cone_directory_not_in_head",
         message:
-          "Some selected folders do not exist on the current branch HEAD. Git will record them in the cone definition, and their files will appear if they exist on another commit or branch.",
+          "These folders aren’t in the current commit.",
         paths: missingCones.slice(0, MAX_SAMPLE_PATHS)
       });
     }
@@ -995,7 +995,7 @@ async function planSparseCheckoutWithStatus(
   if (targetMode === "full" && restorePreservedDirtyCount > 0) {
     warnings.push({
       code: "restore_preserves_local_edits",
-      message: `This worktree has ${restorePreservedDirtyCount} local change${restorePreservedDirtyCount === 1 ? "" : "s"}. Restoring a full checkout preserves existing local edits on disk.`
+      message: `This worktree has ${restorePreservedDirtyCount} local change${restorePreservedDirtyCount === 1 ? "" : "s"}. They stay on disk.`
     });
   }
 
@@ -1017,12 +1017,12 @@ async function planSparseCheckoutWithStatus(
     if (isHugeCheckout) {
       markUnverifiedIgnoredRisk(
         "ignored_files_removed_large_checkout",
-        "Skipped full ignored-file scan to avoid a slow walk on this large checkout. Narrowing removes local gitignored files (such as .env files, caches, or build output) from disk inside hidden folders in this worktree. Tracked files stay safely in Git, but ignored files aren't stored in Git and won't come back if you restore later."
+        "This checkout is too large to scan for ignored files. Any in the removed folders, such as .env or build output, will be deleted, and Git can’t restore them."
       );
     } else if (ignoredScanFailed) {
       markUnverifiedIgnoredRisk(
         "ignored_files_scan_failed",
-        "Could not verify ignored files in folders being hidden from this worktree. Narrowing removes local gitignored files (such as .env files, caches, or build output) from disk inside those folders. Tracked files stay safely in Git, but ignored files aren't stored in Git and won't come back if you restore later."
+        "Couldn’t check for ignored files. Any in the removed folders, such as .env or build output, will be deleted, and Git can’t restore them."
       );
     } else {
       const outsideIgnored = ignoredEntries.filter((entry) =>
@@ -1041,7 +1041,7 @@ async function planSparseCheckoutWithStatus(
         if (uniqueAncestors.length > MAX_IGNORED_ANCESTOR_PROBES) {
           markUnverifiedIgnoredRisk(
             "ignored_files_probe_limit_exceeded",
-            "Too many ignored directories exist outside the selected folders to verify individually. Narrowing removes local gitignored files (such as .env files, caches, or build output) from disk inside hidden folders in this worktree. Tracked files stay safely in Git, but ignored files aren't stored in Git and won't come back if you restore later."
+            "Too many ignored folders to check. Any ignored files in the removed folders, such as .env or build output, will be deleted, and Git can’t restore them."
           );
         } else {
           const trackedAncestorsRes = await trackedDirectoriesInHead(
@@ -1053,7 +1053,7 @@ async function planSparseCheckoutWithStatus(
           if (!trackedAncestorsRes.ok) {
             markUnverifiedIgnoredRisk(
               "ignored_files_probe_failed",
-              "Could not verify which ignored folders live inside tracked folders being hidden from this worktree. Narrowing removes local gitignored files (such as .env files, caches, or build output) from disk inside hidden folders. Tracked files stay safely in Git, but ignored files aren't stored in Git and won't come back if you restore later."
+              "Couldn’t check for ignored files. Any in the removed folders, such as .env or build output, will be deleted, and Git can’t restore them."
             );
           } else {
             const trackedAncestors = trackedAncestorsRes.value;
@@ -1087,7 +1087,7 @@ async function planSparseCheckoutWithStatus(
               warnings.push({
                 code: "ignored_files_will_be_deleted",
                 message:
-                  "Local gitignored files inside hidden folders will be removed from disk in this worktree. Tracked files stay safely in Git and come back if you expand or restore a full checkout, but ignored files (such as .env, caches, or build output) aren't stored in Git and cannot be restored by Git once removed.",
+                  "Ignored files in the removed folders will be deleted, and Git can’t restore them.",
                 paths: ignoredRisk.samplePaths
               });
             }

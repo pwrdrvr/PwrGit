@@ -338,7 +338,7 @@ test("the pruner sweeps a never-browsed profile, then reclaims only ignored file
   }
   await window.getByRole("button", { name: "Find finished worktrees", exact: true }).click();
   const dialog = window.getByRole("dialog", { name: "Repository maintenance" });
-  await expect(dialog.locator(".prune__summary")).toContainText("Sweep finished", { timeout: 30_000 });
+  await expect(dialog.locator(".prune__summary")).toContainText("checked in", { timeout: 30_000 });
   await expect(dialog.locator(".prune__row")).toHaveCount(0);
   if (process.env.PWRGIT_PRUNE_SCREENSHOTS === "1") {
     await dialog.screenshot({ path: "/tmp/pwrgit-prune-protected.png" });
@@ -386,7 +386,7 @@ test("the pruner sweeps a never-browsed profile, then reclaims only ignored file
   await dialog.getByRole("button", { name: /Delete ignored files/ }).click();
   await expect(confirmDialogButton(window)).toBeVisible({ timeout: 20_000 });
   await expect(window.locator(".dialog__message")).toContainText(
-    "cannot be undone"
+    "can’t be undone"
   );
   await confirmDialogButton(window).click();
 
@@ -421,7 +421,7 @@ test("removing from the pruner confirms the count, deletes the checkout, and kee
   await window.getByRole("button", { name: "Worktrees", exact: true }).click();
   await window.getByRole("button", { name: "Find finished worktrees", exact: true }).click();
   const dialog = window.getByRole("dialog", { name: "Repository maintenance" });
-  await expect(dialog.locator(".prune__summary")).toContainText("Sweep finished", { timeout: 30_000 });
+  await expect(dialog.locator(".prune__summary")).toContainText("checked in", { timeout: 30_000 });
   await expect(dialog.locator(".prune__row")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Change", exact: true }).click();
   await expect(dialog.getByLabel("Keep worktrees touched in the last")).toBeChecked();
@@ -459,8 +459,7 @@ test("removing from the pruner confirms the count, deletes the checkout, and kee
   // "nothing happened" directly after the directory was deleted.
   const empty = dialog.locator(".prune__empty");
   await expect(empty).toContainText("Removed 1 worktree");
-  await expect(empty).not.toContainText("Nothing is safe to remove");
-  await expect(dialog.locator(".prune__count")).toHaveText("1 removed");
+  await expect(empty).not.toContainText("Nothing to remove");
   expect(existsSync(worktreePath)).toBe(false);
   // The branch and its commit survive — that is what "remove the worktree"
   // has to mean, or the confirm above is a lie.
@@ -516,10 +515,7 @@ test.describe("removing a worktree whose folder resists", () => {
       await confirmDialogButton(window).click();
 
       // The read-only cache no longer stops anything.
-      await expect(dialog.locator(".prune__count")).toHaveText(
-        stuckOnDisk ? "1 removed" : "2 removed",
-        { timeout: 40_000 }
-      );
+      await expect(dialog.locator(".prune__row")).toHaveCount(stuckOnDisk ? 1 : 0, { timeout: 40_000 });
       await expect.poll(() => existsSync(goCache), { timeout: 40_000 }).toBe(false);
       expect(box.git(repo.path, "worktree", "list")).not.toContain(goCache);
 
@@ -548,7 +544,7 @@ test.describe("removing a worktree whose folder resists", () => {
       execFileSync("chflags", ["nouchg", immutable]);
       await card.getByRole("button", { name: "Retry" }).click();
       // The alert clears when Retry starts. Wait for Git's removal result.
-      await expect(dialog.locator(".prune__count")).toHaveText("2 removed", { timeout: 40_000 });
+      await expect(dialog.locator(".prune__empty")).toContainText("Removed 2 worktrees", { timeout: 40_000 });
       await expect(dialog.getByRole("alert")).toHaveCount(0, { timeout: 40_000 });
       await expect.poll(() => existsSync(stuck), { timeout: 40_000 }).toBe(false);
       expect(box.git(repo.path, "worktree", "list")).not.toContain(stuck);
@@ -592,7 +588,7 @@ test("the pruner never offers a dirty or unmerged worktree", async () => {
   await window.getByRole("button", { name: "Worktrees", exact: true }).click();
   await window.getByRole("button", { name: "Find finished worktrees", exact: true }).click();
   const dialog = window.getByRole("dialog", { name: "Repository maintenance" });
-  await expect(dialog.locator(".prune__summary")).toContainText("Sweep finished", { timeout: 30_000 });
+  await expect(dialog.locator(".prune__summary")).toContainText("checked in", { timeout: 30_000 });
   await expect(dialog.locator(".prune__row")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Change", exact: true }).click();
   await expect(dialog.getByLabel("Keep worktrees touched in the last")).toBeChecked();
@@ -633,7 +629,7 @@ test("combined maintenance waits for Analyze, prunes, reviews gone branches, the
   }
   await dialog.getByRole("checkbox", { name: "Keep worktrees touched in the last" }).uncheck();
   await dialog.getByRole("button", { name: "Start", exact: true }).click();
-  await expect(dialog.locator(".prune__summary")).toContainText("Sweep finished");
+  await expect(dialog.locator(".prune__summary")).toContainText("checked in");
   await expect(dialog.locator(".maintenance__step.is-on")).toContainText("review · 1 finished");
   await expect(dialog.getByRole("heading", { name: "Repository maintenance" })).toBeInViewport({ ratio: 1 });
   // The newly written ignored fixtures are correctly protected until the

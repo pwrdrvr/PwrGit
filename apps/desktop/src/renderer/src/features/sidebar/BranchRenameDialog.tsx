@@ -87,11 +87,7 @@ export function BranchRenameDialog({
         aria-label={`Rename branch ${branch.name}`}
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="modal__title">Rename local branch</div>
-        <div className="modal__hint">
-          Rename {branch.name}. A configured upstream stays attached; no remote
-          branch is renamed.
-        </div>
+        <div className="modal__title">Rename {branch.name}</div>
         <input
           className="modal__input"
           autoFocus
@@ -107,8 +103,9 @@ export function BranchRenameDialog({
             if (event.key === "Enter") void submit();
           }}
         />
-        {nameError !== null && <div className="modal__error">{nameError}</div>}
-        {error !== null && <div className="modal__error">{error}</div>}
+        <div className="modal__error modal__error--line" role="alert">
+          {nameError ?? error}
+        </div>
         <div className="modal__actions">
           <button className="modal__cancel" onClick={onClose}>
             Cancel

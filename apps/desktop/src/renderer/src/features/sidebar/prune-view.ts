@@ -129,19 +129,9 @@ export function describeBytes(totals: {
  */
 export function diskSpaceNote(platform: string): string {
   if (isMacPlatform(platform)) {
-    return (
-      "The disk may not shrink by this much straight away: APFS shares file" +
-      " contents between clones, so the space returns once the last copy of" +
-      " each file is gone, and Time Machine's local snapshots hold deleted" +
-      " blocks until they expire. Removing what you are not using is still" +
-      " what frees the space — it just arrives later."
-    );
+    return "Free space can lag behind: clones and local snapshots still hold some of these files.";
   }
-  return (
-    "The disk may not shrink by this much straight away: package stores" +
-    " hard-link one file's contents into every checkout that needs it, so the" +
-    " space returns once the last copy of each file is gone."
-  );
+  return "Free space can lag behind: package stores hard-link files between checkouts.";
 }
 
 /**
@@ -158,19 +148,19 @@ export function removalConfirmMessage(
     .slice(0, 8)
     .map(
       (candidate) =>
-        `• ${candidate.repoName} · ${candidate.branch} — ${reasonDetail(candidate.reason)}`
+        `• ${candidate.repoName} · ${candidate.branch}: ${reasonDetail(candidate.reason)}`
     );
   const more =
     selected.length > lines.length ? [`…and ${selected.length - lines.length} more`] : [];
   const scope =
     totals.repos === 1 ? "1 repository" : `${totals.repos} repositories`;
   return [
-    `${totals.count} worktree${totals.count === 1 ? "" : "s"} across ${scope}, holding ${describeBytes(totals)} on disk.`,
+    `${totals.count} worktree${totals.count === 1 ? "" : "s"} across ${scope}, ${describeBytes(totals)}.`,
     "",
     ...lines,
     ...more,
     "",
-    "Their working directories are deleted. Branches and commits are kept.",
+    "Their folders are deleted. Branches and commits are kept.",
     "",
     diskSpaceNote(platform)
   ].join("\n");
@@ -192,19 +182,12 @@ export function removalConfirmMessage(
  */
 export function emptyReviewCopy(removed: SelectionTotals): string {
   if (removed.count === 0) {
-    return (
-      "Nothing is safe to remove. Worktrees with uncommitted changes," +
-      " unmerged work, or recent commits are never offered here."
-    );
+    return "Nothing to remove.";
   }
   const worktrees = `${removed.count} worktree${removed.count === 1 ? "" : "s"}`;
   const scope =
     removed.repos === 1 ? "1 repository" : `${removed.repos} repositories`;
-  return (
-    `Removed ${worktrees} across ${scope}, deleting ${describeBytes(removed)}` +
-    " of working directories. Their branches and commits are kept, and" +
-    " nothing else the sweep found is left to remove."
-  );
+  return `Removed ${worktrees} across ${scope}, ${describeBytes(removed)}. Branches and commits are kept.`;
 }
 
 /** One exclude pattern per line, which is how the field is edited. */
@@ -259,16 +242,14 @@ export function reclaimConfirmMessage(
 ): string {
   const spared =
     excludes.length === 0
-      ? "Nothing is being spared — the exclude list is empty."
-      : `Spared by your exclude list: ${excludes.join(", ")}.`;
+      ? "Nothing is kept: the pattern list is empty."
+      : `Kept: ${excludes.join(", ")}.`;
   return [
     `${totals.paths} ignored path${totals.paths === 1 ? "" : "s"} across ${totals.worktrees} worktree${
       totals.worktrees === 1 ? "" : "s"
-    }, totalling ${describeReclaimBytes(totals)}.`,
+    }, ${describeReclaimBytes(totals)}.`,
     "",
-    "Tracked files, branches and commits are untouched, and the worktrees stay usable — they will need a reinstall or rebuild.",
-    "",
-    "Ignored files have no commit behind them, so this cannot be undone.",
+    "This can’t be undone. You’ll need to reinstall or rebuild.",
     spared,
     "",
     diskSpaceNote(platform)

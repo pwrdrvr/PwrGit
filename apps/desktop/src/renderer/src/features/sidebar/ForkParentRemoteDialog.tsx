@@ -61,8 +61,7 @@ export function ForkParentRemoteDialog({
       >
         <div className="modal__title">Add fork parent · {parent}</div>
         <div className="modal__hint">
-          The name upstream is in use by {occupied?.fetchUrl}. Choose where to
-          keep it.
+          <code>upstream</code> is already {occupied?.fetchUrl}.
         </div>
         <label className="fork-parent-choice">
           <input
@@ -71,7 +70,7 @@ export function ForkParentRemoteDialog({
             checked={mode === "another"}
             onChange={() => setMode("another")}
           />
-          <span>Use another name</span>
+          <span>Add the parent under another name</span>
         </label>
         {mode === "another" && (
           <label className="refs-field">
@@ -86,18 +85,14 @@ export function ForkParentRemoteDialog({
             checked={mode === "move"}
             onChange={() => setMode("move")}
           />
-          <span>Move current upstream</span>
+          <span>Rename the current upstream</span>
         </label>
         {mode === "move" && (
           <label className="refs-field">
-            <span>Move it to</span>
+            <span>New name</span>
             <input value={moveTo} onChange={(event) => setMoveTo(event.target.value)} />
           </label>
         )}
-        <div className="modal__hint">
-          The parent will be added as {mode === "move" ? "upstream" : name.trim() || "…"}.
-          Its branches will be fetched.
-        </div>
         <div className="modal__actions">
           <button className="modal__cancel" disabled={busy} onClick={onClose}>
             Cancel

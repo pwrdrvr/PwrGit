@@ -54,7 +54,7 @@ test("hides a repository and brings it back from the sidebar and from ⌘K", asy
   await window.keyboard.press(primaryShortcut("k"));
   await window.keyboard.type("harbor-api");
   const row = window.locator(".overlay-result--hidden", { hasText: "harbor-api" });
-  await expect(row).toContainText("Return to unhide");
+  await expect(row).toContainText("Unhide");
   await window.keyboard.press("Enter");
   await expect(repoGroup(window, "harbor-api")).toBeVisible();
 });
@@ -100,7 +100,7 @@ test("removes a repository and its worktrees to the Trash after an explicit choi
   // The remote is not touched.
   expect(existsSync(repo.remotePath)).toBe(true);
 
-  await dialog.getByRole("button", { name: "Done" }).click();
+  await dialog.getByRole("button", { name: "Close" }).click();
   await expect(repoGroup(window, "harbor-api")).toHaveCount(0);
   await expect(repoGroup(window, "lantern-web")).toBeVisible();
 });

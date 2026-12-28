@@ -137,20 +137,15 @@ export const WATCH_COPY = {
   menuWatch: "Watch branch",
   menuUnwatch: "Stop watching",
   /** On a local branch's menu: what it watches is its upstream. */
-  localMenuHint: "Its upstream stays as it is",
   watchTooltip:
-    "Watch this branch to include it in Fetch and Pull from other branches. Your upstream and pins stay the same.",
+    "Watch this branch\nEvery fetch and pull includes it.",
   unwatchTooltip: (ref: string) =>
-    `Stop watching ${ref}\nFetch and Pull include this branch. Your upstream and pins stay the same.`,
+    `Stop watching ${ref}`,
   upstreamMarker: (ref: string) => `${ref} is watched`,
   bannerTitle:
-    "PwrGit fetches these on every Fetch, Pull and scheduled sync, whichever branch is focused.",
-  bannerBody:
-    "Pull can fast-forward a clean worktree that follows a watched branch. Without a worktree, only the remote tip updates. Watching leaves upstreams and pins unchanged.",
+    "Every fetch, pull and scheduled sync includes these.",
   emptyTitle: "No watched branches",
-  emptyLead: "Watch a remote branch to keep it fetched while you work on another.",
-  emptyBody:
-    "Press the eye on any remote branch in Branches or Remotes, or choose Watch branch from its menu.",
+  emptyLead: "Every sync fetches the branches you watch.",
   emptyAction: "Browse remote branches",
   noMatches: "No watched branches match this filter.",
   /** Null when the local branch has the watched branch's own name. */
@@ -158,7 +153,7 @@ export const WATCH_COPY = {
     name === null ? "Local branch, no worktree" : `Local branch ${name}, no worktree`,
   footer: (shown: number, total: number) =>
     shown === total
-      ? `${total} watched · fetched with every sync`
+      ? `${total} watched`
       : `Showing ${shown} of ${total} watched`,
   notCheckedOut: "Not checked out",
   loadFailed: "Couldn't read the watched branches",

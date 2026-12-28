@@ -156,7 +156,7 @@ export function CreateTagDialog({
               ? {}
               : { "aria-describedby": "create-tag-resolve-error" })}
             onChange={(event) => setTargetCommit(event.target.value)}
-            placeholder="HEAD, a branch, a tag, or a commit ID"
+            placeholder="HEAD"
           />
         </label>
         {/* The resolution, always on screen: the field accepts a name, the tag
@@ -176,7 +176,7 @@ export function CreateTagDialog({
           ) : resolved === null ? (
             <span className="refs-tag-resolved__pending">
               {target === ""
-                ? "Enter a commit, branch, or tag to mark."
+                ? "Enter a commit, branch or tag."
                 : "Resolving…"}
             </span>
           ) : (
@@ -212,27 +212,20 @@ export function CreateTagDialog({
             <option value="annotated">Annotated</option>
           </select>
         </label>
-        {kind === "annotated" && (
-          <label className="refs-field refs-field--message">
-            <span>Annotation</span>
-            <textarea
-              aria-label="Annotation"
-              value={message}
-              onChange={(event) => setMessage(event.target.value)}
-              placeholder="Release notes or tag message"
-            />
-          </label>
-        )}
-        <div className="modal__hint">
-          Tags are repository refs, not branches. Creating one never switches a
-          worktree. The tag is written at the commit shown above, not at the
-          name you typed — a branch that moves later leaves the tag behind.
+        {/* Always here, so picking a kind moves nothing. */}
+        <label className="refs-field refs-field--message">
+          <span>Annotation</span>
+          <textarea
+            aria-label="Annotation"
+            disabled={kind !== "annotated"}
+            value={kind === "annotated" ? message : ""}
+            onChange={(event) => setMessage(event.target.value)}
+            placeholder={kind === "annotated" ? "Release notes" : "Annotated tags only"}
+          />
+        </label>
+        <div className="modal__error modal__error--line" role="alert">
+          {error}
         </div>
-        {error !== null && (
-          <div className="modal__error" role="alert">
-            {error}
-          </div>
-        )}
         <div className="modal__actions">
           <button className="modal__cancel" onClick={onClose}>
             Cancel

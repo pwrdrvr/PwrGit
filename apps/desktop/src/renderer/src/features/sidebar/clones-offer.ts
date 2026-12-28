@@ -22,7 +22,7 @@ export function clonesOfferCopy(offer: ClonesOffer): { title: string; message: s
       : `${offer.files.toLocaleString("en-US")} unchanged ${offer.files === 1 ? "file" : "files"} in your worktrees could share disk space with their main checkouts.`;
   return {
     title: "Save disk space",
-    message: `${lead}\n\nFully compatible with Git and every other tool: files stay ordinary files, and edited or untracked ones aren’t touched.`
+    message: `${lead}\n\nEdited and untracked files aren’t touched.`
   };
 }
 

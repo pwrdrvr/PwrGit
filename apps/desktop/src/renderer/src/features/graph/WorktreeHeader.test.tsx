@@ -812,7 +812,7 @@ describe("WorktreeHeader pull progress", () => {
       operation: "pull"
     });
     expect(container.querySelector('[role="dialog"]')).not.toBeNull();
-    expect(container.textContent).toContain("Try this remote with SSH?");
+    expect(container.textContent).toContain("Use SSH for origin?");
     expect(container.textContent).toContain(recovery.sshUrl);
     expect(bridge.dispatch).not.toHaveBeenCalledWith(
       "remote:testSshRecovery",
@@ -1062,7 +1062,7 @@ describe("WorktreeHeader offers SSH when Git had no HTTPS credential", () => {
       operation: "push",
       remote: "origin"
     });
-    expect(dialog()?.textContent).toContain("Try this remote with SSH?");
+    expect(dialog()?.textContent).toContain("Use SSH for origin?");
   });
 });
 
@@ -2702,7 +2702,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
     });
     const dialog = document.querySelector(".pull-divergence");
     expect(dialog?.textContent).toContain(
-      "Then push the result to origin/main, replacing what it holds — only if it is still at 1111111."
+      "Then force-pushes origin/main if it is still at 1111111."
     );
     // The dialog is the outcome, and it is modal: no card left behind it.
     expect(card()).toBeNull();
@@ -3078,7 +3078,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
     await remount();
     await act(async () => settle());
     const chip = container.querySelector(".discovery-gh-chip");
-    expect(chip?.getAttribute("aria-label")).toContain("gh still opens pull requests on octo-labs/sparkline");
+    expect(chip?.getAttribute("aria-label")).toContain("gh opens pull requests on octo-labs/sparkline");
 
     answer(movedOnFork(), { "repo:setup": ghSetup("set", "mara/sparkline") });
     await remount();

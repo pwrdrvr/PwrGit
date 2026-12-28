@@ -38,7 +38,7 @@ test("collects all repositories and reviews stale local branches without touchin
   });
   await maintenance.hover();
   await expect(window.getByRole("tooltip")).toContainText(
-    "collect Git garbage"
+    "Repository maintenance"
   );
   await maintenance.click();
   await expect(window.getByRole("tooltip")).toHaveCount(0);
@@ -82,7 +82,7 @@ test("collects all repositories and reviews stale local branches without touchin
   await dialog
     .getByRole("button", { name: "Local branches", exact: true })
     .click();
-  await expect(dialog).toContainText("Fetch all repos first");
+  await expect(dialog).toContainText("Fetch first if your remotes are out of date");
   await dialog
     .getByRole("button", { name: "Review local branches", exact: true })
     .click();
@@ -90,11 +90,9 @@ test("collects all repositories and reviews stale local branches without touchin
   // keeps it and says so rather than offering it.
   await dialog.locator(".maintenance__quiet").getByRole("button", { name: "Show" }).click();
   await expect(dialog).toContainText("1 touched in the last 7 days");
-  // A review that found nothing is over: no dead Delete button, and Close
-  // is the primary, last (design: Maintenance Steady Height, turn 2).
-  await expect(dialog.getByRole("button", { name: /^Delete \d+ selected/ })).toHaveCount(0);
-  await expect(dialog.locator(".modal__actions button").last()).toHaveText("Close");
-  await expect(dialog.locator(".modal__actions button").last()).toHaveClass(/modal__create/);
+  // A review that found nothing is over: no dead Delete button.
+  await expect(dialog.getByRole("button", { name: /^Delete \d+ branch/ })).toHaveCount(0);
+  await expect(dialog.locator(".modal__actions button")).toHaveText(["Review again"]);
   await dialog.getByRole("button", { name: "Change", exact: true }).click();
   await dialog
     .getByRole("checkbox", { name: "Keep branches touched in the last" })
@@ -112,7 +110,7 @@ test("collects all repositories and reviews stale local branches without touchin
     path: testInfo.outputPath("maintenance-branches.png")
   });
   await dialog
-    .getByRole("button", { name: "Delete 1 selected local branch" })
+    .getByRole("button", { name: "Delete 1 branch" })
     .click();
   await expect(dialog).toContainText("1 local branch deleted; 0 retained");
   await expect(
@@ -273,7 +271,7 @@ for (const [width, height] of [
     });
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(dialog.getByRole("status")).toContainText(
-      "Stopping after active repository operations"
+      "Stopping after the current repositories"
     );
     expect(await geometry()).toEqual(running);
     await fixture.evaluate((f) => f.finish());

@@ -334,18 +334,11 @@ export function RepoWorktreeTable({
       )}
       {status === "finished" && worktrees.length > 0 && (
         <div className="refs-worktree-foot">
-          <span>
-            Clean, and done with: its PR merged or closed, its upstream gone,
-            or already in the default branch.
-          </span>
+          <span>Clean, with a closed PR, a deleted upstream or merged commits.</span>
           {onPruneWorktrees !== undefined && (
             <button
               type="button"
               className="refs-action"
-              {...hoverTooltip(
-                tip,
-                "Opens Maintenance › Prune worktrees for this profile. Nothing is ticked until you tick it."
-              )}
               onClick={() => {
                 tip.hide();
                 onPruneWorktrees();

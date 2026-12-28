@@ -498,7 +498,7 @@ export function RepoRefsSections({
       // work), then behind, and ahead last, the one that says push.
       data-rank={FOLD_RANK[status]}
       aria-label={`Show ${description}`}
-      {...hoverTooltip(tip, `${description} — show them`)}
+      {...hoverTooltip(tip, `Show ${description}`)}
       onClick={(event) => {
         event.stopPropagation();
         setBrowser("branches", status);
@@ -533,7 +533,7 @@ export function RepoRefsSections({
       data-fold={step}
       // Contains the visible "+2" (SC 2.5.3), then what it stands for.
       aria-label={`+${folded.length} more: ${folded.join(", ")}. Show branches`}
-      {...hoverTooltip(tip, `${folded.join(" · ")} — show branches`)}
+      {...hoverTooltip(tip, folded.join(" · "))}
       onClick={(event) => {
         event.stopPropagation();
         tip.hide();
@@ -612,7 +612,7 @@ export function RepoRefsSections({
       className="ref-mini-action ref-mini-action--switch"
       aria-label={
         focusedWorktree === null
-          ? `Switch to ${branchName} — unavailable, nothing in this repository is the working target`
+          ? `Switch to ${branchName}, unavailable: no worktree selected`
           : `Switch ${lastSegment(focusedWorktree.path)} to ${branchName}`
       }
       {...hoverTooltip(
@@ -827,11 +827,7 @@ export function RepoRefsSections({
                     <CopyTarget
                       value={branch.name}
                       label={`Copy branch name ${branch.name}`}
-                      hint={`${branch.name}\nCopy branch name${
-                        state === "current"
-                          ? ""
-                          : "\nDouble-click to work on this branch"
-                      }`}
+                      hint={`${branch.name}\nCopy branch name`}
                       className="ref-branch-row__name refs-copyable-name copyable"
                       // The row activates on double-click, and `dblclick`
                       // bubbles past this handler's stopPropagation — without
@@ -980,8 +976,7 @@ export function RepoRefsSections({
                       tip,
                       `${moved.remote} moved ${tag.name}\n` +
                         `Local: ${tag.targetId.slice(0, 12)}\n` +
-                        `${moved.remote}: ${moved.targetId.slice(0, 12)}\n` +
-                        `Click to take ${moved.remote}'s. Keep local is in Review.`
+                        `${moved.remote}: ${moved.targetId.slice(0, 12)}`
                     )}
                     onClick={(event) => {
                       event.stopPropagation();
@@ -1009,13 +1004,13 @@ export function RepoRefsSections({
                     aria-label={
                       tag.targetType === "commit"
                         ? `Locate tag ${tag.name} in lineage`
-                        : `Locate tag ${tag.name} in lineage — unavailable, this tag points at a ${tag.targetType}, not a commit`
+                        : `Locate tag ${tag.name} in lineage, unavailable: points at a ${tag.targetType}`
                     }
                     {...hoverTooltip(
                       tip,
                       tag.targetType === "commit"
                         ? "Locate tag in lineage"
-                        : `This tag points at a ${tag.targetType}, not a commit`
+                        : `Points at a ${tag.targetType}, not a commit`
                     )}
                     disabled={tag.targetType !== "commit"}
                     onClick={(event) => {
@@ -1219,7 +1214,7 @@ export function RepoRefsSections({
                           ? "default"
                           : remote.name === "upstream"
                             ? "upstream"
-                            : `${remote.branchCount} refs`}
+                            : `${remote.branchCount} ${remote.branchCount === 1 ? "branch" : "branches"}`}
                       </small>
                     </button>
                     {/* Per remote, because the repo row above can only
@@ -1246,12 +1241,12 @@ export function RepoRefsSections({
                         // button, so this is where the fact is said out loud.
                         aria-label={
                           forkOffer.urgent
-                            ? `You can't push to ${forkOffer.nameWithOwner}. Fork it and point origin at your fork`
+                            ? `You can’t push to ${forkOffer.nameWithOwner}. Fork it and point origin at your fork`
                             : `Fork ${forkOffer.nameWithOwner} and point origin at your fork`
                         }
                         {...hoverTooltip(
                           tip,
-                          `Fork ${forkOffer.nameWithOwner} — origin moves to your copy, the original is kept as upstream`
+                          `Fork ${forkOffer.nameWithOwner}\norigin becomes your fork, the original becomes upstream`
                         )}
                         onClick={(event) => {
                           event.stopPropagation();
@@ -1436,7 +1431,7 @@ export function RepoRefsSections({
             })}
             {error !== null && <div className="ref-section__error">{error}</div>}
             {refs !== null && refs.remotes.length === 0 && (
-              <div className="ref-section__empty">No remotes configured.</div>
+              <div className="ref-section__empty">No remotes.</div>
             )}
             {refs !== null && (
               <button

@@ -91,7 +91,7 @@ const WORKTREE_MIME = "application/x-pwrgit-worktree";
 const NO_MOVE_ROOM = { up: false, down: false } as const;
 
 const REFRESH_WORKTREES_TOOLTIP =
-  "Refresh this list — re-read Git for worktrees added, removed, or switched outside PwrGit (does not fetch)";
+  "Refresh worktrees";
 
 const FOCUS_REASON_COPY: Record<
   FocusReason,
@@ -99,27 +99,27 @@ const FOCUS_REASON_COPY: Record<
 > = {
   current: {
     short: "Current",
-    description: "focused because this repo contains the current worktree"
+    description: "focused: has the current worktree"
   },
   pinned: {
     short: "Pinned",
-    description: "focused because this repo or one of its worktrees is pinned"
+    description: "focused: pinned, or a worktree of it is"
   },
   viewed: {
     short: "Viewed",
-    description: `focused because one of its worktrees was viewed in the last ${RECENT_DAYS} days`
+    description: `focused: viewed in the last ${RECENT_DAYS} days`
   },
   authored: {
     short: "Yours",
-    description: `focused because you committed here in the last ${RECENT_DAYS} days`
+    description: `focused: you committed here in the last ${RECENT_DAYS} days`
   },
   changed: {
     short: "Changes",
-    description: "focused because a worktree has local or unpushed changes"
+    description: "focused: has local or unpushed changes"
   },
   recent: {
     short: "30d",
-    description: "focused because a worktree branch has a commit from the last 30 days"
+    description: "focused: has a commit from the last 30 days"
   }
 };
 
@@ -530,16 +530,16 @@ export function RepoRow({
       : ghostAbove
         ? {
             tag: "↓ Other",
-            tip: `In ${worktreesLabel}, which is closed. Shown because you're on it; pin it to keep it here.`
+            tip: `In ${worktreesLabel}. Pin it to keep it here.`
           }
         : isFinishedWorktree(ghostWorktree, now)
           ? {
               tag: "Finished",
-              tip: `Finished, so it is not in the ${WORKTREE_SLICE}. Shown because you're on it; pin it to keep it here.`
+              tip: "Finished. Pin it to keep it here."
             }
           : {
               tag: "In flight",
-              tip: `Below the first ${WORKTREE_SLICE} in this order. Shown because you're on it; pin it to keep it here.`
+              tip: `Not in the first ${WORKTREE_SLICE}. Pin it to keep it here.`
             };
   // The arrow keys walk the rows in the order they are drawn, ghost included.
   const displayIds = [
@@ -788,9 +788,9 @@ export function RepoRow({
   const pinLabel = repo.pinned
     ? "Unpin repo"
     : pinSource === "worktree"
-      ? "Pin repo (currently listed because a worktree is pinned)"
+      ? "Pin repo (a worktree is pinned)"
       : pinSource === "branch"
-        ? "Pin repo (currently listed because a branch is pinned)"
+        ? "Pin repo (a branch is pinned)"
         : "Pin repo";
 
   // A treeitem owns its children by DOM nesting, but the worktree section is a
@@ -916,13 +916,13 @@ export function RepoRow({
             aria-hidden="true"
             {...hoverTooltip(
               tip,
-              `Drag to reorder — or ${shortcutLabel(
+              `Reorder (${shortcutLabel(
                 { key: "ArrowUp", shift: true },
                 platform
               )} / ${shortcutLabel(
                 { key: "ArrowDown", shift: true },
                 platform
-              )} from the keyboard`
+              )})`
             )}
           >
             <svg width="9" height="14" viewBox="0 0 9 14" fill="currentColor">
@@ -1277,8 +1277,8 @@ export function RepoRow({
                   }}
                   aria-label={`${
                     SORT_LABEL[customOrder !== undefined ? "custom" : sort]
-                  } — cycle worktree sort order`}
-                  {...hoverTooltip(tip, "Cycle worktree sort")}
+                  }, change worktree sort`}
+                  {...hoverTooltip(tip, "Change worktree sort")}
                 >
                   {SORT_LABEL[customOrder !== undefined ? "custom" : sort]}
                 </button>
@@ -1305,7 +1305,7 @@ export function RepoRow({
                       aria-label={`Finished ${otherSlice.finished.length}, review…`}
                       {...hoverTooltip(
                         tip,
-                        "Clean, and done with: its PR merged or closed, its upstream gone, or already in the default branch"
+                        "Clean, with a closed PR, a deleted upstream or merged commits"
                       )}
                       onClick={(event) => {
                         event.stopPropagation();

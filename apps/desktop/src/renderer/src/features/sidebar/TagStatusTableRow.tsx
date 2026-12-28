@@ -1,4 +1,5 @@
 import type { TagStatusRow, TagSummary } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { copyText } from "../../lib/copyText";
 import { LocateGlyph } from "../../lib/LocateGlyph";
 import { TagGlyph } from "../../lib/TagGlyph";
@@ -96,14 +97,14 @@ export function TagStatusTableRow({
         aria-label={
           local.targetType === "commit"
             ? `Locate tag ${local.name} in lineage`
-            : `Locate tag ${local.name} in lineage — unavailable, this tag points at a ${local.targetType}, not a commit`
+            : `Locate tag ${local.name} in lineage, unavailable: points at a ${local.targetType}`
         }
         disabled={local.targetType !== "commit"}
         {...hoverTooltip(
           tip,
           local.targetType === "commit"
             ? "Locate tag in lineage"
-            : `This tag points at a ${local.targetType}, not a commit`
+            : `Points at a ${local.targetType}, not a commit`
         )}
         onClick={() => onLocate(local)}
       >
@@ -130,19 +131,19 @@ export function TagStatusTableRow({
         aria-busy={busy}
         aria-disabled={adopting !== null}
         aria-label={`Take ${remote}'s ${row.name}`}
-        {...hoverTooltip(tip, `Replace local ${row.name} with ${remote}'s value; the current one is kept`)}
+        {...hoverTooltip(tip, `Replace local ${row.name}. The current one is kept.`)}
         onClick={() => {
           if (adopting === null) onAdopt(row);
         }}
       >
-        {busy ? "Taking…" : `Take ${remote}'s`}
+        <BusyLabel busy={busy} idle={`Take ${remote}'s`} working="Taking…" />
       </button>
     );
     secondary = (
       <button
         className="refs-row-action refs-row-action--quiet"
         aria-label={`Keep local ${row.name}`}
-        {...hoverTooltip(tip, `Stop asking until ${remote}'s ${row.name} or yours changes`)}
+        {...hoverTooltip(tip, `Don’t ask again until either changes`)}
         onClick={() => onKeep(row, true)}
       >
         Keep local
@@ -158,14 +159,14 @@ export function TagStatusTableRow({
         {...hoverTooltip(
           tip,
           published?.available === true
-            ? "Its commit is here; this adds the tag"
-            : "Its commit is not here; this fetches the tag and its history"
+            ? "Add this tag"
+            : "Fetch this tag and its history"
         )}
         onClick={() => {
           if (adopting === null) onAdopt(row);
         }}
       >
-        {busy ? "Downloading…" : published?.available === true ? "Download" : "Download…"}
+        <BusyLabel busy={busy} idle={published?.available === true ? "Download" : "Download…"} working="Downloading…" />
       </button>
     );
   }
@@ -239,7 +240,10 @@ export function TagStatusTableRow({
           </>
         ) : local !== null ? (
           <>
-            <span className="refs-tag-object__type">{local.targetType}</span>
+            {/* A tag marks a commit; only the exception says what it marks. */}
+            {local.targetType !== "commit" && (
+              <span className="refs-tag-object__type">{local.targetType}</span>
+            )}
             <CopyTarget
               value={local.targetId}
               label={`Copy tag target ${local.targetId}`}
@@ -270,24 +274,19 @@ export function TagStatusTableRow({
       <div className="refs-tag-annotation">
         {local?.annotation !== undefined ? (
           <>
-            <strong>{local.annotation.subject || "Annotated tag"}</strong>
+            <strong
+              {...(local.annotation.body === undefined
+                ? {}
+                : hoverTooltip(tip, local.annotation.body))}
+            >
+              {local.annotation.subject || "No message"}
+            </strong>
             <small>
               {local.annotation.taggerName ?? "Unknown tagger"}
               {local.annotation.taggedAt === undefined ? "" : ` · ${shortWhen(local.annotation.taggedAt, now)}`}
             </small>
-            {local.annotation.body !== undefined && (
-              <small {...hoverTooltip(tip, local.annotation.body)}>{local.annotation.body}</small>
-            )}
           </>
-        ) : local === null ? (
-          <small>
-            {published?.available === true
-              ? "Its commit is here; the tag is not"
-              : "Message not downloaded yet"}
-          </small>
-        ) : (
-          <span className="refs-table__muted">—</span>
-        )}
+        ) : null}
       </div>
       <RefRowActions
         primary={primary}

@@ -22,6 +22,7 @@ import {
 import { forkCheckoutAction, forkCheckoutLead } from "./fork-checkout-dialog";
 import { ForkRemotePlan } from "./ForkRemotePlan";
 import { GitForkIcon } from "./RepoIdentityMarks";
+import { BusyLabel, SteadyLabel } from "../../lib/BusyLabel";
 import { CloseButton } from "../../lib/CloseButton";
 
 /**
@@ -105,7 +106,7 @@ export function ForkCheckoutDialog({
    * same thing.
    *
    * `addUpstream` is deliberately not part of it. Folding the checkbox in here
-   * makes unchecking "Keep the original" drop the query and re-run the whole
+   * makes unchecking "Keep it as upstream" drop the query and re-run the whole
    * preflight — forge round trips spent re-answering a question about the
    * fork, which a checkbox about a remote cannot change.
    */
@@ -265,12 +266,11 @@ export function ForkCheckoutDialog({
   return (
     // A click on the backdrop does nothing: this is a form, and closing it
     // throws away what was typed. A stray click past the panel's edge is
-    // easy, so only Close, the footer's Not now (Cancel while a fork runs)
-    // and Escape leave.
+    // easy, so only Close, Cancel and Escape leave.
     <div className="overlay-backdrop clone-backdrop">
       <div
         ref={modalRef}
-        className="overlay-panel clone-dialog fork-checkout-dialog"
+        className="overlay-panel clone-dialog clone-dialog--framed fork-checkout-dialog"
         role="dialog"
         aria-modal="true"
         aria-label={`Fork ${repoName}`}
@@ -283,7 +283,7 @@ export function ForkCheckoutDialog({
             <strong>Fork {repoName}</strong>
             <small>
               {preflight === null
-                ? "Reading this checkout's origin…"
+                ? "Reading origin…"
                 : forkCheckoutLead(preflight)}
             </small>
           </span>
@@ -305,10 +305,7 @@ export function ForkCheckoutDialog({
               <GitForkIcon size={14} />
               <span>
                 <strong>{preflight?.fork.existing?.nameWithOwner}</strong>
-                <small>
-                  Your fork already exists — nothing new is created, this
-                  checkout is pointed at it.
-                </small>
+                <small>You already have this fork.</small>
               </span>
             </div>
           )}
@@ -318,9 +315,6 @@ export function ForkCheckoutDialog({
             <section className="clone-section">
               <label className="clone-label" htmlFor="fork-checkout-name">
                 Fork into
-                <span className="clone-label__hint">
-                  accounts you can create repositories in
-                </span>
               </label>
               <div className="clone-protocols">
                 {targets.map((owner) => (
@@ -341,7 +335,7 @@ export function ForkCheckoutDialog({
                   <div className="clone-empty">
                     {checking
                       ? "Loading accounts…"
-                      : "Sign in to this forge to choose a fork target."}
+                      : "Sign in to this forge to choose an account."}
                   </div>
                 )}
               </div>
@@ -368,10 +362,10 @@ export function ForkCheckoutDialog({
             </section>
           )}
 
-          {/* ── Keep the original ──────────────────────────────── */}
+          {/* ── Options ──────────────────────────────── */}
           {action.kind !== "blocked" && (
             <section className="clone-section">
-              <div className="clone-label">Keep the original</div>
+              <div className="clone-label">Options</div>
               <div className="fork-options">
                 {offerScope && <ForkBranchOption checked={defaultBranchOnly} disabled={busy} onChange={setDefaultBranchOnly} />}
                 <label className={`fork-option${addUpstream ? " is-on" : ""}`}>
@@ -386,20 +380,12 @@ export function ForkCheckoutDialog({
                       Keep it as{" "}
                       <code>{preflight?.upstreamRemote.name ?? "upstream"}</code>
                     </strong>
-                    <small>
-                      Fetch and rebase on the original without leaving PwrGit.
-                      Turn this off and this checkout forgets where it came
-                      from.
-                    </small>
+                    <small>Off removes the original from this checkout’s remotes.</small>
                   </span>
                 </label>
 
                 {addUpstream && needsUpstreamChoice(preflight?.fork ?? null) && (
                   <div className="fork-upstream">
-                    <div className="fork-upstream__lead">
-                      {preflight?.origin.nameWithOwner} is itself a fork — which
-                      repository should the remote point at?
-                    </div>
                     {preflight?.fork.upstreamChoices.map((choice, index) => (
                       <label
                         key={choice.nameWithOwner}
@@ -418,7 +404,7 @@ export function ForkCheckoutDialog({
                           <strong>{choice.nameWithOwner}</strong>
                           <small>
                             {index === 0
-                              ? "root repository — the usual answer"
+                              ? "root of the fork network"
                               : index ===
                                   preflight.fork.upstreamChoices.length - 1
                                 ? "where this checkout came from"
@@ -487,13 +473,10 @@ export function ForkCheckoutDialog({
             disabled={canceling || progress?.phase === "indexing"}
             onClick={() => void cancel()}
           >
-            {canceling
-              ? "Canceling…"
-              : progress?.phase === "indexing"
-                ? "Finishing…"
-                : busy
-                  ? "Cancel"
-                  : "Not now"}
+            <SteadyLabel
+              text={canceling ? "Canceling…" : progress?.phase === "indexing" ? "Finishing…" : "Cancel"}
+              options={["Cancel", "Canceling…", "Finishing…"]}
+            />
           </button>
           <button
             type="button"
@@ -501,9 +484,7 @@ export function ForkCheckoutDialog({
             disabled={submitDisabled}
             onClick={() => void submit()}
           >
-            {busy
-              ? `${FORK_PROGRESS_LABELS[progress?.phase ?? "starting"]}…`
-              : action.label}
+            <BusyLabel busy={busy} idle={action.label} working="Forking…" />
           </button>
         </div>
       </div>

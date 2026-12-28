@@ -194,10 +194,10 @@ test("browses, creates, deletes, and explicitly reviews remote tag actions", asy
   await expect(candidate).toBeVisible();
   await candidate.getByRole("button", { name: "Remote…" }).click();
   let remote = window.getByRole("dialog", {
-    name: "Manage remote tag candidate/2.0"
+    name: "Push or delete candidate/2.0"
   });
-  await remote.getByRole("button", { name: "Review action" }).click();
-  await expect(remote).toContainText("requires it to remain absent", {
+  await remote.getByRole("button", { name: "Review", exact: true }).click();
+  await expect(remote).toContainText("remote object absent", {
     timeout: 20_000
   });
   await remote.getByRole("button", { name: "Push tag" }).click();
@@ -219,13 +219,13 @@ test("browses, creates, deletes, and explicitly reviews remote tag actions", asy
   // remote-object review and exact leased confirmation.
   await candidate.getByRole("button", { name: "Remote…" }).click();
   remote = window.getByRole("dialog", {
-    name: "Manage remote tag candidate/2.0"
+    name: "Push or delete candidate/2.0"
   });
   await remote
     .getByRole("combobox", { name: "Remote tag action" })
     .selectOption("delete");
-  await remote.getByRole("button", { name: "Review action" }).click();
-  await expect(remote).toContainText("remain exactly the object shown", {
+  await remote.getByRole("button", { name: "Review", exact: true }).click();
+  await expect(remote).toContainText("removing", {
     timeout: 20_000
   });
   await remote.getByRole("button", { name: "Delete remote tag" }).click();
@@ -329,7 +329,7 @@ test("locates old tags across repositories and keeps one prominent chip", async 
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await expect(
     block.getByRole("button", {
-      name: "Locate tag source-tree in lineage — unavailable, this tag points at a tree, not a commit"
+      name: "Locate tag source-tree in lineage, unavailable: points at a tree"
     })
   ).toBeDisabled();
   await block.getByRole("button", { name: "Locate tag v2.10.0 in lineage", exact: true }).click();

@@ -13,6 +13,7 @@ import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
 import { showInfoToast } from "../../lib/toast";
 import { useModal } from "../../lib/useModal";
+import { DialogHead } from "../../lib/DialogHead";
 import type { SparseCheckoutWorktree } from "./sparse-checkout";
 
 type Step = "configure" | "review";
@@ -252,7 +253,7 @@ export function SparseCheckoutDialog({
     const normalized = normalizeConeDirectory(trimmed);
     if (normalized === null) {
       setManualError(
-        "Enter a repo-relative folder path using forward slashes (no .., backslashes, or .git)."
+        "Enter a folder path inside the repository, with forward slashes."
       );
       return;
     }
@@ -376,7 +377,7 @@ export function SparseCheckoutDialog({
           style={{ paddingLeft: `${depth * 16 + 10}px` }}
         >
           {depth === 0 && query.length > 0
-            ? "No matching top-level folders. You can also type a nested path above."
+            ? "No matching top-level folders."
             : "No subfolders."}
         </div>
       );
@@ -430,7 +431,7 @@ export function SparseCheckoutDialog({
             className="sparse-tree__note"
             style={{ paddingLeft: `${depth * 16 + 10}px` }}
           >
-            Showing {node.entries.length} of {node.total} folders. Add a nested path directly above to select one not listed.
+            Showing {node.entries.length} of {node.total} folders. Add others by path.
           </div>
         )}
       </>
@@ -456,65 +457,52 @@ export function SparseCheckoutDialog({
     >
       <div
         ref={modalRef}
-        className="modal sparse-dialog"
+        className="modal modal--framed sparse-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby="sparse-dialog-title"
         tabIndex={-1}
       >
-        <div className="sparse-dialog__head">
-          <div className="sparse-dialog__title-row">
-            <h2 id="sparse-dialog-title" className="modal__title">
-              Sparse checkout
-            </h2>
+        <DialogHead
+          titleId="sparse-dialog-title"
+          onClose={safeClose}
+          locked={busy === "apply"}
+        >
+          Sparse checkout
+        </DialogHead>
+
+        <div className="modal__body sparse-dialog__body">
+          <div className="sparse-dialog__subject">
+            <span className="sparse-dialog__where">
+              {repoName ? `${repoName} · ` : ""}
+              <strong>{worktree.branch}</strong> · this worktree only
+              <span className="sparse-dialog__path selectable">{worktree.path}</span>
+            </span>
             {badge !== null && (
               <span className={`sparse-badge sparse-badge--${badge.tone}`}>
                 {badge.label}
               </span>
             )}
           </div>
-          <div className="sparse-dialog__subject">
-            <span>
-              {repoName ? `${repoName} · ` : ""}
-              <strong>{worktree.branch}</strong>
-              {worktree.isPrimary ? " (primary)" : " (linked worktree)"}
-            </span>
-            <span className="sparse-dialog__path selectable">{worktree.path}</span>
-          </div>
-        </div>
-
-        <div className="sparse-dialog__body">
           {busy === "inspect" && status === null && (
             <div className="sparse-dialog__loading" role="status">
-              Inspecting worktree sparse-checkout settings…
+              Reading sparse checkout…
             </div>
           )}
 
           {status !== null && step === "configure" && (
             <>
-              <div className="sparse-callout sparse-callout--info">
-                <strong>Scoped to this worktree.</strong>{" "}
-                {status.siblingWorktreeCount > 0
-                  ? `${status.siblingWorktreeCount} other worktree${status.siblingWorktreeCount === 1 ? "" : "s"} in this repository will not be modified.`
-                  : "Changes are stored in per-worktree Git config and affect only this checkout."}
-              </div>
-
               {status.cost.level === "large" && (
                 <div className="sparse-callout sparse-callout--warn" role="note">
-                  <strong>Large checkout detected</strong>
-                  {costSummary ? ` (${costSummary})` : ""}. Narrowing this
-                  worktree to the folders you actively edit removes unselected
-                  tracked folders from disk and enables Git&apos;s sparse index,
-                  making status and switches dramatically faster. You can expand
-                  folders or restore a full checkout anytime.
+                  <strong>Large checkout</strong>
+                  {costSummary ? ` (${costSummary})` : ""}. Fewer folders make
+                  status and switching faster.
                 </div>
               )}
 
               {status.mode === "non_cone" && (
                 <div className="sparse-callout sparse-callout--warn" role="note">
-                  <strong>Legacy non-cone rules active.</strong> PwrGit will not
-                  convert these automatically. Choose folders below to replace
-                  them with cone mode, or restore a full checkout.
+                  <strong>Legacy non-cone rules.</strong> Selecting folders replaces them.
                   {status.legacyPatterns.length > 0 && (
                     <pre className="sparse-patterns selectable">
                       {status.legacyPatterns.slice(0, 20).join("\n")}
@@ -526,6 +514,7 @@ export function SparseCheckoutDialog({
                 </div>
               )}
 
+              {status.mode !== "full" && (
               <div className="sparse-goal-row" role="radiogroup" aria-label="Checkout scope">
                 <label
                   className={`sparse-goal-card${goal === "cone" ? " is-selected" : ""}`}
@@ -538,15 +527,14 @@ export function SparseCheckoutDialog({
                   />
                   <div>
                     <div className="sparse-goal-card__title">
-                      Narrow to selected folders (cone mode)
+                      Selected folders
                     </div>
                     <div className="sparse-goal-card__detail">
-                      Keep repository root files and chosen whole directory cones.
+                      Root files and the folders you pick
                     </div>
                   </div>
                 </label>
 
-                {status.mode !== "full" && (
                   <label
                     className={`sparse-goal-card${goal === "full" ? " is-selected" : ""}`}
                   >
@@ -558,15 +546,15 @@ export function SparseCheckoutDialog({
                     />
                     <div>
                       <div className="sparse-goal-card__title">
-                        Restore full checkout
+                        Full checkout
                       </div>
                       <div className="sparse-goal-card__detail">
-                        Materialize all tracked folders in this worktree and disable sparse checkout here.
+                        Every tracked folder
                       </div>
                     </div>
                   </label>
-                )}
               </div>
+              )}
 
               {goal === "cone" && (
                 <div className="sparse-picker">
@@ -585,7 +573,7 @@ export function SparseCheckoutDialog({
                           addManualPath();
                         }
                       }}
-                      placeholder="Add folder path (e.g. manifests/p/PwrDrvr)"
+                      placeholder="packages/core"
                       aria-label="Add folder path"
                     />
                     <button
@@ -602,11 +590,11 @@ export function SparseCheckoutDialog({
 
                   <div className="sparse-selected">
                     <div className="sparse-selected__head">
-                      Selected cones ({canonical.cones.length === 0 ? "root files only" : canonical.cones.length})
+                      Selected folders ({canonical.cones.length})
                     </div>
                     {canonical.cones.length === 0 ? (
                       <div className="sparse-selected__empty">
-                        No subdirectories selected — only repository root files will be checked out.
+                        Root files only
                       </div>
                     ) : (
                       <div className="sparse-pills">
@@ -629,20 +617,20 @@ export function SparseCheckoutDialog({
 
                   <div className="sparse-tree-box">
                     <div className="sparse-tree-box__head">
-                      <span>Browse folders from HEAD</span>
+                      <span>Folders</span>
                       <input
                         type="search"
                         className="sparse-tree-box__filter"
                         value={filterText}
                         onChange={(e) => setFilterText(e.target.value)}
-                        placeholder="Filter top-level…"
+                        placeholder="Filter"
                         aria-label="Filter top-level folders"
                       />
                     </div>
                     <div className="sparse-tree" role="tree" aria-label="Repository folders">
                       {status.head === null ? (
                         <div className="sparse-tree__note">
-                          This repository has no commits yet. Add folder paths manually above.
+                          No commits yet. Add folders by path.
                         </div>
                       ) : (
                         renderDirList("", 0)
@@ -658,10 +646,8 @@ export function SparseCheckoutDialog({
                       onChange={(e) => setUseSparseIndex(e.target.checked)}
                     />
                     <span>
-                      Use Git sparse index
-                      {!status.sparseIndexSupported
-                        ? " (not supported by active Git runtime)"
-                        : " (recommended for large repositories)"}
+                      Use Git’s sparse index
+                      {!status.sparseIndexSupported ? " (needs a newer Git)" : ""}
                     </span>
                   </label>
                 </div>
@@ -676,17 +662,17 @@ export function SparseCheckoutDialog({
                   <span className="sparse-review__label">Change</span>
                   <span>
                     {plan.targetMode === "full"
-                      ? `${plan.currentMode === "non_cone" ? "Legacy sparse" : "Sparse cone"} → Full checkout`
+                      ? `${plan.currentMode === "non_cone" ? "Legacy rules" : "Selected folders"} → Full checkout`
                       : plan.currentMode === "full"
-                        ? "Full checkout → Cone mode"
+                        ? "Full checkout → Selected folders"
                         : plan.currentMode === "non_cone"
-                          ? "Legacy non-cone → Cone mode"
-                          : "Update cone folders"}
+                          ? "Legacy rules → Selected folders"
+                          : "Update folders"}
                   </span>
                 </div>
                 {plan.targetMode === "cone" && (
                   <div className="sparse-review__row">
-                    <span className="sparse-review__label">Target cones</span>
+                    <span className="sparse-review__label">Folders</span>
                     <span className="selectable">
                       {plan.targetCones.length === 0
                         ? "Root files only"
@@ -710,9 +696,9 @@ export function SparseCheckoutDialog({
                   <span className="sparse-review__label">Sparse index</span>
                   <span>
                     {plan.targetMode === "full"
-                      ? "Disabled on full checkout"
+                      ? "Off"
                       : plan.willUseSparseIndex
-                        ? "Enabled"
+                        ? "On"
                         : "Off"}
                   </span>
                 </div>
@@ -720,7 +706,7 @@ export function SparseCheckoutDialog({
 
               {plan.isNoOp && (
                 <div className="sparse-callout sparse-callout--info">
-                  This worktree already matches the selected configuration.
+                  Nothing to change.
                 </div>
               )}
 
@@ -730,7 +716,7 @@ export function SparseCheckoutDialog({
                   className="sparse-callout sparse-callout--danger"
                   role="alert"
                 >
-                  <strong>Blocked:</strong> {blocker.message}
+                  {blocker.message}
                   {blocker.paths !== undefined && blocker.paths.length > 0 && (
                     <ul className="sparse-path-list selectable">
                       {blocker.paths.slice(0, 12).map((path) => (
@@ -741,7 +727,7 @@ export function SparseCheckoutDialog({
                 </div>
               ))}
 
-              {plan.warnings.map((warning) => (
+              {plan.warnings.filter((warning) => warning.code !== "legacy_non_cone_conversion").map((warning) => (
                 <div
                   key={warning.code}
                   className="sparse-callout sparse-callout--warn"
@@ -766,7 +752,7 @@ export function SparseCheckoutDialog({
                     onChange={(e) => setConfirmLegacy(e.target.checked)}
                   />
                   <span>
-                    I want to replace this worktree&apos;s legacy non-cone patterns with cone mode.
+                    Replace this worktree’s legacy patterns
                   </span>
                 </label>
               )}
@@ -779,39 +765,30 @@ export function SparseCheckoutDialog({
                     onChange={(e) => setConfirmIgnored(e.target.checked)}
                   />
                   <span>
-                    I understand narrowing removes local gitignored files (such as .env, caches, or build output) from disk in hidden folders, and Git cannot restore them later (tracked branch files stay safe in Git).
+                    Delete these ignored files
                   </span>
                 </label>
               )}
-
-              <div className="sparse-tradeoffs">
-                <div className="sparse-tradeoffs__head">What to expect</div>
-                <ul>
-                  {plan.tradeoffs.map((line) => (
-                    <li key={line}>{line}</li>
-                  ))}
-                </ul>
-              </div>
             </div>
           )}
 
-          {error !== null && (
-            <div className="modal__error" role="alert">
-              {error}
-              {errorCode === "plan_stale" && (
-                <button
-                  type="button"
-                  className="modal__cancel sparse-refresh-btn"
-                  onClick={() => void runPlan()}
-                >
-                  Refresh review
-                </button>
-              )}
-            </div>
-          )}
         </div>
+        {error !== null && (
+          <div className="modal__error" role="alert">
+            {error}
+            {errorCode === "plan_stale" && (
+              <button
+                type="button"
+                className="modal__cancel sparse-refresh-btn"
+                onClick={() => void runPlan()}
+              >
+                Refresh review
+              </button>
+            )}
+          </div>
+        )}
 
-        <div className="sparse-dialog__foot">
+        <div className="modal__actions">
           {step === "review" ? (
             <>
               <button
@@ -843,11 +820,13 @@ export function SparseCheckoutDialog({
                 disabled={!canApply}
                 onClick={() => void runApply()}
               >
-                {busy === "apply"
-                  ? "Applying…"
-                  : plan?.targetMode === "full"
-                    ? "Restore full checkout"
-                    : "Apply sparse checkout"}
+                <BusyLabel
+                  busy={busy === "apply"}
+                  idle={
+                    plan?.targetMode === "full" ? "Restore full checkout" : "Apply sparse checkout"
+                  }
+                  working="Applying…"
+                />
               </button>
             </>
           ) : (

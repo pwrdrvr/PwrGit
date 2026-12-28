@@ -445,7 +445,7 @@ describe("WorktreeRow — the folder a worktree lives in", () => {
         ".wt-row__folder"
       )
     ).toBe(
-      "dmg-file-art-update-4fd193\nWorktree folder — /Users/…/PwrSnap/recursing-euler-9edf74"
+      "dmg-file-art-update-4fd193\n/Users/…/PwrSnap/recursing-euler-9edf74"
     );
   });
 
@@ -462,7 +462,7 @@ describe("WorktreeRow — the folder a worktree lives in", () => {
         ".wt-row__folder"
       )
     ).toBe(
-      "fix/desktop-price-and-token-columns-for-agent-runs\nWorktree folder — /Users/…/PwrAgnt/elated-cartwright-f52b78"
+      "fix/desktop-price-and-token-columns-for-agent-runs\n/Users/…/PwrAgnt/elated-cartwright-f52b78"
     );
   });
 
@@ -517,12 +517,12 @@ describe("WorktreeRow — platform shortcut affordance", () => {
   it("keeps the Command-glyph reorder tooltip on macOS", async () => {
     expect(
       await hoverCard(worktree({}), ".wt-row__handle", { platform: "darwin" })
-    ).toBe("Drag to reorder — or ⇧⌘↑ / ⇧⌘↓ from the keyboard");
+    ).toBe("Reorder (⇧⌘↑ / ⇧⌘↓)");
   });
 
   it("shows the working Ctrl chord on Windows", async () => {
     expect(
       await hoverCard(worktree({}), ".wt-row__handle", { platform: "win32" })
-    ).toBe("Drag to reorder — or Ctrl+Shift+↑ / Ctrl+Shift+↓ from the keyboard");
+    ).toBe("Reorder (Ctrl+Shift+↑ / Ctrl+Shift+↓)");
   });
 });

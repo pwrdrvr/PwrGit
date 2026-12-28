@@ -460,8 +460,7 @@ describe("BulkSyncDialog", () => {
       );
     });
 
-    expect(container.textContent).toContain("Try to pull all safely");
-    expect(container.textContent).toContain("never stashes");
+    expect(container.textContent).toContain("Pull all repositories");
     expect(dispatch).toHaveBeenCalledWith(
       "remote:bulkSync",
       expect.objectContaining({ profileId: "profile-1", mode: "soft-pull" })
@@ -560,7 +559,6 @@ describe("BulkSyncDialog", () => {
       });
       vi.advanceTimersToNextFrame();
     });
-    expect(container.textContent).toContain("1 / 2");
     expect(container.textContent).toContain("1 updated");
     expect(container.textContent).toContain("1 of 2 repositories");
     expect(container.textContent).toContain("0 in flight · 1 queued");
@@ -580,7 +578,7 @@ describe("BulkSyncDialog", () => {
       bulk.resolve({ ok: true, value: summary([safeResult, partialResult]) });
       await bulk.promise;
     });
-    expect(container.textContent).toContain("1 safely skipped");
+    expect(container.textContent).toContain("1 skipped");
     expect(container.textContent).toContain("feature/local-work");
     expect(container.textContent).toContain("uncommitted changes");
     expect(container.querySelector(".bulk-sync__repo.is-partial")).not.toBeNull();
@@ -959,7 +957,7 @@ describe("BulkSyncDialog", () => {
         })
       );
       expect(container.textContent).toContain(
-        "main: fast-forwarded from upstream/main — pushed to origin/main, huntharo/main"
+        "main: fast-forwarded from upstream/main, pushed to origin/main, huntharo/main"
       );
     } finally {
       window.localStorage.removeItem("pwrgit.pullChoice.repo-safe");

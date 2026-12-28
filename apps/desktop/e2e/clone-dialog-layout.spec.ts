@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import fc from "fast-check";
 import { cleanEnv } from "./fixtures/electron-app";
+import { expectHoldsStill } from "./fixtures/holds-still";
 import { buildHarness } from "./harness/build";
 import type { CheckOutcome } from "./harness/clone-dialog/main";
 
@@ -463,7 +464,6 @@ test.describe("Clone dialog layout", () => {
     await expect(scope).toHaveValue("");
     // Before anything is typed, the box names every instance "All" asks.
     const preview = page.locator(".clone-scope-preview");
-    await expect(preview).toContainText("Searches 2 signed-in instances");
     await expect(preview.locator(".clone-instance.is-searched")).toHaveText([
       /github\.com$/,
       new RegExp(`${hostname.replaceAll(".", "\\.")}$`)
@@ -647,6 +647,25 @@ test.describe("Clone dialog layout", () => {
       });
     }
   }
+
+  test("searching and picking a repository moves neither the frame nor the footer", async () => {
+    await resize(app, page, 1360);
+    await harness(page, (h) => h.mount({}));
+    await settled(page);
+    const frame = [".clone-dialog", ".clone-dialog .close-button", ".clone-dialog__foot", ".clone-dialog__foot button"];
+    await expectHoldsStill(page, frame, async () => {
+      await page.locator("#clone-source").fill("paper/kite");
+      expect(await waitForPending(page, "repo:searchCloneSources", true)).toBe(true);
+      await harness(page, (h) => h.settle("repo:searchCloneSources", [h.repository("paper/kite", "github.com")]));
+      await frames(page);
+    });
+    await expectHoldsStill(page, frame, async () => {
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Enter");
+      await expect(page.locator(".clone-from")).toBeVisible();
+      await frames(page);
+    });
+  });
 
   test("arrowing onto a row asks for its instance's accounts before the pick", async () => {
     await resize(app, page, 1360);

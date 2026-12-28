@@ -63,7 +63,7 @@ describe("diverged-pull recovery dialog", () => {
     const html = markup();
 
     expect(html).toContain("Only on the upstream branch");
-    expect(html).toContain("Not present upstream");
+    expect(html).toContain("Not upstream");
     expect(html).toContain("Only on the local branch");
     expect(html).not.toContain("the other branch");
     expect(html).not.toContain("the target");
@@ -85,13 +85,13 @@ describe("diverged-pull recovery dialog", () => {
 
     expect(html).toContain("Rebase and push");
     // The lease, in the words the push will be judged by.
-    expect(html).toContain("only if it is still at <code>1111111</code>");
+    expect(html).toContain("Then force-pushes <code>origin/main</code> if it is still at <code>1111111</code>");
     expect(html).toContain("Review reset…");
     expect(html).not.toContain("Reset to remote…");
 
     // The choice was not to push: the rebase says nothing about a push.
     const quiet = markup({ pushTo: null }, { upstream: "upstream/main" });
     expect(quiet).toContain("Rebase local commits");
-    expect(quiet).not.toContain("Then push");
+    expect(quiet).not.toContain("force-push");
   });
 });

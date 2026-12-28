@@ -96,9 +96,10 @@ match the face. Verb, scope, interval and view live in
   cancel. Once it has finished they close, as before.
 - **One run at a time** (`nextBulkSyncRun`, pure and tested). A click on a
   live run opens it **in the dialog**, whatever view it is in or was
-  remembered, instead of starting another; a timed tick skips it. Its hover
-  card says "Click to open"; reopening a remembered toast (or doing nothing
-  on a run already in one) broke that (`useBulkSyncRun.property.test.ts`).
+  remembered, instead of starting another; a timed tick skips it. Reopening
+  a remembered toast (or doing nothing on a run already in one) broke that
+  (`useBulkSyncRun.property.test.ts`). The dialog's Cancel sits in the status
+  strip, so the list keeps its height when the run ends.
   A failed cancellation request leaves the run live and lets the user retry
   Cancel. The original request's result ends the run and sets the cooldown.
 - **The face shows the live run's position**: "Pull recent 12/27", with the
