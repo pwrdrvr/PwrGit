@@ -2348,9 +2348,19 @@ export async function fetchButtonBranches(
     }
   }
   const reviewed = new Map<string, ReviewedRemoteFetch>();
+  let requiredAbsent = false;
   const results = await fetchConfiguredRemotes(git, repo, snapshot.remotes, signal, () => {},
-    snapshot, plans, reviewed, undefined);
+    snapshot, plans, reviewed, undefined, (remote, missing) => {
+      requiredAbsent ||= remote.name === required?.remote &&
+        missing.some(ref => ref.destination === required.destination);
+    });
   if (signal.aborted) return stopped();
+  // Set only after `ls-remote` answered without the branch, never by a failure.
+  // Before the failures: fetching the batch's other branches can still fail,
+  // as `topic/part` does beside the ref of a deleted `topic`.
+  if (required && (requiredAbsent || reviewed.get(required.remote)?.absentRefs?.has(required.destination))) {
+    return pullUpstreamGone(required);
+  }
   const failures = results.filter(row => row.outcome === "failed");
   const failedRow = required ? failures.find(row => row.remote === required.remote) : failures[0];
   const failure: PwrGitError | undefined = failedRow && {
@@ -2358,10 +2368,6 @@ export async function fetchButtonBranches(
     message: failedRow.message ?? "Could not fetch selected branches."
   };
   if (failure && (required || !results.some(row => row.outcome === "fetched"))) return err(failure);
-  // Set only after `ls-remote` answered without the branch, never by a failure.
-  if (required && reviewed.get(required.remote)?.absentRefs?.has(required.destination)) {
-    return pullUpstreamGone(required);
-  }
   if (required && reviewed.get(required.remote)?.fetchedRefs.get(required.destination) !== required.source) {
     return failed("The current upstream was missing or could not be fetched safely.");
   }

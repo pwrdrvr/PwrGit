@@ -5771,6 +5771,46 @@ export function parseSwitchOverwritePaths(stderr: string): string[] {
  * the files Git named in `paths`, so the caller can ask what to do about
  * exactly those.
  */
+/**
+ * The tracking ref to name when `git switch <branch>` would have to create the
+ * branch and cannot choose a remote: a fork cloned with `-b topic` beside its
+ * upstream. `undefined` leaves the choice to Git, wherever it can make one.
+ *
+ * It follows Git's own rule, so it never overrides an answer Git has: only
+ * remotes whose refspec maps the branch count, and `checkout.defaultRemote`
+ * decides between them. `origin` wins what is left.
+ */
+export async function ambiguousBranchTrackingRef(
+  git: GitExec,
+  cwd: string,
+  branch: string
+): Promise<string | undefined> {
+  const source = `refs/heads/${branch}`;
+  const local = await git(["rev-parse", "--verify", "--quiet", source], cwd);
+  if (!local.ok || local.value.exitCode === 0) return undefined;
+  const config = await readScopedConfigurationResult(git, cwd);
+  if (!config.ok || config.value === null) return undefined;
+  const { values } = config.value;
+  const mapped: Array<{ remote: string; ref: string }> = [];
+  for (const [key, specs] of values) {
+    const remote = /^remote\.(.+)\.fetch$/s.exec(key)?.[1];
+    if (remote === undefined) continue;
+    const ref = mappedTrackingRefs(source, specs.filter((spec) => spec !== null))[0];
+    if (ref !== undefined) mapped.push({ remote, ref });
+  }
+  if (mapped.length < 2) return undefined;
+  // One answer per input line, and no limit on how many remotes fit in argv.
+  const found = await git(["cat-file", "--batch-check"], cwd, {
+    input: `${mapped.map(({ ref }) => ref).join("\n")}\n`
+  });
+  if (!found.ok || found.value.exitCode !== 0) return undefined;
+  const answers = found.value.stdout.split("\n");
+  const copies = mapped.filter((_, index) => /^[0-9a-f]{40,64} /.test(answers[index] ?? ""));
+  const preferred = values.get("checkout.defaultremote")?.at(-1);
+  if (copies.length < 2 || copies.some(({ remote }) => remote === preferred)) return undefined;
+  return (copies.find(({ remote }) => remote === "origin") ?? copies[0]!).ref;
+}
+
 export async function switchBranch(
   git: GitExec,
   cwd: string,

@@ -65,6 +65,11 @@ asks; `switch-carrying.test.ts` pins all three paths against real Git.
   parsed under `LC_ALL=C` (`parseSwitchOverwritePaths`, tracked and untracked
   lists). Only then does the renderer offer `"merge"`
   (`switchBranchCarryingChanges`) or `"leave"`.
+- **Git chooses the remote whenever it can.** `git switch <branch>` creates a
+  missing branch by its own rule: mapped refspecs, then
+  `checkout.defaultRemote`. `resolveAmbiguous` names a remote only where that
+  rule has no answer (`ambiguousBranchTrackingRef`). A row for one remote's
+  copy passes `trackingRef` instead.
 - **Leave stashes as `pwrgitLeftOnStashMessage(<branch>)`**, the exact text a
   later switch onto that branch looks for to offer the work back. Change the
   spelling in `@pwrgit/shared` only.

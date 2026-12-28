@@ -68,7 +68,6 @@ import {
 } from "./pull-choice";
 import {
   checkoutNotice,
-  defaultTrackingRef,
   hideAside,
   readAsideHidden,
   type CheckoutNotice
@@ -1162,6 +1161,7 @@ export function WorktreeHeader({
   // Its own effect rather than a line in the reset above, because that one is
   // declared before the hook that owns `dismiss`.
   useEffect(() => {
+    offeredFrom.current = null;
     status.dismiss();
   }, [status.dismiss, worktree.id]);
 
@@ -1174,23 +1174,33 @@ export function WorktreeHeader({
    *  moves, so one can start while another is still running. */
   const switching = useRef(new Set<string>()).current;
   const [, redrawSwitching] = useState(0);
+  const latestNotice = useRef(notice);
+  latestNotice.current = notice;
+  /** The branch a standing Pull card offers to leave. The offer goes when it is
+   *  taken anywhere, or when something else moved the checkout. */
+  const offeredFrom = useRef<string | null>(null);
+  const retireOffer = (): void => {
+    if (offeredFrom.current === null) return;
+    offeredFrom.current = null;
+    status.dismiss();
+  };
+  useEffect(() => {
+    if (notice?.branch !== offeredFrom.current) retireOffer();
+  });
   const switchToDefault = async (target: CheckoutNotice): Promise<void> => {
     const worktreeId = worktree.id;
     if (switching.has(worktreeId)) return;
     switching.add(worktreeId);
+    retireOffer();
     redrawSwitching((n) => n + 1);
     try {
-      const listed = await dispatch("branch:list", { worktreeId });
-      const trackingRef = listed.ok
-        ? defaultTrackingRef(listed.value, target.defaultBranch)
-        : undefined;
       await switchWorktreeToBranch({
         repoId: repo.id,
         worktreeId,
         worktreeLabel: lastSegment(worktree.path),
         fromBranch: target.branch,
         branch: target.defaultBranch,
-        ...(trackingRef === undefined ? {} : { trackingRef }),
+        resolveAmbiguous: true,
         onRevealWorktree: (holder) => onRevealWorktree?.(holder)
       });
     } finally {
@@ -1287,6 +1297,8 @@ export function WorktreeHeader({
    */
   const beginOperation = (worktreeId: string): (() => boolean) => {
     const operation = ++remoteOperation.current;
+    // Its card replaces the one the offer stood on.
+    offeredFrom.current = null;
     return () =>
       activeWorktreeId.current === worktreeId &&
       remoteOperation.current === operation;
@@ -1434,18 +1446,19 @@ export function WorktreeHeader({
         // Retrying cannot help here, so the card offers what does. Pull is
         // what found out: the header may still read "up to date" from a
         // tracking ref nobody has pruned.
+        // Only for the branch that was pulled, and not while it is being left.
+        const now = latestNotice.current;
         const offer =
-          result.error.code === "upstream_branch_gone" ? notice : null;
+          result.error.code === "upstream_branch_gone" &&
+          now?.branch === notice?.branch && !switching.has(worktreeId) ? now : null;
+        offeredFrom.current = offer?.branch ?? null;
         flashError("Pull", result.error, offer === null ? {} : {
           prompt: (
             <div className="remote-activity__actions">
               <button
                 type="button"
                 className="remote-activity__button remote-activity__button--primary"
-                onClick={() => {
-                  status.dismiss();
-                  void switchToDefault(offer);
-                }}
+                onClick={() => void switchToDefault(offer)}
               >
                 Switch to {offer.defaultBranch}
               </button>

@@ -3,7 +3,7 @@
 import { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { err, ok, type BranchRef, type Worktree, type WorktreeState } from "@pwrgit/shared";
+import { err, ok, type Worktree, type WorktreeState } from "@pwrgit/shared";
 
 const bridge = vi.hoisted(() => ({ dispatch: vi.fn(), subscribe: vi.fn(() => () => undefined) }));
 const switcher = vi.hoisted(() => ({ switchWorktreeToBranch: vi.fn() }));
@@ -37,7 +37,6 @@ const goneError = err({
 let container: HTMLDivElement;
 let root: Root;
 let pullResult: unknown;
-let branches: BranchRef[];
 const reveal = vi.fn();
 
 const render = (row: Partial<Worktree> = {}, state: Partial<WorktreeState> = {}) =>
@@ -61,11 +60,9 @@ const click = (target: HTMLElement | null | undefined) =>
 beforeEach(() => {
   window.localStorage.clear();
   pullResult = new Promise(() => undefined);
-  branches = [{ name: "main", isRemote: false, isCurrent: false }];
   bridge.dispatch.mockImplementation((name: string) =>
     name === "remote:activities" ? Promise.resolve(ok([]))
       : name === "remote:pull" ? Promise.resolve(pullResult)
-      : name === "branch:list" ? Promise.resolve(ok(branches))
         : new Promise(() => undefined));
   switcher.switchWorktreeToBranch.mockResolvedValue("switched");
   container = document.createElement("div");
@@ -85,7 +82,7 @@ it("offers the default branch, through the guarded switch, when the upstream is 
   expect(switcher.switchWorktreeToBranch).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({
       repoId: "repo-1", worktreeId: "w1", worktreeLabel: "widgets",
-      fromBranch: "feature", branch: "main"
+      fromBranch: "feature", branch: "main", resolveAmbiguous: true
     })
   );
   // Something else holds main: the header passes that on to the app.
@@ -105,17 +102,6 @@ it("switches once however often it is clicked, and not while a pull runs", async
   await click(container.querySelector<HTMLElement>('button[aria-label^="Pull"]'));
   await click(button(strip(), "Switch to main"));
   expect(switcher.switchWorktreeToBranch).toHaveBeenCalledTimes(1);
-});
-
-it("names a remote for a default branch that exists only on several", async () => {
-  branches = ["upstream", "origin"].map((remote) => ({
-    name: `${remote}/main`, isRemote: true, isCurrent: false, remote, remoteBranch: "main"
-  }));
-  await render();
-  await click(button(strip(), "Switch to main"));
-  expect(switcher.switchWorktreeToBranch).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ branch: "main", trackingRef: "refs/remotes/origin/main" })
-  );
 });
 
 it("switches one checkout while another is still switching", async () => {

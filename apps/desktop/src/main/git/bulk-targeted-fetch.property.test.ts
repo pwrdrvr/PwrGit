@@ -581,6 +581,30 @@ describe("targeted bulk sync, with real Git as the oracle", () => {
     }
   });
 
+  // `topic` became `topic/part`: Git keeps no ref beside a directory of its
+  // name, so the watched branch cannot be fetched until the old ref is pruned.
+  it("Pull reports a confirmed absence even when the rest of the batch then fails", async () => {
+    const f = createManyBranchRepo(0);
+    git(f.publisher, "push", "origin", ":active-1", `${f.newMain}:refs/heads/active-1/part`);
+    f.input.selection = {
+      focusedPath: f.local, activity: new Map(), tracked: [{ remote: "origin", branch: "active-1/part" }]
+    };
+    const exits: string[] = [];
+    const observe: GitExec = async (args, cwd, options) => {
+      const raw = await systemGit(args, cwd, options);
+      if (args[0] === "fetch" || args[0] === "ls-remote") exits.push(`${args[0]} ${raw.ok && raw.value.exitCode === 0}`);
+      return raw;
+    };
+    const pulled = await pullFastForward(observe, f.local, undefined, {
+      fetchSelection: async (exec, tracking) => {
+        const batch = await fetchButtonBranches(exec, f.input, new AbortController().signal, tracking);
+        return batch.ok ? { ok: true, value: undefined } : batch;
+      }
+    });
+    expect(exits).toEqual(["fetch false", "ls-remote true", "fetch false"]);
+    expect(pulled).toMatchObject({ ok: false, error: { code: "upstream_branch_gone" } });
+  });
+
   it("reuses absence only while the retained tip is unchanged and the branch is unwatched", async () => {
     const f = createManyBranchRepo(0);
     git(f.publisher, "push", "origin", "--delete", "active-2");

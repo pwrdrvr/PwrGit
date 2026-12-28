@@ -1,6 +1,5 @@
 import {
   landedChangeRequest,
-  type BranchRef,
   type PrSummary,
   type Worktree,
   type WorktreeState
@@ -62,23 +61,6 @@ export function checkoutNotice(
   );
   if (landed !== null) return { kind: "landed", ...base, pr: landed };
   return { kind: "aside", ...base };
-}
-
-/**
- * The remote ref to create the default branch from, when no local one exists.
- *
- * `git switch main` creates it by itself from the only remote that has one, but
- * refuses when several do: a fork cloned with `-b feature` beside its upstream.
- * `origin` wins, as it does wherever main picks a default remote.
- */
-export function defaultTrackingRef(
-  branches: readonly BranchRef[],
-  defaultBranch: string
-): string | undefined {
-  if (branches.some((b) => !b.isRemote && b.name === defaultBranch)) return undefined;
-  const copies = branches.filter((b) => b.isRemote && b.remoteBranch === defaultBranch);
-  const pick = copies.find((b) => b.remote === "origin") ?? copies[0];
-  return pick === undefined ? undefined : `refs/remotes/${pick.name}`;
 }
 
 const asideKey = (repoId: string): string =>
