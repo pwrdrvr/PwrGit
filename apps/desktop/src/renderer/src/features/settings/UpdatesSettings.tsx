@@ -35,6 +35,7 @@ import {
   type UpdateChannel,
   type UpdateTrain
 } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
 import { ReleaseNotesLink } from "../update/ReleaseNotesLink";
 import { useAppUpdateStatus } from "../update/useAppUpdateStatus";
@@ -334,13 +335,11 @@ export function UpdatesSettings(props: {
   return (
     <SettingsSectionStack aria-label="Update settings" paneId="updates">
       <SettingsPanelHead
-        eyebrow="Updates"
         title="Updates"
         help="Choose the release train and track. Website downloads follow the suffix of the installed binary until you pick a slot here."
       />
 
       <SettingsSection
-        eyebrow="Updates"
         title="Release channel"
         description="Stable is the smoke-checked train. Beta follows main and stays selectable even when its versions are still Unavailable."
         chip={`${TRAIN_LABEL[train]} · ${CHANNEL_LABEL[channel]}`}
@@ -515,7 +514,7 @@ export function UpdatesSettings(props: {
                     void handleCheckForUpdate();
                   }}
                 >
-                  {updateChecking ? "Checking…" : "Check for Update"}
+                  <BusyLabel busy={updateChecking} idle="Check for Update" working="Checking…" />
                 </button>
               </div>
             }

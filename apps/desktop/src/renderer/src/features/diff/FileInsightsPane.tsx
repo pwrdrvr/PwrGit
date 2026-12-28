@@ -20,6 +20,7 @@ import {
   type GitHubCommitAuthorIdentity,
   type GitHubCommitAuthorIdentityLookup
 } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { fileStatusChipProps, fileStatusLabel } from "../../lib/fileStatus";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { useAutoPaging } from "../../lib/useAutoPaging";
@@ -510,7 +511,7 @@ function HistoryView({
           disabled={loading}
           onClick={() => load(nextCursor)}
         >
-          {loading ? "Loading…" : "Load older commits"}
+          <BusyLabel busy={loading} idle="Load older commits" working="Loading…" />
         </button>
       )}
       {tip.tooltipNode}
@@ -727,7 +728,7 @@ function BlameView({
           disabled={loading}
           onClick={() => load(previousCursor, "prepend")}
         >
-          {loading ? "Loading…" : "Load earlier lines"}
+          <BusyLabel busy={loading} idle="Load earlier lines" working="Loading…" />
         </button>
       )}
       {hunks.length === 0 ? (
@@ -853,7 +854,7 @@ function BlameView({
           disabled={loading}
           onClick={() => load(nextCursor)}
         >
-          {loading ? "Loading…" : "Load more lines"}
+          <BusyLabel busy={loading} idle="Load more lines" working="Loading…" />
         </button>
       )}
       {tip.tooltipNode}

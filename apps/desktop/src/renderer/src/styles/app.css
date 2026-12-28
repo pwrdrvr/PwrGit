@@ -864,6 +864,21 @@ textarea,
 
 /* ---- Sidebar: search, lens, repo/worktree list ---- */
 
+/* lib/BusyLabel.tsx. One line per label the button can show, measured and never
+   drawn, so its width is the widest of them from the start. */
+.steady-label {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  white-space: nowrap;
+}
+.steady-label::after {
+  content: attr(data-options);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  white-space: pre;
+}
 .kbd {
   font: 600 10px/1 var(--font-mono);
   color: var(--text-subtle);
@@ -4048,29 +4063,6 @@ a.forge-chip:focus-visible {
   border-radius: 8px;
   background: var(--accent-soft);
   color: var(--accent-bright);
-}
-.clone-dialog__close {
-  width: 28px;
-  height: 28px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-.clone-dialog__close:hover:not(:disabled) {
-  background: var(--bg-hover-strong);
-  color: var(--text-primary);
-}
-/* Its box is the hover fill and radius, so it rings 1px out like the other
-   bordered controls. The title bar sits above the dialog's scroller. */
-.clone-dialog__close:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
 }
 .clone-dialog__body {
   flex: 1;
@@ -8368,13 +8360,6 @@ a.forge-chip:focus-visible {
   padding: 13px 17px;
   border-bottom: 1px solid var(--border-subtle);
 }
-.refs-browser__eyebrow {
-  margin-bottom: 4px;
-  color: var(--accent);
-  font: 700 9px/1 var(--font-sans);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
 .refs-browser__title {
   color: var(--text-primary);
   font: 700 16px/1 var(--font-sans);
@@ -8387,27 +8372,6 @@ a.forge-chip:focus-visible {
   white-space: nowrap;
   color: var(--text-subtle);
   font: 500 10px/1 var(--font-mono);
-}
-.refs-icon-btn {
-  width: 30px;
-  height: 30px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 1px solid var(--border-default);
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-/* The refs browser's controls had no focus rule at all, so each fell back to
-   Chromium's ring. Bordered ones ring 1px out, as the shared block above
-   `.pin:focus-visible` does; the ones in `.refs-browser__body`, which scrolls,
-   add the scroll margin `.modal__cancel:focus-visible` explains. */
-.refs-icon-btn:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
 }
 .refs-browser__toolbar {
   display: flex;
@@ -13732,12 +13696,6 @@ body.is-col-resizing {
   justify-content: space-between;
   gap: 12px;
 }
-.commit-context-card__eyebrow {
-  color: var(--text-muted);
-  font: 600 10px/1 var(--font-sans);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
 .commit-context-card__short-hash {
   color: var(--text-muted);
   font: 500 10.5px/1 var(--font-mono);
@@ -15928,8 +15886,7 @@ body.is-col-resizing {
 }
 
 /* ---- Project card ----
-   PwrAgnt's `ProjectHeaderCard` in the PR card's frame: the eyebrow and title
-   above, then a middle-truncated path, the checkout's branch, two pointer
+   PwrAgnt's `ProjectHeaderCard` in the PR card's frame: the title above, then a middle-truncated path, the checkout's branch, two pointer
    shortcuts and `.project-card__target` rows at card density. The numbers are
    PwrAgnt's (`.project-card__*` in its app.css). Design: `design/Project Card,
    Mirrors and Consolidation - UX Review.dc.html`, turns 1 and 4. */
@@ -16479,15 +16436,10 @@ body.is-col-resizing {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* The pane's one way out, at the far right where a dismiss is expected. It
-   sits on the accent tint so it reads as the header's action rather than as
-   chrome: --accent-bright on --accent-soft, one of the two surfaces the
-   contrast tests floor that colour against (see tokens.css and
-   sidebar-contrast.test.ts). Hover keeps that floored surface and firms the
-   ring to solid accent, so it stays the same object under the pointer and
-   never paints the icon on an unmeasured tint. */
-.diff-pane__close,
-.overlay-close {
+/* lib/CloseButton.tsx: the one close control, at the trailing end of a header.
+   --accent-bright on --accent-soft is a surface sidebar-contrast.test.ts floors;
+   hover keeps it and firms the ring. */
+.close-button {
   width: 26px;
   height: 26px;
   padding: 0;
@@ -16501,12 +16453,14 @@ body.is-col-resizing {
   color: var(--accent-bright);
   cursor: pointer;
 }
-.diff-pane__close:hover,
-.overlay-close:hover {
+.close-button:hover:not(:disabled) {
   border-color: var(--accent);
 }
-.diff-pane__close:focus-visible,
-.overlay-close:focus-visible {
+.close-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.close-button:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -17260,11 +17214,6 @@ body.is-col-resizing {
   font: 500 12px/1.45 var(--font-mono);
   overflow-wrap: anywhere;
 }
-.pane-error__hint {
-  margin: 0;
-  color: var(--text-subtle);
-  font: 500 12px/1.45 var(--font-sans);
-}
 .pane-error__actions,
 .app-error__actions {
   display: flex;
@@ -17526,27 +17475,6 @@ body.is-col-resizing {
   white-space: nowrap;
   font: 600 11.5px/1.3 var(--font-mono);
   color: var(--text-secondary);
-}
-.image-lightbox__close {
-  flex: 0 0 auto;
-  width: 26px;
-  height: 26px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 1px solid var(--accent-border);
-  border-radius: 50%;
-  background: var(--accent);
-  color: var(--accent-on);
-  cursor: pointer;
-}
-.image-lightbox__close:hover {
-  background: var(--accent-bright);
-}
-.image-lightbox__close:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
 }
 /* Says the two revisions are not the same size before the diff colours can be
    misread as "everything moved". */
@@ -18416,13 +18344,6 @@ body.is-col-resizing {
   gap: 16px;
   padding: 2px 2px 6px;
 }
-.settings-head__eyebrow {
-  margin: 0 0 3px;
-  font: 600 10.5px/1 var(--font-sans);
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--accent);
-}
 .settings-head__title {
   margin: 0;
   font: 650 19px/1.25 var(--font-sans);
@@ -18471,13 +18392,6 @@ body.is-col-resizing {
 .settings-panel__header-main {
   flex: 1;
   min-width: 0;
-}
-.settings-panel__eyebrow {
-  margin: 0 0 4px;
-  font: 650 10px/1 var(--font-sans);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--accent);
 }
 .settings-panel__title {
   margin: 0;
@@ -20164,13 +20078,6 @@ button.agent-auth-node:focus-visible,
   flex-direction: column;
   overflow: auto;
 }
-.consolidate__eyebrow {
-  margin: 0 0 4px;
-  color: var(--text-muted);
-  font: 600 11px/1.3 var(--font-sans);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
 .consolidate__lede {
   margin: 0 0 12px;
   color: var(--text-secondary);
@@ -20341,13 +20248,6 @@ button.consolidate__choice {
   max-height: min(calc(100vh - 32px), 860px);
   display: flex;
   flex-direction: column;
-}
-.remove-repo__eyebrow {
-  margin: 0 0 4px;
-  color: var(--danger-text);
-  font: 600 11px/1.3 var(--font-sans);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 .remove-repo__lede {
   margin: 0 0 12px;
@@ -22724,37 +22624,12 @@ button.consolidate__choice {
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-panel);
 }
-.onboarding-wizard__eyebrow {
-  font: 600 10px/1 var(--font-sans, sans-serif);
-  color: var(--accent);
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-}
-.onboarding-wizard__sep {
-  color: var(--text-subtle);
-}
 .onboarding-wizard__crumb {
   font: 600 13px/1 var(--font-sans, sans-serif);
   color: var(--text-primary);
 }
 .onboarding-wizard__spacer {
   flex: 1;
-}
-.onboarding-wizard__close {
-  width: 28px;
-  height: 28px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-muted);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-panel-elevated);
-  border-radius: 6px;
-  cursor: pointer;
-}
-.onboarding-wizard__close:hover {
-  color: var(--text-primary);
-  border-color: var(--accent-border);
 }
 
 /* Step rail. Doubles as the review surface: once a step is behind you its
@@ -23313,7 +23188,6 @@ button.consolidate__choice {
   cursor: default;
 }
 .onboarding-wizard__btn:focus-visible,
-.onboarding-wizard__close:focus-visible,
 .onboarding-wizard__input:focus-visible,
 .onboarding-wizard__root-remove:focus-visible,
 .onboarding-wizard__well-copy:focus-visible,

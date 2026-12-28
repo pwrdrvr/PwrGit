@@ -82,7 +82,6 @@ export function DiagnosticsSettings(props: {
   return (
     <SettingsSectionStack aria-label="Troubleshooting settings" paneId="diagnostics">
       <SettingsPanelHead
-        eyebrow="Troubleshooting"
         title="Troubleshooting"
         help={
           <>
@@ -119,7 +118,6 @@ export function DiagnosticsSettings(props: {
       />
 
       <SettingsSection
-        eyebrow="Memory"
         title="Heap Monitor"
         description="Sample the main process and every window's heap on an interval; automatically capture a heap snapshot when usage jumps by more than the growth threshold. Starts and stops live."
         chip={
@@ -149,7 +147,6 @@ export function DiagnosticsSettings(props: {
       </SettingsSection>
 
       <SettingsSection
-        eyebrow="CPU"
         title="Hot CPU Profiling"
         description={`Watch the main process and each window. Keep recent CPU history, then save it with ${hotDurationSeconds}s after a trigger. Arms and disarms live.`}
         chip={
@@ -253,7 +250,6 @@ export function DiagnosticsSettings(props: {
       </SettingsSection>
 
       <SettingsSection
-        eyebrow="CPU"
         title="Startup CPU Profiling"
         description="Profile the main process and the first window from launch until shortly after first paint, for one launch. When the capture finishes, a notice lists the saved profiles with a Copy button."
         chip={

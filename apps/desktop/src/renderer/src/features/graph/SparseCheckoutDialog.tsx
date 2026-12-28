@@ -9,6 +9,7 @@ import {
   type SparseCheckoutStatus,
   type SparseDirectoryEntry
 } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
 import { showInfoToast } from "../../lib/toast";
 import { useModal } from "../../lib/useModal";
@@ -866,7 +867,7 @@ export function SparseCheckoutDialog({
                 disabled={status === null || busy !== null}
                 onClick={() => void runPlan()}
               >
-                {busy === "plan" ? "Reviewing…" : "Review change"}
+                <BusyLabel busy={busy === "plan"} idle="Review change" working="Reviewing…" />
               </button>
             </>
           )}

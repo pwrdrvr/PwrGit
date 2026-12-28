@@ -1,3 +1,4 @@
+import { BusyLabel } from "../../lib/BusyLabel";
 import { BranchGlyph } from "../../lib/BranchGlyph";
 import { useStackNavigation, useStackSnapshot } from "../stacks/stack-navigation";
 import { stackBranchActions } from "../stacks/StackToolbar";
@@ -93,7 +94,7 @@ import {
   type WorktreeStatusFilter
 } from "./RepoWorktreeTable";
 import { forkMenuLabel } from "../shell/worktree-menu-items";
-import { CloseGlyph } from "../../lib/CloseGlyph";
+import { CloseButton } from "../../lib/CloseButton";
 import { EyeGlyph } from "../../lib/EyeGlyph";
 import { RefreshGlyph } from "../../lib/RefreshGlyph";
 import { SearchGlyph } from "../../lib/SearchGlyph";
@@ -400,7 +401,7 @@ function SwitchHereButton({
         onSwitch();
       }}
     >
-      {busy ? "Switching…" : "Switch here"}
+      <BusyLabel busy={busy} idle="Switch here" working="Switching…" />
       {tip.tooltipNode}
     </button>
   );
@@ -448,7 +449,7 @@ function RefsPageFooter({
           disabled={search.loading}
           onClick={() => search.loadMore()}
         >
-          {search.loading ? "Loading…" : "Load more"}
+          <BusyLabel busy={search.loading} idle="Load more" working="Loading…" />
         </button>
       )}
     </div>
@@ -632,7 +633,7 @@ function RemoteBranchList({
                 <CopyTarget
                   value={branch.name}
                   label={`Copy branch name ${branch.name}`}
-                  hint={`${branch.qualifiedName}\nClick to copy branch name`}
+                  hint={`${branch.qualifiedName}\nCopy branch name`}
                   className="refs-copyable-name copyable"
                   deferForDoubleClick
                 >
@@ -734,7 +735,7 @@ function RemoteBranchList({
                 <CopyTarget
                   value={branch.name}
                   label={`Copy branch name ${branch.name}`}
-                  hint={`${branch.qualifiedName}\nClick to copy branch name`}
+                  hint={`${branch.qualifiedName}\nCopy branch name`}
                   className="refs-copyable-name copyable"
                   deferForDoubleClick
                 >
@@ -757,7 +758,7 @@ function RemoteBranchList({
                     onFetchDiscovered?.(branch, "fetch");
                   }}
                 >
-                  {busyThis ? "Fetching…" : "Fetch"}
+                  <BusyLabel busy={busyThis} idle="Fetch" working="Fetching…" />
                 </button>
               }
               secondary={
@@ -991,7 +992,7 @@ function WatchedTable({
                   <CopyTarget
                     value={watched.branch}
                     label={`Copy branch name ${watched.branch}`}
-                    hint={`${refName}\nClick to copy branch name`}
+                    hint={`${refName}\nCopy branch name`}
                     className="refs-copyable-name copyable"
                     deferForDoubleClick
                   >
@@ -2074,7 +2075,6 @@ export function RepoRefsModal({
       >
         <div className="refs-browser__head">
           <div>
-            <div className="refs-browser__eyebrow">Repository refs</div>
             <div className="refs-browser__title">{repo.name}</div>
           </div>
           <span
@@ -2083,9 +2083,7 @@ export function RepoRefsModal({
           >
             {repo.path}
           </span>
-          <button className="refs-icon-btn" aria-label="Close" onClick={onClose}>
-            <CloseGlyph />
-          </button>
+          <CloseButton onClose={onClose} />
         </div>
         <div className="refs-browser__toolbar">
           <div className="refs-tabs">
@@ -2171,7 +2169,7 @@ export function RepoRefsModal({
               }}
             >
               <RefreshGlyph size={12} />
-              <span>{fetchingRemote === "*" ? "Fetching…" : "Fetch remotes"}</span>
+              <span><BusyLabel busy={fetchingRemote === "*"} idle="Fetch remotes" working="Fetching…" /></span>
             </button>
           )}
           {shownTab !== "tags" &&
@@ -2287,7 +2285,7 @@ export function RepoRefsModal({
                     >
                       <BranchIdentity
                         name={branch.name}
-                        hint={`${branch.qualifiedName}\nClick to copy branch name`}
+                        hint={`${branch.qualifiedName}\nCopy branch name`}
                         subject={branch.subject}
                         pr={branch.pr}
                         matchedText={`${branch.qualifiedName} ${branch.subject ?? ""}`}
@@ -2306,7 +2304,7 @@ export function RepoRefsModal({
                       <CopyTarget
                         value={branch.qualifiedName}
                         label={`Copy remote branch ${branch.qualifiedName}`}
-                        hint={`${branch.qualifiedName}\nClick to copy remote branch`}
+                        hint={`${branch.qualifiedName}\nCopy remote branch`}
                         className="refs-table__muted refs-copyable-upstream copyable"
                         deferForDoubleClick
                       >
@@ -2364,7 +2362,7 @@ export function RepoRefsModal({
                   >
                     <BranchIdentity
                       name={branch.name}
-                      hint={`${branch.name}\nClick to copy branch name`}
+                      hint={`${branch.name}\nCopy branch name`}
                       subject={branch.subject}
                       pr={branch.pr}
                       matchedText={localBranchText(branch)}
@@ -2386,7 +2384,7 @@ export function RepoRefsModal({
                           upstreamWatched
                             ? `\n${WATCH_COPY.upstreamMarker(branch.upstream)}`
                             : ""
-                        }\nClick to copy upstream branch`}
+                        }\nCopy upstream branch`}
                         className="refs-table__muted refs-copyable-upstream copyable"
                         deferForDoubleClick
                       >
@@ -2571,7 +2569,7 @@ export function RepoRefsModal({
                             <CopyTarget
                               value={branch.name}
                               label={`Copy branch name ${branch.name}`}
-                              hint={`${branch.qualifiedName}\nClick to copy branch name`}
+                              hint={`${branch.qualifiedName}\nCopy branch name`}
                               className="refs-copyable-name copyable"
                               deferForDoubleClick
                             >
@@ -2584,7 +2582,7 @@ export function RepoRefsModal({
                       <CopyTarget
                         value={branch.qualifiedName}
                         label={`Copy remote branch ${branch.qualifiedName}`}
-                        hint={`${branch.qualifiedName}\nClick to copy remote branch`}
+                        hint={`${branch.qualifiedName}\nCopy remote branch`}
                         className="refs-table__muted refs-copyable-upstream copyable"
                         deferForDoubleClick
                       >
@@ -2606,7 +2604,7 @@ export function RepoRefsModal({
                               void fetchDiscoveredBranch(branch, "fetch");
                             }}
                           >
-                            {busyThis ? "Fetching…" : "Fetch"}
+                            <BusyLabel busy={busyThis} idle="Fetch" working="Fetching…" />
                           </button>
                         }
                         secondary={
@@ -2731,9 +2729,7 @@ export function RepoRefsModal({
                       void checkRemotes();
                     }}
                   >
-                    {discovery.loading && discovery.scope === "*"
-                      ? "Checking remotes…"
-                      : "Check remotes"}
+                    <BusyLabel busy={discovery.loading && discovery.scope === "*"} idle="Check remotes" working="Checking remotes…" />
                   </button>
                 </div>
               )}
@@ -2956,7 +2952,7 @@ export function RepoRefsModal({
                           void fetchRepoRemotes(remote.name);
                         }}
                       >
-                        {fetchingRemote === remote.name ? "Fetching…" : "Fetch"}
+                        <BusyLabel busy={fetchingRemote === remote.name} idle="Fetch" working="Fetching…" />
                       </button>
                       <button onClick={() => setRemoteEditor(remote)}>Edit</button>
                       <button

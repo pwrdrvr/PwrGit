@@ -178,7 +178,7 @@ export function TagStatusTableRow({
       <CopyTarget
         value={id}
         label={`Copy ${who} target ${id}`}
-        hint={`${id}\nClick to copy tag target`}
+        hint={`${id}\nCopy tag target`}
         className={`refs-plan__copy copyable${emphasis ? " refs-tag-object__new" : ""}`}
         deferForDoubleClick
       >
@@ -210,7 +210,7 @@ export function TagStatusTableRow({
           <CopyTarget
             value={row.name}
             label={`Copy tag name ${row.name}`}
-            hint={`refs/tags/${row.name}\nClick to copy tag name`}
+            hint={`refs/tags/${row.name}\nCopy tag name`}
             className="refs-copyable-name copyable"
             deferForDoubleClick
           >
@@ -243,7 +243,7 @@ export function TagStatusTableRow({
             <CopyTarget
               value={local.targetId}
               label={`Copy tag target ${local.targetId}`}
-              hint={`${local.targetId}\nClick to copy tag target`}
+              hint={`${local.targetId}\nCopy tag target`}
               className="refs-plan__copy copyable"
               deferForDoubleClick
             >
@@ -255,7 +255,7 @@ export function TagStatusTableRow({
               <CopyTarget
                 value={local.objectId}
                 label={`Copy tag object ${local.objectId}`}
-                hint={`${local.objectId}\nClick to copy the ${local.objectType} object`}
+                hint={`${local.objectId}\nCopy the ${local.objectType} object`}
                 className="refs-tag-object__via copyable"
                 deferForDoubleClick
               >

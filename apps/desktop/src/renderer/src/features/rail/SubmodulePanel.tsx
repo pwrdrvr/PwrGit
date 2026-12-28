@@ -11,6 +11,7 @@ import type {
   SubmoduleSnapshot,
   SubmoduleStatus
 } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { samePayload } from "../../lib/samePayload";
 import { RefreshGlyph } from "../../lib/RefreshGlyph";
@@ -527,7 +528,7 @@ export function SubmodulePanel({
           aria-label="Refresh submodules"
         >
           <RefreshGlyph size={11} />
-          {loading ? "Refreshing…" : "Refresh"}
+          <BusyLabel busy={loading} idle="Refresh" working="Refreshing…" />
         </button>
       </div>
 

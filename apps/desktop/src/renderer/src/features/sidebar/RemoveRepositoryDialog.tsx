@@ -454,7 +454,6 @@ export function RemoveRepositoryDialog({
         aria-busy={busy || phase.kind === "loading"}
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="remove-repo__eyebrow">Remove repository</div>
         <div className="modal__title" id={titleId}>
           {headline?.title ?? `Remove ${repo.name} from disk`}
         </div>

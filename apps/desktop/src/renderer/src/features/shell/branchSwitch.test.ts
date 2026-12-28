@@ -168,10 +168,10 @@ describe("askDirtyIntent", () => {
       "Leave my changes on main"
     ]);
     expect(opts.choices[0].detail).toBe(
-      "They stay in the folder as they are. If feature/x has its own version of one of these files, PwrGit tells you before anything moves."
+      "They stay in the folder. PwrGit asks first if feature/x changed the same files."
     );
     expect(opts.choices[1].detail).toBe(
-      "PwrGit stashes them with main. Come back to main and PwrGit offers to put them back."
+      "Stashed. PwrGit offers them back when you return to main."
     );
   });
 
@@ -222,9 +222,9 @@ describe("askOverwriteIntent", () => {
       askOverwriteIntent("main", "feature/x", ["src/a.ts", "README.md"])
     ).resolves.toBe("merge");
     const opts = chooseDialog.mock.calls[0]?.[0];
-    expect(opts.title).toBe("feature/x has its own version of these files");
+    expect(opts.title).toBe("feature/x changed these files too");
     expect(opts.message).toBe(
-      "Switching would overwrite your changes to them, so nothing has moved yet."
+      "Switching would overwrite your changes to them."
     );
     expect(opts.facts).toEqual(["src/a.ts", "README.md"]);
     expect(opts.choices.map((c: { label: string }) => c.label)).toEqual([
@@ -232,7 +232,7 @@ describe("askOverwriteIntent", () => {
       "Leave my changes on main"
     ]);
     // The promise the carrying switch's rollback keeps, stated up front.
-    expect(opts.choices[0].detail).toContain("nothing moves");
+    expect(opts.choices[0].detail).toContain("you stay on main");
     expect(opts.choices[0].detail).toContain("you stay on main");
   });
 
@@ -242,8 +242,8 @@ describe("askOverwriteIntent", () => {
       askOverwriteIntent("main", "feature/x", ["src/a.ts"])
     ).resolves.toBe("cancel");
     const opts = chooseDialog.mock.calls[0]?.[0];
-    expect(opts.title).toBe("feature/x has its own version of this file");
-    expect(opts.message).toContain("your changes to it,");
+    expect(opts.title).toBe("feature/x changed this file too");
+    expect(opts.message).toContain("your changes to it.");
   });
 
   it("caps a long list the way the first prompt does", async () => {
@@ -356,7 +356,7 @@ describe("guardedSwitchBranch", () => {
       left: false
     });
     const second = chooseDialog.mock.calls[1]?.[0];
-    expect(second.title).toBe("feature/x has its own version of this file");
+    expect(second.title).toBe("feature/x changed this file too");
     expect(second.facts).toEqual(["src/a.ts"]);
     expect(callsTo("branch:switch")).toEqual([
       { worktreeId: "wt-1", branch: "feature/x" },
@@ -405,7 +405,7 @@ describe("guardedSwitchBranch", () => {
     });
     expect(chooseDialog).toHaveBeenCalledOnce();
     expect(chooseDialog.mock.calls[0]?.[0].title).toContain(
-      "has its own version"
+      "changed this file too"
     );
   });
 

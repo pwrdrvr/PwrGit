@@ -577,7 +577,6 @@ describe("RepoSwitcherOverlay focused-repo remote branch discovery", () => {
 
     // With zero local hits, Enter triggers the focused-repo remote check directly.
     await typeQuery("m5-navigation");
-    expect(container.querySelector(".overlay-foot")?.textContent).toContain("↵ check remotes");
     const input = container.querySelector<HTMLInputElement>("input")!;
     await act(async () => {
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));

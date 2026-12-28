@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import type { OpenChangeRequest, Repo } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { useModal } from "../../lib/useModal";
 import { PrChip } from "./PrChip";
 
@@ -95,7 +96,7 @@ export function NewWorktreeModal({
             disabled={busy || branch.trim() === ""}
             onClick={() => void submit()}
           >
-            {busy ? "Creating…" : "Create"}
+            <BusyLabel busy={busy} idle="Create" working="Creating…" />
           </button>
         </div>
       </div>

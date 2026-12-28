@@ -12,6 +12,7 @@ import {
   type ManagedGitStatus,
   type ManagedGitTrack
 } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { CheckGlyph } from "../../lib/CheckGlyph";
 import { CloseGlyph } from "../../lib/CloseGlyph";
 import { copyText } from "../../lib/copyText";
@@ -230,7 +231,6 @@ export function ManagedGitSection(props: { git: GitSettingsState; onOpenUpdates?
   const fieldError = kind === "failed" ? null : error;
   return (
     <SettingsSection
-      eyebrow="Git"
       title="PwrGit’s Git"
       sectionId="managed"
       description={DESCRIPTION}
@@ -319,7 +319,7 @@ function ManagedFields(props: {
       }}
     >
       <RefreshGlyph />
-      {git.checking ? "Checking…" : "Check now"}
+      <BusyLabel busy={git.checking} idle="Check now" working="Checking…" />
     </button>
   );
 

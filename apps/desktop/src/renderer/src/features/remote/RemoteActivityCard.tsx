@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
 import {
   hoverTooltip,
@@ -313,7 +314,7 @@ export function RemoteActivityCard({
             // dismissing is the only thing left to do.
             data-focus-first=""
           >
-            {canceling ? "Stopping…" : "Cancel"}
+            <BusyLabel busy={canceling} idle="Cancel" working="Stopping…" />
           </button>
         )}
         <button

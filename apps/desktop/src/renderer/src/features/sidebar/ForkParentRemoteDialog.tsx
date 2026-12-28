@@ -1,5 +1,6 @@
 import type { RemoteSummary } from "@pwrgit/shared";
 import { useState } from "react";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { useModal } from "../../lib/useModal";
 
 export function ForkParentRemoteDialog({
@@ -108,7 +109,7 @@ export function ForkParentRemoteDialog({
             aria-busy={busy}
             onClick={() => void save()}
           >
-            {busy ? "Adding…" : "Add parent remote"}
+            <BusyLabel busy={busy} idle="Add parent remote" working="Adding…" />
           </button>
         </div>
       </div>

@@ -103,7 +103,7 @@ test("the new-user journey's surfaces render and say what the board says", async
 
       // Wizard step 3: the three-way choice (3a).
       await mount(page, "wizard", theme, { step: "repos-choose" });
-      await expect(page.getByText("Step 3 — Repositories")).toBeVisible();
+      await expect(page.locator('[aria-current="step"]')).toContainText("Repositories");
       await shootLocator(`wizard-3a-${theme}`, ".onboarding-wizard", 0);
 
       // 2b: the checklist.

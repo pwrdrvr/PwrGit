@@ -327,7 +327,6 @@ export function ForgeProductSection(props: {
       // Stable across every state, so a fold survives a probe landing.
       sectionId={kind}
       title={label}
-      eyebrow="Integrations"
       description={describeProduct(kind, status, rows, state)}
       // Spread rather than passed as undefined: `exactOptionalPropertyTypes`
       // distinguishes "absent" from "present and undefined", and an unprobed

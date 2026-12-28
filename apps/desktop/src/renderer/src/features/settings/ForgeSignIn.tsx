@@ -9,6 +9,7 @@ import {
   type ForgeSignInEvent,
   type ForgeSignInMode
 } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { copyText } from "../../lib/copyText";
 import { ExternalGlyph } from "../../lib/ExternalGlyph";
@@ -414,7 +415,7 @@ export function ForgeSignInDoor(props: {
             type="button"
             onClick={submit}
           >
-            {view.busy ? "Signing in…" : "Sign in"}
+            <BusyLabel busy={view.busy} idle="Sign in" working="Signing in…" />
           </button>
           <button className="settings-button settings-button--quiet" type="button" onClick={() => back("token")}>
             Cancel
@@ -611,7 +612,7 @@ export function ForgeSelfHostedDoor(props: {
                   });
               }}
             >
-              {adding ? "Adding…" : "Add without signing in"}
+              <BusyLabel busy={adding} idle="Add without signing in" working="Adding…" />
             </button>{" "}
             lists the host now; a terminal sign-in with <code>{product.cli}</code> lights it up later.
           </span>

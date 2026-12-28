@@ -5,6 +5,7 @@ import {
   type MachineGitIdentity,
   type Profile
 } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
 import { useModal } from "../../lib/useModal";
 import { outsideView } from "../identity/identity-view";
@@ -43,7 +44,6 @@ export function GitIdentitySection({
   return (
     <SettingsSection
       sectionId="git-identity"
-      eyebrow="Git outside PwrGit"
       title="Git identity"
       description="The identity Terminal, scripts and coding agents get on this computer. PwrGit’s own commits use each profile’s identity below."
       chip={chip}
@@ -299,7 +299,7 @@ function GitIdentitySetupDialog({
             disabled={!canWrite}
             onClick={() => void write()}
           >
-            {busy ? "Writing…" : "Write to Git config"}
+            <BusyLabel busy={busy} idle="Write to Git config" working="Writing…" />
           </button>
         </div>
       </div>

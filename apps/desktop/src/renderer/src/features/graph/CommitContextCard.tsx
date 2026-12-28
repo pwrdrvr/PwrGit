@@ -78,7 +78,6 @@ export function CommitContextCard({
   return (
     <>
       <div className="commit-context-card__header">
-        <span className="commit-context-card__eyebrow">Commit context</span>
         <span className="commit-context-card__hash-actions">
           <code className="commit-context-card__short-hash">{commit.shortHash}</code>
           <CopyTarget

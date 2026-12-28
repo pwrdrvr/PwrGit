@@ -1,3 +1,4 @@
+import { CloseButton } from "../../lib/CloseButton";
 import { useModalLayer } from "../../lib/modalLayer";
 import { useFocusTrap } from "../../lib/useFocusTrap";
 import { restoreFocus, useDismissable } from "../../lib/useDismissable";
@@ -99,7 +100,7 @@ export function StackPopoverTrigger({
       <header className="stack-popover__header">
         <strong>{stackName(stack)}</strong>
         <span>{stackDestination(stack)} · {stackSource(stack)}</span>
-        <button type="button" className="icon-btn" aria-label="Close stack popover" onClick={close}>×</button>
+        <CloseButton label="Close stack popover" onClose={close} />
       </header>
       <ol className="stack-popover__list">
         {members.map(position => {

@@ -187,7 +187,7 @@ export function TitleBar({
             <CopyTarget
               value={worktree.path}
               label="Copy worktree path"
-              hint={`${worktree.path}\nClick to copy`}
+              hint={`${worktree.path}\nCopy`}
               className="titlebar__pathchip copyable"
               stopPropagation={false}
             >

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ResolvedCommit, TagSummary } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
 import { showErrorToast, showInfoToast } from "../../lib/toast";
 import { useModal } from "../../lib/useModal";
@@ -241,7 +242,7 @@ export function CreateTagDialog({
             disabled={!valid || busy || resolving}
             onClick={() => void create()}
           >
-            {busy ? "Creating…" : "Create tag"}
+            <BusyLabel busy={busy} idle="Create tag" working="Creating…" />
           </button>
         </div>
       </div>

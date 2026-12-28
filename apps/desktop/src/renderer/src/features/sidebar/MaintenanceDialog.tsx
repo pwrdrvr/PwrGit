@@ -21,6 +21,7 @@ import {
   type AppSettingsPatch,
   type WorktreeFinishedAfterDays
 } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { displayPath } from "../../lib/platform";
 import { useModal } from "../../lib/useModal";
@@ -1457,7 +1458,7 @@ export function MaintenanceDialog({
                 title={foreign ? "Started in another window, which alone can cancel it." : undefined}
                 onClick={() => void cancel()}
               >
-                {cancelling ? "Cancelling…" : "Cancel"}
+                <BusyLabel busy={cancelling} idle="Cancel" working="Cancelling…" />
               </button>
             ) : tab === "combined" ? (
               <>

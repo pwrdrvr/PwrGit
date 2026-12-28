@@ -6,6 +6,7 @@ import {
   type ForgeHostRow,
   type ForgeStatus
 } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { copyText } from "../../lib/copyText";
 import { RefreshGlyph } from "../../lib/RefreshGlyph";
@@ -301,7 +302,6 @@ export function ForgesSettings(props: {
         : { focusSection: props.focusSection })}
     >
       <SettingsPanelHead
-        eyebrow="Integrations"
         title="Forges"
         help="PwrGit reads change-request status through the CLI you already sign in with. It never asks for a password and stores no token of its own."
         action={
@@ -321,7 +321,7 @@ export function ForgesSettings(props: {
             }}
           >
             <RefreshGlyph />
-            {busy || checking ? "Checking…" : "Re-check"}
+            <BusyLabel busy={busy || checking} idle="Re-check" working="Checking…" />
           </button>
         }
       />

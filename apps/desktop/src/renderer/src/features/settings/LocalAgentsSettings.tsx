@@ -145,7 +145,6 @@ export function LocalAgentsSettings() {
       paneId="agents"
     >
       <SettingsPanelHead
-        eyebrow="Access control"
         title="Local agents"
         help="Relay connections use the role named by pwrgit-mcp --role and default to PwrGit Workspace Manager. Agents with clone permission can clone into registered profile folders. Forking also requires fork permission. Approve direct HTTP clients in PwrGit’s window. Manage Sessions, roles and repository access here. Revocation applies to every tool and resource request."
       />
@@ -154,7 +153,6 @@ export function LocalAgentsSettings() {
 
       <SettingsSection
         title="Authorization graph"
-        eyebrow="Fail-closed RBAC"
         description="Select a Session to trace its effective role, permissions, and repository boundary."
         chip={snapshot === null ? undefined : `${activeSessions} active`}
         chipKind={activeSessions === 0 ? "warn" : "ok"}
@@ -318,7 +316,6 @@ function RoleEditor(props: {
       // and strand the old key in the pane's collapse map.
       sectionId="role-editor"
       title={draft.id === null ? "Create custom role" : "Edit custom role"}
-      eyebrow="Role policy"
       description="Permissions are additive. Repository roots narrow every path-taking tool and both live-notification transports."
     >
       <div className="agent-role-editor">

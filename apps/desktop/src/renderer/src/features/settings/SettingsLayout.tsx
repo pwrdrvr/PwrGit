@@ -22,8 +22,8 @@ import { prefersReducedMotion } from "../../lib/reducedMotion";
  *
  * - stack: the pane's own scroll column — 14px gaps, 760px max-width, and the
  *   collapse state its sections share
- * - pane head: eyebrow + title + helper paragraph, plus Collapse/Expand all
- * - section cards: a disclosure header — eyebrow + title + optional status chip
+ * - pane head: title + helper paragraph, plus Collapse/Expand all
+ * - section cards: a disclosure header — title + optional status chip
  * - field rows: label column on the left, control + help on the right
  * - nav reveal: `focusSection` scrolls one card to the top of the pane, unfolds
  *   it if it was folded, and focuses its header — this is what the Settings
@@ -338,7 +338,6 @@ export function SettingsSectionStack(props: {
 }
 
 export function SettingsPanelHead(props: {
-  eyebrow: string;
   title: ReactNode;
   help?: ReactNode;
   /** Optional right-side action (e.g. "Add profile" button). */
@@ -355,7 +354,6 @@ export function SettingsPanelHead(props: {
   return (
     <header className="settings-head">
       <div className="settings-head__text">
-        <p className="settings-head__eyebrow">{props.eyebrow}</p>
         <h1 className="settings-head__title">{props.title}</h1>
         {props.help ? <p className="settings-head__help">{props.help}</p> : null}
       </div>
@@ -413,7 +411,6 @@ function BulkControls() {
 
 export function SettingsSection(props: {
   title: string;
-  eyebrow?: string;
   description?: ReactNode;
   children: ReactNode;
   /** Optional right-side chip in the card header. */
@@ -489,9 +486,6 @@ export function SettingsSection(props: {
   const header = (
     <>
       <div className="settings-panel__header-main">
-        {props.eyebrow ? (
-          <p className="settings-panel__eyebrow">{props.eyebrow}</p>
-        ) : null}
         <h2 className="settings-panel__title" id={headingId}>
           {props.title}
         </h2>

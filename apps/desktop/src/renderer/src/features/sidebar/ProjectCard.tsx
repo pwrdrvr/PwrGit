@@ -466,9 +466,6 @@ export function ProjectCardBody({
   const here = { id: repo.id, worktrees };
   return (
     <>
-      <div className="pr-status-card__header">
-        <span className="pr-status-card__eyebrow">Project</span>
-      </div>
       <div className="pr-status-card__title">{repo.name}</div>
       <div className="project-card__path">
         <span className="project-card__path-head" aria-hidden="true">

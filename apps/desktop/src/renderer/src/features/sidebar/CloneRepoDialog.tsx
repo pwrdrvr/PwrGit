@@ -88,7 +88,8 @@ import { cloneSearchKey, FORGE_UNASKED_CODES, useCloneCatalog, useCloneSearch } 
 import { autoPickCloneSource } from "./clone-auto-pick";
 import { SshHostTrustCard, sshPrimaryAction, useSshHostTrust } from "./SshHostTrustPanel";
 import { RepoIdentityChips } from "./RepoIdentityMarks";
-import { CloseGlyph } from "../../lib/CloseGlyph";
+import { SteadyLabel } from "../../lib/BusyLabel";
+import { CloseButton } from "../../lib/CloseButton";
 import { prefersReducedMotion } from "../../lib/reducedMotion";
 import { cloneHistoryChoice, INITIAL_CLONE_HISTORY } from "./clone-history";
 import { CloneHistoryRow } from "./CloneHistoryRow";
@@ -1592,15 +1593,7 @@ export function CloneRepoDialog({
                 : "Search for a repository or paste a clone URL"}
             </small>
           </span>
-          <button
-            type="button"
-            className="clone-dialog__close"
-            aria-label="Close"
-            disabled={busy}
-            onClick={onClose}
-          >
-            <CloseGlyph />
-          </button>
+          <CloseButton disabled={busy} onClose={onClose} />
         </div>
 
         <div className="clone-dialog__body">
@@ -2279,9 +2272,6 @@ export function CloneRepoDialog({
         )}
 
         <div className="clone-dialog__foot">
-          <span>↑↓ navigate</span>
-          <span>tab next field</span>
-          <span>↵ select / clone</span>
           <span className="clone-dialog__spacer" />
           <button
             type="button"
@@ -2289,11 +2279,10 @@ export function CloneRepoDialog({
             disabled={canceling || cloneProgress?.phase === "indexing"}
             onClick={() => void cancel()}
           >
-            {canceling
-              ? "Canceling…"
-              : cloneProgress?.phase === "indexing"
-                ? "Finishing…"
-                : "Cancel"}
+            <SteadyLabel
+              text={canceling ? "Canceling…" : cloneProgress?.phase === "indexing" ? "Finishing…" : "Cancel"}
+              options={["Cancel", "Canceling…", "Finishing…"]}
+            />
           </button>
           {sshAction === null || busy ? (
             <button

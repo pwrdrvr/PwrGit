@@ -7,6 +7,7 @@ import {
   type MaintenanceRepoResult,
   type MaintenanceSummary
 } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { attachMaintenanceRun, markMaintenanceSeen, useMaintenanceRunView } from "./maintenance-attach";
 import { displayPath } from "../../lib/platform";
@@ -379,7 +380,7 @@ export function ClonesPanel({
               <span className="maintenance__footer-lead">Started in another window, which alone can cancel it.</span>
             )}
             <button className="modal__cancel" disabled={cancelling || foreign} onClick={cancel}>
-              {cancelling ? "Cancelling…" : "Cancel"}
+              <BusyLabel busy={cancelling} idle="Cancel" working="Cancelling…" />
             </button>
           </>
         ) : (

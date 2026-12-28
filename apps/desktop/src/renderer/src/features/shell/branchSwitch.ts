@@ -98,12 +98,12 @@ function leaveChoice(fromBranch: string): {
         id: "leave",
         label: "Leave my changes in the stash",
         detail:
-          "PwrGit stashes them. Put them back from the Stashes tab whenever you like."
+          "Restore them from the Stashes tab."
       }
     : {
         id: "leave",
         label: `Leave my changes on ${here}`,
-        detail: `PwrGit stashes them with ${here}. Come back to ${here} and PwrGit offers to put them back.`
+        detail: `Stashed. PwrGit offers them back when you return to ${here}.`
       };
 }
 
@@ -131,7 +131,7 @@ export async function askDirtyIntent(
       {
         id: "bring",
         label: `Bring my changes to ${branch}`,
-        detail: `They stay in the folder as they are. If ${branch} has its own version of one of these files, PwrGit tells you before anything moves.`
+        detail: `They stay in the folder. PwrGit asks first if ${branch} changed the same files.`
       },
       leaveChoice(fromBranch)
     ],
@@ -166,17 +166,17 @@ export async function askOverwriteIntent(
   const answer = await chooseDialog({
     title:
       paths.length === 1
-        ? `${branch} has its own version of this file`
-        : `${branch} has its own version of these files`,
+        ? `${branch} changed this file too`
+        : `${branch} changed these files too`,
     message: `Switching would overwrite your changes to ${
       paths.length === 1 ? "it" : paths.length === 0 ? "some of them" : "them"
-    }, so nothing has moved yet.`,
+    }.`,
     facts: capFacts(paths),
     choices: [
       {
         id: "merge",
         label: `Merge my changes into ${branch}'s`,
-        detail: `PwrGit combines your changes with ${branch}'s versions. If they conflict, nothing moves — you stay on ${here} with them untouched.`
+        detail: `If they conflict, you stay on ${here} with your changes untouched.`
       },
       leaveChoice(fromBranch)
     ],

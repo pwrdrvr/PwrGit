@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 import { WindowControls } from "../chrome/WindowControls";
+import { CloseButton } from "../../lib/CloseButton";
 import { errorSummary } from "../../lib/ErrorBoundary";
 import { dispatch } from "../../lib/pwrgit";
-import { hoverTooltip, useViewportTooltip } from "../../lib/useViewportTooltip";
 
 const openLogs = (): void => {
   void dispatch("logs:openWindow", undefined).catch(() => undefined);
@@ -27,7 +27,6 @@ export function PaneErrorFallback({
   onRetry: () => void;
   onClose: () => void;
 }) {
-  const tip = useViewportTooltip();
   const paneRef = useRef<HTMLDivElement>(null);
   // Focus came from inside the pane that just unmounted; without this it
   // falls to <body> and Escape would have nothing to land on.
@@ -59,23 +58,12 @@ export function PaneErrorFallback({
       <div className="diff-pane__head">
         <div className="diff-pane__row">
           <span className="diff-pane__scope">{title}</span>
-          <button
-            className="diff-pane__close"
-            onClick={onClose}
-            aria-label="Close"
-            {...hoverTooltip(tip, "Close (Esc)")}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M18 6 6 18" />
-              <path d="m6 6 12 12" />
-            </svg>
-          </button>
+          <CloseButton onClose={onClose} />
         </div>
       </div>
       <div className="pane-error__body" role="alert">
-        <p className="pane-error__title">This pane hit an error and stopped drawing.</p>
+        <p className="pane-error__title">This pane hit an error</p>
         <p className="pane-error__detail">{errorSummary(error)}</p>
-        <p className="pane-error__hint">The full error is in the log.</p>
         <div className="pane-error__actions">
           <button
             type="button"
@@ -89,7 +77,6 @@ export function PaneErrorFallback({
           </button>
         </div>
       </div>
-      {tip.tooltipNode}
     </div>
   );
 }
@@ -120,8 +107,7 @@ export function RootErrorFallback({
       <div className="app-error__card">
         <h1 className="app-error__title">PwrGit hit an error</h1>
         <p className="app-error__text">
-          This window stopped drawing. Reloading it usually brings it back; the
-          full error is in the log.
+          Reload the window to continue.
         </p>
         <p className="app-error__detail">{errorSummary(error)}</p>
         <div className="app-error__actions">

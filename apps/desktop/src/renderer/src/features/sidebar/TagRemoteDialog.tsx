@@ -7,6 +7,7 @@ import type {
   Repo,
   TagSummary
 } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
 import {
   showErrorToast,
@@ -175,7 +176,7 @@ export function TagRemoteDialog({
               <CopyTarget
                 value={`${plan.remote}/${plan.tagName}`}
                 label={`Copy remote tag ${plan.remote}/${plan.tagName}`}
-                hint={`${plan.fullName}\nClick to copy remote tag`}
+                hint={`${plan.fullName}\nCopy remote tag`}
                 className="refs-plan__copy copyable"
               >
                 {plan.remote}/{plan.tagName}
@@ -223,7 +224,7 @@ export function TagRemoteDialog({
               disabled={remote === "" || busy !== null}
               onClick={() => void review()}
             >
-              {busy === "review" ? "Reading remote…" : "Review action"}
+              <BusyLabel busy={busy === "review"} idle="Review action" working="Reading remote…" />
             </button>
           )}
           {plan !== null && result === null && (

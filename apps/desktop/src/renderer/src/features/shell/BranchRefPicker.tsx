@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { RemoteBranchSummary } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { announce } from "../../lib/announce";
 import { relativeAge } from "../../lib/relativeAge";
 import { useRemoteBranchSearch } from "../../lib/useRemoteBranchSearch";
@@ -218,7 +219,7 @@ export function BranchRefPicker({
             disabled={disabled || search.loading}
             onClick={() => search.loadMore()}
           >
-            {search.loading ? "Loading…" : "Load more"}
+            <BusyLabel busy={search.loading} idle="Load more" working="Loading…" />
           </button>
         )}
       </div>

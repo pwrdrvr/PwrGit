@@ -177,7 +177,7 @@ export function ChangeRequestView({
             <CopyTarget
               value={pr.headRefName}
               label={`Copy branch name ${pr.headRefName}`}
-              hint={`${pr.headRefName}\nClick to copy branch name`}
+              hint={`${pr.headRefName}\nCopy branch name`}
               className="cr-view__ref copyable"
             >
               {pr.headRefName}

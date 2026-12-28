@@ -19,7 +19,10 @@ change.
    the release skill's exact-source CI gate instead of repeating local checks.
    New repo-wide checks go in its chain in the root `package.json`, not in a
    new CI step.
-3. **A PR that changes visible UI has before/after screenshots** with
+3. **Read [docs/guides/ui/ground-rules.md](docs/guides/ui/ground-rules.md)
+   before adding or changing visible UI**: terse copy, one close button,
+   nothing that moves on its own. `pnpm lint:ui-copy` checks part of it.
+   **A PR that changes visible UI has before/after screenshots** with
    contrived data. You don't need the live app:
    [docs/pr-screenshots.md](docs/pr-screenshots.md) covers harness renders,
    `design-shots.spec.ts`, and `gh --attach`. "Not launched" is not a reason to
@@ -128,7 +131,7 @@ without a helper the app can run with native MCP unavailable. CI requests the
 host build before those tests; release staging alone requests `--universal`.
 
 `pnpm lint` chains `lint:agent-instructions` → `lint:syntax` →
-`lint:forge-kinds` → `lint:colors` → `deps:maturity` → `licenses:check` →
+`lint:forge-kinds` → `lint:ui-copy` → `lint:colors` → `deps:maturity` → `licenses:check` →
 `lint:boundaries` → `typecheck` → `check:renderer-bytecode`.
 
 - `deps:maturity` enforces the seven-day dependency cooldown;

@@ -827,7 +827,7 @@ export function RepoRefsSections({
                     <CopyTarget
                       value={branch.name}
                       label={`Copy branch name ${branch.name}`}
-                      hint={`${branch.name}\nClick to copy branch name${
+                      hint={`${branch.name}\nCopy branch name${
                         state === "current"
                           ? ""
                           : "\nDouble-click to work on this branch"
@@ -955,7 +955,7 @@ export function RepoRefsSections({
                 <CopyTarget
                   value={tag.name}
                   label={`Copy tag name ${tag.name}`}
-                  hint={`${tag.fullName}\nClick to copy tag name`}
+                  hint={`${tag.fullName}\nCopy tag name`}
                   className="refs-copyable-name copyable"
                 >
                   <span className="refs-copyable-name__text">{tag.name}</span>
@@ -1346,7 +1346,7 @@ export function RepoRefsSections({
                             <CopyTarget
                               value={branch.name}
                               label={`Copy branch name ${branch.name}`}
-                              hint={`${branch.qualifiedName}\nClick to copy branch name`}
+                              hint={`${branch.qualifiedName}\nCopy branch name`}
                               className="refs-copyable-name copyable"
                             >
                               <span className="refs-copyable-name__text">

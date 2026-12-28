@@ -38,7 +38,7 @@ import {
   hoverTooltip,
   useViewportTooltip
 } from "../../lib/useViewportTooltip";
-import { CloseGlyph } from "../../lib/CloseGlyph";
+import { CloseButton } from "../../lib/CloseButton";
 
 const ITEM_LABEL: Record<ItemKind, string> = {
   before: "Before",
@@ -351,15 +351,7 @@ export function ImageLightbox({
           >
             {file.path}
           </span>
-          <button
-            type="button"
-            className="image-lightbox__close"
-            onClick={onClose}
-            aria-label="Close"
-            {...hoverTooltip(tip, "Close (Esc)")}
-          >
-            <CloseGlyph />
-          </button>
+          <CloseButton onClose={onClose} />
         </div>
 
         {item === "diff" && plan?.mismatch != null && (

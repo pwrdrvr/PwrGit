@@ -18,13 +18,11 @@ export function ExperimentalSettings(props: {
   return (
     <SettingsSectionStack aria-label="Experimental settings" paneId="experimental">
       <SettingsPanelHead
-        eyebrow="Experimental"
         title="Experimental features"
         help="Features that may change shape or be removed without notice."
       />
 
       <SettingsSection
-        eyebrow="Experimental"
         title="Lineage Graph Scope"
         description="Open the lineage graph showing every branch instead of only the active ones. The in-graph scope toggle still works either way."
         chip={lineageAllBranches ? "On" : "Off"}

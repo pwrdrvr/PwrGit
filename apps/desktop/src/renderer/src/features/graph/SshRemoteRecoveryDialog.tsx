@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { RemoteActivityKind, SshRemoteRecovery } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
 import {
   showErrorToast,
@@ -208,7 +209,7 @@ export function SshRemoteRecoveryDialog({
               disabled={busy !== null}
               onClick={() => void test()}
             >
-              {busy === "test" ? "Testing…" : "Test again"}
+              <BusyLabel busy={busy === "test"} idle="Test again" working="Testing…" />
             </button>
           )}
           <button

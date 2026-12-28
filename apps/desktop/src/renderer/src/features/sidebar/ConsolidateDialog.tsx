@@ -6,6 +6,7 @@ import {
   type ProjectCardCheckout,
   type Repo
 } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { currentPlatform, displayPath, pathTail } from "../../lib/platform";
 import { dispatch } from "../../lib/pwrgit";
 import { useModal } from "../../lib/useModal";
@@ -191,7 +192,6 @@ export function ConsolidateDialog({
         aria-busy={busy || phase.kind === "pairing" || phase.kind === "planning"}
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="consolidate__eyebrow">Consolidate checkouts</div>
         <div className="modal__title" id={titleId}>
           {result !== null
             ? `${repo.name} is one checkout now`
@@ -403,7 +403,7 @@ export function ConsolidateDialog({
                     if (shown !== null && !blocked) run(shown);
                   }}
                 >
-                  {busy ? "Consolidating…" : "Consolidate"}
+                  <BusyLabel busy={busy} idle="Consolidate" working="Consolidating…" />
                 </button>
               )}
             </>

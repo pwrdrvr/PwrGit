@@ -67,7 +67,7 @@ describe("remoteActivityStatus", () => {
     // The wait for another operation's lock is not Git being slow, and saying
     // "Fetching updates" through it is simply untrue.
     expect(remoteActivityStatus(at({ phase: "queued" }), 30_000)).toEqual({
-      label: "Waiting for another Git operation — 30s",
+      label: "Waiting for another Git operation · 30s",
       tone: "muted"
     });
   });
@@ -83,7 +83,7 @@ describe("remoteActivityStatus", () => {
 
   it("calls out a network phase that has gone quiet", () => {
     expect(remoteActivityStatus(at({ lastOutputAt: 0 }), 124_000)).toEqual({
-      label: "Fetching updates — no Git output for 2m 04s",
+      label: "Fetching updates · no Git output for 2m 04s",
       tone: "warn"
     });
   });
@@ -94,7 +94,7 @@ describe("remoteActivityStatus", () => {
     expect(
       remoteActivityStatus(at({ silent: true, lastOutputAt: 0 }), 300_000)
     ).toEqual({
-      label: "Contacting the remote — no response for 5m 00s",
+      label: "Contacting the remote · no response for 5m 00s",
       tone: "warn"
     });
   });
@@ -153,7 +153,7 @@ describe("remoteActivityReport", () => {
     ).toBe(
       [
         "Pull · PwrAgnt · main",
-        "Contacting the remote — no response for 5m 00s (5m 00s elapsed)",
+        "Contacting the remote · no response for 5m 00s (5m 00s elapsed)",
         "git fetch --prune --progress",
         "",
         "(Git has produced no output)"

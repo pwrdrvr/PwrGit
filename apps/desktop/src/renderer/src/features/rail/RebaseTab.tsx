@@ -7,6 +7,7 @@ import type {
   RebaseProof,
   RebaseSnagDetail
 } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
 import { RebaseGlyph } from "../../lib/RebaseGlyph";
 import {
@@ -491,7 +492,7 @@ export function RebaseTab({
                 disabled={applying || !hasRequiredMessage}
                 onClick={() => void apply(true)}
               >
-                {applying ? "Applying…" : "Apply without signing, this once"}
+                <BusyLabel busy={applying} idle="Apply without signing, this once" working="Applying…" />
               </button>
             )}
           </div>
