@@ -55,3 +55,8 @@ test("the close button is a 26px circle", async () => {
   const box = await page.locator(".close-button").boundingBox();
   expect([box?.width, box?.height]).toEqual([26, 26]);
 });
+
+test("a part still sliding into place is not mistaken for one that moved", async () => {
+  await page.addStyleTag({ content: ".row { animation: pg-fade 600ms linear; }" });
+  await expectHoldsStill(page, [".row > button"], () => page.waitForTimeout(150));
+});
