@@ -191,6 +191,7 @@ export function RebaseTab({
   onClear: () => void;
 }) {
   const [plan, setPlan] = useState<RebasePlan | null>(null);
+  const [draftError, setDraftError] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [commits, setCommits] = useState<RebaseCommitRef[]>([]);
   const [check, setCheck] = useState<CheckState>({ kind: "idle" });
@@ -220,6 +221,7 @@ export function RebaseTab({
     setApplying(false);
     setApplied(false);
     setPlan(null);
+    setDraftError(null);
     setCommits([]);
     setMessage("");
     if (worktreeId === null || op === null || selectedHashes.length === 0) {
@@ -232,7 +234,9 @@ export function RebaseTab({
       if (op === "squash") setMessage(joinedSubjects(ordered));
       void dispatch("rebase:draft", { worktreeId, commits: ordered, op }).then(
         (r) => {
-          if (active && r.ok) setPlan(r.value);
+          if (!active) return;
+          if (r.ok) setPlan(r.value);
+          else setDraftError(r.error.message);
         }
       );
     });
@@ -363,7 +367,7 @@ export function RebaseTab({
     !applying &&
     !applied;
 
-  if (op === null) {
+  if (op === null || selectedHashes.length === 0) {
     return (
       <div className="rail-empty">
         Choose Squash or Reorder from a commit's menu in the graph.
@@ -384,7 +388,9 @@ export function RebaseTab({
       </div>
 
       {plan === null ? (
-        <div className="rebase-empty">Loading…</div>
+        <div className="rebase-empty" role={draftError === null ? undefined : "alert"}>
+          {draftError === null ? "Loading…" : `Couldn't read these commits. ${draftError}`}
+        </div>
       ) : (
         <>
           <div className="rebase-section">

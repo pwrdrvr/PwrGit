@@ -31,7 +31,7 @@ vi.mock("../../lib/useViewportTooltip", async (original) => {
 import { DiffPane } from "./DiffPane";
 
 type Step =
-  | { kind: "open"; path: "a.ts" | "b.ts" }
+  | { kind: "open"; path: "a.ts" | "b.ts"; worktree?: "wt-a" | "wt-b" }
   | { kind: "tick" }
   | { kind: "stage" }
   | { kind: "answer"; at: number; ok: boolean };
@@ -65,6 +65,7 @@ async function replay(steps: readonly Step[]): Promise<void> {
   const pending: { visit: number; answer: (result: Result<unknown>) => void }[] = [];
   let visit = 0;
   let path = "a.ts";
+  let worktree = "wt-a";
   let ticked = false;
   let failures = 0;
   mocks.showErrorToast.mockClear();
@@ -73,7 +74,7 @@ async function replay(steps: readonly Step[]): Promise<void> {
       ? Promise.resolve(ok(diff(req.path)))
       : new Promise((answer) => pending.push({ visit, answer })));
   const open = () => act(async () => root.render(
-    <DiffPane worktreeId="wt-a" target={{ kind: "file", path, staged: false }}
+    <DiffPane worktreeId={worktree} target={{ kind: "file", path, staged: false }}
       onOpenFile={() => undefined} onOpenFileInsight={() => undefined} onClose={() => undefined} />
   ));
   const tick = () => container.querySelector<HTMLButtonElement>('[aria-label^="Select added line"]')!;
@@ -83,8 +84,10 @@ async function replay(steps: readonly Step[]): Promise<void> {
   for (const step of steps) {
     const busy = pending.some((op) => op.visit === visit);
     if (step.kind === "open") {
-      if (step.path !== path) { visit += 1; ticked = false; }
+      const next = step.worktree ?? worktree;
+      if (step.path !== path || next !== worktree) { visit += 1; ticked = false; }
       path = step.path;
+      worktree = next;
       await open();
     } else if (step.kind === "tick") {
       if (!busy) ticked = !ticked;
@@ -105,7 +108,7 @@ async function replay(steps: readonly Step[]): Promise<void> {
 
 it("settles only the file that asked", async () => {
   const step: fc.Arbitrary<Step> = fc.oneof(
-    fc.record({ kind: fc.constant("open" as const), path: fc.constantFrom("a.ts" as const, "b.ts" as const) }),
+    fc.record({ kind: fc.constant("open" as const), path: fc.constantFrom("a.ts" as const, "b.ts" as const), worktree: fc.constantFrom("wt-a" as const, "wt-b" as const) }),
     fc.record({ kind: fc.constant("tick" as const) }),
     fc.record({ kind: fc.constant("stage" as const) }),
     fc.record({ kind: fc.constant("answer" as const), at: fc.nat(3), ok: fc.boolean() })
@@ -115,6 +118,23 @@ it("settles only the file that asked", async () => {
 
 it("keeps the next file's ticks when the last file finishes staging", async () => {
   await replay([{ kind: "stage" }, { kind: "open", path: "b.ts" }, { kind: "tick" }, { kind: "answer", at: 0, ok: true }]);
+});
+
+it("does not leave the same path in another worktree waiting on the last one's answer", async () => {
+  await replay([{ kind: "stage" }, { kind: "open", path: "a.ts", worktree: "wt-b" }, { kind: "answer", at: 0, ok: true }]);
+});
+
+it("says a refresh failed when the side on screen has nothing left", async () => {
+  const settled = { ...diff("a.ts"), patch: "", hunks: [], counterpartChanges: true,
+    capability: { available: false, reason: "no_changes", message: "" } };
+  mocks.dispatch.mockImplementation(() => Promise.resolve(ok(settled)));
+  await act(async () => root.render(
+    <DiffPane worktreeId="wt-a" target={{ kind: "file", path: "a.ts", staged: false }}
+      onOpenFile={() => undefined} onOpenFileInsight={() => undefined} onClose={() => undefined} />
+  ));
+  mocks.dispatch.mockImplementation(() => Promise.resolve(err({ kind: "git", code: "read_failed", message: "gone" })));
+  await act(async () => { for (const handler of [...mocks.changed]) handler({ worktreeId: "wt-a" }); });
+  expect(container.querySelector(".diff-selection-bar")?.textContent).toContain("Couldn’t refresh this diff");
 });
 
 it("redraws only the rows a tick or a sweep moves, and none for an unrelated edit, however long the diff", async () => {

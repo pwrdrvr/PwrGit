@@ -78,7 +78,7 @@ const VISIBLE_COMMIT_PR_IDLE_MS = 500;
 
 /**
  * What the lineage toolbar gives up as its pane narrows, in order (Fork Sync,
- * turn 3d). It never wraps: "You are here" goes to its crosshair, the count to
+ * turn 3d). It never wraps: "Go to HEAD" goes to its crosshair, the count to
  * "32 in flight", "All branches" to "All", the count to "32", and last the
  * section label. `useFitLadder` measures; the CSS says what each step does.
  */

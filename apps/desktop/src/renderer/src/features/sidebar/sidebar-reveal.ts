@@ -31,7 +31,7 @@ export type SidebarReveal = {
   /** A remote to open and scroll to inside the repo's Remotes section, or
    *  null for the repo row itself. */
   remote: string | null;
-  /** A worktree row to scroll to instead of the repo row — "You are here" in
+  /** A worktree row to scroll to instead of the repo row — "Go to HEAD" in
    *  the graph, whose worktree can be one of hundreds under its repo. Never
    *  set together with `remote`. */
   worktreeId: string | null;

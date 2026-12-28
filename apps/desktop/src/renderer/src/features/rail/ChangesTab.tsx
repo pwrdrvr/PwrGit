@@ -4,6 +4,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState
 } from "react";
@@ -347,8 +348,12 @@ export function ChangesTab({
   const [listState, setListState] = useState<"loading" | "ready" | "failed">("loading");
   const wtId = worktree?.id ?? null;
   const committing = wtId !== null && committingIn.has(wtId);
+  // The worktree whose tab is on screen; none once the tab itself is closed.
   const shownWorktree = useRef(wtId);
-  shownWorktree.current = wtId;
+  useLayoutEffect(() => {
+    shownWorktree.current = wtId;
+    return () => { shownWorktree.current = null; };
+  }, [wtId]);
   const identity = useCommitIdentity(wtId, worktree?.head ?? null);
   // Git would refuse: the one identity state that disables Commit and Amend.
   const identityBlocked = identity.inspection !== null && !identity.inspection.pwrgit.ok;

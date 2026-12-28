@@ -139,6 +139,13 @@ describe("Squash", () => {
   // Rule: the plan is for exactly the selected run. graph:log's default
   // window (200) cut a longer run to its newest 200 commits, which still
   // passed main's check as a run of their own and was rewritten instead.
+  it("says why when the plan can't be drafted", async () => {
+    route({ "rebase:draft": () => err({ kind: "git", code: "log_failed", message: "bad object c" }) });
+    await render("squash");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("bad object c");
+    expect(container.textContent).not.toContain("Loading");
+  });
+
   it("reads exactly the run's length and never drafts a subset of it", async () => {
     route({
       "graph:log": (req) => ok({ commits: log.slice(0, Number(req["limit"] ?? 200)) })

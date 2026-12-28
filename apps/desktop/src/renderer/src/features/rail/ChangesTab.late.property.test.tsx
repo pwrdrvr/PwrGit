@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import fc from "fast-check";
-import { err, ok, type Result, type Worktree } from "@pwrgit/shared";
+import { err, ok, type PwrGitError, type Result, type Worktree } from "@pwrgit/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ dispatch: vi.fn(), showErrorToast: vi.fn() }));
@@ -18,7 +18,9 @@ type Step =
   | { kind: "select"; worktree: "wt-a" | "wt-b" }
   | { kind: "type"; text: string }
   | { kind: "commit" }
-  | { kind: "answer"; at: number; ok: boolean };
+  | { kind: "answer"; at: number; ok: boolean; hook?: boolean }
+  /** Another rail tab is opened. */
+  | { kind: "close" };
 
 let container: HTMLDivElement;
 let root: Root;
@@ -64,7 +66,10 @@ async function replay(steps: readonly Step[]): Promise<void> {
   await act(async () => root.render(null));
   await select(selected);
   for (const step of steps) {
-    if (step.kind === "select") {
+    if (step.kind === "close") {
+      selected = "";
+      await act(async () => root.render(null));
+    } else if (step.kind === "select") {
       if (step.worktree !== selected) { message = ""; receipt = false; }
       selected = step.worktree;
       await select(selected);
@@ -83,7 +88,11 @@ async function replay(steps: readonly Step[]): Promise<void> {
       }
       await act(async () => commit!.answer(step.ok
         ? ok({ hooks: [{ name: "pre-commit", path: "/demo/hook", exitCode: 0, elapsedMs: 5 }] })
-        : err({ kind: "git", code: "commit_failed", message: "refused" })));
+        : err<PwrGitError>({ kind: "git", code: "commit_failed", message: "refused", ...(step.hook ? { hook: { name: "pre-commit", path: "/demo/hook", exitCode: 1, elapsedMs: 5 } } : {}) })));
+    }
+    if (selected === "") {
+      expect(mocks.showErrorToast).toHaveBeenCalledTimes(failures);
+      continue;
     }
     expect(box().value).toBe(message);
     expect(button().disabled).toBe(message === "" || pending.some((commit) => commit.worktreeId === selected));
@@ -111,4 +120,8 @@ it("leaves the next worktree's message alone when the last one's commit finishes
 
 it("keeps a message typed while the commit before it was running", async () => {
   await replay([{ kind: "type", text: "one" }, { kind: "commit" }, { kind: "type", text: "two" }, { kind: "answer", at: 0, ok: true }]);
+});
+
+it("says a hook refused a commit whose tab has been closed", async () => {
+  await replay([{ kind: "type", text: "one" }, { kind: "commit" }, { kind: "close" }, { kind: "answer", at: 0, ok: false, hook: true }]);
 });

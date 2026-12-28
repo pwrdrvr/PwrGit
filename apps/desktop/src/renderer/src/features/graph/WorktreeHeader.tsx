@@ -969,7 +969,8 @@ export function WorktreeHeader({
   useEffect(() => () => {
     if (flashTimeout.current !== null) clearTimeout(flashTimeout.current);
   }, []);
-  const activeWorktreeId = useRef(worktree.id);
+  /** None once the header itself is gone. */
+  const activeWorktreeId = useRef<string | null>(worktree.id);
   /** Bumped by every Fetch, Pull and Push this header starts, and by every
    *  change of checkout. `activeWorktreeId` alone cannot tell an outcome from
    *  an earlier visit apart from one of the same checkout's now, and an
@@ -1078,6 +1079,7 @@ export function WorktreeHeader({
     publishAfterFork.current = false;
     setDivergenceFork(null);
     askingWhere.current = null;
+    return () => { activeWorktreeId.current = null; };
   }, [worktree.id]);
 
   // Phase, Git's output and the cancel all ride on one live record, scoped to

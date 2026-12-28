@@ -154,3 +154,16 @@ it("reports a push that failed after the reader moved on", async () => {
 it("says a pull left conflicts after the reader moved on", async () => {
   await replay([{ kind: "press", verb: "pull" }, { kind: "select", worktree: "wt-b" }, { kind: "answer", at: 0, how: "conflicts" }]);
 });
+
+it("reports a push that failed after the header closed", async () => {
+  let refuse!: () => void;
+  bridge.showErrorToast.mockClear();
+  bridge.dispatch.mockImplementation((name: string) => new Promise((answer) => {
+    if (name === "remote:push") refuse = () => answer(err({ kind: "remote", code: "failed", message: "refused by origin" }));
+  }));
+  await act(async () => root.render(<WorktreeHeader repo={repo} worktree={worktree("wt-a")} state={null} />));
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Push"]')!.click());
+  await act(async () => root.render(null));
+  await act(async () => refuse());
+  expect(bridge.showErrorToast).toHaveBeenCalledTimes(1);
+});

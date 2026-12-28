@@ -108,9 +108,11 @@ export function DiffPane({
   // render is rolled back with it while a mutated ref stays advanced. With a
   // ref, that restart sees "same key", skips the reset, and paints the last
   // file's patch and ticks under the new file's name.
-  const [shownKey, setShownKey] = useState(key);
-  if (shownKey !== key) {
-    setShownKey(key);
+  // The worktree counts too: the same path in another one is another file.
+  const place = `${worktreeId}\0${key}`;
+  const [shownPlace, setShownPlace] = useState(place);
+  if (shownPlace !== place) {
+    setShownPlace(place);
     setPatch(null);
     setSelectionDiff(null);
     setSelection(NO_SELECTION);
@@ -124,7 +126,7 @@ export function DiffPane({
   const visit = useRef(0);
   useLayoutEffect(() => {
     visit.current += 1;
-  }, [worktreeId, key]);
+  }, [place]);
 
   useEffect(() => {
     let active = true;
@@ -649,14 +651,14 @@ export function DiffPane({
                   {selectionDiff.capability.message}
                 </span>
               )}
-              {(failed || selectionDropped) && (
-                <span className="diff-selection-bar__notice" role="status">
-                  {failed
-                    ? "Couldn’t refresh this diff"
-                    : "File changed, selection cleared"}
-                </span>
-              )}
             </>
+          )}
+          {selectionDiff !== null && (failed || selectionDropped) && (
+            <span className="diff-selection-bar__notice" role="status">
+              {failed
+                ? "Couldn’t refresh this diff"
+                : "File changed, selection cleared"}
+            </span>
           )}
         </div>
       )}
