@@ -10,6 +10,8 @@ import {
   subscribeDialogs,
   type PendingDialog
 } from "./dialogs";
+import { useModalLayer } from "../../lib/modalLayer";
+import { isTopModal } from "../../lib/openModals";
 import { useFocusTrap } from "../../lib/useFocusTrap";
 
 /**
@@ -32,6 +34,7 @@ export function DialogHost() {
   // focus behind the question being asked. The trap's initial focus fires
   // only when the queue opens; the effect below still focuses each queued
   // dialog's primary button as it arrives.
+  useModalLayer(panelRef, { open: dialog !== null });
   useFocusTrap({
     open: dialog !== null,
     containerRef: panelRef,
@@ -42,6 +45,8 @@ export function DialogHost() {
     if (dialog === null) return;
     primaryRef.current?.focus();
     const onKey = (e: KeyboardEvent): void => {
+      // Enter here answers yes, so never for a question the reader cannot see.
+      if (e.defaultPrevented || !isTopModal(panelRef.current)) return;
       if (e.key === "Escape") {
         e.preventDefault();
         closeDialog(dialog.id, false);

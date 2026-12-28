@@ -28,6 +28,7 @@ import {
   isMacPlatform,
   shortcutLabel
 } from "../../lib/platform";
+import { useModalLayer } from "../../lib/modalLayer";
 import { dispatch, subscribe, windowProfileId } from "../../lib/pwrgit";
 import { useRelativeClock } from "../../lib/useRelativeClock";
 import { WorktreeGlyph } from "../../lib/WorktreeGlyph";
@@ -1120,6 +1121,9 @@ export function RepoSwitcherOverlay({
    *  hook's window listener, so dismissing the palette still beats dismissing
    *  a card that happens to be open over it. */
   const tip = useViewportTooltip();
+  // Escape and Tab are the palette's own, below.
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  useModalLayer(surfaceRef);
 
   const selectItem = (index: number): void => {
     if (menu !== null) return;
@@ -1266,6 +1270,7 @@ export function RepoSwitcherOverlay({
       }
     }}>
       <div
+        ref={surfaceRef}
         className="overlay-panel repo-switcher"
         role="dialog"
         aria-modal="true"

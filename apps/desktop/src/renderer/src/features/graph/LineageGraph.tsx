@@ -358,10 +358,9 @@ export function LineageGraph({
   const [branchFromCommit, setBranchFromCommit] = useState<Commit | null>(null);
   const [tagFromCommit, setTagFromCommit] = useState<Commit | null>(null);
 
-  // ⌘F reaches past the dialog's backdrop, so the selected worktree can change
-  // under an open dialog. Its commit, dirty check and branch list all belong to
-  // the worktree it was opened from — close it rather than let it act on
-  // another one.
+  // Navigation waits for an open dialog (`isModalOpen`). Should the worktree
+  // change anyway, close these: their commit, dirty check and branch list all
+  // belong to the one they were opened from.
   useEffect(() => {
     setBranchFromCommit(null);
     setTagFromCommit(null);

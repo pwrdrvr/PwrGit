@@ -18,6 +18,39 @@ Escape.
 - **A tablist**: `tablistKeys`, plus a roving tab stop
   (`tabIndex={selected ? 0 : -1}`).
 
+### One dialog is on top, and commands behind it stand down
+
+⌘K over the Clone dialog opened the palette *under* it, and gave it the
+keyboard. Dialogs share one z-index, so document order decided the paint, and
+nothing told a window-level command that a dialog was up. `openModals.ts` is the
+list of open modal surfaces, and `useModalLayer` keeps it. `useModal` calls that;
+a surface that owns its own keys (`DialogHost`, the palette, `RepoRefsModal`,
+`ImageLightbox`) calls it directly.
+
+- **A command not about the open dialog stands down** on `isModalOpen()`: ⌘K and
+  ⌘F, history, the Alt menu bar, and New Profile and Replay Setup from the native
+  menu. A key stays the dialog's: Ctrl+K and Ctrl+F edit text on macOS.
+- **Work that finishes later waits** in `whenNoModal`. A reveal from another
+  window moved the worktree under an open dialog. A second New worktree request
+  swapped the repository under a half-typed branch.
+- **A dialog that must open anyway goes on top**: a confirm, or SSH recovery.
+  `useModalLayer` raises it over the highest one open, and closes menus, pinned
+  cards and native popovers, which all paint above dialogs. **Never set a
+  dialog's z-index yourself**, and keep panes from becoming stacking contexts
+  (`e2e/modal-stacking.spec.ts` checks).
+- **A `window` key handler of a modal's own checks `isTopModal` and
+  `defaultPrevented`.** The setup wizard did neither, so one Escape answered a
+  confirm and closed the wizard.
+- **A dialog in a pane that can be `display: none` goes through `ModalPortal`.**
+  A diff or a change request hides the lineage without unmounting it. A dialog
+  opened there drew nothing and still held Tab.
+- **A click-away popover that is `aria-modal` passes `covers: false`**
+  (`StackPopover`): commands stand down, but it keeps its own place.
+
+`modalLayer.inventory.test.ts` fails on a scrim or `aria-modal` in a file that
+registers nothing. `App.modal-stacking.model.test.tsx` plays commands, late
+replies and Escape in any order; add an op there with a new way to open a dialog.
+
 ### Escape belongs to exactly one overlay, and focus decides which
 
 `useDismissable` finds the owner **once per keypress**, from one module-level
@@ -34,8 +67,8 @@ Three simpler rules are wrong:
 - *One listener per hook.* Dismissing the owner moves focus. The next listener
   then finds a new owner, so one Escape closed a menu and its dialog.
 
-Focus in an **unregistered** element (the ⌘F repo switcher does not use the
-hook) means no overlay claims the key. Otherwise Escape closes the dialog below
+Focus in an **unregistered** element (the ⌘F repo switcher does not use
+`useDismissable`) means no overlay claims the key. Otherwise Escape closes the dialog below
 the surface the user is dismissing. Only "nowhere in particular" (`<body>`,
 null, detached) falls through to the newest overlay.
 

@@ -29,6 +29,7 @@ import { shortWhen } from "../graph/graph-view";
 import { switchWorktreeToBranch } from "../shell/branchSwitch";
 import { confirmDialog } from "../shell/dialogs";
 import { dispatch, subscribe } from "../../lib/pwrgit";
+import { useModalLayer } from "../../lib/modalLayer";
 import { useFocusTrap } from "../../lib/useFocusTrap";
 import { showErrorToast, showInfoToast } from "../../lib/toast";
 import { useTagStatus } from "../../lib/useTagStatus";
@@ -2057,6 +2058,7 @@ export function RepoRefsModal({
   const dialogRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  useModalLayer(dialogRef);
   useFocusTrap({ open: true, containerRef: dialogRef, initialFocusRef: searchRef });
 
   return (

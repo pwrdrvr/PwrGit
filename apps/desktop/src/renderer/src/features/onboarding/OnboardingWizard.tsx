@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import {
   SUGGESTED_ROOTS,
   forgeProduct,
@@ -10,6 +10,7 @@ import {
 } from "@pwrgit/shared";
 import { dispatch } from "../../lib/pwrgit";
 import { pathLeaf } from "../../lib/platform";
+import { useModal } from "../../lib/useModal";
 import { forgeProductState } from "../settings/ForgeProductSection";
 import { useForgeStatuses } from "../settings/useForgeStatuses";
 import {
@@ -245,18 +246,10 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     onDismiss(!isReplay);
   }, [isReplay, onDismiss]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        skip();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [skip]);
+  // Focus lands on the frame, not a control: Enter must not advance a wizard
+  // that opened itself.
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const modalRef = useModal<HTMLDivElement>({ onClose: skip, initialFocusRef: frameRef });
 
   const scanning = scansPending > 0;
   const noRepos = repos.length === 0 && !scanning;
@@ -293,10 +286,15 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
 
   return (
     <div
+      ref={(el) => {
+        modalRef.current = el;
+        frameRef.current = el;
+      }}
       className="onboarding-wizard-overlay"
       role="dialog"
       aria-modal="true"
       aria-label="First-run setup"
+      tabIndex={-1}
     >
       <div className="onboarding-wizard-overlay__scrim" />
       {/* One frame width across every step. PwrAgnt narrowed Welcome and Done

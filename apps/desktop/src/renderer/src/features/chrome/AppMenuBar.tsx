@@ -8,6 +8,7 @@ import {
   type ReactElement
 } from "react";
 import type { AppMenuTopLevel } from "@pwrgit/shared";
+import { isModalOpen } from "../../lib/openModals";
 
 /** Windows-only top-level application menu painted inside the custom strip. */
 export function AppMenuBar(): ReactElement | null {
@@ -52,6 +53,8 @@ export function AppMenuBar(): ReactElement | null {
   useEffect(() => {
     if (items.length === 0) return;
     const onKeyDown = (event: KeyboardEvent): void => {
+      // The bar is behind a dialog's scrim. Alt pulled focus out to it.
+      if (event.defaultPrevented || isModalOpen()) return;
       if (event.key === "Alt") {
         if (event.repeat) return;
         event.preventDefault();

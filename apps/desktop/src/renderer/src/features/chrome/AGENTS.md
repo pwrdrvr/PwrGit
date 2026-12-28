@@ -57,7 +57,7 @@ PwrAgnt and keyed by worktree. Rules that are easy to break:
 - **Saved per profile** (`pwrgit.navigationHistory.<profileId>`), pruned of
   removed worktrees only once repos have loaded.
 - Chords (⌘[ ⌘], ⌥←/→ outside text fields, mouse 3/4) are bound once in App
-  and stand down while an `aria-modal` dialog is open.
+  and stand down while a dialog is open (`isModalOpen`).
 
 Design: `design/Back Forward Navigation - UX Review.dc.html`.
 

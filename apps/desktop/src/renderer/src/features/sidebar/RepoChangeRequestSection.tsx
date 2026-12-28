@@ -22,6 +22,7 @@ import {
 import { StackListGroup, StacksSidebar } from "../stacks/StackViews";
 import { stackItemRows, stackListItems, stackPositionLabel, type StackListItem } from "../stacks/stack-presentation";
 import { useStackNavigation, useStackSnapshot } from "../stacks/stack-navigation";
+import { whenNoModal } from "../../lib/openModals";
 import { PlusGlyph } from "../../lib/PlusGlyph";
 import { RefreshGlyph } from "../../lib/RefreshGlyph";
 import { usePersistedOpen, usePersistedValue } from "../../lib/usePersistedState";
@@ -201,13 +202,16 @@ export function RepoChangeRequestSection({
     const location = await reachableLocation(repo.id, entry);
     setFetching(null);
     if (location === null) return;
-    if (location.kind === "worktree") {
-      onRevealWorktree(location.worktreeId);
-      return;
-    }
-    const args = worktreeArgsFor(location);
-    if (args === null) return;
-    onCreateWorktree(args.branch, args.newBranch, args.startPoint, entry.pr);
+    // The fetch may land in another dialog, even another New worktree.
+    whenNoModal(() => {
+      if (location.kind === "worktree") {
+        onRevealWorktree(location.worktreeId);
+        return;
+      }
+      const args = worktreeArgsFor(location);
+      if (args === null) return;
+      onCreateWorktree(args.branch, args.newBranch, args.startPoint, entry.pr);
+    });
   };
 
   // A row is a place: selecting it shows the change request in the main

@@ -1,3 +1,4 @@
+import { useModalLayer } from "../../lib/modalLayer";
 import { useFocusTrap } from "../../lib/useFocusTrap";
 import { restoreFocus, useDismissable } from "../../lib/useDismissable";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -35,6 +36,7 @@ export function StackPopoverTrigger({
   const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const initialFocus = useRef<HTMLButtonElement | null>(null);
+  useModalLayer(panel, { open, covers: false });
   useFocusTrap({ open, containerRef: panel, initialFocusRef: initialFocus });
   useDismissable({ open, onDismiss: () => setOpen(false), triggerRef: anchor, surfaceRef: panel });
   // A closed stack is history, and a trigger with no repository (a PR chip in

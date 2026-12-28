@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
+import { isCoveredModal } from "./openModals";
 
 type Layer = {
   id: symbol;
@@ -6,6 +7,8 @@ type Layer = {
   surfaceRef?: RefObject<HTMLElement | null>;
   /** Read at dismiss time so a re-rendered callback is never stale. */
   onDismiss: RefObject<() => void>;
+  /** A dialog, not a menu or card: opening another dialog leaves it open. */
+  modal: boolean;
 };
 
 /** Every overlay currently open, in the order they opened. */
@@ -75,7 +78,26 @@ function escapeOwner(): Layer | undefined {
   // keep working after some other surface closed and dropped focus to <body>.
   const nowhere =
     active === null || active === document.body || !active.isConnected;
-  return nowhere ? openOverlays[openOverlays.length - 1] : undefined;
+  if (!nowhere) return undefined;
+  const newest = openOverlays[openOverlays.length - 1];
+  // A dialog that answers its own keys (DialogHost's confirm) may be on top of
+  // it, and that is the one being dismissed.
+  return newest?.modal === true && isCoveredModal(newest.surfaceRef?.current ?? null)
+    ? undefined
+    : newest;
+}
+
+/**
+ * Close every open menu and pinned card, newest first. A dialog does this as it
+ * opens: they paint above dialogs, so one left up would cover it. One that
+ * holds `opening` stays, or the dialog would go with it.
+ */
+export function dismissPopups(opening: HTMLElement | null = null): void {
+  for (const layer of openOverlays.filter((l) => !l.modal).reverse()) {
+    if (opening !== null && layer.surfaceRef?.current?.contains(opening) === true) continue;
+    restoreFocus(layer.triggerRef, layer.surfaceRef);
+    layer.onDismiss.current();
+  }
 }
 
 /**
@@ -155,7 +177,8 @@ export function useDismissable({
   open,
   onDismiss,
   triggerRef,
-  surfaceRef
+  surfaceRef,
+  modal = false
 }: {
   open: boolean;
   onDismiss: () => void;
@@ -163,6 +186,8 @@ export function useDismissable({
   triggerRef: RefObject<HTMLElement | null>;
   /** The overlay itself. Focus is only restored if it currently sits inside. */
   surfaceRef?: RefObject<HTMLElement | null>;
+  /** Set by `useModal`. Everything else here is a popup. */
+  modal?: boolean;
 }): void {
   // Held in a ref so re-registering is never needed just because the caller
   // passed a fresh closure — re-registering would reorder the stack.
@@ -175,11 +200,12 @@ export function useDismissable({
       id: Symbol("overlay"),
       triggerRef,
       onDismiss: onDismissRef,
+      modal,
       ...(surfaceRef === undefined ? {} : { surfaceRef })
     };
     register(layer);
     return () => unregister(layer);
-  }, [open, triggerRef, surfaceRef]);
+  }, [open, triggerRef, surfaceRef, modal]);
 }
 
 /**

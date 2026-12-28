@@ -5,8 +5,8 @@ import {
   subscribeResetToRemote
 } from "./reset-to-remote";
 
-// Opened rarely, so it loads on first use: its code stays out of the entry
-// chunk, whose top-level bytecode has a budget (docs/renderer-bytecode.md).
+// Opened rarely, so it loads on first use: the entry chunk's top-level bytecode
+// has a budget (docs/renderer-bytecode.md).
 const ResetToRemoteDialog = lazy(() =>
   import("./ResetToRemoteDialog").then((module) => ({
     default: module.ResetToRemoteDialog

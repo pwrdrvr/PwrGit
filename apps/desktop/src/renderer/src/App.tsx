@@ -4,7 +4,7 @@ import { useStackOperation } from "./features/stacks/useStackOperation";
 import { StackNavigationContext, type StackLaneColors, type StackPick, useStackSnapshot } from "./features/stacks/stack-navigation";
 import { StackRail, StackView } from "./features/stacks/StackViews";
 import { stackPositionForPr } from "@pwrgit/shared";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   ChangeRequestEntry,
   CloneRepository,
@@ -69,7 +69,7 @@ import { ForkCheckoutDialog } from "./features/sidebar/ForkCheckoutDialog";
 import { routeBranch } from "./features/sidebar/fork-checkout-dialog";
 import { NewWorktreeModal } from "./features/sidebar/NewWorktreeModal";
 import { RepoSwitcherOverlay } from "./features/sidebar/RepoSwitcherOverlay";
-import { RepositorySetupSheet, type RepositorySetupPage } from "./features/sidebar/RepositorySetupSheet";
+import type { RepositorySetupPage } from "./features/sidebar/RepositorySetupSheet";
 import {
   reachableLocation,
   worktreeArgsFor
@@ -101,7 +101,9 @@ import {
 import { profileWindowTitle } from "./lib/profileTitle";
 import { dispatch, subscribe, windowProfileId } from "./lib/pwrgit";
 import { ErrorBoundary } from "./lib/ErrorBoundary";
+import { isModalOpen, subscribeModals, whenNoModal } from "./lib/openModals";
 import { useColumnResize } from "./lib/useColumnResize";
+import { dismissPopups } from "./lib/useDismissable";
 import {
   useNavigationHistory,
   type NavigationLocation,
@@ -110,6 +112,14 @@ import {
 import { useProfiles } from "./state/useProfiles";
 import { useRepoTree } from "./state/useRepoTree";
 import { useWorktreeState } from "./state/useWorktreeState";
+
+// Opened rarely, so it loads on first use: the entry chunk's top-level bytecode
+// has a budget (docs/renderer-bytecode.md).
+const RepositorySetupSheet = lazy(() =>
+  import("./features/sidebar/RepositorySetupSheet").then((module) => ({
+    default: module.RepositorySetupSheet
+  }))
+);
 
 export function App() {
   const sidebar = useColumnResize(
@@ -129,6 +139,25 @@ export function App() {
   };
   const showRail = useCallback(() => setRailCollapsed(false), []);
   const [overlayOpen, setOverlayOpen] = useState(false);
+  /** What had focus when the palette opened, while leaving it returns there. */
+  const paletteOpener = useRef<HTMLElement | null>(null);
+  const openPalette = useCallback(() => {
+    // First, so an open menu hands focus back to the control that opened it.
+    dismissPopups();
+    paletteOpener.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setOverlayOpen(true);
+  }, []);
+  /** Leave without picking. A pick goes somewhere, and focus goes with it. */
+  const leavePalette = useCallback(() => {
+    setOverlayOpen(false);
+    window.requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return;
+      if (paletteOpener.current?.isConnected === true) {
+        paletteOpener.current.focus({ preventScroll: true });
+      }
+    });
+  }, []);
   const [setupRepo, setSetupRepo] = useState<Repo | null>(null);
   const [setupPage, setSetupPage] = useState<RepositorySetupPage>("hooks");
   const [cloneOpen, setCloneOpen] = useState(false);
@@ -165,7 +194,8 @@ export function App() {
     seed: CloneRepository | null,
     checkout: Repo | null
   ): Promise<void> => {
-    if (activeProfile === null) return;
+    // The sidebar may have asked Git first, and a dialog opened since.
+    if (activeProfile === null || isModalOpen()) return;
     const press = ++forkPressRef.current;
     const grace = window.setTimeout(() => {
       if (forkPressRef.current === press) {
@@ -175,14 +205,23 @@ export function App() {
     // Escape takes the press back while it waits, as it would close the
     // dialog it is waiting to open.
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape" && forkPressRef.current === press) cancelForkOpen();
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (forkPressRef.current !== press) return;
+      event.preventDefault();
+      cancelForkOpen();
     };
     window.addEventListener("keydown", onKey);
+    // Another dialog opened meanwhile: this one must not mount over it
+    // seconds later.
+    const stopWatching = subscribeModals(() => {
+      if (isModalOpen() && forkPressRef.current === press) cancelForkOpen();
+    });
     const prepared = await prepareForkDialog(
       forkPrepareRequest(activeProfile.id, seed, checkout)
     );
     window.clearTimeout(grace);
     window.removeEventListener("keydown", onKey);
+    stopWatching();
     if (forkPressRef.current !== press) return;
     setForkPreparing(null);
     setForkOpen({ seed, checkout, prepared });
@@ -193,11 +232,6 @@ export function App() {
   const [forkCheckout, setForkCheckout] = useState<
     { profileId: string; repoId: string; repoName: string; branch: string | null } | null
   >(null);
-  // Another dialog opened while Fork… was waiting: the Fork dialog must not
-  // mount over it seconds later.
-  useEffect(() => {
-    if (cloneOpen || overlayOpen || forkCheckout !== null) cancelForkOpen();
-  }, [cloneOpen, overlayOpen, forkCheckout !== null]);
   const openForkCheckout = (repo: Repo): void =>
     setForkCheckout({
       profileId: repo.profileId,
@@ -521,22 +555,26 @@ export function App() {
     [startRebase]
   );
 
-  // ⌘K / ⌘F (and Ctrl variants) open the repo switcher; Escape closes it.
+  // ⌘K / ⌘F (and Ctrl variants) open the repo switcher; Escape closes it. Under
+  // a dialog the chord is the dialog's: macOS fields edit with Ctrl+K and Ctrl+F.
   // ⌘F is the muscle-memory "find" — nothing else claims find yet; if an
   // in-diff text search lands later, scope ⌘F by focus then.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented) return;
       const key = e.key.toLowerCase();
       if ((e.metaKey || e.ctrlKey) && (key === "k" || key === "f")) {
+        if (isModalOpen()) return;
         e.preventDefault();
-        setOverlayOpen(true);
-      } else if (e.key === "Escape" && !e.defaultPrevented) {
-        setOverlayOpen(false);
+        openPalette();
+      } else if (e.key === "Escape" && overlayOpen) {
+        e.preventDefault();
+        leavePalette();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [leavePalette, openPalette, overlayOpen]);
 
   // A branch with no worktree can't be selected — offer to give it one. A
   // remote-only branch is created from the fetched ref; a local branch already
@@ -581,9 +619,13 @@ export function App() {
   );
 
   // Resolve a reveal once this window's repos have loaded: the named worktree
-  // if given (⌘F branch hit), else the repo's primary.
+  // if given (⌘F branch hit), else the repo's primary. Another window can ask at
+  // any moment, so it waits for an open dialog: moving the window under one
+  // changed the worktree it was about, and a branch opened a second one.
+  const [revealTurn, setRevealTurn] = useState(0);
   useEffect(() => {
     if (pendingReveal === null) return;
+    if (isModalOpen()) return whenNoModal(() => setRevealTurn((turn) => turn + 1));
     const repo = repos.find((r) => r.id === pendingReveal.repoId);
     if (repo === undefined) return;
     if (pendingReveal.branch !== null) {
@@ -604,7 +646,7 @@ export function App() {
       if (pendingReveal.revealRepoRow === true) requestSidebarReveal(repo.id);
     }
     setPendingReveal(null);
-  }, [openBranchWorktreeModal, pendingReveal, repos]);
+  }, [openBranchWorktreeModal, pendingReveal, repos, revealTurn]);
 
   // One window per profile: on boot, pick up any reveal queued for this
   // window (a cross-profile ⌘F pick that opened it); afterwards, reveals for
@@ -633,15 +675,18 @@ export function App() {
   }, []);
 
   // Native menu actions land in the focused window. (Manage Profiles… opens
-  // Settings → Profiles from main; it needs no window to handle it.)
+  // Settings → Profiles from main; it needs no window to handle it.) The
+  // menu bar stays live over a dialog, so both stand down for one: New Profile
+  // replaced a half-edited profile form, and Replay turned an unfinished first
+  // run into a replay, which never records that setup was done.
   useEffect(() => {
     const offNew = subscribe("ui:newProfile", () => {
-      if (document.hasFocus()) setProfileModal({ mode: "create" });
+      if (document.hasFocus() && !isModalOpen()) setProfileModal({ mode: "create" });
     });
     // Replay is a look, not a reset: it re-opens the wizard without ever
     // clearing `onboardingCompleted`, so the next launch stays quiet.
     const offReplay = subscribe("ui:replayOnboarding", () => {
-      if (document.hasFocus()) {
+      if (document.hasFocus() && !isModalOpen()) {
         setOnboardingStep(undefined);
         setOnboardingDone(false);
         setOnboardingReplay(true);
@@ -937,13 +982,16 @@ export function App() {
       }
       const args = worktreeArgsFor(location);
       if (args === null) return;
-      setSearchNewWorktree({
-        repo: changeRequestRepo,
-        branch: args.branch,
-        newBranch: args.newBranch,
-        ...(args.startPoint === undefined ? {} : { startPoint: args.startPoint }),
-        changeRequest: entry.pr
-      });
+      // The fetch may land in another dialog, even another New worktree.
+      whenNoModal(() =>
+        setSearchNewWorktree({
+          repo: changeRequestRepo,
+          branch: args.branch,
+          newBranch: args.newBranch,
+          ...(args.startPoint === undefined ? {} : { startPoint: args.startPoint }),
+          changeRequest: entry.pr
+        })
+      );
     },
     [changeRequestRepo, goToChangeRequestWorktree]
   );
@@ -1198,7 +1246,7 @@ export function App() {
   return (
     <div className="app">
       <TitleBar
-        onOpenSearch={() => setOverlayOpen(true)}
+        onOpenSearch={openPalette}
         {...(activeProfile ? {
           onOpenContributions: () => {
             void dispatch("contribution:openWindow", { profileId: activeProfile.id });
@@ -1629,7 +1677,7 @@ export function App() {
                   profileId: selectedRepo.profileId
                 }
           }
-          onClose={() => setOverlayOpen(false)}
+          onClose={leavePalette}
           onPick={onPickSearch}
           onPickCommit={onPickCommitSearch}
           onPickFile={onPickFileSearch}
@@ -1638,7 +1686,11 @@ export function App() {
         />
       )}
 
-      {setupRepo !== null && <RepositorySetupSheet repo={setupRepo} initialPage={setupPage} onClose={() => setSetupRepo(null)} />}
+      {setupRepo !== null && (
+        <Suspense fallback={null}>
+          <RepositorySetupSheet repo={setupRepo} initialPage={setupPage} onClose={() => setSetupRepo(null)} />
+        </Suspense>
+      )}
 
       {searchNewWorktree !== null && (
         <NewWorktreeModal
