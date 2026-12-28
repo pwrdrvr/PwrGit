@@ -83,6 +83,10 @@ describe("DiffPane refreshing an open working-tree diff", () => {
     if (button === undefined) throw new Error("no tickable row rendered");
     return button;
   };
+  const applyLabel = () =>
+    container.querySelector(".diff-selection-bar__apply")?.textContent;
+  const notice = () =>
+    container.querySelector(".diff-selection-bar__notice")?.textContent;
   const isOn = (button: HTMLButtonElement): boolean =>
     button.getAttribute("aria-pressed") === "true";
   /** The lane the control sits in — the target the pointer actually presses. */
@@ -153,12 +157,11 @@ describe("DiffPane refreshing an open working-tree diff", () => {
     await announce();
 
     expect(isOn(take())).toBe(true);
-    expect(container.querySelector(".diff-selection-bar__count")?.textContent)
-      .toBe("1 selected");
+    expect(applyLabel()).toBe("Stage 1 line");
     // No teardown: the body never falls back to the loading placeholder, which
     // is what used to reset the reader's scroll position.
     expect(container.querySelector(".diff-empty")).toBeNull();
-    expect(container.querySelector(".diff-stale-notice")).toBeNull();
+    expect(notice()).toBeUndefined();
   });
 
   it("extends a tick through shift-click into a fully ticked range", async () => {
@@ -173,8 +176,7 @@ describe("DiffPane refreshing an open working-tree diff", () => {
 
     await clickLine(takes()[1]!, { shiftKey: true });
     expect(takes().map(isOn)).toEqual([true, true]);
-    expect(container.querySelector(".diff-selection-bar__count")?.textContent)
-      .toBe("2 selected");
+    expect(applyLabel()).toBe("Stage 2 lines");
   });
 
   it("drops the ticks and says why once the file's diff really moves", async () => {
@@ -187,12 +189,10 @@ describe("DiffPane refreshing an open working-tree diff", () => {
     await announce();
 
     expect(isOn(take())).toBe(false);
-    expect(container.querySelector(".diff-stale-notice")?.textContent).toContain(
-      "This file changed"
-    );
+    expect(notice()).toBe("File changed, selection cleared");
     // Ticking again clears the notice rather than leaving it to linger.
     await clickLine(take());
-    expect(container.querySelector(".diff-stale-notice")).toBeNull();
+    expect(notice()).toBeUndefined();
   });
 
   it("applies against the fingerprint the ticks were chosen on", async () => {
@@ -225,83 +225,6 @@ describe("DiffPane refreshing an open working-tree diff", () => {
     });
   });
 
-  it("teaches the gesture hint once, then yields the bar to the ? button", async () => {
-    expect(container.querySelector(".diff-selection-bar__hint")).not.toBeNull();
-    expect(container.querySelector(".diff-selection-bar__help")).not.toBeNull();
-
-    // The first landed selection is proof the gesture is learned.
-    await clickLine(take());
-    await act(async () =>
-      container
-        .querySelector<HTMLButtonElement>(".diff-selection-bar__apply")
-        ?.click()
-    );
-    expect(container.querySelector(".diff-selection-bar__hint")).toBeNull();
-    expect(window.localStorage.getItem("pwrgit.diffHintSeen")).toBe("1");
-
-    // And it stays retired on the next mount.
-    await act(async () => root.unmount());
-    container.remove();
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
-    await act(async () => {
-      root.render(
-        <DiffPane
-          worktreeId="worktree-1"
-          target={{ kind: "file", path: "file.txt", staged: false }}
-          onOpenFile={vi.fn()}
-          onOpenFileInsight={() => undefined}
-          onClose={vi.fn()}
-        />
-      );
-    });
-    expect(container.querySelector(".diff-selection-bar__hint")).toBeNull();
-  });
-
-  it("opens the gestures card from ? and closes it with Escape, keeping the pane", async () => {
-    const onClose = vi.fn();
-    await act(async () => {
-      root.render(
-        <DiffPane
-          worktreeId="worktree-1"
-          target={{ kind: "file", path: "file.txt", staged: false }}
-          onOpenFile={vi.fn()}
-          onOpenFileInsight={() => undefined}
-          onClose={onClose}
-        />
-      );
-    });
-
-    await act(async () =>
-      container
-        .querySelector<HTMLButtonElement>(".diff-selection-bar__help")
-        ?.click()
-    );
-    const card = container.querySelector(".diff-help");
-    expect(card).not.toBeNull();
-    // Only wired bindings are advertised — no key the pane would ignore.
-    expect(card?.textContent).toContain("next / previous hunk");
-    expect(card?.textContent).not.toContain("space");
-
-    // Escape claims the card first; the pane stays open.
-    await act(async () => {
-      container
-        .querySelector<HTMLElement>(".diff-pane")
-        ?.dispatchEvent(
-          // cancelable, as real key events are — the card claims Escape
-          // via preventDefault and the pane's window listener honors it.
-          new KeyboardEvent("keydown", {
-            key: "Escape",
-            bubbles: true,
-            cancelable: true
-          })
-        );
-    });
-    expect(container.querySelector(".diff-help")).toBeNull();
-    expect(onClose).not.toHaveBeenCalled();
-  });
-
   it("offers the way across once this side is settled", async () => {
     const onOpenFile = vi.fn();
     current = {
@@ -329,8 +252,7 @@ describe("DiffPane refreshing an open working-tree diff", () => {
     await announce();
 
     const bar = container.querySelector(".diff-selection-bar--settled");
-    expect(bar?.textContent).toContain("Nothing to stage here.");
-    expect(bar?.textContent).toContain("Every change to this file is staged.");
+    expect(bar?.textContent).toContain("Every change is staged");
     expect(container.textContent).not.toContain("Whole file only");
 
     // Outline, not solid: solid accent is reserved for actions that write to

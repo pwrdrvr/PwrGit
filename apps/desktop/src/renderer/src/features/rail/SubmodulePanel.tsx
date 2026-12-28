@@ -11,7 +11,6 @@ import type {
   SubmoduleSnapshot,
   SubmoduleStatus
 } from "@pwrgit/shared";
-import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { samePayload } from "../../lib/samePayload";
 import { RefreshGlyph } from "../../lib/RefreshGlyph";
@@ -307,13 +306,13 @@ function SubmoduleRow({ submodule }: { submodule: SubmoduleStatus }) {
           ) : null}
         </div>
         <div className="submodule-fact">
-          <span className="submodule-fact__label">Tracking hint</span>
+          <span className="submodule-fact__label">Branch</span>
           <span className="submodule-fact__value">
             {submodule.configuredBranch ?? "—"}
           </span>
         </div>
-        <div className="submodule-fact submodule-fact--stacked">
-          <span className="submodule-fact__label">.gitmodules URL</span>
+        <div className="submodule-fact">
+          <span className="submodule-fact__label">URL</span>
           <span
             className="submodule-fact__value"
             {...hoverTooltip(tip, submodule.configuredUrl)}
@@ -323,7 +322,7 @@ function SubmoduleRow({ submodule }: { submodule: SubmoduleStatus }) {
         </div>
         {submodule.initializedUrl !== undefined &&
           submodule.initializedUrl !== submodule.configuredUrl && (
-            <div className="submodule-fact submodule-fact--stacked">
+            <div className="submodule-fact">
               <span className="submodule-fact__label">Initialized URL</span>
               <span
                 className="submodule-fact__value"
@@ -367,6 +366,7 @@ export function SubmodulePanel({
   worktreeId: string;
   onConcernChange?: (hasConcern: boolean) => void;
 }) {
+  const tip = useViewportTooltip();
   const [snapshot, setSnapshot] = useState<SubmoduleSnapshot | null>(null);
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
@@ -500,7 +500,7 @@ export function SubmodulePanel({
         >
           <SectionChevron open={expanded} />
           <span>Submodules</span>
-          {workingCount !== null && (
+          {workingCount !== null && workingCount > 0 && (
             <span className="submodule-panel__count">{workingCount}</span>
           )}
           {summaryBadges.map((badge) => (
@@ -526,22 +526,19 @@ export function SubmodulePanel({
             load();
           }}
           aria-label="Refresh submodules"
+          {...hoverTooltip(tip, "Refresh submodules")}
         >
           <RefreshGlyph size={11} />
-          <BusyLabel busy={loading} idle="Refresh" working="Refreshing…" />
         </button>
+        {tip.tooltipNode}
       </div>
 
       {expanded && (
         <>
           {error !== null && (
             <div className="submodule-panel__error" role="alert">
-              <strong>Submodule scan failed.</strong>
+              <strong>Couldn't read submodules.</strong>
               <span>{error}</span>
-              <small>
-                Parent status is still available. Open Logs for the Git
-                diagnostic.
-              </small>
             </div>
           )}
 
@@ -560,12 +557,6 @@ export function SubmodulePanel({
             <SubmoduleRow submodule={submodule} key={submodule.path} />
           ))}
 
-          {snapshot !== null && snapshot.submodules.length > 0 && (
-            <p className="submodule-panel__legend">
-              Pins come from Git’s 160000 entries. URL and branch are
-              .gitmodules hints.
-            </p>
-          )}
         </>
       )}
     </section>

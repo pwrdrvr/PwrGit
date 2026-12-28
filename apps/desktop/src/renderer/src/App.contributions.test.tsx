@@ -423,7 +423,7 @@ describe("Stack navigation in App", () => {
       }
     });
     const button = (label: string) => [...container.querySelectorAll("button")].find(node => node.textContent === label)!;
-    const ledger = () => container.querySelector('[aria-label="Proof ledger"]');
+    const ledger = () => container.querySelector('[aria-label="Stack result"]');
     try {
       await act(async () => root.render(<App />));
       await act(async () => button("Open demo stack").click());
@@ -433,7 +433,7 @@ describe("Stack navigation in App", () => {
         const requests = mocks.dispatch.mock.calls.filter(([name]) => name === "stack:plan").map(([, request]) => request.repoId);
         expect(requests).toEqual(["demo-two", "demo-one"]);
       } else {
-        await act(async () => button("Run locally").click());
+        await act(async () => button("Apply locally").click());
         expect(ledger()).not.toBeNull();
         await act(async () => button("Open clone stack").click());
         expect(ledger()).toBeNull();
@@ -472,7 +472,7 @@ describe("Stack navigation in App", () => {
         await act(async () => root.render(<App />));
         await act(async () => button("Open demo stack").click());
         await act(async () => button("Track with gh stack…").click());
-        await act(async () => button("Run locally").click());
+        await act(async () => button("Apply locally").click());
         if (notifyBeforeReply) {
           latest = [];
           await act(async () => window.dispatchEvent(new Event("focus")));
@@ -481,7 +481,7 @@ describe("Stack navigation in App", () => {
         latest = null;
         await act(async () => finishApply({ ok: true, value: { operationId: "adopt", plan, stack: adopted } }));
         expect(button("Restack")).toBeDefined();
-        expect(container.querySelector('[aria-label="Proof ledger"]')).not.toBeNull();
+        expect(container.querySelector('[aria-label="Stack result"]')).not.toBeNull();
         latest = [adopted];
         await act(async () => finishRead(snapshot(latest!)));
         expect(button("Restack")?.disabled).toBe(false);

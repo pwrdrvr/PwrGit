@@ -106,7 +106,7 @@ describe("BranchFromCommitDialog", () => {
     await render();
 
     expect(input().value).toBe("reconcile-native-sub-agent-accounting");
-    expect(container.textContent).toContain("Branch from 466c894 · PwrAgnt");
+    expect(container.textContent).toContain("New branch in PwrAgnt");
     expect(container.textContent).toContain(commit.subject);
   });
 
@@ -153,7 +153,7 @@ describe("BranchFromCommitDialog", () => {
 
     expect(radio("here").disabled).toBe(true);
     expect(container.textContent).toContain(
-      "Unavailable — main has uncommitted changes"
+      "Unavailable: main has uncommitted changes"
     );
   });
 
@@ -199,7 +199,7 @@ describe("BranchFromCommitDialog", () => {
     await type("taken");
 
     expect(createButton().disabled).toBe(true);
-    expect(container.textContent).toContain("A branch named taken already exists");
+    expect(container.textContent).toContain("taken already exists.");
   });
 
   it("blocks a malformed name and creates nothing", async () => {

@@ -119,9 +119,6 @@ describe("SubmodulePanel", () => {
     expect(container.textContent).toContain("ssh://git@example.test/api.git");
     expect(container.textContent).toContain("ssh://old.example.test/api.git");
     expect(container.textContent).toContain("run submodule sync");
-    expect(container.textContent).toContain(
-      "Pins come from Git’s 160000 entries"
-    );
     expect(onConcernChange).toHaveBeenLastCalledWith(true);
   });
 
@@ -216,9 +213,7 @@ describe("SubmodulePanel", () => {
     );
     expect(toggle?.getAttribute("aria-expanded")).toBe("false");
     expect(onConcernChange).toHaveBeenLastCalledWith(false);
-    expect(container.querySelector(".submodule-panel__count")?.textContent).toBe(
-      "0"
-    );
+    expect(container.querySelector(".submodule-panel__count")).toBeNull();
     expect(container.textContent).toContain("2 unconfigured");
     expect(container.querySelectorAll(".submodule-row")).toHaveLength(0);
 

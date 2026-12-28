@@ -40,7 +40,9 @@ const open = async (remotes: RemoteEndpoint[], identity?: RepoIdentity) => {
 };
 const button = (label: string) =>
   [...container.querySelectorAll("button")].find((node) => node.textContent === label);
-const strip = () => container.querySelector(".fork-route__grid")?.getAttribute("aria-label");
+/** The route on screen: the other choices' are laid out behind it, unseen. */
+const route = (selector: string) => container.querySelector(`.publish-branch__route > :not(.is-held) ${selector}`);
+const strip = () => route(".fork-route__grid")?.getAttribute("aria-label");
 
 it("keeps the plain question where there is nothing to explain", async () => {
   await open([endpoint("origin", "riverbend/sparkline")]);
@@ -57,14 +59,13 @@ it("names a fork's remotes by repository and draws where the branch goes", async
     "octo-labs/sparklineThe original · upstream"
   ]);
   expect(strip()).toBe("After publishing: fix-tooltips pulls from and pushes to riverbend/sparkline.");
-  expect(container.querySelector(".fork-route__tick")).not.toBeNull();
+  expect(route(".fork-route__tick")).not.toBeNull();
 
   // The original: drawn, but with no verdict — only origin was asked about.
   const original = container.querySelectorAll<HTMLInputElement>("input[type=radio]")[1]!;
   await act(async () => original.click());
   expect(strip()).toBe("After publishing: fix-tooltips pulls from and pushes to octo-labs/sparkline.");
-  expect(container.textContent).toContain("PwrGit hasn't asked whether you can push to the original");
-  expect(container.querySelector(".fork-route__tick")).toBeNull();
+  expect(route(".fork-route__tick")).toBeNull();
   await act(async () => button("Publish")?.click());
   expect(onPublish).toHaveBeenCalledExactlyOnceWith({ remote: "upstream" });
 });

@@ -24,14 +24,14 @@ const root = "apps/desktop/src/renderer/src";
 /** Longest single line of copy. About two lines of a dialog. */
 export const MAX_LENGTH = 140;
 
-/** Folders not swept yet. Delete a folder's line in the PR that cleans it. */
+/** Folders and files not swept yet. Delete a line in the PR that cleans it. */
 const PENDING = [
-  // workspace
-  "features/change-request/",
-  "features/diff/",
-  "features/graph/",
-  "features/rail/",
-  "features/stacks/",
+  // graph dialogs that the sidebar opens, swept with the sidebar
+  "features/graph/PullDivergenceDialog.tsx",
+  "features/graph/ResetToRemoteDialog.tsx",
+  "features/graph/SparseCheckoutDialog.tsx",
+  "features/graph/SshRemoteRecoveryDialog.tsx",
+  "features/graph/reset-impact.ts",
 
   // sidebar
   "features/sidebar/"

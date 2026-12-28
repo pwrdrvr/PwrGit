@@ -268,7 +268,7 @@ describe("SubmodulePanel quiet-by-default properties", () => {
         );
         expect(
           container.querySelector(".submodule-panel__count")?.textContent
-        ).toBe(String(workingCount));
+        ).toBe(workingCount === 0 ? undefined : String(workingCount));
         const headerChips = [
           ...container.querySelectorAll(".submodule-panel__toggle .submodule-chip")
         ].map((el) => el.textContent?.trim() ?? "");
@@ -412,7 +412,7 @@ describe("SubmodulePanel quiet-by-default properties", () => {
 
         if (!hasChanges) {
           expect(container.querySelector(".changes-clean__title")?.textContent).toBe(
-            "Worktree is clean."
+            "No changes"
           );
         }
 
