@@ -11,7 +11,7 @@
 - **`app:updateCheckResult`** is emitted from exactly one place —
   `menu-update-check.ts`, i.e. Help → Check for Updates. It is the only thing
   that distinguishes "the user is waiting for this answer" from "the hour hand
-  looked again". Settings' own **Check for Update** button deliberately does
+  looked again". Settings' own **Check now** button deliberately does
   not emit it: that surface reports its result inline, and a toast repeating
   the answer next to it would be saying the same thing twice.
 
@@ -26,8 +26,8 @@ download was already running before the check started.
 
 ## In-flight gets a progress track; finished gets the countdown
 
-`ToastHost` auto-dismisses a toast after 9s and paints `.app-toast__timer`
-draining toward it. That is right for a notice that has finished talking and
+`ToastHost` clears its transient toasts together, 9s after the newest arrived,
+and paints `.app-toast__timer` draining toward it. That is right for a notice that has finished talking and
 wrong for work still running — a real download is minutes, and the old
 "Checking for updates" toast expired while the check it reported was still
 going, leaving the rest of the download invisible.

@@ -86,33 +86,33 @@ describe("AboutSettings", () => {
       Array.from(container.querySelectorAll("h2"), (heading) =>
         heading.textContent?.trim()
       )
-    ).toEqual(["This build", "Resources", "Help and reporting", "Attribution"]);
+    ).toEqual(["This build", "Resources", "Reporting", "Licenses"]);
     expect(container.textContent).toContain("v1.2.0-alpha.7");
     expect(container.textContent).toContain("Beta · Prerelease");
-    expect(container.textContent).toContain("Packaged application");
+    expect(container.textContent).toContain("Packaged");
     expect(container.textContent).toContain("macOS 15.6.1 (arm64)");
     expect(container.textContent).toContain("Electron 41.0.0");
     expect(button("Open documentation").type).toBe("button");
     expect(button("Open issue tracker").type).toBe("button");
-    expect(button("Open private reporting guidance").type).toBe("button");
-    expect(button("Copy Security reporting address")).toBeDefined();
+    expect(button("Open security policy").type).toBe("button");
+    expect(button("Copy address: Report a vulnerability")).toBeDefined();
 
     const support = container.querySelector(
-      "section[aria-label='Help and reporting']"
+      "section[aria-label='Reporting']"
     );
-    expect(support?.textContent).toContain("Do not post vulnerabilities publicly");
-    expect(support?.textContent).toContain("never include secrets");
+    expect(support?.textContent).toContain("never in a public issue");
+    expect(support?.textContent).toContain("Leave out secrets");
     expect(support?.textContent).toContain(PWRGIT_LINKS.security);
   });
 
   it("copies a sanitized diagnostics identity with live confirmation", async () => {
     await render();
 
-    await act(async () => button("Copy diagnostics identity").click());
+    await act(async () => button("Copy diagnostics").click());
 
     expect(mocks.copyText).toHaveBeenCalledWith(IDENTITY.diagnosticsText);
     const status = container.querySelector("[role='status']");
-    expect(status?.textContent).toBe("Diagnostics identity copied.");
+    expect(status?.textContent).toBe("Copied");
   });
 
   it("opens canonical URLs through the command bus and offers offline recovery", async () => {
@@ -139,11 +139,10 @@ describe("AboutSettings", () => {
       url: PWRGIT_LINKS.documentation
     });
     const alert = container.querySelector("[role='alert']");
-    expect(alert?.textContent).toContain("Copy the address");
-    expect(alert?.textContent).toContain("when you’re online");
+    expect(alert?.textContent).toContain("Couldn’t open documentation. Default browser unavailable.");
     expect(container.textContent).toContain(PWRGIT_LINKS.documentation);
 
-    await act(async () => button("Copy Documentation address").click());
+    await act(async () => button("Copy address: Documentation").click());
     expect(mocks.copyText).toHaveBeenCalledWith(PWRGIT_LINKS.documentation);
   });
 
@@ -156,7 +155,7 @@ describe("AboutSettings", () => {
     await render();
 
     expect(container.querySelector("[role='alert']")?.textContent).toContain(
-      "Build details are unavailable"
+      "Couldn’t read the build details"
     );
     expect(button("Open documentation")).toBeDefined();
 

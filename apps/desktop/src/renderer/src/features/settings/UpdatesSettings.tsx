@@ -57,10 +57,10 @@ const CHANNEL_LABEL: Record<UpdateChannel, string> = {
 };
 
 const SLOT_SUB: Record<`${UpdateTrain}:${UpdateChannel}`, string> = {
-  "stable:latest": "Smoke-checked. The default for everyone.",
-  "stable:prerelease": "Release candidates for the stable line.",
-  "beta:latest": "Beta builds off main.",
-  "beta:prerelease": "Newest alpha off main. May not install."
+  "stable:latest": "Recommended.",
+  "stable:prerelease": "The next stable release, early.",
+  "beta:latest": "Built from main.",
+  "beta:prerelease": "The newest build. May not install."
 };
 
 /** The four published slots in render order — trains as rows, tracks as
@@ -101,19 +101,19 @@ function resultVersion(
 function updateResultText(result: AppUpdateCheckResult): string {
   if (result.status === "skipped") return result.reason;
   if (result.status === "error") {
-    return `Update check failed: ${result.message}`;
+    return `Couldn’t check for updates: ${result.message}`;
   }
   if (result.status === "checking") return "Checking for updates…";
   if (result.status === "no-update") {
-    return `You're up to date (v${result.version}).`;
+    return `Up to date (v${result.version}).`;
   }
   if (result.status === "downloaded") {
-    return `Update ready: v${result.version}. Restart to install.`;
+    return `v${result.version} is ready to install.`;
   }
   if (result.status === "canceled") {
-    return `Download canceled. v${result.version} is still available — check again to download it.`;
+    return `Download canceled. Check again to download v${result.version}.`;
   }
-  return `Update available: v${result.version}. Downloading in the background.`;
+  return `Downloading v${result.version}…`;
 }
 
 function SlotTile(props: {
@@ -138,24 +138,20 @@ function SlotTile(props: {
   const version = props.release?.version;
   const label = `${TRAIN_LABEL[props.train]} ${CHANNEL_LABEL[props.channel]}`;
   const headline = version ?? (props.loading ? "Loading…" : "Unavailable");
-  // An empty slot explains itself rather than leaving the reader to guess.
-  // The three ways to be empty are three different claims and must not
-  // collapse into one: the read is still running, the read failed, or the
-  // feed answered and this slot genuinely holds nothing.
+  // The ways to be empty are different claims and must not collapse into one:
+  // the read is still running, the read failed, or the feed answered and this
+  // slot genuinely holds nothing. While it runs, the tile keeps the line it
+  // will have, so nothing moves when the versions land.
   const sub =
-    version !== undefined
+    version !== undefined || props.loading
       ? SLOT_SUB[`${props.train}:${props.channel}`]
-      : props.loading
-        ? "Reading published releases."
-        : (props.release?.unavailableReason ??
-          (props.unread
-            ? "Could not read the release feed."
-            : "Nothing published here yet."));
+      : (props.release?.unavailableReason ??
+        (props.unread ? "Couldn’t read the releases." : "Nothing published yet."));
   return (
     <button
       ref={props.registerRef}
       aria-checked={props.selected}
-      aria-label={`${label} — ${headline}`}
+      aria-label={`${label}, ${headline}${props.installed ? ", installed" : ""}`}
       className={`settings-slot${props.selected ? " is-selected" : ""}`}
       role="radio"
       tabIndex={props.tabbable ? 0 : -1}
@@ -163,24 +159,13 @@ function SlotTile(props: {
       onClick={props.onSelect}
       onKeyDown={props.onKeyDown}
     >
-      <span
-        className={`settings-slot__version${
-          version === undefined ? " is-empty" : ""
-        }`}
-      >
-        {headline}
+      <span className="settings-slot__headline">
+        <span className={`settings-slot__version${version === undefined ? " is-empty" : ""}`}>
+          {headline}
+        </span>
+        {props.installed ? <span className="settings-slot__chip is-installed">Installed</span> : null}
       </span>
       <span className="settings-slot__sub">{sub}</span>
-      {props.selected || props.installed ? (
-        <span className="settings-slot__chips">
-          {props.selected ? (
-            <span className="settings-slot__chip is-selected">Selected</span>
-          ) : null}
-          {props.installed ? (
-            <span className="settings-slot__chip is-installed">Installed</span>
-          ) : null}
-        </span>
-      ) : null}
     </button>
   );
 }
@@ -334,31 +319,22 @@ export function UpdatesSettings(props: {
 
   return (
     <SettingsSectionStack aria-label="Update settings" paneId="updates">
-      <SettingsPanelHead
-        title="Updates"
-        help="Choose the release train and track. Website downloads follow the suffix of the installed binary until you pick a slot here."
-      />
+      <SettingsPanelHead title="Updates" />
 
-      <SettingsSection
-        title="Release channel"
-        description="Stable is the smoke-checked train. Beta follows main and stays selectable even when its versions are still Unavailable."
-        chip={`${TRAIN_LABEL[train]} · ${CHANNEL_LABEL[channel]}`}
-        chipKind={train === "beta" ? "warn" : "ok"}
-      >
+      <SettingsSection title="Release channel">
         <div className="settings-fields">
           <SettingsField
-            label="Follow this build"
-            sub="Two trains, two tracks. Latest is smoke-checked within its train; Prerelease is newer and may not install."
+            label="Install updates from"
             help={
               // The inference rule is only worth explaining while it is still
               // live — once somebody picks a slot, saying "we guessed" is noise.
               !pinned
-                ? "Following the build you installed. Pick a slot to pin it."
+                ? "Matches the build you installed."
                 : undefined
             }
             error={
               releasesError !== undefined
-                ? `Could not read published releases: ${releasesError}`
+                ? `Couldn’t read the releases: ${releasesError}`
                 : undefined
             }
             control={
@@ -447,8 +423,7 @@ export function UpdatesSettings(props: {
             }
           />
           <SettingsField
-            label="Check now"
-            sub="PwrGit also checks on its own. This asks immediately."
+            label="Check for updates"
             help={
               updateResult ? (
                 <span
@@ -473,10 +448,21 @@ export function UpdatesSettings(props: {
             }
             control={
               <div className="settings-update-channel">
+                {/* First, so a finished download never moves it. */}
+                <button
+                  className="settings-button"
+                  type="button"
+                  disabled={props.saving || updateChecking}
+                  onClick={() => {
+                    void handleCheckForUpdate();
+                  }}
+                >
+                  <BusyLabel busy={updateChecking} idle="Check now" working="Checking…" />
+                </button>
                 {downloadedVersion ? (
                   <div className="settings-update-channel__restart">
                     <button
-                      aria-label={`Restart to Update (${downloadedVersion})`}
+                      aria-label={`Restart to update (${downloadedVersion})`}
                       className="settings-button settings-button--primary"
                       type="button"
                       disabled={updateRestarting}
@@ -484,7 +470,7 @@ export function UpdatesSettings(props: {
                         void handleRestartUpdate();
                       }}
                     >
-                      Restart to Update ({downloadedVersion})
+                      Restart to update ({downloadedVersion})
                     </button>
                     {updateRestartError ? (
                       <span
@@ -506,16 +492,6 @@ export function UpdatesSettings(props: {
                     />
                   </div>
                 ) : null}
-                <button
-                  className="settings-button"
-                  type="button"
-                  disabled={props.saving || updateChecking}
-                  onClick={() => {
-                    void handleCheckForUpdate();
-                  }}
-                >
-                  <BusyLabel busy={updateChecking} idle="Check for Update" working="Checking…" />
-                </button>
               </div>
             }
           />

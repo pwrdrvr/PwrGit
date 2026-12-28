@@ -17,7 +17,7 @@ const bridge = {
 document.documentElement.dataset["platform"] = "darwin";
 
 const PULL_AUTH_SUMMARY =
-  "Pull needs authentication during fetching after 0s. Configure a credential manager, authenticated remote, or SSH key, then retry. PwrGit does not open terminal credential prompts. See Logs for details.";
+  "Pull needs authentication during fetching after 0s. Set up a credential manager or SSH key, then retry.";
 
 const SSH_STDERR_LINES = [
   "no such identity: /Users/dev/.ssh/id_ed25519_work: No such file or directory",
@@ -37,7 +37,7 @@ function PullErrorCard({ view }: { view: "before" | "after" }) {
           status: "error" as const,
           startedAt: 1_000,
           endedAt: 1_140,
-          summary: `Pull failed — ${PULL_AUTH_SUMMARY}`,
+          summary: `Pull failed: ${PULL_AUTH_SUMMARY}`,
           command: null,
           output: [PULL_AUTH_SUMMARY],
           steps: activitySteps(["fetch"], "fetch")
@@ -49,7 +49,7 @@ function PullErrorCard({ view }: { view: "before" | "after" }) {
           status: "error" as const,
           startedAt: 1_000,
           endedAt: 1_140,
-          summary: `Pull failed — ${PULL_AUTH_SUMMARY}`,
+          summary: `Pull failed: ${PULL_AUTH_SUMMARY}`,
           command: "git fetch --prune --progress",
           output: SSH_STDERR_LINES,
           steps: activitySteps(["fetch"], "fetch")

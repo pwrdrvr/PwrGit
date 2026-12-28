@@ -20,7 +20,8 @@ import {
   type GitHubCommitAuthorIdentity,
   type GitHubCommitAuthorIdentityLookup
 } from "@pwrgit/shared";
-import { BusyLabel } from "../../lib/BusyLabel";
+import { BusyLabel, SteadyLabel } from "../../lib/BusyLabel";
+import { showInfoToast } from "../../lib/toast";
 import { fileStatusChipProps, fileStatusLabel } from "../../lib/fileStatus";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { useAutoPaging } from "../../lib/useAutoPaging";
@@ -37,6 +38,9 @@ import {
 export type FileInsightTab = "history" | "blame" | "contents";
 
 const TAB_ORDER: readonly FileInsightTab[] = ["history", "blame", "contents"];
+/** One at a time: the same question asked again replaces its answer. */
+const NOTICE_KEY = "file-insights-notice";
+
 const TAB_LABEL: Record<FileInsightTab, string> = {
   history: "History",
   blame: "Blame",
@@ -394,12 +398,12 @@ function HistoryView({
   }, []);
 
   if (entries.length === 0 && loading) {
-    return <div className="file-insight__empty">Loading file history…</div>;
+    return <div className="file-insight__empty">Loading…</div>;
   }
   if (entries.length === 0 && error !== null) {
     return (
       <div className="file-insight__empty file-insight__empty--error" role="alert">
-        <span>File history couldn’t be loaded. {error}</span>
+        <span>Couldn’t load history. {error}</span>
         <button onClick={() => load()}>Retry</button>
       </div>
     );
@@ -407,7 +411,7 @@ function HistoryView({
   if (entries.length === 0) {
     return (
       <div className="file-insight__empty">
-        No committed history was found for this path.
+        No committed history
       </div>
     );
   }
@@ -435,7 +439,6 @@ function HistoryView({
             aria-label={`${fileStatusLabel(entry.status)}: show what ${
               entry.shortHash
             } changed in ${entry.path}`}
-            {...hoverTooltip(tip, "Show what this commit changed in this file")}
           >
             <span {...fileStatusChipProps(entry.status)}>{entry.status}</span>
             <span className="file-history__content">
@@ -485,7 +488,7 @@ function HistoryView({
             className="file-insight__row-action"
             onClick={() => onViewFile(entry)}
             aria-label={`View ${entry.path} as of ${entry.shortHash}`}
-            {...hoverTooltip(tip, "View the file as of this commit")}
+            {...hoverTooltip(tip, "View file at this commit")}
           >
             <EyeIcon />
           </button>
@@ -493,7 +496,7 @@ function HistoryView({
             className="file-insight__row-action"
             onClick={() => onShowCommit(entry.hash, entry.subject)}
             aria-label={`Show commit ${entry.shortHash} in lineage`}
-            {...hoverTooltip(tip, "Show this commit in the lineage")}
+            {...hoverTooltip(tip, "Show in lineage")}
           >
             <LineageIcon />
           </button>
@@ -501,7 +504,7 @@ function HistoryView({
       ))}
       {error !== null && (
         <div className="file-insight__page-error" role="alert">
-          More history couldn’t be loaded. {error}
+          Couldn’t load more history. {error}
         </div>
       )}
       {nextCursor !== null && (
@@ -531,20 +534,18 @@ function unavailableMessage(
 ): string | null {
   if (page.unavailableReason === "binary") {
     return surface === "blame"
-      ? "Blame isn’t available for binary files."
-      : "Binary files don’t have a text view.";
+      ? "Binary file, no blame"
+      : "Binary file";
   }
   if (page.unavailableReason === "too_large") {
     const size =
       page.bytes === null
         ? "This file"
         : `This file (${(page.bytes / 1_000_000).toFixed(1)} MB)`;
-    return surface === "blame"
-      ? `${size} is over the 1 MB blame limit, so it was not loaded.`
-      : `${size} is over the 1 MB view limit, so it was not loaded.`;
+    return `${size} is over the 1 MB limit for ${surface === "blame" ? "blame" : "viewing"}.`;
   }
   if (page.unavailableReason === "missing") {
-    return "This file does not exist in the selected context.";
+    return "This file doesn’t exist here.";
   }
   return null;
 }
@@ -693,12 +694,12 @@ function BlameView({
   }, [pages, aimedLine]);
 
   if (pages.length === 0 && loading) {
-    return <div className="file-insight__empty">Loading blame…</div>;
+    return <div className="file-insight__empty">Loading…</div>;
   }
   if (pages.length === 0 && error !== null) {
     return (
       <div className="file-insight__empty file-insight__empty--error" role="alert">
-        <span>Blame couldn’t be loaded. {error.message}</span>
+        <span>Couldn’t load blame. {error.message}</span>
         <button onClick={() => load()}>Retry</button>
       </div>
     );
@@ -719,7 +720,7 @@ function BlameView({
       )}
       {error !== null && error.edge === "top" && (
         <div className="file-insight__page-error" role="alert">
-          Earlier blame lines couldn’t be loaded. {error.message}
+          Couldn’t load earlier lines. {error.message}
         </div>
       )}
       {previousCursor !== null && (
@@ -732,7 +733,7 @@ function BlameView({
         </button>
       )}
       {hunks.length === 0 ? (
-        <div className="file-insight__empty">This file has no lines to blame.</div>
+        <div className="file-insight__empty">Empty file</div>
       ) : (
       /* ONE horizontal scroller for the whole file. Per-hunk scrollers let a
          long line slide under its neighbours and the code stopped lining up. */
@@ -784,7 +785,7 @@ function BlameView({
                           }`}
                           {...hoverTooltip(
                             tip,
-                            `${hunk.subject} — show what this commit changed here`
+                            hunk.subject
                           )}
                         >
                           {hunk.shortHash}
@@ -810,7 +811,7 @@ function BlameView({
                             aria-label={`Blame ${
                               hunk.sourcePath === "" ? path : hunk.sourcePath
                             } before ${hunk.shortHash ?? ""}`}
-                            {...hoverTooltip(tip, "Blame this file just before this commit")}
+                            {...hoverTooltip(tip, "Blame before this commit")}
                           >
                             <RewindIcon />
                           </button>
@@ -818,7 +819,7 @@ function BlameView({
                             className="file-insight__row-action"
                             onClick={() => onShowCommit(hash, hunk.subject)}
                             aria-label={`Show commit ${hunk.shortHash ?? ""} in lineage`}
-                            {...hoverTooltip(tip, "Show this commit in the lineage")}
+                            {...hoverTooltip(tip, "Show in lineage")}
                           >
                             <LineageIcon />
                           </button>
@@ -844,7 +845,7 @@ function BlameView({
       )}
       {error !== null && error.edge === "bottom" && (
         <div className="file-insight__page-error" role="alert">
-          More blame lines couldn’t be loaded. {error.message}
+          Couldn’t load more lines. {error.message}
         </div>
       )}
       {nextCursor !== null && (
@@ -926,12 +927,12 @@ function ContentsView({
   }, []);
 
   if (contents === null && loading) {
-    return <div className="file-insight__empty">Loading file…</div>;
+    return <div className="file-insight__empty">Loading…</div>;
   }
   if (contents === null && error !== null) {
     return (
       <div className="file-insight__empty file-insight__empty--error" role="alert">
-        <span>The file couldn’t be loaded. {error}</span>
+        <span>Couldn’t load the file. {error}</span>
         <button onClick={() => load()}>Retry</button>
       </div>
     );
@@ -950,7 +951,7 @@ function ContentsView({
         </div>
       )}
       {total === 0 ? (
-        <div className="file-insight__empty">This file is empty.</div>
+        <div className="file-insight__empty">Empty file</div>
       ) : (
         <div className="file-blame__lines">
           <div className="file-blame__body">
@@ -1043,23 +1044,23 @@ function CommitFileDiffView({
           className="file-insight__row-action"
           onClick={() => onShowCommit(preview.hash, preview.subject)}
           aria-label={`Show commit ${preview.shortHash} in lineage`}
-          {...hoverTooltip(tip, "Show this commit in the lineage")}
+          {...hoverTooltip(tip, "Show in lineage")}
         >
           <LineageIcon />
         </button>
       </div>
       <div className="file-insight-diff__body">
         {loading ? (
-          <div className="diff-empty">Loading diff…</div>
+          <div className="diff-empty">Loading…</div>
         ) : error !== null ? (
           <div className="file-insight__empty file-insight__empty--error" role="alert">
-            That commit’s diff couldn’t be loaded. {error}
+            Couldn’t load the diff. {error}
           </div>
         ) : (
           <DiffViewer
             patch={patch}
             images={images}
-            emptyLabel={`${preview.shortHash} made no textual change to this file.`}
+            emptyLabel={"No text changes"}
           />
         )}
       </div>
@@ -1102,7 +1103,6 @@ export function FileInsightsPane({
     { path, context, ...(initialLine === undefined ? {} : { line: initialLine }) }
   ]);
   const [preview, setPreview] = useState<CommitFilePreview | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const paneRef = useRef<HTMLElement>(null);
   const tabRefs = useRef<Partial<Record<FileInsightTab, HTMLButtonElement>>>({});
   const pendingBlameBefore = useRef(false);
@@ -1135,7 +1135,6 @@ export function FileInsightsPane({
   const fromTabs = useRef<FileInsightTab[]>([]);
   const pushScope = useCallback(
     (next: InsightScope, nextTab: FileInsightTab): void => {
-      setNotice(null);
       setPreview(null);
       fromTabs.current.push(tab);
       setScopes((current) => [...current, next]);
@@ -1148,7 +1147,6 @@ export function FileInsightsPane({
   // One back verb for the whole pane: it closes the commit diff, then unwinds
   // the blame drill-down, then leaves for the diff that opened the pane.
   const goBack = useCallback((): void => {
-    setNotice(null);
     if (preview !== null) {
       setPreview(null);
       return;
@@ -1197,16 +1195,17 @@ export function FileInsightsPane({
 
   const showCommit = (hash: string, subject: string): boolean => {
     const revealed = onShowCommit(hash, subject);
-    setNotice(
-      revealed
-        ? null
-        : "That commit is older than the loaded lineage window. File details remain open."
-    );
+    if (!revealed) {
+      showInfoToast({
+        key: NOTICE_KEY,
+        title: "Commit not shown",
+        message: `${hash.slice(0, 7)} is older than the loaded history.`
+      });
+    }
     return revealed;
   };
 
   const openCommitFile = (next: CommitFilePreview): void => {
-    setNotice(null);
     setPreview(next);
   };
 
@@ -1221,9 +1220,11 @@ export function FileInsightsPane({
       pendingBlameBefore.current = false;
       const parent = result.ok ? result.value?.parents[0] : undefined;
       if (parent === undefined) {
-        setNotice(
-          `${short} has no parent commit — these lines are this file’s first revision.`
-        );
+        showInfoToast({
+          key: NOTICE_KEY,
+          title: "Nothing before this commit",
+          message: `${short} has no parent commit.`
+        });
         return;
       }
       pushScope(
@@ -1243,13 +1244,16 @@ export function FileInsightsPane({
   return (
     <section
       className="file-insight-pane"
-      aria-label={`File details — ${scope.path}`}
+      aria-label={`File details: ${scope.path}`}
       ref={paneRef}
       tabIndex={-1}
     >
       <header className="file-insight-pane__head">
         <button className="file-insight-pane__back" onClick={goBack}>
-          {backLabel}
+          <SteadyLabel
+            text={backLabel}
+            options={["‹ Back", `‹ ${returnLabel}`, ...TAB_ORDER.map((value) => `‹ ${TAB_LABEL[value]}`)]}
+          />
         </button>
         <span
           className="file-insight-pane__path"
@@ -1258,14 +1262,9 @@ export function FileInsightsPane({
           {scope.path}
         </span>
         <span className="file-insight-pane__context">
-          {contextLabel(scope.context)}
+          {scope.via ?? contextLabel(scope.context)}
         </span>
       </header>
-      {scope.via !== undefined && (
-        <div className="file-insight-pane__trail">
-          Showing this file {scope.via}
-        </div>
-      )}
       <div
         className="file-insight-tabs"
         role="tablist"
@@ -1294,11 +1293,6 @@ export function FileInsightsPane({
         ))}
       </div>
       <div className="file-insight-pane__body">
-        {notice !== null && (
-          <div className="file-insight__notice" role="alert">
-            {notice}
-          </div>
-        )}
         {preview !== null && (
           <CommitFileDiffView
             worktreeId={worktreeId}

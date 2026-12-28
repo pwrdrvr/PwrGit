@@ -136,7 +136,6 @@ describe("BranchSwitcher", () => {
     expect(chip?.classList.contains("is-changed")).toBe(true);
     expect(chip?.textContent).toBe("track pwrdisk/main");
     expect(container.querySelector(".branch-track__hint")?.textContent).toBe("↓2");
-    expect(container.querySelector(".overlay-foot")?.textContent).toContain("Changes what this branch tracks");
   });
 
   it("opens the remote menu from the keyboard, with each remote's relation", async () => {

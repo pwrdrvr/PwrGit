@@ -241,7 +241,7 @@ describe("partial staging with a real Git index", () => {
     expect(settled.value.capability).toEqual({
       available: false,
       reason: "no_changes",
-      message: "There are no textual hunks to select."
+      message: "No text changes to select."
     });
   });
 

@@ -12,6 +12,7 @@ import {
   type RemoteActivityView
 } from "./remote-activity";
 import { CheckGlyph } from "../../lib/CheckGlyph";
+import { CloseButton } from "../../lib/CloseButton";
 import { CloseGlyph } from "../../lib/CloseGlyph";
 import { DotGlyph } from "../../lib/DotGlyph";
 
@@ -130,15 +131,7 @@ export function RemoteActivityCard({
             // race — and under `prefers-reduced-motion` the countdown rail
             // that says it is going is four discrete steps rather than a
             // sweep, so this is the only unambiguous way out.
-            <button
-              className="remote-activity__close"
-              type="button"
-              aria-label="Dismiss status"
-              {...hoverTooltip(tip, "Dismiss")}
-              onClick={onClose}
-            >
-              <CloseGlyph size={12} />
-            </button>
+            <CloseButton label="Dismiss status" onClose={onClose} />
           )}
         </span>
       </div>
@@ -284,8 +277,8 @@ export function RemoteActivityCard({
             {view.output.length > 0
               ? view.output.join("\n")
               : view.settled === null
-                ? "Git has produced no output yet."
-                : "Git produced no output."}
+                ? "No output yet."
+                : "No output."}
           </pre>
         </details>
       )}
@@ -320,7 +313,6 @@ export function RemoteActivityCard({
         <button
           className="remote-activity__button"
           type="button"
-          {...hoverTooltip(tip, "Open the Logs window")}
           onClick={() => void dispatch("logs:openWindow", undefined)}
         >
           Logs
@@ -331,21 +323,8 @@ export function RemoteActivityCard({
           {...hoverTooltip(tip, "Copy this status and the full Git output")}
           onClick={() => void copyReport()}
         >
-          {copied ? "Copied" : "Copy"}
+          <BusyLabel busy={copied} idle="Copy" working="Copied" />
         </button>
-        {/* A failure is read, not glanced at, and the gesture that ends it
-            should be as deliberate as the reading. The ✕ above is the quiet
-            exit; this is the one a user looking for "I'm done with this"
-            finds without hunting in the corner. */}
-        {onClose !== undefined && view.settled === "error" && (
-          <button
-            className="remote-activity__button"
-            type="button"
-            onClick={onClose}
-          >
-            Close
-          </button>
-        )}
       </div>
       {tip.tooltipNode}
     </div>

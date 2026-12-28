@@ -39,7 +39,7 @@ or `/rate_limit` probe. All four channel tiles derive from this one list.
 | Automatic check deferred, or eligible download already held in memory | 0 | 0 |
 | Current version is at least the selected release, or no eligible release | 0 if cached; otherwise 1 | 0 |
 | Newer eligible release | 0 if cached; otherwise 1 | One generic-provider metadata GET, then download work if needed |
-| Explicit Check for Update / menu check | 1, even with fresh cache | Download work only for a newer eligible release; a held eligible download or active backoff still suppresses the request |
+| Explicit Check now / menu check | 1, even with fresh cache | Download work only for a newer eligible release; a held eligible download or active backoff still suppresses the request |
 
 The generic feed is pinned to
 `https://github.com/pwrdrvr/PwrGit/releases/download/{selected-tag}/`.

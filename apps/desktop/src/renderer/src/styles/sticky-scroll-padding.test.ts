@@ -156,7 +156,9 @@ const INVENTORY: Record<string, { containers: string[]; compensated?: string }> 
     // padding, so rows never show below it. Measured in
     // e2e/clone-dialog-layout.spec.ts.
     compensated: "bottom: -4px against the box's 4px padding"
-  }
+  },
+  // Sticks to the BOTTOM of an unpadded scroller.
+  ".activity-banner": { containers: [".contributions"] }
 };
 
 const STICKY = ALL.filter((r) => decl(r.body, "position") === "sticky");

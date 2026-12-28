@@ -86,9 +86,7 @@ async function openReorderPlan(
   await expect(window.locator(".selection-bar__count")).toHaveText(
     "2 commits selected"
   );
-  await expect(window.locator(".rebase-section").first()).toHaveText(
-    "Reorder · 2 commits"
-  );
+  await expect(window.locator(".rebase-head__title")).toHaveText("Reorder");
 }
 
 test("normal commit and amend refresh the graph, preserve objects, and never push", async () => {
@@ -193,7 +191,7 @@ test("rebase Apply stays approval-gated, then rewrites locally and refreshes the
     .getByRole("button", { name: "Check in isolated copy", exact: true })
     .click();
   await expect(window.locator(".rebase-check-result--clean")).toContainText(
-    "Clean"
+    "Check passed"
   );
   await expect(apply).toBeEnabled();
 
@@ -250,7 +248,7 @@ test("a source-only Apply conflict aborts and restores the approved checkout exa
     .getByRole("button", { name: "Check in isolated copy", exact: true })
     .click();
   await expect(window.locator(".rebase-check-result--clean")).toContainText(
-    "Clean"
+    "Check passed"
   );
   await expect(apply).toBeEnabled();
   expect(sourceSnapshot(box, repo)).toEqual(before);

@@ -290,7 +290,7 @@ describe("live Contributions window", () => {
     await click("Refresh");
     await click("Refresh options");
     const stop = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find(
-      (item) => item.textContent?.includes("Stop this pass")
+      (item) => item.textContent?.startsWith("Stop")
     );
     expect(stop).toBeDefined();
     mocks.dispatchOrThrow.mockImplementationOnce(async () => null);
@@ -299,6 +299,48 @@ describe("live Contributions window", () => {
       "contribution:ledger-cancel",
       expect.objectContaining({ host: "github.com" })
     );
+  });
+
+  // The timer is the oracle: the stamp may promise updates only if it syncs.
+  it.each([
+    ["nothing", [], true],
+    ["Stop", ["stop"], false],
+    ["Clear", ["clear"], false],
+    ["Stop, then Refresh", ["stop", "refresh"], true]
+  ] as const)("says whether the page updates itself after %s", async (_name, steps, updates) => {
+    const base = mocks.dispatchOrThrow.getMockImplementation()!;
+    let finish = (_: ContributionLedger | null) => {};
+    mocks.dispatchOrThrow.mockImplementation(async (name, ...rest) => {
+      if (name === "contribution:ledger-cancel") return finish(null);
+      if (name === "contribution:ledger-clear") return null;
+      return base(name, ...rest);
+    });
+    await mount();
+    for (const step of steps) {
+      if (step === "clear") {
+        await click("Clear saved data…");
+        await click("Clear saved data");
+        continue;
+      }
+      if (step === "stop") syncResult = () => new Promise((resolve) => (finish = resolve));
+      await click("Refresh");
+      if (step === "stop") {
+        await click("Refresh options");
+        const stop = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((item) =>
+          item.textContent?.startsWith("Stop")
+        )!;
+        await act(async () => stop.click());
+        syncResult = async () => fixture;
+      }
+    }
+    const stamp = container.querySelector(".activity-stamp small")!.textContent;
+    mocks.dispatchOrThrow.mockClear();
+    await act(async () => vi.advanceTimersByTimeAsync(300_000));
+    const synced = mocks.dispatchOrThrow.mock.calls.some(
+      ([name]) => name === "contribution:ledger-sync"
+    );
+    expect(synced).toBe(updates);
+    expect(stamp).toBe(updates ? "Updates while open" : "Updates paused");
   });
 
   it("keeps saved activity visible when a running pass is stopped and sync resolves to null", async () => {
@@ -350,6 +392,29 @@ describe("live Contributions window", () => {
     // Even if a stale ledger-read resolves after clear, the UI must stay cleared.
     if (resolveRead) await act(async () => resolveRead!(fixture));
     expect(total()).toBe("0");
+  });
+
+  // Typing a date passes through an empty or impossible one.
+  it("keeps the last valid range on screen while a date is being typed", async () => {
+    await mount();
+    await click("Custom");
+    const before = total();
+    const from = container.querySelector<HTMLInputElement>('input[type="date"]')!;
+    const type = (value: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(from, value);
+        from.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const valid = from.value;
+    for (const value of ["", "2031-01-01", "1990-01-01"]) {
+      await type(value);
+      expect(container.querySelector(".activity-controls__custom [role=alert]")).not.toBeNull();
+      expect(total()).toBe(before);
+      expect(container.querySelector("#contributions-breakdown")).not.toBeNull();
+    }
+    await type(valid);
+    expect(container.querySelector(".activity-controls__custom [role=alert]")).toBeNull();
+    expect(total()).toBe(before);
   });
 
   it("cycles a namespace from include to exclude to neutral without changing saved data", async () => {
@@ -418,7 +483,7 @@ describe("live Contributions window", () => {
     progressResult = { stage: "lines", completed: 1_200, total: 6_500 };
     await act(async () => vi.advanceTimersByTimeAsync(1_000));
     expect(stamp()).toBe("1,200 of 6,500 line counts");
-    expect(banner()?.textContent).toContain("Adding line counts to saved PRs (1,200 of 6,500)");
+    expect(banner()?.textContent).toContain("Adding line counts (1,200 of 6,500)");
     expect(bar()?.value).toBe(1_200);
     expect(bar()?.max).toBe(6_500);
     progressResult = { stage: "commits", completed: 3, total: 9 };

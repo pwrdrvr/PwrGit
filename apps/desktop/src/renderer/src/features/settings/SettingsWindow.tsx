@@ -226,7 +226,6 @@ function SettingsWindowBody() {
       <AuxiliaryTitleBar section="Settings" title={activeLabel} />
       <div className="settings-screen__body">
         <nav className="settings-nav" aria-label="Settings sections">
-          <p className="settings-nav__group-label">Settings</p>
           {SECTIONS.map((item) => {
             const isGroup = SETTINGS_NAV_GROUPS.has(item.id);
             const open = openGroups[item.id] === true;

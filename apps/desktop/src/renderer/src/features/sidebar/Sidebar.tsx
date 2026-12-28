@@ -1016,7 +1016,7 @@ export function Sidebar({
   };
 
   // A reveal asked from outside the sidebar — a toast's repo or remote chip,
-  // or the graph's "You are here" for a worktree row (`sidebar-reveal.ts`). App has already moved the selection if it needed
+  // or the graph's "Go to HEAD" for a worktree row (`sidebar-reveal.ts`). App has already moved the selection if it needed
   // to; this is the half a selection cannot do when it does not change:
   // expand the row, and bring it into view. Once per request, so a repo the
   // user collapses while a remote reveal waits on `repo:refs` stays collapsed.

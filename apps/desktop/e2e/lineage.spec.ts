@@ -41,14 +41,14 @@ test("multi-lane lineage shows active branches and hides merged ones", async () 
     timeout: 20_000
   });
   await expect(window.locator(".graph-branches")).toContainText(
-    "1 active branch"
+    "1 branch"
   );
   const hint = window.locator(".graph-hidden-note");
   await expect(hint).toBeVisible();
 
-  // Reveal everything — the hint disappears and the toggle flips label.
+  // Reveal everything — the hint disappears and the toggle turns off.
   await hint.locator("button").click();
-  await expect(window.locator(".only-me")).toHaveText(/All branches/);
+  await expect(window.locator(".only-me")).toHaveAttribute("aria-pressed", "false");
   await expect(hint).toBeHidden();
 });
 
@@ -199,7 +199,7 @@ test("remote-only branches use dashed lineage and ellipsized ref chips", async (
   await addRootAndExpand(window, handle, s, "remote-only-lineage");
   await branchRow(window, "main").first().click();
   await window.locator(".only-me").click();
-  await expect(window.locator(".only-me")).toHaveText("All branches");
+  await expect(window.locator(".only-me")).toHaveAttribute("aria-pressed", "false");
 
   const fullName = `origin/${branch}`;
   const row = window.locator(".graph-row", {
@@ -524,11 +524,11 @@ test("caps drawn branches and clips the lane gutter on branch-heavy repos", asyn
 
   // Cap reported: 30 drawn of 31 active; the navigator notes the overflow.
   await expect(window.locator(".graph-branches")).toContainText(
-    "30 of 31 active branches",
+    "30 of 31 branches",
     { timeout: 20_000 }
   );
   await window.locator(".graph-branches").click();
-  await expect(window.locator(".branch-pop__more")).toContainText("+1 more");
+  await expect(window.locator(".branch-pop__more")).toHaveText("Showing the 30 most recent of 31");
   await window.keyboard.press("Escape");
   await window.locator(".branch-pop__backdrop").click({ force: true }).catch(() => undefined);
 

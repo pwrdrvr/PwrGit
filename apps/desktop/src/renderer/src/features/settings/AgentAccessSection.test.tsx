@@ -35,7 +35,7 @@ it("offers the native relay and direct IPC bootstrap, without TCP or OAuth recip
 it("keeps the HTTP secret out of copyable configuration and rotates its input reference", async () => {
   mocks.dispatch.mockImplementation((command: string) => Promise.resolve(ok(command === "agentAccess:bootstrapHttp" ? { token: "fixture-secret", expiresAt: "2026-11-07T17:02:00Z" } : { enabled: true, listening: true, mcpUrl: "unix:///tmp/pg/m.sock#/mcp", executable: "/fixture/pwrgit-mcp", platform: "darwin" })));
   await render();
-  const approve = [...container.querySelectorAll("button")].find(button => button.textContent === "Approve a direct HTTP Session")!;
+  const approve = [...container.querySelectorAll("button")].find(button => button.textContent === "Create credential…")!;
   await act(async () => approve.click());
   const first = [...container.querySelectorAll("pre")].find(pre => pre.textContent?.includes('"inputs"'))!.textContent!;
   expect(first).not.toContain("fixture-secret");

@@ -35,7 +35,7 @@ test("hook refusal explains the failed commit and offers a one-time bypass", asy
   await expect(failure).toContainText("fixture lint: change needs a test");
   await window.screenshot({ path: testInfo.outputPath("3a-after-hook-refusal.png") });
   await failure.getByRole("button", { name: "Commit without hooks…" }).click();
-  await expect(window.locator(".modal--dialog")).toContainText("git commit --no-verify");
+  await expect(window.locator(".modal--dialog")).toContainText("Skips the pre-commit and commit-msg hooks");
   await window.locator(".modal--dialog .modal__cancel").click();
   writeFileSync(hook, "#!/bin/sh\necho 'fixture lint passed' >&2\nexit 0\n");
   await failure.getByRole("button", { name: "Retry commit" }).click();

@@ -154,7 +154,7 @@ describe("ProfilesSettings deletion", () => {
     // In the NAME: a disabled button announces its name, and AT reads that
     // over any hover card.
     expect(remove.getAttribute("aria-label")).toBe(
-      "Delete… Personal — unavailable, PwrGit must keep at least one profile"
+      "Delete… Personal, unavailable: it’s the only profile"
     );
   });
 
@@ -168,10 +168,10 @@ describe("ProfilesSettings deletion", () => {
     expect(dialog.getAttribute("role")).toBe("alertdialog");
     expect(dialog.textContent).toContain("Delete “Acme”?");
     expect(dialog.textContent).toContain(
-      "indexed records for repositories, worktrees and branches"
+      "Its identity, folder list and clone history are deleted"
     );
     expect(dialog.textContent).toContain(
-      "Not deleted: repository folders, Git repositories, worktrees, branches, commits, or files on disk."
+      "Repositories and files on disk are kept."
     );
 
     const remove = button(dialog, "Delete profile");
@@ -410,17 +410,10 @@ describe("ProfilesSettings hidden repositories", () => {
     ...over
   });
 
-  const card = (): HTMLElement =>
-    [...container.querySelectorAll<HTMLElement>("section, div")].find((el) =>
-      el.querySelector(".settings-hidden-repos, .settings-empty") !== null &&
-      el.textContent?.includes("Hidden repositories") === true
-    )!;
-
   it("says so when nothing is hidden", async () => {
     await render([personal]);
     expect(container.textContent).toContain("Hidden repositories");
     expect(container.textContent).toContain("No hidden repositories.");
-    expect(container.textContent).toContain("0 hidden");
   });
 
   it("groups every profile's entries, and forgets one that is gone", async () => {
@@ -435,10 +428,8 @@ describe("ProfilesSettings hidden repositories", () => {
       "Hidden in Personal"
     ]);
     // The window's active profile carries the chip.
-    expect(groups[1]?.textContent).toContain("Active");
-    expect(groups[0]?.textContent).toContain("Not found on disk. It was moved or deleted.");
+    expect(groups[0]?.textContent).toContain("Not found. The folder was moved or deleted.");
     expect(groups[1]?.textContent).toContain("/src/harbor-api · 2 worktrees");
-    expect(card().textContent).toContain("2 hidden");
 
     await act(async () => button(groups[0]!, "Forget").click());
     expect(mocks.dispatch).toHaveBeenCalledWith("repo:unhide", {

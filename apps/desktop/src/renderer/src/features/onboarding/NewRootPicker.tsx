@@ -30,7 +30,7 @@ export function useSuggestedRoots(enabled = true): SuggestedRoot[] | null {
     let live = true;
     void dispatch("profile:suggestedRoots", undefined).then((result) => {
       if (live && result.ok) setRoots(result.value);
-    });
+    }, () => undefined);
     return () => {
       live = false;
     };
@@ -101,7 +101,7 @@ export function NewRootPicker(props: {
           void props.pickDirectories().then((picked) => {
             const first = picked[0];
             if (first !== undefined) props.onChoice({ kind: "picked", path: first });
-          });
+          }, () => undefined);
         }}
       >
         <FolderGlyph size={13} /> Choose another folder…

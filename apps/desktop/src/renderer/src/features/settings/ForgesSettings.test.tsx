@@ -150,7 +150,7 @@ describe("ForgesSettings", () => {
     await act(async () => root.render(<ForgesSettings saving={false} />));
 
     const alert = container.querySelector<HTMLElement>("[role='alert']");
-    expect(alert?.textContent).toContain("Forge connections couldn’t be checked");
+    expect(alert?.textContent).toContain("Couldn’t check forge connections");
     expect(alert?.textContent).toContain("The local service did not answer.");
     expect(container.textContent).not.toContain("Checking…");
 
@@ -260,7 +260,7 @@ describe("ForgesSettings", () => {
     await render([forge({ kind: "gitlab", cli: "glab", installed: false, loggedIn: false })]);
 
     expect(container.textContent).toContain("Not installed");
-    expect(container.textContent).toContain("Install the GitLab CLI");
+    expect(container.textContent).toContain("GitLab merge requests need the glab CLI");
     expect(container.textContent).not.toContain("auth login");
     // Not in the sub-line either: a missing CLI reports no hosts, which used to
     // fall through to "No host is signed in…" beside the "Not installed" chip.
@@ -326,8 +326,7 @@ describe("ForgesSettings", () => {
     ]);
 
     // These flags describe PwrGit support, not the forge's own feature set.
-    expect(container.textContent).toContain("Not available through this integration");
-    expect(container.textContent).toContain("commit links in bulk");
+    expect(container.textContent).toContain("Not availableForking only the default branch, adding to a merge queue");
   });
 
   it("repaints when main pushes a change, without being asked again", async () => {
@@ -430,7 +429,7 @@ describe("GitCafe settings", () => {
     expect(
       [...container.querySelectorAll("code")].map((node) => node.textContent)
     ).toEqual(expect.arrayContaining([...install.steps]));
-    expect(container.textContent).toContain(`Uses ${via}.`);
+    expect(container.textContent).toContain(`(uses ${via})`);
     const guide = [...container.querySelectorAll("button")].find((b) =>
       (b.textContent ?? "").startsWith(install.guideLabel ?? "Install guide")
     );
@@ -465,10 +464,8 @@ describe("GitCafe settings", () => {
   it("shows Connected and Off with the integration's actual capabilities", async () => {
     await render([forge({ kind: "gitcafe", capabilities: forgeProduct("gitcafe").capabilities })]);
     expect(container.querySelector('[aria-label="GitCafe: Connected"]')).not.toBeNull();
-    expect(container.textContent).toContain("Available in PwrGit");
-    expect(container.textContent).toContain("Pull request lookup by branch or number");
-    expect(container.textContent).toContain("Repository lookup · Clone · Fork");
-    expect(container.textContent).toContain("Not available through this integration");
+    expect(container.textContent).toContain("Not available");
+    expect(container.textContent).toContain("commit signature checks");
     expect(container.textContent).not.toContain("Not supported by this forge");
     await act(async () => listener?.({ forges: [forge({ kind: "gitcafe", loggedIn: false, hosts: [{ host: "git.cafe", enabled: false, loggedIn: false }] })] }));
     expect(container.querySelector('[aria-label="GitCafe: Off"]')).not.toBeNull();

@@ -15,6 +15,7 @@ import {
 import { BusyLabel } from "../../lib/BusyLabel";
 import { CheckGlyph } from "../../lib/CheckGlyph";
 import { CloseGlyph } from "../../lib/CloseGlyph";
+import { CopyButton } from "../../lib/CopyButton";
 import { copyText } from "../../lib/copyText";
 import { RefreshGlyph } from "../../lib/RefreshGlyph";
 import { useRelativeClock } from "../../lib/useRelativeClock";
@@ -41,9 +42,6 @@ import {
 } from "./git-settings-view";
 import { MetaParts } from "./GitMetaParts";
 import { SettingsField, SettingsSection, SettingsSegmented, settingsChipClass } from "./SettingsLayout";
-
-const DESCRIPTION =
-  "Newer builds of PwrGit’s Git are published between app releases. PwrGit checks each one’s checksum and signature before it can be used, and keeps the one you were on.";
 
 function publishedLine(managed: ManagedGitStatus): string[] {
   const latest = offeredRelease(managed);
@@ -152,7 +150,7 @@ function BuildRows(props: {
           TRUST_LABEL[build.trust],
           build.lfsVersion === null ? null : `LFS ${build.lfsVersion}`,
           candidate?.reflink?.checkout === true ? "Copy-on-write" : null,
-          build.id === managed.previous ? "Previous, kept for rollback" : null
+          build.id === managed.previous ? "Previous" : null
         ].filter((part) => part !== null);
         return (
           <li key={build.id} className={`settings-git-install${using ? " is-using" : ""}`}>
@@ -189,7 +187,6 @@ export function ManagedGitSection(props: { git: GitSettingsState; onOpenUpdates?
     managed === null ? null : managedCardState(managed, git.runtime?.active === "installed");
   const now = useRelativeClock();
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   // Focus follows the action the reader took, never a background change:
   // Download → Cancel → Use (or Try again). A window that only watches an
   // install started elsewhere keeps its focus where it is.
@@ -233,7 +230,7 @@ export function ManagedGitSection(props: { git: GitSettingsState; onOpenUpdates?
     <SettingsSection
       title="PwrGit’s Git"
       sectionId="managed"
-      description={DESCRIPTION}
+      description="Newer builds than the one that came with PwrGit."
       chip={chip?.label}
       chipKind={chip?.tone ?? "default"}
     >
@@ -243,12 +240,11 @@ export function ManagedGitSection(props: { git: GitSettingsState; onOpenUpdates?
       </p>
       {managed === null ? (
         <p className="settings-empty" role={git.managedError === null ? "status" : "alert"}>
-          {git.managedError ?? "Reading downloaded builds…"}
+          {git.managedError ?? "Loading…"}
         </p>
       ) : !managed.supported ? (
         <p className="settings-empty">
-          PwrGit offers its own Git builds for macOS, and for Linux on x64 and arm64. Here it runs the bundled Git, or
-          one you choose under Installs.
+          Not available on this system. Updates to PwrGit bring a newer Git.
         </p>
       ) : (
         <ManagedFields
@@ -257,16 +253,12 @@ export function ManagedGitSection(props: { git: GitSettingsState; onOpenUpdates?
           state={state as ManagedCardState}
           now={now}
           error={fieldError}
-          copied={copied}
           refs={{ cancelRef, useBuildRef, retryRef }}
           onInstall={install}
           onUse={use}
           onTrack={(track) => {
             setError(null);
             void git.setTrack(track).then(setError);
-          }}
-          onCopy={(text) => {
-            void copyText(text).then(() => setCopied(true));
           }}
           onOpenUpdates={props.onOpenUpdates}
         />
@@ -281,7 +273,6 @@ function ManagedFields(props: {
   state: ManagedCardState;
   now: number;
   error: string | null;
-  copied: boolean;
   refs: {
     cancelRef: RefObject<HTMLButtonElement | null>;
     useBuildRef: RefObject<HTMLButtonElement | null>;
@@ -291,7 +282,6 @@ function ManagedFields(props: {
   /** A build, or null for the bundled one. */
   onUse: (build: ManagedGitBuild | null) => void;
   onTrack: (track: ManagedGitTrack) => void;
-  onCopy: (text: string) => void;
   onOpenUpdates?: (() => void) | undefined;
 }) {
   const { git, managed, state } = props;
@@ -327,8 +317,8 @@ function ManagedFields(props: {
     <div className="settings-fields">
       {installedChosen !== undefined ? (
         <SettingsField
-          label="In use instead"
-          sub={`${SOURCE_LABEL[installedChosen.source]} · not verified by PwrGit`}
+          label="In use"
+          sub={`${SOURCE_LABEL[installedChosen.source]}, not verified by PwrGit`}
           control={
             <>
               <span className="settings-field__value">
@@ -337,7 +327,6 @@ function ManagedFields(props: {
               <span className="settings-field__detail">{installedChosen.path}</span>
             </>
           }
-          help="You chose this Git by path, so PwrGit keeps running it. Use below switches to a verified build."
         />
       ) : null}
       <SettingsField
@@ -408,7 +397,7 @@ function ManagedFields(props: {
               <>
                 <InstallSteps at={failedPhase} failed={failedPhase !== null} />
                 <p className="settings-field__error" role="alert">
-                  {progress?.error ?? "The install failed."} You’re still on {runningVersion(managed, runtime)}.
+                  {progress?.error ?? "The install failed."} Still using {runningVersion(managed, runtime)}.
                 </p>
                 <div className="settings-field__actions">
                   {retryVersion !== undefined ? (
@@ -421,13 +410,11 @@ function ManagedFields(props: {
                       Try again
                     </button>
                   ) : null}
-                  <button
+                  <CopyButton
                     className="settings-button"
-                    type="button"
-                    onClick={() => props.onCopy(`${retryVersion ?? ""}: ${progress?.error ?? ""}`.trim())}
-                  >
-                    {props.copied ? "Copied" : "Copy details"}
-                  </button>
+                    copy={() => copyText(`${retryVersion ?? ""}: ${progress?.error ?? ""}`.trim())}
+                    label="Copy details"
+                  />
                 </div>
               </>
             ) : (
@@ -438,7 +425,7 @@ function ManagedFields(props: {
                     type="button"
                     onClick={() => props.onInstall(latest.version)}
                   >
-                    Download and verify
+                    Download
                   </button>
                 ) : null}
                 {state.kind === "ready" && latestBuild !== undefined ? (
@@ -459,36 +446,27 @@ function ManagedFields(props: {
               </div>
             )}
             {state.kind === "update" ? (
-              <span className="settings-field__help">Downloading doesn’t switch Git. You choose when to use it.</span>
-            ) : state.kind === "installing" ? (
-              <span className="settings-field__help">
-                Repositories keep using {runningVersion(managed, runtime)} meanwhile.
-              </span>
-            ) : state.kind === "ready" ? (
-              <span className="settings-field__help">
-                Operations already running finish on the Git they started with. Nothing is restarted.
-              </span>
+              <span className="settings-field__help">Downloading doesn’t change which Git runs.</span>
             ) : null}
             {latest === null &&
             managed.track === "latest" &&
             managed.tracks.prerelease !== null &&
             newerThanRunning(managed, managed.tracks.prerelease) ? (
               <span className="settings-field__help">
-                {TRACK_LABEL.prerelease} offers {managed.tracks.prerelease}, not yet promoted.
+                {TRACK_LABEL.prerelease} has {managed.tracks.prerelease}.
               </span>
             ) : null}
             {managed.checkError !== null ? (
               <span className="settings-field__help">
-                Couldn’t check for newer builds: {managed.checkError}. Downloaded builds are checked on disk before
-                each use and work offline.
+                Couldn’t check for newer builds: {managed.checkError}.
               </span>
             ) : null}
             {managed.needsAppUpdate !== null ? (
               <span className="settings-field__help">
-                {managed.needsAppUpdate} is published but needs a newer PwrGit to verify it.
+                {managed.needsAppUpdate} needs a newer PwrGit.
                 {props.onOpenUpdates !== undefined ? (
                   <button className="settings-inline-button" type="button" onClick={props.onOpenUpdates}>
-                    Settings › Updates
+                    Open Updates
                   </button>
                 ) : null}
               </span>
@@ -499,7 +477,6 @@ function ManagedFields(props: {
       />
       <SettingsField
         label="Downloaded"
-        sub={`Verified builds on this ${window.pwrgit.platform === "darwin" ? "Mac" : "machine"}`}
         control={
           managed.builds.length === 0 ? (
             <span className="settings-field__value settings-field__value--absent">None yet</span>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { CommitIdentityInspection } from "@pwrgit/shared";
+import { CopyButton } from "../../lib/CopyButton";
 import { copyText } from "../../lib/copyText";
 import { dispatch } from "../../lib/pwrgit";
 import { useDismissable } from "../../lib/useDismissable";
@@ -154,7 +155,6 @@ function IdentityPopover({
   inspection: CommitIdentityInspection;
   onClose: () => void;
 }) {
-  const [copied, setCopied] = useState(false);
   const { pwrgit, signing } = inspection;
   const outside = outsideView(inspection.outside, "checkout");
   return (
@@ -167,7 +167,7 @@ function IdentityPopover({
       tabIndex={-1}
     >
       <section className="commit-identity-popover__section">
-        <h3>PwrGit will record</h3>
+        <h3>This commit</h3>
         {pwrgit.ok ? (
           <dl>
             <dt>Author</dt>
@@ -192,7 +192,7 @@ function IdentityPopover({
       </section>
 
       <section className="commit-identity-popover__section">
-        <h3>Git outside PwrGit, in this checkout</h3>
+        <h3>Terminal and agents in this checkout</h3>
         <dl>
           {outside.rows.map((row) => (
             <FragmentRow key={row.label} label={row.label} value={row.value} />
@@ -203,8 +203,9 @@ function IdentityPopover({
         )}
         {inspection.env.length > 0 && (
           <p className="commit-identity-popover__note">
-            PwrGit was started with {inspection.env.map((e) => e.variable).join(", ")} set. It
-            removes them from its own commits; a terminal started the same way still applies them.
+            {inspection.env.map((e) => e.variable).join(", ")}{" "}
+            {inspection.env.length === 1 ? "is" : "are"} set. PwrGit’s commits ignore{" "}
+            {inspection.env.length === 1 ? "it" : "them"}; a terminal doesn’t.
           </p>
         )}
         {outside.status !== "configured" && (
@@ -216,14 +217,14 @@ function IdentityPopover({
               openProfilesSettings("git-identity");
             }}
           >
-            Set up Git identity…
+            Set identity…
           </button>
         )}
       </section>
 
       {inspection.recent.length > 0 && (
         <section className="commit-identity-popover__section">
-          <h3>Recorded in recent commits</h3>
+          <h3>Recent commits</h3>
           <ul className="commit-identity-popover__commits">
             {inspection.recent.map((commit) => (
               <li key={commit.hash}>
@@ -237,18 +238,14 @@ function IdentityPopover({
               </li>
             ))}
           </ul>
-          <p className="commit-identity-popover__note">
-            A commit records who, not how. PwrGit can show that these differ; it can’t say which
-            tool chose the address.
-          </p>
         </section>
       )}
 
       <details className="commit-identity-popover__sources">
-        <summary>Where these come from</summary>
+        <summary>Git config</summary>
         {inspection.config.length === 0 && inspection.env.length === 0 ? (
           <p className="commit-identity-popover__note">
-            No identity or signing settings in any Git config file.
+            No identity or signing settings.
           </p>
         ) : (
           <table>
@@ -286,15 +283,11 @@ function IdentityPopover({
         >
           Edit {inspection.profile.name}…
         </button>
-        <button
-          type="button"
+        <CopyButton
           className="commit-identity-popover__action"
-          onClick={() => {
-            void copyText(identityDiagnostics(inspection)).then(() => setCopied(true));
-          }}
-        >
-          {copied ? "Copied" : "Copy diagnostics"}
-        </button>
+          copy={() => copyText(identityDiagnostics(inspection))}
+          label="Copy diagnostics"
+        />
       </div>
     </div>
   );

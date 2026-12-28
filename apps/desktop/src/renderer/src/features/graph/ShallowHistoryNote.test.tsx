@@ -120,8 +120,8 @@ describe("ShallowHistoryNote", () => {
 
   it("says when only some branches are fetched, instead of implying the rest exist", () => {
     expect(shallowHistorySentence({ ...shallow, fetchesOnly: ["main"] })).toContain(
-      "fetches only main from origin, so other branches aren’t in PwrGit"
+      "Only main is fetched from origin."
     );
-    expect(shallowHistorySentence({ ...shallow, boundaries: [] })).toContain("older than the ones drawn here");
+    expect(shallowHistorySentence({ ...shallow, boundaries: [] })).toBe("Older commits weren’t downloaded.");
   });
 });

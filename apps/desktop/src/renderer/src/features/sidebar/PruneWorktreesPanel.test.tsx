@@ -458,7 +458,7 @@ describe("PruneWorktreesPanel", () => {
 
 describe("PruneWorktreesPanel × removal outcome", () => {
   const stuck = {
-    message: "Permission denied deleting .local/go/pkg/mod — the folder is read-only or in use.",
+    message: "Permission denied: couldn’t delete .local/go/pkg/mod. It is read-only or in use.",
     code: "delete_failed",
     lead: "Permission denied",
     detail: "EACCES: permission denied, rmdir '/w/a/.local/go/pkg/mod'\n1906 items were deleted before it stopped."
@@ -502,7 +502,7 @@ describe("PruneWorktreesPanel × removal outcome", () => {
     expect(card?.textContent).toContain("The other 1 was removed");
     // Main's lead phrase is the bold part; the rest is the sentence.
     expect(card?.querySelector("b")?.textContent).toBe("Permission denied");
-    expect(card?.textContent).toContain("the folder is read-only or in use");
+    expect(card?.textContent).toContain("It is read-only or in use");
     expect(card?.textContent).toContain("/w/a");
     expect(container.textContent).not.toContain("Some worktrees were not removed");
     // Node's own words wait behind Details, not in the headline.
@@ -543,8 +543,8 @@ describe("PruneWorktreesPanel × removal outcome", () => {
     await removeSelected(async () => outcome({ failed: [{
       id: "a",
       code: "not_a_worktree",
-      lead: "Folder is no longer registered",
-      message: "Folder is no longer registered as a Git worktree, so it was left in place."
+      lead: "Git no longer lists this folder",
+      message: "Git no longer lists this folder as a worktree, so it was left in place."
     }] }), ["a"]);
     expect(container.querySelector("[role='alert']")?.textContent).toContain("left in place");
     expect(() => buttonNamed("Retry")).toThrow();

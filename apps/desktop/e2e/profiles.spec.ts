@@ -298,7 +298,7 @@ test("deleting an active profile closes its window but keeps its repositories", 
 
   const dialog = settings.getByRole("alertdialog", { name: "Delete “Acme”?" });
   await expect(dialog).toContainText(
-    "Not deleted: repository folders, Git repositories, worktrees, branches, commits, or files on disk."
+    "Repositories and files on disk are kept."
   );
   const deleteButton = dialog.getByRole("button", { name: "Delete profile" });
   await expect(deleteButton).toBeDisabled();

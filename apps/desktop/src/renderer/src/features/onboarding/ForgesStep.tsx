@@ -7,7 +7,8 @@ import {
   type ForgeKind,
   type ForgeStatus
 } from "@pwrgit/shared";
-import { BusyLabel } from "../../lib/BusyLabel";
+import { BusyLabel, SteadyLabel } from "../../lib/BusyLabel";
+import { CopyButton } from "../../lib/CopyButton";
 import { dispatch } from "../../lib/pwrgit";
 import { copyText } from "../../lib/copyText";
 import { currentPlatform } from "../../lib/platform";
@@ -26,8 +27,8 @@ import {
 import { FORGE_FOCUS_RECHECK_MIN_MS, FORGE_RECHECK_MS } from "../settings/useForgeStatuses";
 import { ForgeSignInDoor } from "../settings/ForgeSignIn";
 
-/** "Copied" is feedback, not a state, and reverts like Settings' does. */
-const COPIED_MS = 2_000;
+/** Every word a chip can show, so a probe landing never moves its neighbours. */
+const CHIP_WORDS = ["Checking…", ...Object.values(STATE_LABELS)];
 
 const PANEL_ID = "onboarding-forge-panel";
 
@@ -90,7 +91,6 @@ export function ForgesStep(props: { forges: ForgeStatus[] | undefined }) {
   const { forges } = props;
   const platform = currentPlatform();
   const [checking, setChecking] = useState(false);
-  const [copied, setCopied] = useState<string | undefined>();
   // Taken once per visit, after the arrival probe has answered — the wizard's
   // own snapshot predates it, so sorting on that would file a forge installed
   // since as missing. A chip whose forge changes state later keeps its place,
@@ -175,18 +175,6 @@ export function ForgesStep(props: { forges: ForgeStatus[] | undefined }) {
     };
   }, [recheck]);
 
-  useEffect(() => {
-    if (copied === undefined) return;
-    const timer = window.setTimeout(() => setCopied(undefined), COPIED_MS);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-
-  const copy = useCallback((command: string) => {
-    void copyText(command)
-      .then(() => setCopied(command))
-      .catch(() => {});
-  }, []);
-
   const kinds = order ?? [...FORGE_KINDS];
   const current = selected ?? kinds[0] ?? FORGE_KINDS[0];
   const states = kinds.map((kind) => {
@@ -219,14 +207,11 @@ export function ForgesStep(props: { forges: ForgeStatus[] | undefined }) {
     <div>
       <div className="onboarding-wizard__head">
         <h1 className="onboarding-wizard__title">
-          Where PwrGit reads pull and merge requests from.
+          Sign in to your forges
         </h1>
         <p className="onboarding-wizard__sub">
-          {/* Two lines at most: a third pushes the 600px window's dialog
-              past its 552px cap. */}
-          Optional — PwrGit works without one, minus change-request state. It
-          reads each forge through its own CLI and keeps no token of its own;
-          all of this stays in Settings › Forges.
+          Optional. PwrGit shows pull and merge request status for the forges you
+          sign in to.
         </p>
       </div>
       {/* One live region for the step, as Settings → Forges has: a sentence
@@ -275,7 +260,9 @@ export function ForgesStep(props: { forges: ForgeStatus[] | undefined }) {
                   aria-hidden="true"
                 />
                 <span className="onboarding-wizard__lens-name">{label}</span>
-                <span className="onboarding-wizard__lens-state">{word}</span>
+                <span className="onboarding-wizard__lens-state">
+                  <SteadyLabel text={word} options={CHIP_WORDS} />
+                </span>
               </button>
             );
           })}
@@ -303,8 +290,6 @@ export function ForgesStep(props: { forges: ForgeStatus[] | undefined }) {
             status={active.status}
             state={active.state}
             platform={platform}
-            copied={copied}
-            onCopy={copy}
           />
         )}
       </div>
@@ -317,8 +302,6 @@ function ForgePanel(props: {
   status: ForgeStatus | undefined;
   state: ForgeProductState;
   platform: string;
-  copied: string | undefined;
-  onCopy: (command: string) => void;
 }) {
   const { kind, status, state } = props;
   const product = forgeProduct(kind);
@@ -327,8 +310,6 @@ function ForgePanel(props: {
       <InstallSteps
         kind={kind}
         platform={props.platform}
-        copied={props.copied}
-        onCopy={props.onCopy}
       />
     );
   }
@@ -338,8 +319,7 @@ function ForgePanel(props: {
     return (
       <>
         <p className="onboarding-wizard__forge-sentence">
-          <code>{product.cli}</code> is installed. Sign in and it keeps the
-          credential — PwrGit never sees a password.
+          <code>{product.cli}</code> keeps the credential. PwrGit stores no tokens.
         </p>
         {/* The same door Settings › Forges has (Forge Sign-In - UX Review,
             4e), keyed by host so a re-probe that names another one starts
@@ -353,16 +333,14 @@ function ForgePanel(props: {
         />
         <div className="onboarding-wizard__forge-foot">
           <span>
-            or run <code>{command}</code>
+            Or run <code>{command}</code>
           </span>
-          <button
-            type="button"
+          <CopyButton
+            label="Copy"
+            ariaLabel={`Copy ${command}`}
             className="onboarding-wizard__forge-link"
-            aria-label={`Copy ${command}`}
-            onClick={() => props.onCopy(command)}
-          >
-            {props.copied === command ? "Copied" : "Copy"}
-          </button>
+            copy={() => copyText(command)}
+          />
         </div>
       </>
     );
@@ -377,8 +355,8 @@ function ForgePanel(props: {
   if (state === "connected") {
     return (
       <p className="onboarding-wizard__forge-sentence">
-        <code>{product.cli}</code> is installed and signed in. PwrGit reads{" "}
-        {changeRequestPluralLabel(kind).toLowerCase()} through it.
+        Signed in. PwrGit reads {changeRequestPluralLabel(kind).toLowerCase()} through{" "}
+        <code>{product.cli}</code>.
       </p>
     );
   }
@@ -389,21 +367,9 @@ function ForgePanel(props: {
   );
 }
 
-/** Said beside a command, which is the only place it means anything. */
-function TerminalHint(props: { commands: number }) {
-  return (
-    <span className="onboarding-wizard__forge-hint">
-      {props.commands > 1 ? "Run these" : "Run it"} in a terminal — PwrGit
-      checks again when you switch back.
-    </span>
-  );
-}
-
 function InstallSteps(props: {
   kind: ForgeKind;
   platform: string;
-  copied: string | undefined;
-  onCopy: (command: string) => void;
 }) {
   const product = forgeProduct(props.kind);
   const install = forgeInstall(props.kind, props.platform);
@@ -413,8 +379,7 @@ function InstallSteps(props: {
       <p className="onboarding-wizard__forge-sentence">
         {install.note === undefined ? (
           <>
-            Install {product.label}&rsquo;s CLI, <code>{product.cli}</code>, then
-            sign in with it.
+            Install <code>{product.cli}</code> to sign in to {product.label}.
           </>
         ) : (
           codeSpans(install.note)
@@ -426,8 +391,6 @@ function InstallSteps(props: {
             key={step}
             command={step}
             {...(numbered ? { step: index + 1 } : {})}
-            copied={props.copied}
-            onCopy={props.onCopy}
           />
         ))}
       </div>
@@ -439,11 +402,8 @@ function InstallSteps(props: {
             <InfoGlyph />
           </span>
           <span>
-            <b>
-              Reopen PwrGit after installing <code>{product.cli}</code>.
-            </b>{" "}
-            Windows only gives a new install&rsquo;s PATH to apps started after
-            it, so this window cannot see it yet.
+            Reopen PwrGit after installing <code>{product.cli}</code>. Windows
+            shows it only to apps started afterwards.
           </span>
         </p>
       )}
@@ -460,7 +420,6 @@ function InstallSteps(props: {
         >
           {install.guideLabel ?? "Install guide"} ↗
         </button>
-        <TerminalHint commands={install.steps.length} />
       </div>
     </>
   );
@@ -469,10 +428,7 @@ function InstallSteps(props: {
 function CommandWell(props: {
   command: string;
   step?: number;
-  copied: string | undefined;
-  onCopy: (command: string) => void;
 }) {
-  const copied = props.copied === props.command;
   return (
     <div className="onboarding-wizard__well">
       {props.step !== undefined && (
@@ -481,14 +437,12 @@ function CommandWell(props: {
         </span>
       )}
       <code className="onboarding-wizard__well-cmd">{props.command}</code>
-      <button
-        type="button"
-        className={`onboarding-wizard__well-copy${copied ? " is-copied" : ""}`}
-        aria-label={`Copy ${props.command}`}
-        onClick={() => props.onCopy(props.command)}
-      >
-        {copied ? "Copied" : "Copy"}
-      </button>
+      <CopyButton
+        label="Copy"
+        ariaLabel={`Copy ${props.command}`}
+        className="onboarding-wizard__well-copy"
+        copy={() => copyText(props.command)}
+      />
     </div>
   );
 }

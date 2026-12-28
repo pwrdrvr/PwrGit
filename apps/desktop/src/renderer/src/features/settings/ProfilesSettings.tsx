@@ -135,8 +135,7 @@ export function ProfilesSettings(props: {
       {...(props.focusSection === undefined ? {} : { focusSection: props.focusSection })}
     >
       <SettingsPanelHead
-        title="PwrGit profiles"
-        help="Profiles are workspaces: each has its own window theme, commit identity, and repo folders. Picking one from the Profiles menu opens its window."
+        title="Profiles"
         action={
           <button
             className="settings-button settings-button--primary"
@@ -166,14 +165,7 @@ export function ProfilesSettings(props: {
       <SettingsSection
         sectionId="list"
         title="Profile list"
-        description={`Drag a profile, or use the arrow keys on its grip, to change the order. The Profiles menu lists them in this order, and the first nine it shows get ${shortcutLabel({ key: "1" })} through ${shortcutLabel({ key: "9" })}.`}
-        chip={
-          profiles.loadState.status === "loading"
-            ? "Loading"
-            : profiles.loadState.status === "error"
-              ? "Unavailable"
-              : `${profiles.profiles.length} profile${profiles.profiles.length === 1 ? "" : "s"}`
-        }
+        description="In the order the Profiles menu shows them."
       >
         {profiles.loadState.status === "loading" ? (
           <p className="settings-empty" role="status">
@@ -181,7 +173,7 @@ export function ProfilesSettings(props: {
           </p>
         ) : profiles.loadState.status === "error" ? (
           <ReadError
-            title="Profiles couldn’t be loaded"
+            title="Couldn’t load profiles"
             message={profiles.loadState.message}
             onRetry={() => void profiles.retry()}
           />
@@ -222,7 +214,7 @@ export function ProfilesSettings(props: {
         )}
       </SettingsSection>
 
-      <HiddenReposSection activeProfileId={profiles.activeProfileId} />
+      <HiddenReposSection />
 
       {modal !== null && (
         <ProfileModal
@@ -269,7 +261,7 @@ function ProfileRow(props: {
   const tip = useViewportTooltip();
   const profile = props.profile;
   const identity =
-    profile.email !== "" ? profile.email : "no commit email set";
+    profile.email !== "" ? profile.email : "No commit email";
   const rootsSummary =
     profile.roots.length === 0
       ? "No repo folders"
@@ -314,9 +306,10 @@ function ProfileRow(props: {
         <button
           className="settings-profile-row__grip"
           type="button"
-          aria-label={`Move ${profile.name}. Use the up and down arrow keys.`}
+          aria-label={`Move ${profile.name}`}
+          aria-keyshortcuts="ArrowUp ArrowDown"
           onKeyDown={onGripKey}
-          {...hoverTooltip(tip, "Drag to reorder — or ↑ / ↓ while this grip has focus")}
+          {...hoverTooltip(tip, "Reorder (↑ ↓)")}
         >
           <svg width="9" height="14" viewBox="0 0 9 14" fill="currentColor" aria-hidden="true">
             <circle cx="2" cy="2" r="1.3" />
@@ -401,13 +394,11 @@ function ProfileRow(props: {
           aria-label={
             props.canDelete
               ? undefined
-              : `Delete… ${profile.name} — unavailable, PwrGit must keep at least one profile`
+              : `Delete… ${profile.name}, unavailable: it’s the only profile`
           }
           {...hoverTooltip(
             tip,
-            props.canDelete
-              ? `Delete ${profile.name}`
-              : "PwrGit must keep at least one profile"
+            props.canDelete ? undefined : "The only profile can’t be deleted"
           )}
           onClick={props.onDelete}
         >
@@ -472,14 +463,8 @@ function DeleteProfileDialog(props: {
           Delete “{props.profile.name}”?
         </div>
         <p className="delete-profile__copy">
-          This removes the profile’s commit identity, repo-folder list, indexed
-          records for repositories, worktrees and branches, clone history, and
-          profile-scoped selections from PwrGit. Any window showing this profile
-          will close.
-        </p>
-        <p className="delete-profile__kept">
-          Not deleted: repository folders, Git repositories, worktrees,
-          branches, commits, or files on disk.
+          Its identity, folder list and clone history are deleted, and its
+          window closes. Repositories and files on disk are kept.
         </p>
         <label className="field delete-profile__confirm">
           <span className="field__label">
@@ -494,11 +479,13 @@ function DeleteProfileDialog(props: {
             onChange={(event) => setConfirmation(event.target.value)}
           />
         </label>
-        {error !== null ? (
-          <div className="modal__error" role="alert">
-            {error}
-          </div>
-        ) : null}
+        <div className="modal-error-slot">
+          {error !== null ? (
+            <div className="modal__error" role="alert">
+              {error}
+            </div>
+          ) : null}
+        </div>
         <div className="modal__actions">
           <button
             className="modal__cancel"

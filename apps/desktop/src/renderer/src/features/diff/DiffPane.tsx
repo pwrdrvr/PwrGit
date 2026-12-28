@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -9,6 +10,7 @@ import {
 import type { FileInsightContext, PartialFileDiff } from "@pwrgit/shared";
 import { copyText } from "../../lib/copyText";
 import { dispatch, subscribe } from "../../lib/pwrgit";
+import { samePayload } from "../../lib/samePayload";
 import { showErrorToast } from "../../lib/toast";
 import { DiffViewer } from "./DiffViewer";
 import type { ImageDiffRevisions } from "./ImageDiff";
@@ -18,6 +20,7 @@ import {
   useViewportTooltip
 } from "../../lib/useViewportTooltip";
 import { CloseButton } from "../../lib/CloseButton";
+import { SteadyLabel } from "../../lib/BusyLabel";
 
 export type DiffTarget =
   | { kind: "file"; path: string; staged: boolean }
@@ -35,21 +38,6 @@ export type DiffTarget =
 type LineSelection = { fingerprint: string; ids: ReadonlySet<string> };
 
 const NO_SELECTION: LineSelection = { fingerprint: "", ids: new Set() };
-
-const HINT_SEEN_KEY = "pwrgit.diffHintSeen";
-
-/** The gestures and keys the pane answers to — the ? button's card. Lists
- *  only what is wired today; a help card advertising a dead key teaches
- *  distrust of the whole card. */
-const HELP_ROWS: { keys: string[]; label: string }[] = [
-  { keys: ["click"], label: "take one line — the + beside it" },
-  { keys: ["drag"], label: "sweep a run of lines" },
-  { keys: ["⇧", "click"], label: "extend from the last line taken" },
-  { keys: ["click"], label: "take a whole hunk — the chip at its top" },
-  { keys: ["j", "k"], label: "next / previous hunk" },
-  { keys: ["⏎"], label: "stage or unstage the focused hunk" },
-  { keys: ["esc"], label: "close the diff" }
-];
 
 /** Full-pane diff: fetches the patch for a working-tree file or a commit and
  *  renders it, with a header + a close control that returns to the graph. */
@@ -89,13 +77,6 @@ export function DiffPane({
   const [selection, setSelection] = useState<LineSelection>(NO_SELECTION);
   const [applying, setApplying] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
-  // The gesture hint teaches until the first selection lands, then yields its
-  // 38px of bar to the ? button. Sticky across sessions: re-teaching a gesture
-  // the user has already performed is noise.
-  const [hintSeen, setHintSeen] = useState(
-    () => window.localStorage.getItem(HINT_SEEN_KEY) === "1"
-  );
   const [refreshVersion, setRefreshVersion] = useState(0);
   const latestRefresh = useRef(0);
   // The body rides with the hash it belongs to: rendering is guarded on the
@@ -127,18 +108,25 @@ export function DiffPane({
   // render is rolled back with it while a mutated ref stays advanced. With a
   // ref, that restart sees "same key", skips the reset, and paints the last
   // file's patch and ticks under the new file's name.
-  const [shownKey, setShownKey] = useState(key);
-  if (shownKey !== key) {
-    setShownKey(key);
+  // The worktree counts too: the same path in another one is another file.
+  const place = `${worktreeId}\0${key}`;
+  const [shownPlace, setShownPlace] = useState(place);
+  if (shownPlace !== place) {
+    setShownPlace(place);
     setPatch(null);
     setSelectionDiff(null);
     setSelection(NO_SELECTION);
     setFailed(false);
-    setHelpOpen(false);
     // F9: every other piece of per-target state is cleared here; an apply left
     // in flight would otherwise render the newly opened side fully disabled.
     setApplying(false);
   }
+  // Counts the targets shown, so an apply that answers late settles only the
+  // file it was pressed on, and not the ticks of the one opened since.
+  const visit = useRef(0);
+  useLayoutEffect(() => {
+    visit.current += 1;
+  }, [place]);
 
   useEffect(() => {
     let active = true;
@@ -174,7 +162,9 @@ export function DiffPane({
       setFailed(false);
       if (target.kind === "file") {
         const value = r.value as PartialFileDiff;
-        setSelectionDiff(value);
+        // The watcher is worktree-wide, so most refreshes leave this file as it
+        // was. Keeping the same object keeps its rows from being redrawn.
+        setSelectionDiff((shown) => (samePayload(shown, value) ? shown : value));
         setPatch(value.patch);
         // The Changes list omits child-only submodule edits. Check the live
         // patch first, and keep the pane if the other side still has changes.
@@ -335,7 +325,7 @@ export function DiffPane({
       : target.kind === "commitFile"
         ? `in ${target.hash.slice(0, 7)}`
         : target.kind === "stash"
-          ? `repository stash ${target.hash.slice(0, 7)}`
+          ? `stash ${target.hash.slice(0, 7)}`
           : `commit ${target.hash.slice(0, 7)}`;
   const subject = target.kind === "file" ? null : target.subject;
   const body = message !== null && message.hash === messageHash ? message.body : "";
@@ -388,6 +378,7 @@ export function DiffPane({
       return;
     }
     setApplying(true);
+    const started = visit.current;
     void dispatch("changes:applySelection", {
       worktreeId,
       path: target.path,
@@ -395,11 +386,9 @@ export function DiffPane({
       fingerprint: selectionDiff.fingerprint,
       lineIds
     }).then((result) => {
-      setApplying(false);
-      setSelection(NO_SELECTION);
-      if (result.ok && !hintSeen) {
-        setHintSeen(true);
-        window.localStorage.setItem(HINT_SEEN_KEY, "1");
+      if (visit.current === started) {
+        setApplying(false);
+        setSelection(NO_SELECTION);
       }
       if (!result.ok) {
         showErrorToast({
@@ -422,14 +411,7 @@ export function DiffPane({
   // is the alternative and it costs one stop per tick — a file with sixty
   // changed lines puts sixty stops between hunk one and hunk two.
   const onHunkNavigation = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    if (event.key === "Escape" && helpOpen) {
-      // Claimed here so the window-level listener, which checks
-      // defaultPrevented a tick later, leaves the pane itself open.
-      event.preventDefault();
-      setHelpOpen(false);
-      return;
-    }
-    if (event.key !== "j" && event.key !== "k" && event.key !== "?") return;
+    if (event.key !== "j" && event.key !== "k") return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const from = document.activeElement;
     if (from instanceof HTMLElement && from.isContentEditable) return;
@@ -439,10 +421,6 @@ export function DiffPane({
       (from instanceof HTMLInputElement && from.type !== "checkbox") ||
       from instanceof HTMLTextAreaElement
     ) {
-      return;
-    }
-    if (event.key === "?") {
-      if (selectionAvailable) setHelpOpen((open) => !open);
       return;
     }
     const buttons = [
@@ -472,12 +450,15 @@ export function DiffPane({
   const applyFile = (): void => {
     if (target.kind !== "file" || applying) return;
     setApplying(true);
+    const started = visit.current;
     void dispatch(target.staged ? "changes:unstage" : "changes:stage", {
       worktreeId,
       paths: [target.path]
     }).then((result) => {
-      setApplying(false);
-      setSelection(NO_SELECTION);
+      if (visit.current === started) {
+        setApplying(false);
+        setSelection(NO_SELECTION);
+      }
       if (!result.ok) {
         showErrorToast({
           title: target.staged ? "Unstage failed" : "Stage failed",
@@ -541,12 +522,6 @@ export function DiffPane({
                   className={`diff-side__tab${target.staged === staged ? " is-active" : ""}`}
                   aria-pressed={target.staged === staged}
                   onClick={() => onOpenFile(target.path, staged)}
-                  {...hoverTooltip(
-                    tip,
-                    staged
-                      ? "Staged for the next commit (HEAD → index)"
-                      : "Not yet staged (index → working tree)"
-                  )}
                 >
                   {staged ? "Staged" : "Unstaged"}
                   {target.staged !== staged && counterpart && (
@@ -591,6 +566,9 @@ export function DiffPane({
                 {...(messageOpen ? { "aria-controls": messageBodyId } : {})}
                 {...hoverTooltip(tip, subject ?? undefined)}
               >
+                <span className="diff-pane__message-text">{subject}</span>
+                {/* After the subject: the body arrives late, and a caret in
+                    front of the line would push it over. */}
                 <svg
                   className="diff-pane__message-caret"
                   width="12"
@@ -605,7 +583,6 @@ export function DiffPane({
                 >
                   <path d="m9 6 6 6-6 6" />
                 </svg>
-                <span className="diff-pane__message-text">{subject}</span>
               </button>
               {messageOpen && (
                 <pre className="diff-pane__message-body" id={messageBodyId}>
@@ -615,19 +592,17 @@ export function DiffPane({
             </>
           ))}
       </div>
-      {target.kind === "file" && selectionDiff !== null && (
+      {/* Here before the diff is, empty: the body never drops when it lands. */}
+      {target.kind === "file" && (
         <div
           className={`diff-selection-bar${settled ? " diff-selection-bar--settled" : selectionAvailable ? "" : " diff-selection-bar--unavailable"}`}
         >
-          {settled ? (
+          {selectionDiff === null ? null : settled ? (
             <>
-              <strong>
-                Nothing to {selectionVerb.toLowerCase()} here.
-              </strong>
               <span>
                 {counterpart
-                  ? `Every change to this file is ${otherSideName}.`
-                  : "This file has no changes left."}
+                  ? `Every change is ${otherSideName}`
+                  : "No changes left"}
               </span>
               {counterpart && (
                 <button
@@ -648,7 +623,6 @@ export function DiffPane({
                 className="diff-selection-bar__file"
                 disabled={applying}
                 onClick={applyFile}
-                {...hoverTooltip(tip, `${selectionVerb} every change to this file`)}
               >
                 {selectionVerb} file
               </button>
@@ -659,74 +633,39 @@ export function DiffPane({
                     disabled={selectedCount === 0 || applying}
                     onClick={() => applyLines([...selectedIds])}
                   >
-                    {applying
-                      ? `${selectionVerb}…`
-                      : selectedCount === 0
-                        ? `${selectionVerb} selected`
-                        : `${selectionVerb} ${selectedCount} line${selectedCount === 1 ? "" : "s"}`}
+                    <SteadyLabel
+                      text={
+                        selectedCount === 0
+                          ? `${selectionVerb} lines`
+                          : `${selectionVerb} ${selectedCount} line${selectedCount === 1 ? "" : "s"}`
+                      }
+                      options={[`${selectionVerb} 888 lines`]}
+                    />
                   </button>
-                  <button
-                    className="diff-selection-bar__help"
-                    aria-expanded={helpOpen}
-                    aria-label="Gestures and keyboard shortcuts"
-                    {...hoverTooltip(tip, "Gestures and keyboard shortcuts (?)")}
-                    onClick={() => setHelpOpen((open) => !open)}
-                  >
-                    ?
-                  </button>
-                  {!hintSeen && (
-                    <span className="diff-selection-bar__hint">
-                      Hover a line for its <strong>+</strong>, drag to sweep a
-                      run, or take the whole hunk from the chip at its top.
-                    </span>
-                  )}
-                  <span className="diff-selection-bar__count" role="status">
+                  <span className="a11y-sr-only" role="status">
                     {selectedCount > 0 ? `${selectedCount} selected` : ""}
                   </span>
                 </>
               ) : (
                 <span className="diff-selection-bar__hint">
-                  <strong>Whole file only.</strong>{" "}
                   {selectionDiff.capability.message}
                 </span>
               )}
             </>
           )}
-        </div>
-      )}
-      {failed && (
-        <div className="diff-stale-notice" role="status">
-          PwrGit couldn’t re-read this diff. What you see is the last good
-          read; it will catch up on the next change.
-        </div>
-      )}
-      {!failed && selectionDropped && (
-        <div className="diff-stale-notice" role="status">
-          This file changed, so the lines you had ticked were cleared — their
-          positions no longer describe the same edit.
-        </div>
-      )}
-      {helpOpen && selectionAvailable && (
-        <div className="diff-help" aria-label="Gestures and keyboard shortcuts">
-          <div className="diff-help__title">Gestures</div>
-          {HELP_ROWS.map((row) => (
-            <div key={row.label} className="diff-help__row">
-              <span className="diff-help__keys">
-                {row.keys.map((key) => (
-                  <kbd key={key}>{key}</kbd>
-                ))}
-              </span>
-              <span>{row.label}</span>
-            </div>
-          ))}
+          {selectionDiff !== null && (failed || selectionDropped) && (
+            <span className="diff-selection-bar__notice" role="status">
+              {failed
+                ? "Couldn’t refresh this diff"
+                : "File changed, selection cleared"}
+            </span>
+          )}
         </div>
       )}
       <div className="diff-pane__body">
         {patch === null ? (
           <div className="diff-empty">
-            {failed
-              ? "This diff couldn’t be read."
-              : "Loading diff…"}
+            {failed ? "Couldn’t read this diff" : "Loading…"}
           </div>
         ) : (
           <DiffViewer
@@ -782,12 +721,10 @@ export function DiffPane({
             ]}
             emptyLabel={
               target.kind === "commit"
-                ? "This commit has no textual changes."
+                ? "No text changes"
                 : target.kind === "stash"
-                  ? "This stash has no textual changes."
-                  : settled && counterpart
-                    ? `All of this file’s changes are ${otherSideName}.`
-                  : "No changes in this file."
+                  ? "No text changes"
+                  : "No changes"
             }
           />
         )}

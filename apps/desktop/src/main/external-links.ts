@@ -25,7 +25,7 @@ export async function openExternalUrl(
       pwrGitError(
         "validation",
         "invalid_external_url",
-        "PwrGit can only open HTTP or HTTPS links without embedded credentials."
+        "PwrGit opens only HTTP and HTTPS links without embedded credentials."
       )
     );
   }
@@ -38,7 +38,7 @@ export async function openExternalUrl(
       pwrGitError(
         "unknown",
         "external_open_failed",
-        "Unable to open the link in your default browser. Check your connection or copy the address and try again.",
+        "Couldn’t open the link in your browser.",
         cause
       )
     );
@@ -65,8 +65,8 @@ export async function openExternalUrlFromMenu(
       type: "error",
       buttons: ["OK"],
       defaultId: 0,
-      title: "PwrGit Help",
-      message: `Unable to open ${label}`,
+      title: "PwrGit",
+      message: `Couldn’t open ${label}`,
       detail: `${result.error.message}\n\n${url}`
     });
   } catch (cause) {

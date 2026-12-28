@@ -317,7 +317,7 @@ export async function inspectSparseCheckout(
                 .filter((line) => line.length > 0)
             : [];
       warning =
-        "This worktree uses legacy non-cone sparse-checkout patterns. PwrGit will not convert them unless you explicitly choose to replace them or restore a full checkout.";
+        "This worktree uses non-cone patterns. Changing folders here replaces them.";
     } else {
       mode = "cone";
       if (parsedFile !== null && parsedFile.isCone) {
@@ -336,7 +336,7 @@ export async function inspectSparseCheckout(
         siblingWorktreeCount > 0
       ) {
         warning =
-          "Sparse checkout is currently stored in shared repository config rather than worktree config. Applying a change here enables per-worktree config so sibling worktrees stay isolated.";
+          "These settings are shared with the other worktrees. Applying a change gives this worktree its own.";
       }
     }
   }
@@ -879,7 +879,7 @@ async function planSparseCheckoutWithStatus(
     blockers.push({
       code: "unmerged_paths",
       message:
-        "Resolve merge or rebase conflicts before changing sparse checkout.",
+        "Resolve conflicts before changing sparse checkout.",
       paths: unmergedPaths.slice(0, MAX_SAMPLE_PATHS)
     });
   }
@@ -888,7 +888,7 @@ async function planSparseCheckoutWithStatus(
     blockers.push({
       code: "staged_outside_cone",
       message:
-        "Staged changes exist outside the selected folders. Commit, unstage, or include their folders so Git does not remove staged files from disk and expand the sparse index.",
+        "Staged changes are outside the selected folders. Commit or unstage them, or include their folders.",
       paths: stagedOutside.slice(0, MAX_SAMPLE_PATHS)
     });
   }
@@ -897,7 +897,7 @@ async function planSparseCheckoutWithStatus(
     blockers.push({
       code: "unstaged_deletion_outside_cone",
       message:
-        "Unstaged file deletions exist outside the selected folders. Applying sparse checkout would mark them skip-worktree and lose those deletions. Restore, stage, or include their folders first.",
+        "Unstaged deletions are outside the selected folders and would be lost. Stage or restore them, or include their folders.",
       paths: unstagedDeletedOutside.slice(0, MAX_SAMPLE_PATHS)
     });
   }
@@ -939,7 +939,7 @@ async function planSparseCheckoutWithStatus(
         blockers.push({
           code: "nested_worktree_outside_cone",
           message:
-            "A linked worktree is nested inside a tracked folder being removed from the cone. Include its parent folder or move the nested worktree first.",
+            "Another worktree is inside a folder being hidden. Include its parent folder, or move that worktree first.",
           paths: blockedNested
         });
       }
@@ -950,7 +950,7 @@ async function planSparseCheckoutWithStatus(
     warnings.push({
       code: "dirty_outside_cone",
       message:
-        "Unstaged edits outside the selected folders are kept on disk so your work is preserved, but files outside the cone force Git to expand the sparse index.",
+        "Unstaged edits outside the selected folders stay on disk and slow Git down.",
       paths: unstagedModifiedOutside.slice(0, MAX_SAMPLE_PATHS)
     });
   }
@@ -959,7 +959,7 @@ async function planSparseCheckoutWithStatus(
     warnings.push({
       code: "untracked_outside_cone",
       message:
-        "Untracked files outside the selected folders stay on disk.",
+        "Untracked files outside the selected folders stay on disk and slow Git down.",
       paths: untrackedOutside.slice(0, MAX_SAMPLE_PATHS)
     });
   }
@@ -968,7 +968,7 @@ async function planSparseCheckoutWithStatus(
     warnings.push({
       code: "legacy_non_cone_conversion",
       message:
-        "Replaces this worktree’s legacy non-cone patterns."
+        "This replaces the worktree’s custom non-cone patterns."
     });
   }
 
@@ -986,7 +986,7 @@ async function planSparseCheckoutWithStatus(
       warnings.push({
         code: "cone_directory_not_in_head",
         message:
-          "These folders aren’t in the current commit.",
+          "Some selected folders are not on this branch. Their files appear when you switch to a branch that has them.",
         paths: missingCones.slice(0, MAX_SAMPLE_PATHS)
       });
     }
@@ -995,7 +995,7 @@ async function planSparseCheckoutWithStatus(
   if (targetMode === "full" && restorePreservedDirtyCount > 0) {
     warnings.push({
       code: "restore_preserves_local_edits",
-      message: `This worktree has ${restorePreservedDirtyCount} local change${restorePreservedDirtyCount === 1 ? "" : "s"}. They stay on disk.`
+      message: `This worktree has ${restorePreservedDirtyCount} local change${restorePreservedDirtyCount === 1 ? "" : "s"}. They are kept.`
     });
   }
 
@@ -1017,12 +1017,12 @@ async function planSparseCheckoutWithStatus(
     if (isHugeCheckout) {
       markUnverifiedIgnoredRisk(
         "ignored_files_removed_large_checkout",
-        "This checkout is too large to scan for ignored files. Any in the removed folders, such as .env or build output, will be deleted, and Git can’t restore them."
+        "This checkout is too large to scan for ignored files. Any in the removed folders (.env, caches, build output) will be deleted, and Git can’t bring them back."
       );
     } else if (ignoredScanFailed) {
       markUnverifiedIgnoredRisk(
         "ignored_files_scan_failed",
-        "Couldn’t check for ignored files. Any in the removed folders, such as .env or build output, will be deleted, and Git can’t restore them."
+        "Couldn’t scan for ignored files. Any in the removed folders (.env, caches, build output) will be deleted, and Git can’t bring them back."
       );
     } else {
       const outsideIgnored = ignoredEntries.filter((entry) =>
@@ -1041,7 +1041,7 @@ async function planSparseCheckoutWithStatus(
         if (uniqueAncestors.length > MAX_IGNORED_ANCESTOR_PROBES) {
           markUnverifiedIgnoredRisk(
             "ignored_files_probe_limit_exceeded",
-            "Too many ignored folders to check. Any ignored files in the removed folders, such as .env or build output, will be deleted, and Git can’t restore them."
+            "Too many ignored folders to check. Any ignored files in the removed folders (.env, caches, build output) will be deleted, and Git can’t bring them back."
           );
         } else {
           const trackedAncestorsRes = await trackedDirectoriesInHead(
@@ -1053,7 +1053,7 @@ async function planSparseCheckoutWithStatus(
           if (!trackedAncestorsRes.ok) {
             markUnverifiedIgnoredRisk(
               "ignored_files_probe_failed",
-              "Couldn’t check for ignored files. Any in the removed folders, such as .env or build output, will be deleted, and Git can’t restore them."
+              "Couldn’t check the ignored folders. Any ignored files in the removed folders (.env, caches, build output) will be deleted, and Git can’t bring them back."
             );
           } else {
             const trackedAncestors = trackedAncestorsRes.value;
@@ -1087,7 +1087,7 @@ async function planSparseCheckoutWithStatus(
               warnings.push({
                 code: "ignored_files_will_be_deleted",
                 message:
-                  "Ignored files in the removed folders will be deleted, and Git can’t restore them.",
+                  "These ignored files are in the removed folders and will be deleted. Git can’t bring them back.",
                 paths: ignoredRisk.samplePaths
               });
             }
@@ -1103,23 +1103,23 @@ async function planSparseCheckoutWithStatus(
   const tradeoffs: string[] = [];
   if (status.siblingWorktreeCount > 0) {
     tradeoffs.push(
-      `Scoped to this worktree only (${worktree.branch}); ${status.siblingWorktreeCount} other worktree${status.siblingWorktreeCount === 1 ? "" : "s"} in this repository will not be changed.`
+      `Changes this worktree (${worktree.branch}) only. ${status.siblingWorktreeCount === 1 ? "The other worktree keeps its" : `The other ${status.siblingWorktreeCount} worktrees keep their`} files.`
     );
   } else {
-    tradeoffs.push(`Scoped to this worktree (${worktree.branch}) via per-worktree Git config.`);
+    tradeoffs.push(`Changes this worktree (${worktree.branch}) only.`);
   }
   if (targetMode === "cone") {
     tradeoffs.push(
       targetCones.length === 0
-        ? "Only files at the repository root will remain checked out; all subdirectories will be removed from disk in this worktree."
-        : `Repository root files and ${targetCones.length} selected folder cone${targetCones.length === 1 ? "" : "s"} (plus direct files in their parent folders) will stay checked out.`
+        ? "Only files at the repository root stay on disk."
+        : `Root files, ${targetCones.length} selected folder${targetCones.length === 1 ? "" : "s"} and the files directly in their parents stay on disk.`
     );
     tradeoffs.push(
       willUseSparseIndex
-        ? "Git sparse index will be enabled so status and checkout stay fast on large trees."
+        ? "Turns on Git’s sparse index, so status and checkout stay fast."
         : status.sparseIndexSupported
-          ? "Git sparse index is turned off for this plan; full index entries will remain expanded."
-          : "The active Git runtime does not advertise --sparse-index; cone mode will still narrow working-tree files."
+          ? "Git’s sparse index stays off."
+          : "This Git has no sparse index, so only the files on disk shrink."
     );
     if (
       status.mode === "full" &&
@@ -1127,17 +1127,16 @@ async function planSparseCheckoutWithStatus(
     ) {
       const summary = formatCheckoutCostSummary(status.cost);
       tradeoffs.push(
-        `Initial conversion from a large full checkout${summary ? ` (${summary})` : ""} removes unselected files from disk and can take a while once, after which status becomes much faster.`
+        `Removing the other files can take a while${summary ? ` (${summary})` : ""}.`
       );
     }
-    tradeoffs.push("You can expand folders or restore a full checkout anytime.");
   } else {
     tradeoffs.push(
-      "Restoring a full checkout materializes every tracked file on this branch in this worktree and disables sparse index here."
+      "Every tracked file on this branch is written to disk."
     );
     if (status.mode === "cone" && status.cones.length > 0) {
       tradeoffs.push(
-        "On very large repositories, a full checkout can make git status and branch switches significantly slower."
+        "Status and branch switches may be slower."
       );
     }
   }
@@ -1236,7 +1235,7 @@ export async function applySparseCheckout(
       kind: "validation",
       code: "plan_stale",
       message:
-        "Worktree state changed since this sparse-checkout plan was reviewed. Review the updated plan and try again."
+        "The worktree changed since you reviewed this. Review the updated plan."
     });
   }
 
@@ -1258,7 +1257,7 @@ export async function applySparseCheckout(
       kind: "validation",
       code: "legacy_non_cone_confirmation_required",
       message:
-        "This worktree uses legacy non-cone sparse-checkout rules. Explicitly confirm replacing them before converting to cone mode."
+        "Confirm replacing the worktree’s custom non-cone patterns."
     });
   }
 
@@ -1267,7 +1266,7 @@ export async function applySparseCheckout(
       kind: "validation",
       code: "ignored_removal_confirmation_required",
       message:
-        "Narrowing this worktree will remove local gitignored files from disk inside hidden folders (tracked files stay safely in Git, but ignored files cannot be restored by Git). Explicitly confirm ignored-file removal to continue.",
+        "Confirm deleting the ignored files in the hidden folders. Git can’t bring them back.",
       ...(plan.ignoredRisk.samplePaths.length > 0
         ? { paths: plan.ignoredRisk.samplePaths }
         : {})

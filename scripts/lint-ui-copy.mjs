@@ -24,21 +24,8 @@ const root = "apps/desktop/src/renderer/src";
 /** Longest single line of copy. About two lines of a dialog. */
 export const MAX_LENGTH = 140;
 
-/** Folders not swept yet. Delete a folder's line in the PR that cleans it. */
-const PENDING = [
-  // workspace
-  "features/change-request/",
-  "features/diff/",
-  "features/graph/",
-  "features/rail/",
-  "features/stacks/",
-
-  // windows
-  "features/contributions/",
-  "features/identity/",
-  "features/onboarding/",
-  "features/settings/"
-];
+/** Folders and files not swept yet. Delete a line in the PR that cleans it. */
+const PENDING = [];
 
 export const RULES = [
   {

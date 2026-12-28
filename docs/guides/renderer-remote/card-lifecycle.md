@@ -31,6 +31,11 @@ Code paths in backticks are relative to [apps/desktop/src/renderer/src/features/
 The staleness guards return early and intentionally cannot settle. The
 outcome belongs to a checkout that is no longer selected.
 
+- **A guard that drops a failure reports it with `reportElsewhere`**, a toast
+  naming the repository. Use `reportAttention` for an outcome with work left,
+  such as stash conflicts. Successes and cancels stay quiet. The same holds
+  once the header unmounts.
+
 - `WorktreeHeader` dismisses on `worktree.id`, in its own effect. The reset
   effect beside it is declared before the hook that owns `dismiss`.
 - `run` has the same `activeWorktreeId` guard as `onPull` and `onPush`.

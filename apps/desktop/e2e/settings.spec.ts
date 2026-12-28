@@ -141,13 +141,13 @@ test("menu opens the Settings window; panes render and settings persist", async 
     name: "Developer Mode"
   });
   const platform = await settings.evaluate(() => window.pwrgit.platform);
-  const shortcutCopy =
+  const shortcuts =
     platform === "darwin"
-      ? "Also enables their shortcuts (⌘R, ⇧⌘R, ⌥⌘I). Takes effect immediately in every window."
-      : "Also enables their shortcuts (Ctrl+R, Ctrl+Shift+R, Ctrl+Shift+I). Takes effect immediately in every window.";
+      ? "(⌘R, ⇧⌘R, ⌥⌘I)"
+      : "(Ctrl+R, Ctrl+Shift+R, Ctrl+Shift+I)";
   await expect(
     settings.locator(".settings-field", { hasText: "Developer Mode" })
-  ).toContainText(shortcutCopy);
+  ).toContainText(shortcuts);
   await devModeSwitch.click();
   await expect(devModeSwitch).toHaveAttribute("aria-checked", "true");
   // The menu rebuilds live with Reload / Force Reload / Toggle DevTools.
@@ -170,7 +170,7 @@ test("menu opens the Settings window; panes render and settings persist", async 
   // from "Loading…" to whatever the slot resolved to.
   await settings.locator(".settings-nav__button", { hasText: "Updates" }).click();
   const slot = (train: string, channel: string) =>
-    settings.locator(`.settings-slot[aria-label^="${train} ${channel} "]`);
+    settings.locator(`.settings-slot[aria-label^="${train} ${channel},"]`);
   await expect(settings.locator(".settings-slot")).toHaveCount(4);
   await expect(slot("Stable", "Latest")).toHaveAttribute(
     "aria-checked",
@@ -179,7 +179,7 @@ test("menu opens the Settings window; panes render and settings persist", async 
   // An unpackaged build fetches nothing, so every slot is empty — and each
   // one says why on itself instead of leaving a blank tile.
   await expect(slot("Beta", "Prerelease")).toContainText(
-    "Release versions are not fetched in development builds."
+    "Not checked in development builds."
   );
   await slot("Beta", "Latest").click();
   await expect(slot("Beta", "Latest")).toHaveAttribute("aria-checked", "true");
@@ -273,7 +273,7 @@ test("menu opens the Settings window; panes render and settings persist", async 
     .locator(".settings-nav__button", { hasText: "Experimental" })
     .click();
   const lineageSwitch = settings.getByRole("switch", {
-    name: "Default to all branches"
+    name: "Show all branches"
   });
   await expect(lineageSwitch).toHaveAttribute("aria-checked", "false");
   await lineageSwitch.click();
@@ -291,12 +291,12 @@ test("menu opens the Settings window; panes render and settings persist", async 
   await searchSwitch.click();
   await expect(searchSwitch).toHaveAttribute("aria-checked", "true");
 
-  // Troubleshooting: arming hot CPU capture enables its dependent controls.
+  // Troubleshooting: turning on high CPU capture enables its dependent controls.
   await settings
     .locator(".settings-nav__button", { hasText: "Troubleshooting" })
     .click();
   const armSwitch = settings.getByRole("switch", {
-    name: "Arm hot CPU capture"
+    name: "Capture high CPU"
   });
   const heapSnapshotSwitch = settings.getByRole("switch", {
     name: "Heap snapshots during profiles"
@@ -362,7 +362,7 @@ test("Hot CPU capture rules edit independently and survive closing Settings", as
   await threshold.press("Escape");
   await expect(threshold).toHaveValue("50");
   await rules.getByRole("combobox", { name: "Spike duration" }).selectOption("1000");
-  await expect(settings.getByText("Monitoring samples CPU every 1 s.")).toBeVisible();
+  await expect(rules.getByText("over one 1 s sample")).toBeVisible();
   await threshold.fill("120");
   await slowburn.click();
   await expect(slowburn).toBeChecked();
@@ -371,7 +371,7 @@ test("Hot CPU capture rules edit independently and survive closing Settings", as
   await expect(high).not.toBeChecked();
   await expect(rules.getByText("At least one rule stays on.")).not.toBeVisible();
   await expect(slowburn).toHaveAttribute("aria-disabled", "true");
-  await expect(settings.getByText("Monitoring samples CPU every 2 s.")).toBeVisible();
+  await expect(rules.getByText(/2 s samples/)).toBeVisible();
 
   await settings.close();
   const reopenedWindow = app.waitForEvent("window");

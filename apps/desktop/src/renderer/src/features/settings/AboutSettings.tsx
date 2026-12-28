@@ -7,6 +7,7 @@ import {
   type PwrGitLinkName
 } from "@pwrgit/shared";
 import { BusyLabel } from "../../lib/BusyLabel";
+import { CopyButton } from "../../lib/CopyButton";
 import { copyText } from "../../lib/copyText";
 import { dispatch } from "../../lib/pwrgit";
 import { ReleaseNotesLink } from "../update/ReleaseNotesLink";
@@ -20,7 +21,7 @@ import {
 type ProductResource = {
   key: PwrGitLinkName;
   label: string;
-  sub: string;
+  sub?: string;
   openLabel: string;
 };
 
@@ -28,25 +29,21 @@ const RESOURCES: ProductResource[] = [
   {
     key: "documentation",
     label: "Documentation",
-    sub: "Setup, feature reference, settings, and troubleshooting guidance.",
     openLabel: "Open documentation"
   },
   {
     key: "website",
-    label: "PwrGit website",
-    sub: "Product overview and current downloads.",
+    label: "Website",
     openLabel: "Open website"
   },
   {
     key: "releases",
     label: "Releases",
-    sub: "Release notes and downloadable desktop builds.",
     openLabel: "Open releases"
   },
   {
     key: "source",
     label: "Source code",
-    sub: "PwrGit source, contribution guidance, and project history.",
     openLabel: "View source"
   }
 ];
@@ -55,14 +52,14 @@ const SUPPORT: ProductResource[] = [
   {
     key: "issues",
     label: "Report an issue",
-    sub: "Use the public tracker for reproducible bugs and focused feature requests. Review and sanitize diagnostics before posting.",
+    sub: "Public. Remove private details from diagnostics first.",
     openLabel: "Open issue tracker"
   },
   {
     key: "security",
-    label: "Security reporting",
-    sub: "Do not post vulnerabilities publicly. Follow the private reporting instructions, and never include secrets, tokens, private repository contents, or personal data.",
-    openLabel: "Open private reporting guidance"
+    label: "Report a vulnerability",
+    sub: "Report privately, never in a public issue. Leave out secrets, tokens and private code.",
+    openLabel: "Open security policy"
   }
 ];
 
@@ -76,9 +73,7 @@ function releaseName(identity: AppIdentity): string {
 function ResourceActions(props: {
   resource: ProductResource;
   opening: boolean;
-  feedback?: { kind: "status" | "error"; message: string };
   onOpen: () => void;
-  onCopy: () => void;
 }) {
   const url = PWRGIT_LINKS[props.resource.key];
   return (
@@ -90,31 +85,16 @@ function ResourceActions(props: {
           type="button"
           onClick={props.onOpen}
         >
-          {props.opening ? "Opening…" : props.resource.openLabel}
+          <BusyLabel busy={props.opening} idle={props.resource.openLabel} working="Opening…" />
         </button>
-        <button
-          aria-label={`Copy ${props.resource.label} address`}
+        <CopyButton
+          ariaLabel={`Copy address: ${props.resource.label}`}
           className="settings-button"
-          type="button"
-          onClick={props.onCopy}
-        >
-          Copy address
-        </button>
+          copy={() => copyText(url)}
+          label="Copy address"
+        />
       </div>
       <code className="about-resource-url">{url}</code>
-      {props.feedback === undefined ? null : (
-        <span
-          className={
-            props.feedback.kind === "error"
-              ? "about-feedback about-feedback--error"
-              : "about-feedback"
-          }
-          role={props.feedback.kind === "error" ? "alert" : "status"}
-          aria-live="polite"
-        >
-          {props.feedback.message}
-        </span>
-      )}
     </div>
   );
 }
@@ -134,12 +114,6 @@ export function AboutSettings() {
   const [linkErrors, setLinkErrors] = useState<
     Partial<Record<PwrGitLinkName, string>>
   >({});
-  const [feedback, setFeedback] = useState<{
-    key: PwrGitLinkName | "diagnostics";
-    kind: "status" | "error";
-    message: string;
-  } | null>(null);
-
   useEffect(() => {
     let canceled = false;
     setIdentityError(null);
@@ -151,13 +125,13 @@ export function AboutSettings() {
           return;
         }
         setIdentityError(
-          `Build details are unavailable: ${result.error.message}. Open Help → Logs for more information.`
+          `Couldn’t read the build details: ${result.error.message}`
         );
       })
       .catch((cause: unknown) => {
         if (canceled) return;
         setIdentityError(
-          `Build details are unavailable: ${cause instanceof Error ? cause.message : String(cause)}. Open Help → Logs for more information.`
+          `Couldn’t read the build details: ${cause instanceof Error ? cause.message : String(cause)}`
         );
       });
     return () => {
@@ -185,7 +159,6 @@ export function AboutSettings() {
 
   const openResource = async (resource: ProductResource): Promise<void> => {
     setOpeningLink(resource.key);
-    setFeedback(null);
     setLinkErrors((current) => ({ ...current, [resource.key]: undefined }));
     try {
       const result = await dispatch("shell:openExternal", {
@@ -194,33 +167,16 @@ export function AboutSettings() {
       if (!result.ok) {
         setLinkErrors((current) => ({
           ...current,
-          [resource.key]: `Couldn’t open ${resource.label.toLowerCase()}. Copy the address and try again when you’re online. ${result.error.message}`
+          [resource.key]: `Couldn’t open ${resource.label.toLowerCase()}. ${result.error.message}`
         }));
       }
     } catch (cause) {
       setLinkErrors((current) => ({
         ...current,
-        [resource.key]: `Couldn’t open ${resource.label.toLowerCase()}. Copy the address and try again when you’re online. ${cause instanceof Error ? cause.message : String(cause)}`
+        [resource.key]: `Couldn’t open ${resource.label.toLowerCase()}. ${cause instanceof Error ? cause.message : String(cause)}`
       }));
     } finally {
       setOpeningLink(null);
-    }
-  };
-
-  const copyValue = async (
-    key: PwrGitLinkName | "diagnostics",
-    label: string,
-    value: string
-  ): Promise<void> => {
-    try {
-      await copyText(value);
-      setFeedback({ key, kind: "status", message: `${label} copied.` });
-    } catch (cause) {
-      setFeedback({
-        key,
-        kind: "error",
-        message: `Couldn’t copy ${label.toLowerCase()}: ${cause instanceof Error ? cause.message : String(cause)}`
-      });
     }
   };
 
@@ -229,21 +185,13 @@ export function AboutSettings() {
       <SettingsField
         key={resource.key}
         label={resource.label}
-        sub={resource.sub}
+        {...(resource.sub === undefined ? {} : { sub: resource.sub })}
         control={
           <ResourceActions
             resource={resource}
             opening={openingLink === resource.key}
-            {...(feedback?.key === resource.key ? { feedback } : {})}
             onOpen={() => {
               void openResource(resource);
-            }}
-            onCopy={() => {
-              void copyValue(
-                resource.key,
-                `${resource.label} address`,
-                PWRGIT_LINKS[resource.key]
-              );
             }}
           />
         }
@@ -255,20 +203,9 @@ export function AboutSettings() {
     <SettingsSectionStack aria-label="About PwrGit" paneId="about">
       <SettingsPanelHead
         title="About PwrGit"
-        help="Open-source Git tools from PwrDrvr LLC. Build identity and first-party support links remain available from inside the app."
       />
 
-      <SettingsSection
-        title="This build"
-        description="Runtime facts come from the desktop main process, not browser or renderer guesses."
-        chip={
-          identity === null
-            ? undefined
-            : identity.buildType === "packaged"
-              ? "Packaged"
-              : "Development"
-        }
-      >
+      <SettingsSection title="This build">
         {identity === null ? (
           <div className="about-identity-state">
             {identityError === null ? (
@@ -312,7 +249,6 @@ export function AboutSettings() {
             />
             <SettingsField
               label="Release channel"
-              sub="Derived from the installed binary, independent of your update preference."
               control={
                 <span className="about-identity-value">
                   {releaseName(identity)}
@@ -324,8 +260,8 @@ export function AboutSettings() {
               control={
                 <span className="about-identity-value">
                   {identity.buildType === "packaged"
-                    ? "Packaged application"
-                    : "Development build"}
+                    ? "Packaged"
+                    : "Development"}
                 </span>
               }
             />
@@ -347,65 +283,32 @@ export function AboutSettings() {
               }
             />
             <SettingsField
-              label="Diagnostics identity"
-              sub="Contains only the build facts above. Review it before adding it to a report."
-              help={
-                feedback?.key === "diagnostics" ? (
-                  <span
-                    className={
-                      feedback.kind === "error"
-                        ? "about-feedback about-feedback--error"
-                        : "about-feedback"
-                    }
-                    role={feedback.kind === "error" ? "alert" : "status"}
-                    aria-live="polite"
-                  >
-                    {feedback.message}
-                  </span>
-                ) : undefined
-              }
+              label="Diagnostics"
+              sub="The details above, as text."
               control={
-                <button
+                <CopyButton
                   className="settings-button"
-                  type="button"
-                  onClick={() => {
-                    void copyValue(
-                      "diagnostics",
-                      "Diagnostics identity",
-                      identity.diagnosticsText
-                    );
-                  }}
-                >
-                  Copy diagnostics identity
-                </button>
+                  copy={() => copyText(identity.diagnosticsText)}
+                  label="Copy diagnostics"
+                />
               }
             />
           </div>
         )}
       </SettingsSection>
 
-      <SettingsSection
-        title="Resources"
-        description="These canonical addresses can be copied for later if a browser or network is unavailable."
-      >
+      <SettingsSection title="Resources">
         <div className="settings-fields">{renderResources(RESOURCES)}</div>
       </SettingsSection>
 
-      <SettingsSection
-        title="Help and reporting"
-        description="Use public issues for ordinary bugs. Potential vulnerabilities belong in the private security channel."
-      >
+      <SettingsSection title="Reporting">
         <div className="settings-fields">{renderResources(SUPPORT)}</div>
       </SettingsSection>
 
-      <SettingsSection
-        title="Attribution"
-        description="Review the exact license documents packaged with this app build."
-      >
+      <SettingsSection title="Licenses">
         <div className="settings-fields">
           <SettingsField
-            label="PwrGit license"
-            sub="PwrGit is released under the MIT License."
+            label="MIT License"
             control={
               <button
                 className="settings-button"
@@ -415,7 +318,7 @@ export function AboutSettings() {
                   void openDocument("license");
                 }}
               >
-                <BusyLabel busy={openingDocument === "license"} idle="View MIT license" working="Opening…" />
+                <BusyLabel busy={openingDocument === "license"} idle="View license" working="Opening…" />
               </button>
             }
             error={
@@ -426,7 +329,6 @@ export function AboutSettings() {
           />
           <SettingsField
             label="Third-party notices"
-            sub="Bundled npm, Electron, Git, Git LFS, and Git Credential Manager notices."
             control={
               <button
                 className="settings-button"
@@ -436,7 +338,7 @@ export function AboutSettings() {
                   void openDocument("third-party-notices");
                 }}
               >
-                <BusyLabel busy={openingDocument === "third-party-notices"} idle="View third-party notices" working="Opening…" />
+                <BusyLabel busy={openingDocument === "third-party-notices"} idle="View notices" working="Opening…" />
               </button>
             }
             error={

@@ -45,14 +45,14 @@ export function profilesNavChildren(
   machine: MachineGitIdentity | null,
   folders: FolderIdentityReport | null = null
 ): SettingsNavChild[] {
-  const git: SettingsNavChild = { label: "Git identity", sectionId: "git-identity" };
+  const git: SettingsNavChild = { label: "Identity", sectionId: "git-identity" };
   if (machine !== null && machine.outside.kind !== "configured") {
     const guessed = machine.outside.kind === "guessed";
     git.dot = "warn";
     git.chip = guessed ? "guessed" : "unset";
     git.stateLabel = guessed
-      ? "Git identity: Git is guessing your email"
-      : "Git identity: not set outside PwrGit";
+      ? "Identity: Git is guessing your email"
+      : "Identity: not set";
   }
   // Warns exactly when the By folder card's chip does, in its words. Like
   // "Git identity", a settled state carries no dot.

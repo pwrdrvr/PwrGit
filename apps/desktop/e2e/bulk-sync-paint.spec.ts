@@ -169,7 +169,7 @@ async function manualReady(page: Page) {
   await repo.click();
   await expect(repo).toHaveAttribute("aria-expanded", "true");
   await expect(page.locator(".graph-row").first()).toBeVisible();
-  await expect(page.getByText("Worktree is clean.", { exact: true })).toBeVisible();
+  await expect(page.getByText("No changes", { exact: true })).toBeVisible();
   await page.evaluate(async () => { await document.fonts.ready; });
   await page.mouse.move(2, 2);
 }

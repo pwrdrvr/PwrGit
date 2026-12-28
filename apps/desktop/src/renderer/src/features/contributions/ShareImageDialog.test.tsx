@@ -77,7 +77,7 @@ describe("Share image dialog", () => {
     expect(picture()).toContain("personal:demo-user");
     expect(picture()).toContain("Org A");
     for (let i = 0; i < 7; i++) expect(picture()).not.toContain(`demo-org${i}`);
-    expect(container.textContent).toContain("appears as “Org A”");
+    expect(container.textContent).toContain("Shown as “Org A”");
   });
 
   it("names exactly the org the user reveals, and remembers it for the account", async () => {
@@ -119,7 +119,7 @@ describe("Share image dialog", () => {
     );
     expect(button("Copied")).toBeDefined();
     expect(container.querySelector("[role='status']")?.textContent).toBe(
-      "Copied to the clipboard"
+      "Copied"
     );
     await act(async () => vi.advanceTimersByTime(2000));
     expect(button("Copy image")).toBeDefined();
@@ -130,7 +130,7 @@ describe("Share image dialog", () => {
     await open();
     await click(button("Copy image"));
     expect(container.querySelector("[role='alert']")?.textContent).toContain(
-      "Could not make the image"
+      "Couldn’t make the image"
     );
     expect(button("Copy image")).toBeDefined();
   });

@@ -97,7 +97,7 @@ test("a synced release branch distinguishes default-branch drift from commits to
   // `title`, so it has to be hovered to exist at all.
   await drift.hover();
   await expect(window.getByRole("tooltip")).toHaveText(
-    "main has 4 commits not in releases/1.0; this is not commits available to pull"
+    "main has 4 commits not in releases/1.0. Pull doesn't bring them in."
   );
 });
 

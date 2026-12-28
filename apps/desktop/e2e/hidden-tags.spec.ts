@@ -139,6 +139,6 @@ test("offers to stop taking the original's tags when the fork moves on", async (
   await mount("pull", "after");
   const box = page.locator(".pull-moved-on__tags input");
   await expect(box).toBeChecked();
-  await expect(page.locator(".pull-moved-on__tags")).toContainText("Also stop taking acme-labs/diskhound’s tags");
+  await expect(page.locator(".pull-moved-on__tags")).toContainText("Hide and stop fetching acme-labs/diskhound’s tags");
   await shot(pullShot(), "pull-after");
 });

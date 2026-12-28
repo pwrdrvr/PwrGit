@@ -116,21 +116,20 @@ describe("outsideView", () => {
       { kind: "guessed", author: { name: "Rowan Vale", email: ROWAN.email }, source: "environment" },
       "machine"
     );
-    expect(view.consequence).toContain("from the EMAIL environment variable");
+    expect(view.consequence).toContain("Only shells that export EMAIL can commit");
     expect(view.consequence).not.toContain("computer’s name");
   });
 
   it("says what a terminal commit does when Git is guessing", () => {
     const view = outsideView({ kind: "guessed", author: { name: "Rowan Vale", email: "rowan@Rowans-MBP.local" }, source: "system" }, "machine");
     expect(view.status).toBe("guessed");
-    expect(view.consequence).toContain("record rowan@Rowans-MBP.local");
-    expect(view.consequence).toContain("on this computer");
+    expect(view.consequence).toContain("made from this computer’s name");
   });
 
   it("says a terminal commit fails when Git has nothing", () => {
     const view = outsideView({ kind: "missing", message: "x" }, "checkout");
     expect(view.rows.map((row) => row.value)).toEqual(["Not configured", "Not configured"]);
-    expect(view.consequence).toContain("“Author identity unknown”");
+    expect(view.consequence).toContain("here fail until you set one");
   });
 
   it("is silent when Git is configured", () => {
@@ -168,9 +167,9 @@ describe("signing and rebase disclosure", () => {
     const signed = inspection({ signing: { enabled: true, format: "ssh", key: "~/.ssh/id_ed25519.pub" } });
     expect(signingLine(signed.signing)).toBe("Signed with SSH key ~/.ssh/id_ed25519.pub");
     expect(rebaseIdentityLine(signed)).toBe(
-      "Apply keeps each commit’s author and records Rowan Vale <rowan@vale.example> as committer, signed with SSH key ~/.ssh/id_ed25519.pub."
+      "Keeps each author. Committer: Rowan Vale <rowan@vale.example>, signed with SSH key ~/.ssh/id_ed25519.pub."
     );
-    expect(rebaseIdentityLine(inspection())).toContain("as committer, unsigned.");
+    expect(rebaseIdentityLine(inspection())).toContain(", unsigned.");
   });
 
   it("puts every source in the copied diagnostics", () => {

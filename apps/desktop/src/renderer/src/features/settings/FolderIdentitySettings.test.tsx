@@ -124,7 +124,7 @@ describe("Settings › Profiles › By folder", () => {
     expect(mocks.dispatch).toHaveBeenCalledWith("identity:folderPlan", { enabled: true });
     const dialog = document.querySelector("[role='dialog']");
     expect(dialog?.textContent).toContain('+ [includeIf "gitdir:/home/rowan/Work/"]');
-    expect(dialog?.textContent).toContain("/home/rowan/.gitconfig-pwrgit-work — new");
+    expect(dialog?.textContent).toContain("/home/rowan/.gitconfig-pwrgit-work · new");
     expect(mocks.dispatch).not.toHaveBeenCalledWith("identity:setFolderSync", expect.anything());
 
     await act(async () => button("Write to Git config").click());
@@ -151,13 +151,13 @@ describe("Settings › Profiles › By folder", () => {
     await render(report(false, true));
     await act(async () => button("Remove override…").click());
     const dialog = document.querySelector("[role='dialog']");
-    expect(dialog?.textContent).toContain(`Afterwards it follows Git’s global identity, ${PERSONAL}`);
-    expect(dialog?.textContent).not.toContain(`Afterwards it commits as ${WORK}`);
+    expect(dialog?.textContent).toContain(`It will commit as ${PERSONAL}`);
+    expect(dialog?.textContent).not.toContain(`It will commit as ${WORK}`);
   });
 
-  it("says In step when every repo matches", async () => {
+  it("raises no chip when every repo matches", async () => {
     await render(report(true));
-    expect(container.textContent).toContain("In step");
+    expect(container.querySelector(".settings-chip")).toBeNull();
     expect(container.textContent).toContain(`All 2 repos commit as ${WORK}`);
   });
 });

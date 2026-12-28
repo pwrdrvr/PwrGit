@@ -434,7 +434,7 @@ describe("Settings → Forges — adding a host by hand", () => {
     // Names no specific cause: the shared regex also rejects underscores, a
     // trailing dot and non-ASCII labels, and listing scheme/port/path told
     // those users they had done something they had not.
-    expect(alertIn(section("GitHub"))).toContain("That is not a hostname");
+    expect(alertIn(section("GitHub"))).toContain("Enter a hostname like");
     // What they typed stays, so the fix is one edit away.
     expect(addField("github").value).toBe("https://ghe.acme-inc.com:8443/");
   });
@@ -611,8 +611,8 @@ describe("Settings → Forges — adding a host by hand", () => {
     await click(addButton("github"));
     const second = section("GitHub").querySelector("[role='alert']");
 
-    expect(first?.textContent).toContain("That is not a hostname");
-    expect(second?.textContent).toContain("That is not a hostname");
+    expect(first?.textContent).toContain("Enter a hostname like");
+    expect(second?.textContent).toContain("Enter a hostname like");
     expect(second).not.toBe(first);
   });
 
@@ -683,12 +683,12 @@ describe("Settings → Forges — removing a hand-added host", () => {
     ]);
 
     expect(removeButton("github.com")).toBeNull();
-    expect(container.textContent).not.toContain("added by you");
+    expect(container.textContent).not.toContain("Added by you");
     // And it gets the explanation `sourceNote` exists to give — including the
     // one thing "off" does NOT stop, since a switch that overpromises is the
     // same lie as one that still shells out.
-    expect(container.textContent).toContain("PwrGit doesn't read from, clone from or fork on this host");
-    expect(container.textContent).toContain("Only the sign-in check");
+    expect(container.textContent).toContain("PwrGit doesn’t read, clone from or fork on this host.");
+    expect(container.textContent).toContain("Its sign-in is still checked.");
   });
 
   it("explains an env-pinned switch on a hand-added host", async () => {
@@ -696,7 +696,7 @@ describe("Settings → Forges — removing a hand-added host", () => {
     // `sourceNote` unreachable — so a switch that cannot move said nothing.
     await render([added({ enabled: false, enabledSource: "env" })]);
 
-    expect(rowFor("gitlab.contoso.dev").textContent).toContain("added by you");
+    expect(rowFor("gitlab.contoso.dev").textContent).toContain("Added by you");
     expect(container.textContent).toContain("environment variable");
   });
 
@@ -759,7 +759,7 @@ describe("Settings → Forges — one section per product", () => {
     await render([host({ host: "github.com", account: "octo-dev" })]);
 
     const row = section("GitHub").querySelector(".settings-field__sub");
-    expect(row?.textContent).toBe("signed in as octo-dev");
+    expect(row?.textContent).toBe("Signed in as octo-dev");
     // The old sub-line was "GitHub · signed in as octo-dev", which only existed
     // because a row could not otherwise say which product it belonged to.
     expect(row?.textContent).not.toContain("GitHub");
@@ -833,7 +833,7 @@ describe("Settings → Forges — the account a host reads as", () => {
   it("offers no choice for a host with one account", async () => {
     await render([host({ account: "octo-dev", accounts: [{ login: "octo-dev", active: true }] })]);
     expect(accountSelect("github.com")).toBeNull();
-    expect(subLine("github.com")).toBe("signed in as octo-dev");
+    expect(subLine("github.com")).toBe("Signed in as octo-dev");
   });
 
   it("offers the active account first, then each login, and names the reader", async () => {
@@ -845,7 +845,7 @@ describe("Settings → Forges — the account a host reads as", () => {
       ["release-bot", "release-bot"]
     ]);
     expect(select.value).toBe("");
-    expect(subLine("ghe.contoso-labs.test")).toBe("reads as a.hopper · 2 accounts");
+    expect(subLine("ghe.contoso-labs.test")).toBe("Reads as a.hopper · 2 accounts");
   });
 
   it("writes a choice at once and keeps focus on the select", async () => {
@@ -859,7 +859,7 @@ describe("Settings → Forges — the account a host reads as", () => {
     ]);
     expect(document.activeElement).toBe(accountSelect("ghe.contoso-labs.test"));
     expect(accountSelect("ghe.contoso-labs.test")?.value).toBe("release-bot");
-    expect(subLine("ghe.contoso-labs.test")).toBe("reads as release-bot · 2 accounts");
+    expect(subLine("ghe.contoso-labs.test")).toBe("Reads as release-bot · 2 accounts");
     expect(container.textContent).toContain(
       "Uses release-bot, whichever gh account is active."
     );
@@ -889,7 +889,7 @@ describe("Settings → Forges — the account a host reads as", () => {
     expect(subLine("ghe.build.test")).toBe("2 accounts");
     const warning = container.querySelector(".settings-field__warning");
     expect(warning?.textContent).toBe(
-      "b.liskov is not signed in to gh here. PwrGit reads nothing from this host until b.liskov signs in again or you choose another account."
+      "b.liskov is not signed in to gh, so PwrGit reads nothing from this host."
     );
     // A description, not an alert: it describes a saved state.
     expect(warning?.closest("[role='alert']")).toBeNull();
@@ -925,7 +925,7 @@ describe("Settings → Forges — the account a host reads as", () => {
     ]);
     expect(accountSelect("ghe.contoso-labs.test")).toBeNull();
     expect(container.textContent).toContain(
-      "Token from GH_ENTERPRISE_TOKEN. The account choice does not apply."
+      "Uses the token in GH_ENTERPRISE_TOKEN."
     );
   });
 

@@ -123,11 +123,11 @@ test("Help and About expose identity, canonical support links, and recovery", as
   expect(DESKTOP_VERSION).not.toBe(runtime.electronVersion);
   await expect(about).toContainText(`v${DESKTOP_VERSION}`);
   await expect(about).toContainText(DESKTOP_RELEASE_NAME);
-  await expect(about).toContainText("Development build");
+  await expect(about.locator(".settings-field", { hasText: "Build type" })).toContainText("Development");
   await expect(about).toContainText(`${runtime.platformVersion} (${runtime.arch})`);
   await expect(about).toContainText(`Electron ${runtime.electronVersion}`);
   await expect(about).toContainText(PWRGIT_LINKS.source);
-  await expect(about).toContainText("Do not post vulnerabilities publicly");
+  await expect(about).toContainText("never in a public issue");
 
   await settings.getByRole("button", { name: "Open releases" }).click();
   await expect.poll(() => openedLinks(app)).toContain(PWRGIT_LINKS.releases);
@@ -144,11 +144,9 @@ test("Help and About expose identity, canonical support links, and recovery", as
     });
   });
   await settings
-    .getByRole("button", { name: "Copy diagnostics identity" })
+    .getByRole("button", { name: "Copy diagnostics" })
     .click();
-  await expect(settings.getByRole("status")).toHaveText(
-    "Diagnostics identity copied."
-  );
+  await expect(settings.getByRole("status").filter({ hasText: "Copied" })).toHaveCount(1);
   const copiedIdentity = await settings.evaluate(
     () =>
       (window as unknown as { __pwrgitCopiedIdentity?: string })
@@ -192,7 +190,6 @@ test("Help and About expose identity, canonical support links, and recovery", as
   await stubExternalOpening(app, true);
   await settings.getByRole("button", { name: "Open documentation" }).click();
   const alert = settings.getByRole("alert");
-  await expect(alert).toContainText("Copy the address");
-  await expect(alert).toContainText("when you’re online");
+  await expect(alert).toContainText("Couldn’t open documentation");
   await expect(about).toContainText(PWRGIT_LINKS.documentation);
 });

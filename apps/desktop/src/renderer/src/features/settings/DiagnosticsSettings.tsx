@@ -2,7 +2,8 @@ import type {
   AppSettingsSnapshot,
   HotCpuStartDelayMs
 } from "@pwrgit/shared";
-import { HEAP_MONITOR_TUNING, HOT_CPU_TUNING, hotCpuRuleIntervalMs } from "@pwrgit/shared";
+import { HEAP_MONITOR_TUNING, HOT_CPU_TUNING } from "@pwrgit/shared";
+import { revealPathLabel } from "../../lib/platform";
 import { dispatch } from "../../lib/pwrgit";
 import {
   SettingsField,
@@ -23,11 +24,10 @@ import {
 const START_DELAY_OPTIONS: Array<{
   value: HotCpuStartDelayMs;
   label: string;
-  meta: string;
 }> = [
-  { value: 0, label: "Immediate", meta: "sample right away" },
-  { value: 5_000, label: "5s", meta: "time to stage a repro" },
-  { value: 10_000, label: "10s", meta: "longer setup window" }
+  { value: 0, label: "None" },
+  { value: 5_000, label: "5 s" },
+  { value: 10_000, label: "10 s" }
 ];
 
 const HEAP_SNAPSHOT_LIMIT_OPTIONS: Array<{
@@ -35,9 +35,9 @@ const HEAP_SNAPSHOT_LIMIT_OPTIONS: Array<{
   label: string;
   meta: string;
 }> = [
-  { value: 1, label: "1", meta: "start only" },
-  { value: 2, label: "2", meta: "start + stop" },
-  { value: 3, label: "3", meta: "start + mid + stop" }
+  { value: 1, label: "1", meta: "start" },
+  { value: 2, label: "2", meta: "start, end" },
+  { value: 3, label: "3", meta: "start, middle, end" }
 ];
 
 /**
@@ -73,10 +73,8 @@ export function DiagnosticsSettings(props: {
     diag.startupCpuProfilingEnabled || env.startupCpuProfilingForcedOn;
   const bothCapturePathsOn = heapOn && hotCpuOn;
 
-  const heapIntervalSeconds = HEAP_MONITOR_TUNING.intervalMs / 1_000;
   const heapDeltaMb = HEAP_MONITOR_TUNING.deltaThresholdBytes / (1024 * 1024);
   const override = env.hotCpuRuleOverride;
-  const hotIntervalSeconds = (override?.intervalMs ?? hotCpuRuleIntervalMs(diag.hotCpuProfilingRules)) / 1_000;
   const hotDurationSeconds = (override?.profileDurationMs ?? HOT_CPU_TUNING.profileDurationMs) / 1_000;
 
   return (
@@ -85,12 +83,11 @@ export function DiagnosticsSettings(props: {
         title="Troubleshooting"
         help={
           <>
-            Inspect PwrGit, and capture heap snapshots and CPU profiles for slow
-            or leaky sessions. Artifacts are written to{" "}
+            Captures are saved to{" "}
             <button
               className="settings-pathlink"
               type="button"
-              {...hoverTooltip(tip, "Reveal in file manager")}
+              {...hoverTooltip(tip, revealPathLabel())}
               onClick={() => {
                 void dispatch("shell:revealPath", {
                   path: props.snapshot.diagnosticsOutputRoot
@@ -98,8 +95,7 @@ export function DiagnosticsSettings(props: {
               }}
             >
               {props.snapshot.diagnosticsOutputRoot}
-            </button>{" "}
-            and open in Chrome DevTools.
+            </button>
           </>
         }
       />
@@ -118,27 +114,23 @@ export function DiagnosticsSettings(props: {
       />
 
       <SettingsSection
-        title="Heap Monitor"
-        description="Sample the main process and every window's heap on an interval; automatically capture a heap snapshot when usage jumps by more than the growth threshold. Starts and stops live."
-        chip={
-          env.heapMonitorForcedOn ? "On (env)" : heapOn ? "On" : "Off"
-        }
-        chipKind={env.heapMonitorForcedOn ? "warn" : heapOn ? "ok" : "default"}
+        title="Heap monitor"
+        {...(env.heapMonitorForcedOn ? { chip: "On (env)", chipKind: "warn" as const } : {})}
       >
         <div className="settings-fields">
           <SettingsField
-            label="Enable heap monitoring"
-            sub={`Samples every ${heapIntervalSeconds}s; snapshots on a ${heapDeltaMb} MB jump, max ${HEAP_MONITOR_TUNING.maxSnapshots} per session.`}
+            label="Capture heap growth"
+            sub={`Saves a heap snapshot when memory jumps ${heapDeltaMb} MB. Up to ${HEAP_MONITOR_TUNING.maxSnapshots} per session.`}
             help={
               env.heapMonitorForcedOn
-                ? "Forced on by PWRGIT_HEAP_DIAGNOSTICS in this app's environment — the switch only controls the setting, not the running monitor."
-                : "Sampling is cheap; snapshots briefly pause the process being captured. Leave off unless chasing a leak."
+                ? "On for this session because PWRGIT_HEAP_DIAGNOSTICS is set."
+                : "Taking a snapshot pauses the app briefly."
             }
             control={
               <SettingsSwitch
                 checked={diag.heapMonitorEnabled}
                 disabled={props.saving}
-                label="Enable heap monitoring"
+                label="Capture heap growth"
                 onChange={props.onHeapMonitorEnabledChange}
               />
             }
@@ -147,47 +139,34 @@ export function DiagnosticsSettings(props: {
       </SettingsSection>
 
       <SettingsSection
-        title="Hot CPU Profiling"
-        description={`Watch the main process and each window. Keep recent CPU history, then save it with ${hotDurationSeconds}s after a trigger. Arms and disarms live.`}
-        chip={
-          env.hotCpuProfilingForcedOn
-            ? "Armed (env)"
-            : hotCpuOn
-              ? "Armed"
-              : "Off"
-        }
-        chipKind={
-          env.hotCpuProfilingForcedOn ? "warn" : hotCpuOn ? "ok" : "default"
-        }
+        title="Hot CPU profiling"
+        {...(env.hotCpuProfilingForcedOn ? { chip: "On (env)", chipKind: "warn" as const } : {})}
       >
         {bothCapturePathsOn ? (
           <p className="settings-callout settings-callout--warn" role="status">
-            Heap monitoring keeps each window's debugger attached, so renderer
-            CPU captures are skipped while both are on. Main-process CPU
-            profiling continues.
+            While heap growth capture is on, only the main process is profiled.
           </p>
         ) : null}
         <div className="settings-fields">
           <SettingsField
-            label="Arm hot CPU capture"
-            sub={`Monitoring samples CPU every ${hotIntervalSeconds} s.`}
+            label="Capture high CPU"
+            sub={`Saves a CPU profile when a rule below matches, plus the next ${hotDurationSeconds} s.`}
             help={
               env.hotCpuProfilingForcedOn
-                ? "Forced on by PWRGIT_HOT_CPU_PROFILING in this app's environment — the switch only controls the setting, not the running profiler."
+                ? "On for this session because PWRGIT_HOT_CPU_PROFILING is set."
                 : undefined
             }
             control={
               <SettingsSwitch
                 checked={diag.hotCpuProfilingEnabled}
                 disabled={props.saving}
-                label="Arm hot CPU capture"
+                label="Capture high CPU"
                 onChange={props.onHotCpuEnabledChange}
               />
             }
           />
           <SettingsField
             label="Start delay"
-            sub="Wait before sampling starts so you can stage the scenario."
             control={
               <SettingsSegmented
                 aria-label="Profiling start delay"
@@ -205,8 +184,7 @@ export function DiagnosticsSettings(props: {
           />
           <SettingsField
             label="Chromium performance trace"
-            sub="With renderer hot CPU capture armed, keep a rolling trace of layout, paint, and compositing."
-            help="Saves the trace locally beside the CPU profile. Recording adds overhead, so turn it off after investigating."
+            sub="Adds layout and paint timing to each window’s capture. Slows the app while on."
             control={
               <SettingsSwitch
                 checked={diag.hotCpuProfilingCaptureChromiumTrace}
@@ -218,8 +196,7 @@ export function DiagnosticsSettings(props: {
           />
           <SettingsField
             label="Heap snapshots during profiles"
-            sub="Bracket each CPU profile with renderer heap snapshots."
-            help="Turns itself off when a session reaches the snapshot limit — snapshots are large."
+            sub="Turns off once the snapshot limit is reached."
             control={
               <SettingsSwitch
                 checked={diag.hotCpuProfilingCaptureHeapSnapshot}
@@ -231,7 +208,6 @@ export function DiagnosticsSettings(props: {
           />
           <SettingsField
             label="Snapshot limit"
-            sub="Heap snapshots kept per capture session."
             control={
               <SettingsSegmented
                 aria-label="Heap snapshot limit"
@@ -250,27 +226,20 @@ export function DiagnosticsSettings(props: {
       </SettingsSection>
 
       <SettingsSection
-        title="Startup CPU Profiling"
-        description="Profile the main process and the first window from launch until shortly after first paint, for one launch. When the capture finishes, a notice lists the saved profiles with a Copy button."
-        chip={
-          env.startupCpuProfilingForcedOn
-            ? "Every launch (env)"
-            : startupOn
-              ? "Next launch"
-              : "Off"
-        }
-        chipKind={startupOn ? "warn" : "default"}
+        title="Startup CPU profiling"
+        {...(startupOn
+          ? { chip: env.startupCpuProfilingForcedOn ? "Every launch (env)" : "Next launch", chipKind: "warn" as const }
+          : {})}
       >
         <div className="settings-fields">
           <SettingsField
             label="Profile next launch"
-            sub="Writes main.cpuprofile and renderer.cpuprofile to a new session folder."
             help={
               env.startupCpuProfilingForcedOn
-                ? "PWRGIT_STARTUP_CPU_PROFILING in this app's environment profiles every launch. The switch only arms the next one."
+                ? "Every launch is profiled because PWRGIT_STARTUP_CPU_PROFILING is set."
                 : diag.startupCpuProfilingEnabled
-                  ? "Armed. Quit and reopen PwrGit to capture; the switch turns itself off as that launch starts."
-                  : "One launch only: the switch turns itself off when that launch starts."
+                  ? "Quit and reopen PwrGit to capture."
+                  : "Captures one launch, then turns off."
             }
             control={
               <SettingsSwitch

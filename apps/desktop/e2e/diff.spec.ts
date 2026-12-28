@@ -175,8 +175,8 @@ test("hunk and line actions move only the selected changes through Git's index",
   // click hovers first, so the control is painted by the time the press
   // lands — but the press is what starts the gesture either way.
   await addedFirst.locator(".diff-lane--line").click();
-  await expect(window.locator(".diff-selection-bar__count")).toHaveText(
-    "1 selected"
+  await expect(window.locator(".diff-selection-bar__apply")).toHaveText(
+    "Stage 1 line"
   );
   await window
     .getByRole("button", { name: "Stage 1 line", exact: true })

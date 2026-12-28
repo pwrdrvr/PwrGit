@@ -199,7 +199,7 @@ describe("DiffViewer binary files", () => {
     });
 
     expect(dispatchMock).not.toHaveBeenCalled();
-    expect(container.textContent).toContain("Binary file — no preview.");
+    expect(container.textContent).toContain("Binary file");
   });
 
   it("keeps the plain notice when no revisions were supplied", async () => {
@@ -208,7 +208,7 @@ describe("DiffViewer binary files", () => {
     });
 
     expect(dispatchMock).not.toHaveBeenCalled();
-    expect(container.textContent).toContain("Binary file — no preview.");
+    expect(container.textContent).toContain("Binary file");
   });
 });
 
@@ -765,7 +765,7 @@ describe("DiffViewer hunk and line selection", () => {
     // By accessible name: the caption is a `useViewportTooltip` card now,
     // and `role="img"` + aria-label is what makes the mark readable at all.
     expect(marks[0]?.getAttribute("aria-label")).toContain(
-      "no trailing newline"
+      "No newline at end of file"
     );
     // Nothing here is a control: no + to press, and no chip either.
     expect(container.querySelector("button.diff-line-take")).toBeNull();
@@ -907,7 +907,7 @@ describe("DiffViewer image lightbox", () => {
     await press("ArrowRight");
 
     expect(lightboxText()).toContain("Sizes differ");
-    expect(lightboxText()).toContain("3104×2024 against 1552×1012");
+    expect(lightboxText()).toContain("3104×2024 and 1552×1012");
     const toggle = document.querySelector<HTMLInputElement>(
       ".image-lightbox__toggle input"
     );

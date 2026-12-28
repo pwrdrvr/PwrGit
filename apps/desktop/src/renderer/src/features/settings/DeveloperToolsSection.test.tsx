@@ -85,7 +85,7 @@ describe("DeveloperToolsSection process ids", () => {
     expect(mocks.copyText).toHaveBeenCalledWith(LATER.diagnosticsText);
     expect(container.textContent).toContain(LATER.line);
     expect(container.querySelector('[role="status"]')?.textContent).toBe(
-      "Process IDs copied."
+      "Copied"
     );
   });
 
@@ -109,7 +109,7 @@ describe("DeveloperToolsSection process ids", () => {
 
     expect(mocks.copyText).toHaveBeenCalledWith(FIRST.diagnosticsText);
     expect(container.querySelector('[role="status"]')?.textContent).toBe(
-      "Copied the process IDs shown; a fresh read failed."
+      "Copied"
     );
   });
 

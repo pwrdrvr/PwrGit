@@ -73,7 +73,7 @@ export function personStatus(person: CommitAuthorPerson | undefined): {
     case "unsupported":
       return {
         text: forge === undefined
-          ? "This repository's remote has no accounts to check"
+          ? "No accounts to check on this remote"
           : `${forge} can't link commits to accounts`,
         tone: "muted"
       };

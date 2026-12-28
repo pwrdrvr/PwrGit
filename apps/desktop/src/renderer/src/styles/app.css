@@ -6558,15 +6558,6 @@ button.clone-from__card:hover:not(:disabled),
   font: 500 12px/1.6 var(--font-sans);
   color: var(--text-muted);
 }
-.rebase-accent {
-  /* Mid-sentence, so the mark rides the text baseline rather than a flex
-     row's centre line. */
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  vertical-align: -2px;
-  color: var(--accent);
-}
 .rebase-section {
   font: 600 10px/1 var(--font-sans);
   color: var(--text-muted);
@@ -6998,6 +6989,10 @@ button.clone-from__card:hover:not(:disabled),
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
   scroll-margin: 4px;
+}
+/* A line held for a failure, so it never moves the button that raised it. */
+.modal-error-slot {
+  min-height: 26px;
 }
 .modal__error {
   margin-top: 10px;
@@ -7544,7 +7539,7 @@ button.clone-from__card:hover:not(:disabled),
   animation-play-state: paused;
   background: var(--text-muted);
 }
-/* One tight cluster, as .remote-activity__close: 20px, 2px apart, muted at
+/* One tight cluster: 20px, 2px apart, muted at
    rest, a fill on hover. 24px boxes 8px apart read as two unrelated
    controls. */
 .bulk-sync-toast__icon {
@@ -10245,27 +10240,26 @@ button.clone-from__card:hover:not(:disabled),
 .publish-branch--route {
   width: min(640px, 92vw);
 }
+/* Every remote's route in one cell, the picked one drawn: the tallest holds
+   the space, so a pick never resizes the dialog. */
 .publish-branch__route {
+  display: grid;
   margin-top: 12px;
 }
-.publish-branch__warn {
-  margin: 0;
-  padding: 9px 11px;
-  border: 1px solid color-mix(in srgb, var(--status-warning) 34%, transparent);
-  border-radius: 8px;
-  background: var(--warn-soft);
-  color: var(--text-primary);
-  font: 500 11.5px/1.45 var(--font-sans);
+.publish-branch__route > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.publish-branch__route > .is-held {
+  visibility: hidden;
+}
+.publish-branch__refused {
+  color: var(--status-warning);
 }
 /* The push the forge has said would be refused stays available, set apart
    from the two buttons that answer the question. */
 .publish-branch__anyway {
   margin-right: auto;
-}
-.publish-branch__lede {
-  margin: 0;
-  font: 500 11.5px/1.45 var(--font-sans);
-  color: var(--text-secondary);
 }
 
 .refs-destinations {
@@ -10869,6 +10863,26 @@ button.clone-from__card:hover:not(:disabled),
   color: var(--status-warning);
 }
 
+/* One size for the list, its loading and empty states, and the review step. */
+.branch-switcher {
+  display: flex;
+  flex-direction: column;
+  height: min(520px, 76vh);
+}
+.branch-switcher > .overlay-search,
+.branch-switcher > .overlay-foot,
+.branch-switcher > .retrack__head,
+.branch-switcher > .retrack__foot {
+  flex: 0 0 auto;
+}
+.branch-switcher > .overlay-results,
+.branch-switcher > .overlay-empty,
+.branch-switcher > .retrack__body {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+}
+
 /* The review step, in place of the list inside the same overlay.
    Design: turn 3. */
 .overlay-panel.retrack:focus {
@@ -10916,7 +10930,6 @@ button.clone-from__card:hover:not(:disabled),
   font: 600 13px/1.2 var(--font-mono);
 }
 .retrack__body {
-  max-height: 60vh;
   overflow-y: auto;
   padding: 14px 16px 4px;
 }
@@ -11717,7 +11730,7 @@ button.commit-byline:focus-visible {
 .branch-pop {
   position: absolute;
   top: calc(100% + var(--popover-gap));
-  right: 0;
+  left: 0;
   z-index: 41;
   width: 300px;
   max-height: 340px;
@@ -12289,13 +12302,12 @@ button.ref-chip:focus-visible {
 /* ---- Right rail: tabs + changes ---- */
 
 /* Three tabs, their counts and the collapse button have to share a rail that
-   can be dragged down to 280px. Tabs may shrink (their label ellipsizes as a
-   last resort) and the counts and the collapse button may not, so the one
-   control that gets the rail back out of the way is never pushed past its
-   edge. Below 330px the tabs trade padding for room, which is enough for all
-   three counts at the 280px minimum in Geist. */
+   can be dragged down to 280px. Each tab has a share of the row, not a size
+   from its content, so a count that arrives late moves nothing. The label
+   ellipsizes as a last resort; the counts and the collapse button never give
+   way. Below 330px the tabs trade padding for room. */
 .rail-tab {
-  flex: 0 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   display: inline-flex;
   align-items: center;
@@ -12328,9 +12340,9 @@ button.ref-chip:focus-visible {
   justify-content: center;
   padding: 0;
 }
-/* The tab you are on keeps its whole name; only the others give way. */
-.rail-tab.is-active {
-  flex-shrink: 0;
+/* "Changes" carries the longest count. */
+.rail-tab:first-child {
+  flex-grow: 1.2;
 }
 @container rail (max-width: 330px) {
   .rail__bar {
@@ -12405,9 +12417,9 @@ button.ref-chip:focus-visible {
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-subtle);
-  font: 600 9px/1 var(--font-sans);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font: 600 10.5px/1 var(--font-sans);
+  letter-spacing: 0;
+  text-transform: none;
   cursor: pointer;
   transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
 }
@@ -12766,12 +12778,14 @@ button.ref-chip:focus-visible {
 .discovery-hook-failure__actions > button:not(.commit-btn) { padding: 5px 7px; border: 1px solid var(--border-default); border-radius: 5px; background: var(--bg-panel-elevated); color: var(--text-secondary); font: 600 10px/1 var(--font-sans); cursor: pointer; }
 .discovery-hook-failure__actions .discovery-hook-failure__skip { margin-left: auto; border-color: var(--danger-border); color: var(--danger-text); }
 
-.modal.discovery-ignore { width: min(520px, 94vw); max-height: 88vh; overflow: auto; padding: 0; }
+/* One size from the first frame: the patterns and destinations arrive after it. */
+.modal.discovery-ignore { display: flex; flex-direction: column; width: min(520px, 94vw); height: min(460px, 88vh); overflow: hidden; padding: 0; }
+.discovery-ignore > :not(.discovery-ignore__body) { flex: 0 0 auto; }
 .discovery-ignore__header { padding: 15px 16px 5px; }
 .discovery-ignore__header h2 { margin: 0; color: var(--text-primary); font: 700 14px/1.25 var(--font-sans); }
 .discovery-ignore__header code { font: 600 13px/1.25 var(--font-mono); }
 .discovery-ignore__header p { margin: 5px 0 0; color: var(--text-muted); font: 400 11px/1.45 var(--font-sans); }
-.discovery-ignore__body { display: flex; flex-direction: column; gap: 13px; padding: 12px 16px 16px; }
+.discovery-ignore__body { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 13px; padding: 12px 16px 16px; }
 .discovery-ignore__section { display: flex; flex-direction: column; gap: 6px; }
 .discovery-ignore__label { color: var(--text-muted); font: 600 10px/1 var(--font-sans); letter-spacing: .07em; text-transform: uppercase; }
 .discovery-ignore__patterns { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -12792,7 +12806,6 @@ button.ref-chip:focus-visible {
 .discovery-ignore__preview { display: flex; flex-direction: column; gap: 5px; padding: 9px 10px; border: 1px solid var(--border-subtle); border-radius: 7px; background: var(--bg-app); }
 .discovery-ignore__preview code { color: var(--text-secondary); font: 500 10.5px/1.3 var(--font-mono); overflow-wrap: anywhere; }
 .discovery-ignore__preview code:nth-child(2) { color: var(--success-text); font-weight: 600; }
-.discovery-ignore__preview span { color: var(--text-secondary); font: 400 10.5px/1.45 var(--font-sans); }
 .discovery-ignore__footer { display: flex; justify-content: flex-end; gap: 8px; padding: 11px 16px; border-top: 1px solid var(--border-subtle); background: var(--bg-panel); }
 .commit-message {
   margin-bottom: 8px;
@@ -13106,11 +13119,6 @@ button.ref-chip:focus-visible {
   font: 600 13px/1.4 var(--font-sans);
   color: var(--text-secondary);
 }
-.changes-clean__sub {
-  font: 500 11px/1.5 var(--font-sans);
-  color: var(--text-subtle);
-  margin-top: 4px;
-}
 
 /* ---- Submodules: read-only gitlink/config/checkout audit ---- */
 
@@ -13305,20 +13313,10 @@ button.ref-chip:focus-visible {
   gap: 7px;
   min-width: 0;
 }
-.submodule-fact--stacked {
-  align-items: flex-start;
-  flex-direction: column;
-  gap: 3px;
-}
 .submodule-fact__label {
   flex: 0 0 74px;
-  color: var(--text-subtle);
-  font: 600 8.5px/1.3 var(--font-sans);
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-.submodule-fact--stacked .submodule-fact__label {
-  flex-basis: auto;
+  color: var(--text-muted);
+  font: 500 10px/1.35 var(--font-sans);
 }
 .submodule-fact__value {
   min-width: 0;
@@ -13371,12 +13369,6 @@ button.ref-chip:focus-visible {
 }
 .submodule-panel__error--warning {
   background: var(--warn-soft);
-}
-.submodule-panel__legend {
-  margin: 0;
-  padding: 8px 10px 9px;
-  color: var(--text-subtle);
-  font: 500 9px/1.4 var(--font-sans);
 }
 
 /* ---- Right rail: repository-wide Git stash stack ----
@@ -16286,9 +16278,7 @@ body.is-col-resizing {
   flex: 0 0 auto;
   padding: 8px 12px;
   border-bottom: 1px solid var(--border-subtle);
-  font: 600 10px/1 var(--font-sans);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font: 600 11px/1 var(--font-sans);
   color: var(--status-warning);
 }
 .changes-wip__dot {
@@ -16354,9 +16344,9 @@ body.is-col-resizing {
   border: 1px solid var(--border-subtle);
   background: transparent;
   color: var(--text-muted);
-  font: 600 9px/1 var(--font-sans);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font: 600 10.5px/1 var(--font-sans);
+  letter-spacing: 0;
+  text-transform: none;
   cursor: pointer;
   transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
 }
@@ -16571,7 +16561,7 @@ body.is-col-resizing {
   display: flex;
   align-items: center;
   gap: 9px;
-  min-height: 38px;
+  min-height: 39px;
   padding: 7px 20px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--accent-soft);
@@ -16602,15 +16592,13 @@ body.is-col-resizing {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.diff-selection-bar__count {
+.diff-selection-bar__notice {
   flex: 0 0 auto;
   margin-left: auto;
-  color: var(--text-subtle);
-  font-family: var(--font-mono);
+  color: var(--status-warning);
 }
 .diff-selection-bar__apply,
 .diff-selection-bar__file,
-.diff-selection-bar__help,
 .diff-hunk__action {
   flex: 0 0 auto;
   border: 1px solid var(--accent-border);
@@ -16639,16 +16627,7 @@ body.is-col-resizing {
 .diff-selection-bar__file {
   background: transparent;
 }
-.diff-selection-bar__help {
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border-radius: 999px;
-  background: transparent;
-  font-size: 11px;
-}
 .diff-selection-bar__file:hover:not(:disabled),
-.diff-selection-bar__help:hover:not(:disabled),
 .diff-hunk__action:hover:not(:disabled) {
   border-color: var(--accent);
   background: var(--accent-soft);
@@ -16661,73 +16640,11 @@ body.is-col-resizing {
 }
 .diff-selection-bar__apply:focus-visible,
 .diff-selection-bar__file:focus-visible,
-.diff-selection-bar__help:focus-visible,
 .diff-hunk__action:focus-visible,
 .diff-hunk-chip:focus-visible,
 .diff-line-take:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
-}
-/* The ? button's card: the pane's gestures and keys, floated over the body
-   so it never reflows the diff under the reader. Lists only wired bindings. */
-.diff-help {
-  position: absolute;
-  left: 50%;
-  bottom: 20px;
-  transform: translateX(-50%);
-  z-index: 4;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 14px 18px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--bg-panel-elevated);
-  box-shadow: var(--shadow-popover);
-}
-.diff-help__title {
-  margin-bottom: 4px;
-  font: 600 9px/1 var(--font-sans);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-subtle);
-}
-.diff-help__row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 24px;
-  font: 500 11px/1.4 var(--font-sans);
-  color: var(--text-secondary);
-}
-.diff-help__keys {
-  display: inline-flex;
-  gap: 3px;
-  min-width: 88px;
-}
-.diff-help__keys kbd {
-  display: inline-block;
-  min-width: 18px;
-  padding: 3px 6px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 4px;
-  background: var(--bg-hover-strong);
-  color: var(--text-primary);
-  font: 600 10px/1 var(--font-mono);
-  text-align: center;
-}
-
-/* Says why a tick vanished. The pane refreshes itself whenever the worktree
-   moves; when that refresh lands on a genuinely different diff the ticks
-   cannot be carried over, and a silent reset reads as the app losing the
-   user's work. */
-.diff-stale-notice {
-  flex: 0 0 auto;
-  padding: 7px 20px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--warn-soft);
-  color: var(--status-warning);
-  font: 500 10.5px/1.35 var(--font-sans);
 }
 /* The pane's pointer exits: never give these a shrinking basis. They overflow
    and clip before they narrow, which leaves Escape as the only way out — the
@@ -16826,14 +16743,6 @@ body.is-col-resizing {
 }
 /* Says which revision a drill-down is standing on, so "before abc1234" never
    reads as the file's current blame. */
-.file-insight-pane__trail {
-  flex: 0 0 auto;
-  padding: 6px 20px;
-  border-bottom: 1px solid var(--border-faint);
-  background: var(--bg-panel);
-  color: var(--text-subtle);
-  font: 500 10.5px/1.4 var(--font-sans);
-}
 .file-insight-tabs {
   flex: 0 0 auto;
   display: flex;
@@ -17533,6 +17442,9 @@ body.is-col-resizing {
   color: var(--text-secondary);
   font: 500 10.5px/1.4 var(--font-sans);
 }
+.image-lightbox__note.is-held {
+  visibility: hidden;
+}
 .image-lightbox__note b {
   color: var(--status-warning);
   font-weight: 600;
@@ -18146,15 +18058,8 @@ body.is-col-resizing {
   flex: 0 0 208px;
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border-subtle);
-  padding: 0 10px 12px;
+  padding: 10px 10px 12px;
   overflow-y: auto;
-}
-.settings-nav__group-label {
-  margin: 10px 8px 4px;
-  font: 600 10.5px/1 var(--font-sans);
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--text-subtle);
 }
 /* Section row: the disclosure gutter plus the label button. Every row has the
    gutter, group or not — a nav whose labels jog 24px left and right depending
@@ -19186,6 +19091,14 @@ body.is-col-resizing {
   opacity: 0.45;
   cursor: default;
 }
+.settings-slot__headline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  /* The "Installed" chip's height, so it arrives without growing the tile. */
+  min-height: 16px;
+}
 .settings-slot__version {
   font: 600 12px/1.2 var(--font-mono);
   color: var(--text-primary);
@@ -19202,11 +19115,6 @@ body.is-col-resizing {
   font: 400 11px/1.35 var(--font-sans);
   color: var(--text-subtle);
 }
-.settings-slot__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
 .settings-slot__chip {
   display: inline-flex;
   align-items: center;
@@ -19219,11 +19127,6 @@ body.is-col-resizing {
   font: 600 9px/1 var(--font-sans);
   letter-spacing: 0.08em;
   text-transform: uppercase;
-}
-.settings-slot__chip.is-selected {
-  border-color: transparent;
-  background: var(--accent-soft);
-  color: var(--accent-bright);
 }
 .settings-slot__chip.is-installed {
   border-color: transparent;
@@ -19470,14 +19373,12 @@ body.is-col-resizing {
   gap: 8px;
   padding: 10px 0 2px;
 }
-.about-identity-state p,
-.about-feedback {
+.about-identity-state p {
   margin: 0;
   color: var(--text-muted);
   font: 500 11.5px/1.45 var(--font-sans);
 }
-.about-identity-state [role="alert"],
-.about-feedback--error {
+.about-identity-state [role="alert"] {
   color: var(--danger-text);
 }
 .about-resource-actions {
@@ -19502,9 +19403,6 @@ body.is-col-resizing {
   overflow-wrap: anywhere;
   color: var(--text-subtle);
   font: 500 10.5px/1.4 var(--font-mono);
-}
-.about-feedback {
-  padding: 0 2px 4px;
 }
 
 /* Settings > Local Agents — Session → role → effective permission graph. */
@@ -19600,9 +19498,6 @@ body.is-col-resizing {
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-.agent-auth-column > header b {
-  color: var(--text-muted);
-}
 .agent-auth-column > div {
   display: flex;
   flex-direction: column;
@@ -19662,9 +19557,8 @@ button.agent-auth-node {
 .agent-auth-node__pick span,
 .agent-auth-node__title i {
   color: var(--text-subtle);
-  font: 550 9.5px/1 var(--font-sans);
+  font: 500 11px/1 var(--font-sans);
   font-style: normal;
-  text-transform: uppercase;
 }
 .agent-auth-node__title {
   display: flex;
@@ -19738,8 +19632,7 @@ button.agent-auth-node:focus-visible,
 }
 .agent-auth-scope span {
   color: var(--text-subtle);
-  font: 600 9.5px/1 var(--font-sans);
-  text-transform: uppercase;
+  font: 500 11px/1 var(--font-sans);
 }
 .agent-auth-scope b {
   color: var(--accent-bright);
@@ -19783,9 +19676,8 @@ button.agent-auth-node:focus-visible,
 }
 .agent-auth-permission > i {
   color: var(--text-subtle);
-  font: 550 8.5px/1 var(--font-sans);
+  font: 500 11px/1 var(--font-sans);
   font-style: normal;
-  text-transform: uppercase;
 }
 .agent-auth-permission.is-denied {
   opacity: 0.55;
@@ -20073,18 +19965,10 @@ button.agent-auth-node:focus-visible,
 .modal--delete-profile {
   width: min(480px, 94vw);
 }
-.delete-profile__copy,
-.delete-profile__kept {
+.delete-profile__copy {
   margin: 0 0 12px;
   color: var(--text-secondary);
   font: 500 12.5px/1.5 var(--font-sans);
-}
-.delete-profile__kept {
-  padding: 10px 12px;
-  border: 1px solid var(--danger-border);
-  border-radius: var(--radius-md);
-  background: var(--danger-soft);
-  color: var(--danger-text);
 }
 .delete-profile__confirm {
   margin: 16px 0 0;
@@ -20845,23 +20729,20 @@ button.consolidate__choice {
 }
 .app-toast__eyebrow {
   margin: 0 0 4px;
-  font: 700 10.5px/1.2 var(--font-sans);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font: 600 12.5px/1.3 var(--font-sans);
   color: var(--danger-text);
 }
 
 /* The stack is error-shaped by default. A confirmation or an offered update
-   is not a failure and must not wear the danger color.
-   --accent, not --accent-bright: the toast body is a flat panel surface. */
+   is not a failure and must not wear the danger color. */
 .app-toast__eyebrow--info {
-  color: var(--accent);
+  color: var(--text-primary);
 }
 
 .app-toast__message {
   margin: 0;
-  font: 500 12.5px/1.35 var(--font-sans);
-  color: var(--text-primary);
+  font: 400 12px/1.4 var(--font-sans);
+  color: var(--text-secondary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -20930,6 +20811,7 @@ button.consolidate__choice {
 
 .app-toast__actions {
   display: flex;
+  align-items: center;
   align-self: start;
   gap: 6px;
 }
@@ -20938,9 +20820,8 @@ button.consolidate__choice {
 .app-notice-toast {
   position: relative;
   display: flex;
-  width: fit-content;
-  min-width: min(288px, 100%);
-  max-width: 100%;
+  /* One width for every notice, so paging leaves Previous and Next in place. */
+  width: 100%;
   max-height: min(360px, calc(100vh - 96px));
   flex-direction: column;
   gap: 2px;
@@ -21292,7 +21173,7 @@ button.consolidate__choice {
   justify-content: space-between;
   gap: 12px;
   min-width: 0;
-  min-height: 14px;
+  min-height: 17px;
 }
 
 .app-update__eyebrow {
@@ -21417,7 +21298,7 @@ button.consolidate__choice {
 
 .remote-activity__header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
 }
@@ -21427,41 +21308,6 @@ button.consolidate__choice {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-
-/* Always drawn on a dismissible card, in every state. A card that can take
-   itself away must never be one the user has to race — and under
-   prefers-reduced-motion the rail that says it is going steps rather than
-   sweeps, which makes this the only unambiguous way out. */
-.remote-activity__close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  font: 600 11px/1 var(--font-sans);
-  cursor: pointer;
-}
-
-.remote-activity__close:hover {
-  background: var(--bg-panel-hover);
-  color: var(--text-primary);
-}
-
-/* The house focus indicator, not the accent recolor its siblings on this card
-   use: a new control follows the convention (styles/AGENTS.md) rather than the
-   nearest precedent, and an 18px glyph button needs a ring to be findable at
-   all. `outline-offset: -2px` because the card clips to its own corners. */
-.remote-activity__close:focus-visible {
-  background: var(--bg-panel-hover);
-  color: var(--text-primary);
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
 }
 
 .remote-activity__title {
@@ -21807,11 +21653,6 @@ button.consolidate__choice {
 }
 .pull-moved-on__gh code {
   font: 500 10.5px/1.45 var(--font-mono);
-}
-.pull-moved-on__cap {
-  margin: 0;
-  font: 500 10px/1.3 var(--font-sans);
-  color: var(--text-subtle);
 }
 .remote-activity__button--stop {
   border-color: var(--danger-border);
@@ -22400,6 +22241,15 @@ button.consolidate__choice {
   font: 500 11.5px/1.35 var(--font-sans);
   overflow-wrap: anywhere;
 }
+/* One line under the name, held whether or not there is a problem to say. The
+   toast carries a failure in full. */
+.branch-from__error {
+  height: 15px;
+  margin: 5px 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .branch-from__targets {
   display: grid;
   gap: 8px;
@@ -22445,7 +22295,10 @@ button.consolidate__choice {
   margin-top: 4px;
   color: var(--text-muted);
   font: 500 10.5px/1.45 var(--font-sans);
-  overflow-wrap: anywhere;
+  /* The worktree path arrives after the dialog does; one line either way. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---- In-progress Git operation banner ---- */
@@ -22541,8 +22394,9 @@ button.consolidate__choice {
 }
 .agent-consent-window ul { padding-left: 22px; }
 
-.agent-connect-recipe { display: grid; gap: 12px; margin-bottom: 20px; }
-.agent-connect-recipe pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--font-mono); }
+.agent-connect-recipe { display: grid; gap: 6px; margin-bottom: 14px; }
+.agent-connect-recipe > b { font: 600 12.5px/1.4 var(--font-sans); }
+.agent-connect-recipe pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--font-mono); }
 .agent-connect-recipe button { justify-self: start; }
 
 /* Tag chip — the one prominent local tag at a commit, sitting on the same meta
@@ -22648,8 +22502,8 @@ button.consolidate__choice {
 }
 .onboarding-wizard {
   position: relative;
-  width: min(980px, 96vw);
-  max-height: 92vh;
+  width: min(860px, 96vw);
+  height: min(600px, 92vh);
   display: flex;
   flex-direction: column;
   background: var(--bg-app);
@@ -22681,35 +22535,49 @@ button.consolidate__choice {
 .onboarding-wizard__rail {
   display: flex;
   gap: 6px;
-  padding: 12px 18px 0;
+  padding: 4px 18px 0;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-panel);
 }
 .onboarding-wizard__rail-step {
-  flex: 1;
-  padding: 6px 10px 12px;
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px 11px;
   position: relative;
   min-width: 0;
 }
 .onboarding-wizard__rail-num {
-  display: flex;
+  flex: none;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font: 600 10px/1 var(--font-mono);
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  font: 600 10.5px/1 var(--font-sans);
   color: var(--text-muted);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 .onboarding-wizard__rail-label {
-  font: 600 13px/1.2 var(--font-sans, sans-serif);
-  color: var(--text-secondary);
-  margin-top: 6px;
+  font: 600 12.5px/1.2 var(--font-sans);
+  color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .onboarding-wizard__rail-step.is-current .onboarding-wizard__rail-num {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-on);
+}
+.onboarding-wizard__rail-step.is-done .onboarding-wizard__rail-num {
+  border-color: var(--accent-border);
   color: var(--accent);
+}
+.onboarding-wizard__rail-step.is-done .onboarding-wizard__rail-label {
+  color: var(--text-secondary);
 }
 .onboarding-wizard__rail-step.is-current .onboarding-wizard__rail-label {
   color: var(--text-primary);
@@ -22746,9 +22614,6 @@ button.consolidate__choice {
   margin: 0 0 8px;
   letter-spacing: -0.005em;
 }
-.onboarding-wizard__title--center {
-  text-align: center;
-}
 .onboarding-wizard__sub {
   font: 400 12.5px/1.65 var(--font-sans, sans-serif);
   color: var(--text-muted);
@@ -22760,17 +22625,11 @@ button.consolidate__choice {
   text-align: center;
   margin: 0 auto;
 }
-.onboarding-wizard__sub b,
-.onboarding-wizard__rules b {
-  color: var(--text-secondary);
-  font-weight: 600;
-}
 /* --accent on flat surfaces, --accent-bright only on the accent tint: the two
    rungs are contrast-floored against different backgrounds, and swapping them
    reads as a second, duller orange rather than as emphasis. */
 .onboarding-wizard__sub code,
 .onboarding-wizard__hint code,
-.onboarding-wizard__rules code,
 .onboarding-wizard__field-sub code {
   font: 500 92% var(--font-mono);
   color: var(--accent);
@@ -22780,21 +22639,22 @@ button.consolidate__choice {
   color: var(--accent-bright);
 }
 .onboarding-wizard__welcome {
-  padding: 20px 0 8px;
-}
-.onboarding-wizard__brand {
-  font: 700 15px/1 var(--font-sans, sans-serif);
-  color: var(--text-primary);
-  letter-spacing: -0.01em;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   text-align: center;
-  margin-bottom: 14px;
 }
-.onboarding-wizard__brand span {
+.onboarding-wizard__welcome .onboarding-wizard__title span {
   color: var(--accent);
 }
+.onboarding-wizard__welcome .onboarding-wizard__sub {
+  max-width: 46ch;
+}
 .onboarding-wizard__hint {
-  font: 400 11px/1.6 var(--font-sans, sans-serif);
-  color: var(--text-subtle);
+  font: 400 12px/1.6 var(--font-sans, sans-serif);
+  color: var(--text-muted);
   margin: 14px 0 0;
 }
 
@@ -22828,40 +22688,6 @@ button.consolidate__choice {
 }
 .onboarding-wizard__notice--warn .onboarding-wizard__notice-icon {
   color: var(--status-warning);
-}
-
-.onboarding-wizard__rules {
-  list-style: none;
-  counter-reset: ow-rule;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-  max-width: 76ch;
-}
-.onboarding-wizard__rules li {
-  counter-increment: ow-rule;
-  position: relative;
-  padding-left: 30px;
-  font: 400 11.5px/1.65 var(--font-sans, sans-serif);
-  color: var(--text-secondary);
-}
-.onboarding-wizard__rules li::before {
-  content: counter(ow-rule);
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 20px;
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 6px;
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
-  color: var(--accent-bright);
-  font: 600 10px/1 var(--font-mono);
 }
 
 .onboarding-wizard__field-row {
@@ -22974,11 +22800,6 @@ button.consolidate__choice {
   font: 600 10.5px/1 var(--font-sans, sans-serif);
   cursor: pointer;
 }
-.onboarding-wizard__well-copy.is-copied {
-  border-color: var(--success-soft);
-  background: var(--success-soft);
-  color: var(--success-text);
-}
 .onboarding-wizard__forge-foot {
   display: flex;
   flex-wrap: wrap;
@@ -23086,19 +22907,12 @@ button.consolidate__choice {
   margin-top: auto;
   padding-top: 10px;
 }
-.onboarding-wizard__forge-hint {
-  margin-left: auto;
-}
 .onboarding-wizard__forge-relaunch {
   display: flex;
   gap: 8px;
   margin: 9px 0 0;
   font: 400 11px/1.55 var(--font-sans, sans-serif);
   color: var(--text-secondary);
-}
-.onboarding-wizard__forge-relaunch b {
-  color: var(--text-primary);
-  font-weight: 600;
 }
 .onboarding-wizard__forge-relaunch code {
   font: 500 92% var(--font-mono);
@@ -23163,30 +22977,6 @@ button.consolidate__choice {
   text-align: center;
 }
 
-.onboarding-wizard__lens-key ul {
-  list-style: none;
-  margin: 8px 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  max-width: 76ch;
-}
-.onboarding-wizard__lens-key li {
-  font: 400 11.5px/1.6 var(--font-sans, sans-serif);
-  color: var(--text-secondary);
-}
-.onboarding-wizard__lens-key b {
-  color: var(--text-primary);
-  font-weight: 600;
-}
-.onboarding-wizard__choice-eyebrow {
-  font: 600 10px/1 var(--font-mono);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--text-muted);
-}
-
 .onboarding-wizard__footer {
   display: flex;
   align-items: center;
@@ -23211,6 +23001,13 @@ button.consolidate__choice {
   background: var(--bg-panel-elevated);
   color: var(--text-secondary);
   cursor: pointer;
+}
+/* Holds "Add 12 folders", so the button keeps its place from step to step. */
+.onboarding-wizard__next {
+  min-width: 124px;
+}
+.onboarding-wizard__add-folders {
+  margin-bottom: 12px;
 }
 .onboarding-wizard__btn--primary {
   background: var(--accent);
@@ -23731,10 +23528,6 @@ button.consolidate__choice {
   min-width: 0;
 }
 
-.app-toast__dismiss {
-  flex: 0 0 auto;
-}
-
 .app-toast--stacked .app-toast__actions {
   justify-self: end;
 }
@@ -24087,9 +23880,6 @@ button.consolidate__choice {
 .git-identity-card__origin {
   display: block;
   color: var(--text-muted);
-  font-size: 11px;
-}
-.git-identity-card__origin code {
   font: 500 10.5px/1.4 var(--font-mono);
 }
 .git-identity-card__warn {
@@ -24150,15 +23940,9 @@ button.consolidate__choice {
 .git-identity-setup__preview p {
   margin: 0;
 }
-.git-identity-setup__preview code,
-.git-identity-setup__preview pre {
+.git-identity-setup__preview code {
   font: 500 11px/1.45 var(--font-mono);
   overflow-wrap: anywhere;
-}
-.git-identity-setup__preview pre {
-  margin: 0;
-  white-space: pre-wrap;
-  color: var(--text-primary);
 }
 .git-identity-setup__preview table {
   border-collapse: collapse;
@@ -24168,9 +23952,6 @@ button.consolidate__choice {
   vertical-align: top;
 }
 .git-identity-setup__from {
-  color: var(--text-muted);
-}
-.git-identity-setup__same {
   color: var(--text-muted);
 }
 .rebase-note--identity {
@@ -24801,11 +24582,40 @@ button.consolidate__choice {
 }
 .find-repos {
   width: min(680px, 94vw);
-  max-height: 86vh;
+  height: min(560px, 86vh);
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+.find-repos__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px 12px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.find-repos__head h2 {
+  margin: 0;
+  font: 650 14px/1.3 var(--font-sans);
+  color: var(--text-primary);
+}
+.find-repos__body {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  padding: 16px 18px;
 }
 .find-repos .onboarding-wizard__title {
-  font-size: 17px;
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+.find-repos .start-screen__actions {
+  flex: none;
+  margin: 0;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 /* Step 3's three answers (3a): native radios, drawn as cards. */
@@ -24846,15 +24656,6 @@ button.consolidate__choice {
   margin: 0;
   pointer-events: none;
 }
-.repo-choice__eyebrow {
-  font: 600 9.5px/1 var(--font-mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-}
-.repo-choice__card.is-selected .repo-choice__eyebrow {
-  color: var(--accent-bright);
-}
 .repo-choice__title {
   font: 600 13.5px/1.3 var(--font-sans);
   color: var(--text-primary);
@@ -24863,25 +24664,6 @@ button.consolidate__choice {
   font: 400 11.5px/1.55 var(--font-sans);
   color: var(--text-muted);
 }
-.onboarding-wizard__inline-link {
-  padding: 0;
-  border: none;
-  background: none;
-  font: inherit;
-  color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  cursor: pointer;
-}
-.onboarding-wizard__inline-link:hover {
-  text-decoration-thickness: 2px;
-}
-.onboarding-wizard__inline-link:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-  border-radius: 2px;
-}
-
 /* A folder that may not exist yet (3b, 5a). */
 .new-root {
   display: flex;

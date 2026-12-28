@@ -332,10 +332,10 @@ function page<T>(
   const connection = object(value),
     info = object(connection.pageInfo);
   if (!Array.isArray(connection.nodes) || typeof info.hasNextPage !== "boolean")
-    throw new Error("GitHub returned an incomplete analytics page.");
+    throw new Error("GitHub returned incomplete data.");
   const cursor = info.endCursor === null ? null : string(info.endCursor);
   if (info.hasNextPage && (!cursor || !connection.nodes.length))
-    throw new Error("GitHub returned a stalled analytics page.");
+    throw new Error("GitHub returned incomplete data.");
   return {
     nodes: connection.nodes.flatMap((node, index) =>
       skipped.includes(index) ? [] : [parse(node)]
@@ -346,13 +346,13 @@ function page<T>(
 }
 export class ContributionRateLimitError extends Error {
   constructor(readonly retryAt: string) {
-    super("GitHub rate budget is low. Resume after the displayed reset time.");
+    super("GitHub’s rate limit is nearly used up.");
   }
 }
 export class ContributionSsoError extends Error {
   constructor(readonly organizations: ContributionBlockedOrganization[] = []) {
     super(
-      "GitHub requires SAML SSO authorization for an organization in this collection. Sign in through the organization's SSO and reauthorize GitHub CLI, then resume collection."
+      "An organization requires SAML SSO authorization. Authorize the GitHub CLI for it, then retry."
     );
   }
 }
@@ -403,10 +403,10 @@ function graphqlFailure(response: Record<string, unknown>): Error | null {
     );
   if (errors.some((error) => error.type === "FORBIDDEN"))
     return new Error(
-      "GitHub denied access to analytics metadata. Check organization access policies and repository permissions for GitHub CLI, then resume collection."
+      "GitHub denied access. Check the organization’s access policy and the GitHub CLI’s permissions."
     );
   return new Error(
-    "GitHub refused analytics metadata; partial data was retained. Check access and rate limits."
+    "GitHub refused the request. What was read so far is saved."
   );
 }
 /** Same audited CLI/auth/host transport as other GitHub reads; never extracts a token. */
@@ -539,14 +539,14 @@ export class GitHubContributionProvider implements ContributionProvider {
           } catch {
             logFailureClass(cause);
             throw new Error(
-              "GitHub analytics read failed. Check CLI sign-in, SSO authorization, repository access and rate limits, then resume."
+              "Couldn’t read from GitHub. Check the GitHub CLI sign-in and your connection."
             );
           }
         } else {
           // Do not log private API payloads or stderr. Auth/SSO/access/rate failure is never zero.
           logFailureClass(cause);
           throw new Error(
-            "GitHub analytics read failed. Check CLI sign-in, SSO authorization, repository access and rate limits, then resume."
+            "Couldn’t read from GitHub. Check the GitHub CLI sign-in and your connection."
           );
         }
       }
