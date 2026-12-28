@@ -7,6 +7,9 @@ import type {
 import { dispatch } from "../../lib/pwrgit";
 import { CheckGlyph } from "../../lib/CheckGlyph";
 import { WarningGlyph } from "../../lib/WarningGlyph";
+import { SteadyLabel } from "../../lib/BusyLabel";
+import { CloseButton } from "../../lib/CloseButton";
+import { hoverTooltip, useViewportTooltip } from "../../lib/useViewportTooltip";
 
 const commits = (n: number): string => `${n} ${n === 1 ? "commit" : "commits"}`;
 const short = (hash: string): string => hash.slice(0, 7);
@@ -49,8 +52,8 @@ export function retrackChoices(review: Review): RetrackChoice[] {
     title: shape === "ahead" ? "Keep them on " + branch : `Track it, leave ${branch} where it is`,
     detail:
       shape === "ahead"
-        ? `${branch} stays at ${short(review.head)} and is ↑${target.ahead} against ${target.ref}. Your next Push offers them to ${repoOf(target)}.`
-        : `${branch} is ↑${target.ahead} ↓${target.behind} against ${target.ref}. Rebase or merge whenever you're ready.`
+        ? `${branch} stays at ${short(review.head)}. Your next push sends them to ${repoOf(target)}.`
+        : `${branch} is ↑${target.ahead} ↓${target.behind} against ${target.ref}.`
   };
   const verb = shape === "ahead" ? `Move ${branch} back to ${target.ref}` : `Move ${branch} to ${target.ref}`;
   const move: RetrackChoice =
@@ -69,8 +72,8 @@ export function retrackChoices(review: Review): RetrackChoice[] {
           title: verb,
           detail:
             review.leavingOn !== null
-              ? `The ${commits(target.ahead)} leave ${branch} and remain on ${review.leavingOn}.`
-              : `The ${commits(target.ahead)} leave ${branch} and remain on other fetched branches.`
+              ? `The ${commits(target.ahead)} leave ${branch}. ${review.leavingOn} still has them.`
+              : `The ${commits(target.ahead)} leave ${branch}. Other fetched branches still have them.`
         };
   return [keep, move];
 }
@@ -130,6 +133,7 @@ export function RetrackReview({
   remote,
   remoteBranch,
   onBack,
+  onClose,
   onDone
 }: {
   worktreeId: string;
@@ -137,8 +141,10 @@ export function RetrackReview({
   remote: string;
   remoteBranch: string;
   onBack: () => void;
+  onClose: () => void;
   onDone: (done: RetrackDone) => void;
 }) {
+  const tip = useViewportTooltip();
   const [review, setReview] = useState<Review | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pick, setPick] = useState<"keep" | "move">("keep");
@@ -203,8 +209,8 @@ export function RetrackReview({
       <button
         type="button"
         className="retrack__back"
-        aria-label="Back to branches (Esc)"
-        title="Back to branches (Esc)"
+        aria-label="Back to branches"
+        {...hoverTooltip(tip, "Back to branches (Esc)")}
         onClick={onBack}
       >
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -215,6 +221,8 @@ export function RetrackReview({
       <span className="retrack__title">
         Track <code>{label}</code> for <code>{branch}</code>
       </span>
+      <CloseButton onClose={onClose} escape={false} />
+      {tip.tooltipNode}
     </div>
   );
 
@@ -222,8 +230,8 @@ export function RetrackReview({
     return (
       <>
         {header}
-        <div className={error === null ? "overlay-empty" : "overlay-foot overlay-foot--error"}>
-          {error ?? "Reading both branches…"}
+        <div className={error === null ? "overlay-empty" : "overlay-empty overlay-foot--error"}>
+          {error ?? "Loading…"}
         </div>
       </>
     );
@@ -235,23 +243,25 @@ export function RetrackReview({
     choice !== null
       ? choice.move !== "none"
       : shape === "forward" && checkout.kind !== "elsewhere";
-  const cta =
+  const ctaFor = (option: RetrackChoice | null): string =>
     shape === "forward" && checkout.kind !== "elsewhere"
       ? "Track and fast-forward"
-      : choice === null || choice.move === "none"
+      : option === null || option.move === "none"
         ? shape === "ahead"
           ? "Track and keep my commits"
           : `Track ${label}`
-        : choice.copy
+        : option.copy
           ? `Keep a copy and move ${branch}`
           : `Track and move ${branch}`;
+  const cta = ctaFor(choice);
+  const ctas = choices.length === 0 ? [cta] : choices.map(ctaFor);
 
   const leaving =
     target.ahead === 0 ? (
       <div className="reset-ledger__cell">
         <strong>0</strong>
         <span>
-          {shape === "forward" ? `commits leave ${branch}. It has none of its own.` : `commits leave ${branch}`}
+          commits leave {branch}
         </span>
       </div>
     ) : review.unpushed > 0 ? (
@@ -259,18 +269,15 @@ export function RetrackReview({
         <strong>{target.ahead}</strong>
         <span>
           {target.ahead === review.unpushed
-            ? `${target.ahead === 1 ? "commit exists" : "commits exist"} only on this machine. ${target.ahead === 1 ? "It is" : "They are"} on no remote.`
-            : `on ${branch} that ${target.ref} doesn't have · ${review.unpushed} on no remote`}
+            ? `${target.ahead === 1 ? "commit" : "commits"} only on this machine`
+            : `only on ${branch} · ${review.unpushed} on no remote`}
         </span>
       </div>
     ) : (
       <div className="reset-ledger__cell is-warn">
         <strong>{target.ahead}</strong>
         <span>
-          {`on ${branch} that ${target.ref} doesn't have. `}
-          {review.leavingOn !== null
-            ? `${target.ahead === 1 ? "It is" : target.ahead === 2 ? "Both are" : "All are"} on ${review.leavingOn}.`
-            : "They are on other fetched branches."}
+          {`only on ${branch} · also on ${review.leavingOn ?? "other fetched branches"}`}
         </span>
       </div>
     );
@@ -279,12 +286,10 @@ export function RetrackReview({
       <strong>{target.behind}</strong>
       <span>
         {target.behind === 0
-          ? shape === "same"
-            ? `arrive. Already at ${short(target.head)}.`
-            : `arrive. ${target.ref} is behind ${branch}.`
+          ? "commits arrive"
           : shape === "forward"
             ? `${target.behind === 1 ? "commit arrives" : "commits arrive"} · fast-forward to ${short(target.head)}`
-            : `on ${target.ref} that ${branch} doesn't have`}
+            : `only on ${target.ref}`}
       </span>
     </div>
   );
@@ -292,35 +297,32 @@ export function RetrackReview({
   const pushFact =
     review.pushOverride !== null ? (
       <Fact tone="warn">
-        Pull comes from <b>{repoOf(target)}</b>, but Push for <code>{branch}</code> still goes to{" "}
+        Pull comes from <b>{repoOf(target)}</b>. Push still goes to{" "}
         <b>{review.pushOverride.remote}</b> (<code>{review.pushOverride.key}</code>).
       </Fact>
     ) : target.canPush === false ? (
       <Fact tone="warn">
-        You can't push to <b>{repoOf(target)}</b>. Pull would come from there, and Push for{" "}
-        <code>{branch}</code> would be refused until you track a fork.
+        You can't push to <b>{repoOf(target)}</b>. Push for <code>{branch}</code> will be refused.
       </Fact>
     ) : (
       <Fact tone="ok">
-        Pull and Push for <code>{branch}</code> go to <b>{repoOf(target)}</b> from now on.
+        Pull and push for <code>{branch}</code> go to <b>{repoOf(target)}</b>.
       </Fact>
     );
   const checkoutFact =
     checkout.kind === "elsewhere" ? (
       <Fact tone="warn">
-        <code>{branch}</code> is checked out at <code>{checkout.path}</code>, so only its tracking
-        changes here. Pull there to bring {target.behind > 0 ? commits(target.behind) : "it"} in.
+        <code>{branch}</code> is checked out at <code>{checkout.path}</code>. Only its tracking
+        changes.
       </Fact>
     ) : checkout.kind === "free" ? (
       <Fact tone="ok">Then this worktree switches to <code>{branch}</code>.</Fact>
     ) : !moving ? (
-      <Fact tone="ok">Nothing in the worktree changes.</Fact>
-    ) : checkout.dirty === 0 ? (
-      <Fact tone="ok">The worktree is clean, so nothing else moves.</Fact>
-    ) : (
+      <Fact tone="ok">No files change.</Fact>
+    ) : checkout.dirty === 0 ? null : (
       <Fact tone="ok">
-        {checkout.dirty} uncommitted {checkout.dirty === 1 ? "file stays" : "files stay"} where{" "}
-        {checkout.dirty === 1 ? "it is" : "they are"}. If one would be overwritten, nothing changes.
+        {checkout.dirty} uncommitted {checkout.dirty === 1 ? "file stays" : "files stay"}. If one
+        would be overwritten, nothing changes.
       </Fact>
     );
 
@@ -385,19 +387,16 @@ export function RetrackReview({
       </div>
       {error !== null && <div className="overlay-foot overlay-foot--error">{error}</div>}
       <div className="retrack__foot">
-        <span className="retrack__cmd" title={retrackCommand(review, choice)}>
+        <span className="retrack__cmd" {...hoverTooltip(tip, retrackCommand(review, choice))}>
           {retrackCommand(review, choice)}
         </span>
-        <button type="button" className="modal__cancel" onClick={onBack}>
-          Back
-        </button>
         <button
           type="button"
           className="modal__create"
           aria-disabled={busy}
           onClick={() => void confirm()}
         >
-          {busy ? "Changing…" : cta}
+          <SteadyLabel text={busy ? "Changing…" : cta} options={["Changing…", ...ctas]} />
         </button>
       </div>
     </>

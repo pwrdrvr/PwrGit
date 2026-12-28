@@ -112,20 +112,16 @@ export function CheckResult({
   const [showFiles, setShowFiles] = useState(false);
   if (check.kind === "idle") return null;
   if (check.kind === "checking") {
-    return (
-      <div className="rebase-check-result" role="status">
-        <span>Checking</span>
-        Running the exact plan in a disposable local repository…
-      </div>
-    );
+    // The button says this on screen, in the space it already has.
+    return <div className="a11y-sr-only" role="status">Checking…</div>;
   }
   if (check.kind === "clean") {
     // The ledger's ticks and the Checked button already say this on screen;
     // a screen reader hears neither change, so it gets the sentence.
     return (
       <div className="a11y-sr-only rebase-check-result--clean" role="status">
-        Clean. Check passed: the isolated copy produced {resultCommits} commit
-        {resultCommits === 1 ? "" : "s"} with an identical tree.
+        Check passed: {resultCommits} commit{resultCommits === 1 ? "" : "s"}, code
+        unchanged.
       </div>
     );
   }
@@ -336,8 +332,8 @@ export function RebaseTab({
 
   const resultCommits = op === "squash" ? 1 : commits.length;
   const headSub =
-    op === null || commits.length === 0
-      ? "Isolated check · hooks off, nothing signed"
+    commits.length === 0
+      ? "\u00a0"
       : `${commits.length} → ${resultCommits}${branch !== null && branch !== "" ? ` · ${branch}` : ""}`;
   const ledgerCheck: LedgerCheck =
     check.kind === "clean"
@@ -355,6 +351,14 @@ export function RebaseTab({
     !applying &&
     !applied;
 
+  if (op === null) {
+    return (
+      <div className="rail-empty">
+        Choose Squash or Reorder from a commit's menu in the graph.
+      </div>
+    );
+  }
+
   return (
     <div className="rebase-tab">
       <div className="rebase-head">
@@ -362,24 +366,17 @@ export function RebaseTab({
           <RebaseGlyph />
         </span>
         <div className="rebase-head__text">
-          <div className="rebase-head__title">{op === null ? "Rebase tool" : OP_LABEL[op]}</div>
+          <div className="rebase-head__title">{OP_LABEL[op]}</div>
           <div className="rebase-head__sub">{headSub}</div>
         </div>
       </div>
 
-      {op === null || plan === null ? (
-        <div className="rebase-empty">
-          Right-click the oldest commit you want to change in the graph and
-          choose <span className="rebase-accent">Squash</span> or{" "}
-          <span className="rebase-accent">Reorder</span>
-          {" "}under “Edit history from here”. Every commit from there up to HEAD
-          is included. You can inspect the exact plan and check it safely
-          before changing the worktree.
-        </div>
+      {plan === null ? (
+        <div className="rebase-empty">Loading…</div>
       ) : (
         <>
           <div className="rebase-section">
-            {OP_LABEL[op]} · {commits.length} commits
+            Commits <span className="rebase-section__aside">newest first</span>
           </div>
           <div className="rebase-commits">
             {commits.map((c) => (
@@ -398,15 +395,13 @@ export function RebaseTab({
                 <textarea
                   className="msg-box__input"
                   aria-label="Commit message"
+                  placeholder="Required"
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
                   spellCheck={false}
                   disabled={applying || applied}
                 />
               </div>
-              {message.trim() === "" && (
-                <div className="rebase-note">Write a commit message to check and apply.</div>
-              )}
             </>
           )}
 
@@ -436,15 +431,6 @@ export function RebaseTab({
 
           {plan.valid && (
             <ProofLedger rows={ledgerRows(commits, ledgerCheck)} />
-          )}
-
-          <CheckResult check={check} resultCommits={resultCommits} />
-
-          {applied && (
-            <div className="rebase-applied" role="status">
-              Applied locally · {resultCommits} commit
-              {resultCommits === 1 ? "" : "s"} · nothing pushed.
-            </div>
           )}
 
           <div className="rebase-actions">
@@ -492,20 +478,26 @@ export function RebaseTab({
                 disabled={applying || !hasRequiredMessage}
                 onClick={() => void apply(true)}
               >
-                <BusyLabel busy={applying} idle="Apply without signing, this once" working="Applying…" />
+                <BusyLabel busy={applying} idle="Apply unsigned, this once" working="Applying…" />
               </button>
             )}
           </div>
+
+          {/* Under the buttons: a result never moves the button that asked. */}
+          <CheckResult check={check} resultCommits={resultCommits} />
+
+          {applied && (
+            <div className="rebase-applied" role="status">
+              Applied · {resultCommits} commit{resultCommits === 1 ? "" : "s"}
+            </div>
+          )}
           {identity.inspection !== null && identity.inspection.worktreeId === worktreeId && (
             <div className="rebase-note rebase-note--identity">
               {rebaseIdentityLine(identity.inspection)}
             </div>
           )}
           <div className="rebase-note">
-            Hooks and rerere are off for both check and apply. The check
-            signs nothing; Apply signs only if Git is set to sign commits.
-            Other repo-local Git settings can still affect Apply. Nothing is
-            pushed.
+            Hooks are off. Nothing is pushed.
           </div>
         </>
       )}

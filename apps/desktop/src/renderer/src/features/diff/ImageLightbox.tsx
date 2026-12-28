@@ -64,7 +64,7 @@ function noteFor(state: SideState): string {
     case "lfsPointer":
       return "Git LFS pointer";
     case "failed":
-      return "Could not read the image";
+      return "Couldn’t read the image";
     default:
       return "";
   }
@@ -272,7 +272,7 @@ export function ImageLightbox({
       ? diff.kind === "ready"
         ? `${((diff.changed / diff.total) * 100).toFixed(2)}% changed · ${diff.changed.toLocaleString()} px`
         : diff.kind === "failed"
-          ? `Could not compare — ${diff.reason}`
+          ? `Couldn’t compare: ${diff.reason}`
           : ""
       : sideSrc === null
         ? noteFor(side)
@@ -354,12 +354,14 @@ export function ImageLightbox({
           <CloseButton onClose={onClose} />
         </div>
 
-        {item === "diff" && plan?.mismatch != null && (
-          <div className="image-lightbox__note">
+        {/* Held on every tab: the stage is what a reader flips between, so it
+            can't move when the diff's note comes and goes. */}
+        {plan?.mismatch != null && (
+          <div className={`image-lightbox__note${item === "diff" ? "" : " is-held"}`}>
             <span>
-              <b>Sizes differ</b> — {plan.mismatch.before.w}×
-              {plan.mismatch.before.h} against {plan.mismatch.after.w}×
-              {plan.mismatch.after.h}. Compared at the larger size.
+              <b>Sizes differ</b>: {plan.mismatch.before.w}×
+              {plan.mismatch.before.h} and {plan.mismatch.after.w}×
+              {plan.mismatch.after.h}, compared at the larger.
             </span>
             {plan.canStretch && (
               <label className="image-lightbox__toggle">

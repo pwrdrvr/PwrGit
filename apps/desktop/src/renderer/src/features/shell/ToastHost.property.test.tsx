@@ -100,6 +100,55 @@ it("pages and dismisses CPU captures as a group without clearing other notices o
   }), { numRuns: 12 });
 });
 
+// The column hangs from its bottom edge, so a card stands still exactly when
+// the cards under it are the same ones in the same order.
+it("moves no standing card when others arrive or time out", async () => {
+  await act(async () => root.render(<ToastHost profileId="profile-a" repos={[]} onReveal={() => {}} />));
+  const cards = () => [...container.querySelectorAll<HTMLElement>(".toast-host > *")];
+  const below = () => new Map(cards().map((card, index, all) => [card, all.slice(index + 1)]));
+  const step = fc.oneof(
+    fc.record({ kind: fc.constant("raise" as const), key: fc.option(fc.integer({ min: 0, max: 3 }), { nil: undefined }) }),
+    fc.record({ kind: fc.constant("wait" as const), ms: fc.integer({ min: 500, max: 10_000 }) }),
+    fc.record({ kind: fc.constant("hover" as const), at: fc.nat(5) }),
+    fc.record({ kind: fc.constant("leave" as const) })
+  );
+  await fc.assert(fc.asyncProperty(fc.array(step, { minLength: 2, maxLength: 20 }), async (steps) => {
+    await act(async () => {
+      clear();
+      showInfoToast({ title: "Standing", message: "Stays", sticky: true });
+    });
+    let hovered: HTMLElement | undefined;
+    const leave = async () => {
+      const card = hovered;
+      hovered = undefined;
+      await act(async () => card?.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })));
+    };
+    for (const next of steps) {
+      const before = below();
+      if (next.kind === "raise") {
+        await act(async () => showInfoToast({
+          ...(next.key === undefined ? {} : { key: `k${next.key}` }), title: "Fetched", message: "origin"
+        }));
+      } else if (next.kind === "wait") {
+        await act(async () => { await vi.advanceTimersByTimeAsync(next.ms); });
+      } else {
+        await leave();
+        if (next.kind === "hover") {
+          hovered = cards()[next.at];
+          await act(async () => hovered?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body })));
+        }
+      }
+      const after = below();
+      for (const [card, under] of before) if (after.has(card)) expect(after.get(card)).toEqual(under);
+      if (hovered !== undefined) expect(hovered.isConnected).toBe(true);
+    }
+    await leave();
+    // Everything that leaves by itself does, whatever was hovered on the way.
+    await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
+    expect(current.map((toast) => toast.title)).toEqual(["Standing"]);
+  }), { numRuns: 60 });
+});
+
 it("copies PwrAgnt-style capture details without dismissing the notice", async () => {
   const writeText = vi.fn(async (_value: string) => {});
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });

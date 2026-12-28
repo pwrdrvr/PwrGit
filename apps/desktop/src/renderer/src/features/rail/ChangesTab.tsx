@@ -109,7 +109,7 @@ const countFormat = new Intl.NumberFormat();
 /**
  * Shown when the list was capped. Past a thousand changed files the useful
  * answer is a .gitignore rule rather than a longer list, so the notice leads
- * with the folder responsible instead of just apologising for the cut.
+ * with the folder responsible, when one is.
  */
 function TruncationNotice({
   shown,
@@ -128,18 +128,13 @@ function TruncationNotice({
         Showing {countFormat.format(shown)} of {countFormat.format(total)}{" "}
         files
       </div>
-      <div className="changes-truncated__body">
-        {largestUntrackedFolder === null ? (
-          <>The rest are hidden to keep this list responsive.</>
-        ) : (
-          <>
-            <code>{largestUntrackedFolder.dir}/</code> holds{" "}
-            {countFormat.format(largestUntrackedFolder.count)} new files. Add it
-            to <code>.gitignore</code> if it is build output — this list picks
-            that up on its own.
-          </>
-        )}
-      </div>
+      {largestUntrackedFolder !== null && (
+        <div className="changes-truncated__body">
+          <code>{largestUntrackedFolder.dir}/</code> holds{" "}
+          {countFormat.format(largestUntrackedFolder.count)} new files. If it is
+          build output, add it to <code>.gitignore</code>.
+        </div>
+      )}
     </div>
   );
 }
@@ -181,7 +176,6 @@ function FileRow({
       {...(selected ? { "aria-current": "true" as const } : {})}
       onClick={onOpen}
       onContextMenu={onContextMenu}
-      {...hoverTooltip(tip, split ? "Partly staged — view these changes" : "View changes")}
     >
       <span {...fileStatusChipProps(file.status)}>{file.status}</span>
       <TreeFileDir path={file.path} />
@@ -193,7 +187,7 @@ function FileRow({
           className="file-split"
           {...hoverTooltip(
             tip,
-            `Partly staged — this file also has ${file.staged ? "unstaged" : "staged"} changes`
+            `Also has ${file.staged ? "unstaged" : "staged"} changes`
           )}
         >
           partial
@@ -343,6 +337,7 @@ export function ChangesTab({
     onOpenFileInsight(target.file.path, tab, target.file.staged);
   };
   const [hasSubmoduleConcern, setHasSubmoduleConcern] = useState(false);
+  const [listState, setListState] = useState<"loading" | "ready" | "failed">("loading");
   const wtId = worktree?.id ?? null;
   const identity = useCommitIdentity(wtId, worktree?.head ?? null);
   // Git would refuse: the one identity state that disables Commit and Amend.
@@ -362,6 +357,7 @@ export function ChangesTab({
     ignoredRef.current = null;
     setIgnored(null);
     setHasSubmoduleConcern(false);
+    setListState("loading");
     if (wtId === null) {
       changesRef.current = null;
       setChanges(null);
@@ -376,6 +372,7 @@ export function ChangesTab({
         // A refusal (the checkout is gone) must not leave the previous
         // selection's files on screen under this worktree's name.
         const next = r.ok ? r.value : null;
+        setListState(r.ok ? "ready" : "failed");
         if (samePayload(changesRef.current, next)) return;
         changesRef.current = next;
         setChanges(next);
@@ -475,7 +472,7 @@ export function ChangesTab({
                 : "";
             const proceed = await confirmDialog({
               title: "Still has conflict markers",
-              message: `${scan.value.length === 1 ? "A file you are staging still contains" : `${scan.value.length} files you are staging still contain`} conflict markers:\n\n${shown}${rest}\n\nStage anyway?`,
+              message: `${scan.value.length === 1 ? "A file you are staging still contains" : `${scan.value.length} files you are staging still contain`} conflict markers:\n\n${shown}${rest}`,
               confirmLabel: "Stage anyway",
               danger: true
             });
@@ -516,8 +513,8 @@ export function ChangesTab({
 
   const commitWithoutHooks = async (amend: boolean): Promise<void> => {
     const yes = await confirmDialog({
-      title: "Skip hooks for this one commit?",
-      message: "PwrGit will run git commit --no-verify. That skips pre-commit and commit-msg; post-commit still runs. Your team's CI may run the same checks again.",
+      title: "Commit without hooks?",
+      message: "Skips the pre-commit and commit-msg hooks. CI may still run the same checks.",
       confirmLabel: "Commit without hooks",
       danger: true
     });
@@ -578,7 +575,7 @@ export function ChangesTab({
       <span>{ignored.count} untracked file{ignored.count === 1 ? "" : "s"} hidden by ignore rules</span>
       <button {...pinnableTooltip(explainTip, <DiscoveryExplainPopover
         title="Hidden by ignore rules"
-        sentence="Git hid these untracked files using personal rules outside the team's .gitignore."
+        sentence="These rules are yours, not in the team's .gitignore."
         where={<div className="discovery-explain__rules">{ignored.rules.map((rule) => <div key={`${rule.source}:${rule.line}:${rule.pattern}`}><code>{rule.source}:{rule.line}</code><code>{rule.pattern}</code><span>{rule.count} file{rule.count === 1 ? "" : "s"}</span></div>)}</div>}
         scope={[...new Set(ignored.rules.map((rule) => rule.destination === "exclude" ? `this clone · ${ignored.worktreeCount} worktree${ignored.worktreeCount === 1 ? "" : "s"}` : `this ${thisMachineNoun()}`))]}
         command="git check-ignore -v --stdin"
@@ -592,7 +589,7 @@ export function ChangesTab({
       {commitOutcome.hooks.map((hook, index) => (
         <button key={`${hook.name}:${index}`} className="discovery-receipt" {...pinnableTooltip(explainTip, <DiscoveryExplainPopover
           title={`${hook.name} ${hook.exitCode === 0 ? "passed" : "finished"}`}
-          sentence={`Git ran this hook before or after recording the commit. It exited ${hook.exitCode} in ${(hook.elapsedMs / 1000).toFixed(1)} s.`}
+          sentence={`Exited ${hook.exitCode} in ${(hook.elapsedMs / 1000).toFixed(1)} s.`}
           where={<code>{hook.path}</code>}
           scope={/(^|[\\/])\.git[\\/]hooks[\\/]/.test(hook.path) ? `this clone · ${ignored?.worktreeCount ?? 1} worktree${(ignored?.worktreeCount ?? 1) === 1 ? "" : "s"}` : "committed · team"}
           command="git commit"
@@ -603,7 +600,25 @@ export function ChangesTab({
     </div>
   ) : null;
 
+  // Nothing is known yet: an empty pane, not "clean", which the list would then
+  // contradict a moment later.
+  if (wtId !== null && listState === "loading") {
+    return (
+      <div className="changes-pane" aria-busy="true">
+        {explainTip.tooltipNode}
+      </div>
+    );
+  }
+
   if (!hasChanges) {
+    if (wtId !== null && listState === "failed") {
+      return (
+        <div className="changes-pane">
+          <div className="rail-empty">Couldn't read changes</div>
+          {explainTip.tooltipNode}
+        </div>
+      );
+    }
     return (
       <div className="changes-pane">
         <div className="changes-list">
@@ -615,13 +630,8 @@ export function ChangesTab({
             </div>
             <div className="changes-clean__title">
               {hasSubmoduleConcern
-                ? "Parent files are clean."
-                : "Worktree is clean."}
-            </div>
-            <div className="changes-clean__sub">
-              {hasSubmoduleConcern
-                ? "Submodule changes are listed below."
-                : "Nothing to commit."}
+                ? "No changes outside submodules"
+                : "No changes"}
             </div>
           </div>
           {wtId !== null && (
@@ -712,17 +722,13 @@ export function ChangesTab({
 
   return (
     <div className="changes-pane">
-      <div
-        className="changes-wip"
-        {...hoverTooltip(tip, "Uncommitted changes in the working tree")}
-      >
+      <div className="changes-wip">
         <span className="changes-wip__dot" />
-        Work in progress · uncommitted
+        Uncommitted changes
         <span style={{ flex: 1 }} />
         <button
           className="changes-wip__discard"
           onClick={() => void discardAll()}
-          {...hoverTooltip(tip, "Discard every uncommitted change in this worktree")}
         >
           Discard all
         </button>
@@ -737,7 +743,6 @@ export function ChangesTab({
               <button
                 className="changes-section__action"
                 onClick={() => run("changes:unstage", ["."])}
-                {...hoverTooltip(tip, "Unstage every staged file")}
               >
                 Unstage all
               </button>
@@ -761,7 +766,6 @@ export function ChangesTab({
               <button
                 className="changes-section__action"
                 onClick={() => run("changes:stage", ["."])}
-                {...hoverTooltip(tip, "Stage every changed and new file")}
               >
                 Stage all
               </button>
@@ -855,7 +859,7 @@ export function ChangesTab({
         {commitOutcome !== null && "error" in commitOutcome && commitOutcome.error.hook !== undefined && (
           <div className="discovery-hook-failure" role="alert">
             <div className="discovery-hook-failure__title"><strong>{commitOutcome.error.hook.name} refused the commit</strong><code>exit {commitOutcome.error.hook.exitCode} · {(commitOutcome.error.hook.elapsedMs / 1000).toFixed(1)} s</code></div>
-            <p>Nothing was committed. Your message and staged files are unchanged.</p>
+            <p>Nothing was committed.</p>
             <pre>{commitOutcome.error.hook.path}{"\n"}{(commitOutcome.error.detail ?? commitOutcome.error.message).split("\n").slice(-8).join("\n")}</pre>
             <div className="discovery-hook-failure__actions">
               <button className="commit-btn" disabled={committing} onClick={() => commit(commitOutcome.amend)}>Retry commit</button>

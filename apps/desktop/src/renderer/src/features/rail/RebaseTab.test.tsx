@@ -127,13 +127,11 @@ afterEach(async () => {
 });
 
 describe("rebase tool copy", () => {
-  it("explains the safe path before anything is selected", () => {
+  it("says where to start before anything is selected", () => {
     const panel = renderToStaticMarkup(
       <RebaseTab worktreeId={null} sourceHead={null} selectedHashes={[]} op={null} onClear={() => undefined} />
     );
-    expect(panel).toContain("Rebase tool");
-    expect(panel).toContain("Isolated check · hooks off, nothing signed");
-    expect(panel).toContain("inspect the");
+    expect(panel).toContain("Choose Squash or Reorder from a commit&#x27;s menu in the graph.");
   });
 });
 
@@ -233,7 +231,7 @@ describe("Apply lifecycle", () => {
     await render("reorder", [...hashes], props);
     await act(async () => pending.resolve(ok({})));
 
-    expect(container.textContent).not.toContain("Applied locally");
+    expect(container.textContent).not.toContain("Applied ·");
     expect(button("Apply rebase").disabled).toBe(true);
     expect(button("Check in isolated copy").disabled).toBe(false);
     await act(async () => vi.advanceTimersByTime(1000));
@@ -273,7 +271,7 @@ describe("Apply lifecycle", () => {
     await render("reorder");
     await act(async () => button("Check in isolated copy").click());
     await act(async () => button("Apply rebase").click());
-    await act(async () => button("Apply without signing, this once").click());
+    await act(async () => button("Apply unsigned, this once").click());
     expect(calls("rebase:apply")[1]).toEqual(expect.objectContaining({ unsigned: true, approvalToken: "token-wt-1" }));
 
     await render("reorder", nextSelection, { worktreeId: "wt-2" });
@@ -282,14 +280,14 @@ describe("Apply lifecycle", () => {
     await act(async () => button("Apply rebase").click());
     await act(async () => unsigned.resolve(ok({})));
     expect(button("Applying…").disabled).toBe(true);
-    expect(container.textContent).not.toContain("Applied locally");
+    expect(container.textContent).not.toContain("Applied ·");
     await act(async () => vi.advanceTimersByTime(1000));
     expect(mocks.clear).not.toHaveBeenCalled();
 
     await act(async () => current.resolve(ok({})));
     expect(calls("rebase:apply")[2]).toEqual(expect.objectContaining({ worktreeId: "wt-2", approvalToken: "token-wt-2", commits: log.slice(0, 2) }));
     expect(calls("rebase:apply")[2]?.["unsigned"]).toBeUndefined();
-    expect(container.textContent).toContain("Applied locally · 2 commits");
+    expect(container.textContent).toContain("Applied · 2 commits");
     await act(async () => vi.advanceTimersByTime(899));
     expect(mocks.clear).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTime(1));
@@ -316,7 +314,7 @@ describe("Apply lifecycle", () => {
     await render("reorder");
     await act(async () => button("Check in isolated copy").click());
     await act(async () => button("Apply rebase").click());
-    expect(container.textContent).toContain("Applied locally · 3 commits");
+    expect(container.textContent).toContain("Applied · 3 commits");
     await act(async () => vi.advanceTimersByTime(899));
     await render("reorder", nextSelection);
     await act(async () => vi.advanceTimersByTime(1000));

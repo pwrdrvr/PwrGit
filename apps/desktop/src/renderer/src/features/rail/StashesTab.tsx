@@ -160,15 +160,15 @@ export function StashesTab({
       showInfoToast({
         title: "Nothing stashed",
         message: includeUntracked
-          ? "This worktree has no changes to save."
-          : "There are no tracked changes to save. Include untracked files if that is the work you want to stash.",
+          ? "No changes to stash."
+          : "No tracked changes to stash. Untracked files were not included.",
         subject: { worktreeId }
       });
       return;
     }
     showInfoToast({
       title: "Stash created",
-      message: message + " was added to the repository stack.",
+      message,
       subject: { worktreeId }
     });
     setName("");
@@ -197,7 +197,7 @@ export function StashesTab({
             ? "Apply stopped"
             : result.error.code === "stash_applied_not_removed"
               ? "Applied, but the stash was kept"
-              : "Pop stopped — stash kept",
+              : "Pop stopped, stash kept",
         message: result.error.message,
         detail: entry.selector + " " + displayName(entry),
         subject: { worktreeId }
@@ -208,10 +208,8 @@ export function StashesTab({
       title: command === "stash:pop" ? "Stash popped" : "Stash applied",
       message:
         command === "stash:pop"
-          ? displayName(entry) +
-            " was restored here and removed from the repository stack."
-          : displayName(entry) +
-            " was restored here and kept in the repository stack.",
+          ? displayName(entry) + " was restored and dropped."
+          : displayName(entry) + " was restored and kept.",
       subject: { worktreeId }
     });
   };
@@ -222,11 +220,11 @@ export function StashesTab({
     }
     const worktreeId = worktree.id;
     const confirmed = await confirmDialog({
-      title: "Drop repository stash?",
+      title: "Drop stash?",
       message:
-        "Permanently drop “" +
+        "“" +
         displayName(entry) +
-        "”? This entry is shared by every worktree and may be impossible to recover.",
+        "” is shared by every worktree. This can't be undone.",
       confirmLabel: "Drop stash",
       danger: true
     });
@@ -251,7 +249,7 @@ export function StashesTab({
   };
 
   if (worktree === null) {
-    return <div className="rail-empty">Select a worktree to manage stashes.</div>;
+    return <div className="rail-empty">No worktree selected</div>;
   }
 
   // In flight is aria-disabled, never `disabled`: Chromium blurs a control
@@ -263,7 +261,7 @@ export function StashesTab({
     <div className="stashes-tab">
       <div className="stash-create">
         <label className="changes-section__label" htmlFor="stash-name">
-          Name this stash
+          Stash name
         </label>
         <div className="stash-create__row">
           {/* The Changes tab's field box. Bare, `.commit-input` has no border
@@ -302,19 +300,19 @@ export function StashesTab({
       <div className="stash-list">
         <div className="changes-section stash-list__head">
           <span className="changes-section__label">
-            Repository stack · {entries.length}
+            Stashes · {entries.length}
           </span>
           <span className="stash-list__scope">Shared by every worktree</span>
         </div>
         {error !== null ? (
           <div className="stash-empty stash-empty--error" role="alert">
-            Could not read the stash stack. {error}
+            Couldn't read stashes. {error}
           </div>
         ) : loading && entries.length === 0 ? (
-          <div className="stash-empty">Loading stashes…</div>
+          <div className="stash-empty">Loading…</div>
         ) : entries.length === 0 ? (
           <div className="stash-empty">
-            No stashes yet. Ones you create in a terminal appear here too.
+            No stashes
           </div>
         ) : (
           entries.map((entry, index) => {
@@ -380,7 +378,7 @@ export function StashesTab({
                         aria-disabled={inFlight}
                         {...hoverTooltip(
                           tip,
-                          "Restore into " + worktree.branch + " and keep this stash"
+                          "Restore and keep the stash"
                         )}
                       >
                         Apply
@@ -392,9 +390,7 @@ export function StashesTab({
                           tip,
                           duplicate
                             ? DUPLICATE_REASON
-                            : "Restore into " +
-                                worktree.branch +
-                                "; Git drops the stash only if it applies cleanly"
+                            : "Restore, then drop the stash if it applies cleanly"
                         )}
                       >
                         Pop
@@ -417,7 +413,7 @@ export function StashesTab({
                           tip,
                           duplicate
                             ? DUPLICATE_REASON
-                            : "Permanently remove this repository stash"
+                            : "Delete the stash"
                         )}
                       >
                         Drop
@@ -428,8 +424,7 @@ export function StashesTab({
                         className={busyCommand === null ? undefined : "is-hidden"}
                         aria-hidden={busyCommand === null ? undefined : true}
                       >
-                        {duplicate ? "Apply restores" : "Apply and Pop restore"}{" "}
-                        into <code>{worktree.branch}</code>
+                        Restores into <code>{worktree.branch}</code>
                       </span>
                       <span
                         className={busyCommand === null ? "is-hidden" : undefined}
@@ -443,7 +438,7 @@ export function StashesTab({
 
                     {duplicate && (
                       <div className="stash-details__duplicate" role="note">
-                        This stash is listed{" "}
+                        Listed{" "}
                         {entry.occurrenceCount === 2
                           ? "twice"
                           : entry.occurrenceCount + " times"}
@@ -453,15 +448,13 @@ export function StashesTab({
                             .filter((other) => other.hash === entry.hash)
                             .map((other) => other.selector)
                         )}
-                        . Apply works as usual. Pop and Drop stay off until
-                        one copy is left, because PwrGit can’t be sure which
-                        copy it would remove. Remove one with{" "}
-                        <code>git stash drop</code>.
+                        . Pop and Drop are off until one copy is left. Remove
+                        one with <code>git stash drop</code>.
                       </div>
                     )}
 
                     {details?.kind === "loading" ? (
-                      <div className="stash-details__status">Loading files…</div>
+                      <div className="stash-details__status">Loading…</div>
                     ) : details?.kind === "error" ? (
                       <div className="stash-details__status stash-details__status--error">
                         {details.message}
@@ -481,7 +474,7 @@ export function StashesTab({
                         <div className="stash-files">
                           {details.value.files.map((file) => (
                             <div className="stash-file" key={file.path}>
-                              <span className="file-path" title={file.path}>
+                              <span className="file-path" {...hoverTooltip(tip, file.path)}>
                                 {file.path}
                               </span>
                               {file.additions === null ? (

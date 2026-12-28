@@ -80,14 +80,14 @@ export function useStackOperation(
     const title = applied.plan.action.kind === "restack" ?
       `Restacked ${count} ${count === 1 ? "branch" : "branches"}` : "Stack updated";
     showInfoToast({
-      title, message: applied.checkoutWarning ?? "Local changes applied",
+      title, message: applied.checkoutWarning ?? "Nothing was pushed.",
       subject: { repoId },
       action: {
         label: "Undo", run: () => void dispatch("stack:undo", { repoId, profileId, operationId: applied.operationId })
           .then(result => {
             if (result.ok) {
               if (stillSelected() || active.current === JSON.stringify([profileId, repoId, applied.stack?.id])) setStage(IDLE);
-              showInfoToast({ title: "Stack operation undone", message: "Previous branch tips restored", subject: { repoId } });
+              showInfoToast({ title: "Stack operation undone", message: "Previous branch tips restored.", subject: { repoId } });
             } else showErrorToast({ title: "Could not undo stack operation", message: result.error.message, subject: { repoId } });
           }),
       },
@@ -155,7 +155,7 @@ export function useStackOperation(
     try {
       const result = await dispatch("stack:recover", { repoId, profileId });
       if (!result.ok && stillSelected()) setError(result.error.message);
-      if (result.ok) showInfoToast({ title: "Interrupted stack operation recovered", message: "Local stack state refreshed", subject: { repoId } });
+      if (result.ok) showInfoToast({ title: "Stack recovered", message: "Cleared an interrupted operation.", subject: { repoId } });
     } finally { if (stillSelected()) setPending(null); }
   };
 

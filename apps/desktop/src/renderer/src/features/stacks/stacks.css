@@ -181,7 +181,6 @@
 .stack-tally-card__list li[data-mark="on"] .stack-tally-card__n { color: var(--text-secondary); }
 .stack-tally-card__list li[data-mark="dim"] { color: var(--text-subtle); }
 .stack-tally-card__list li[data-mark="dim"] .stack-node-wrap { opacity: .45; }
-.stack-tally-card__foot { margin: 6px 0 0; padding-top: 6px; border-top: 1px solid var(--border-subtle); color: var(--text-muted); font: 500 10px/1.3 var(--font-sans); }
 
 /* 3b and 9b: wherever a stacked PR's chip is drawn without a rail beside it,
    its position follows as a StackPositionChip (`.stack-position`), keyed by
@@ -255,7 +254,7 @@
 }
 .stack-button { padding: 4px 9px; border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--bg-panel-elevated); color: var(--text-primary); }
 .stack-button:hover { border-color: var(--border-strong); }
-.stack-view__header .stack-button, .stack-rail__facts .stack-button {
+.stack-view__header .stack-button, .stack-rail__facts .stack-button, .stack-plan .stack-button {
   height: 26px;
   padding-block: 0;
   font: 600 11px/1 var(--font-sans);
@@ -352,9 +351,9 @@
   .stack-card__scanner, .stack-card.is-fresh::before { animation: none; }
 }
 
-.stack-plan__body { padding: 12px; overflow: auto; overflow-wrap: anywhere; }
-.stack-plan__body h2 { margin: 0 0 10px; font-size: 14px; }
-.stack-plan__body h3 { margin: 12px 0 6px; font-size: 12px; }
+.stack-plan__body { flex: 1; min-height: 0; padding: 12px; overflow: auto; overflow-wrap: anywhere; font: 400 11px/1.45 var(--font-sans); }
+.stack-plan__body h2 { margin: 0 0 6px; font: 600 12px/1.35 var(--font-sans); }
+.stack-plan__body h3 { margin: 12px 0 4px; color: var(--text-secondary); font: 600 11px/1.35 var(--font-sans); }
 .stack-plan__body p { margin: 6px 0; color: var(--text-secondary); }
 .stack-plan__steps, .stack-plan__refs { padding: 0; margin: 0; list-style: none; }
 .stack-plan__steps > li {
@@ -367,11 +366,14 @@
 .stack-plan__steps > li > div { display: grid; gap: 4px; }
 .stack-plan__steps li span { color: var(--text-secondary); }
 .stack-plan__steps li ul { margin: 0; padding-inline-start: 16px; }
-.stack-plan__steps .stack-plan__step-state { color: var(--status-ok); font-family: var(--font-mono); }
+.stack-plan__steps .stack-plan__step-state { color: var(--text-muted); font-family: var(--font-mono); }
+.stack-plan__steps[data-applied="true"] .stack-plan__step-state { color: var(--status-ok); }
 .stack-plan__steps [data-conflict="true"] .stack-plan__step-state, .stack-plan__conflict { color: var(--status-warning); }
 .stack-plan__refs li { display: grid; gap: 2px; padding-block: 4px; }
 .stack-plan__refs li span { color: var(--text-muted); font-family: var(--font-mono); }
-.stack-plan__pause, .stack-plan__actions { margin-top: 12px; }
+.stack-plan__pause { display: grid; justify-items: start; gap: 8px; margin-top: 12px; }
+.stack-plan__pause p { margin: 0; }
+.stack-plan__actions { flex: none; justify-content: flex-end; min-height: 47px; padding: 10px 12px; border-top: 1px solid var(--border-subtle); }
 
 
 .stack-health-badge[data-stack-state="passing"] { color: var(--success-text); }

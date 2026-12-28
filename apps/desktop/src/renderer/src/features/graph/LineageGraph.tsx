@@ -1312,20 +1312,11 @@ export function LineageGraph({
   const shown = data?.shownBranches.length ?? 0;
   const matched = data?.matchedBranches ?? shown;
   const hidden = data?.hiddenBranches ?? 0;
-  const countLabel =
-    scope === "active"
-      ? `${shown}${matched > shown ? ` of ${matched}` : ""} active branch${
-          matched === 1 ? "" : "es"
-        }`
-      : `${shown}${matched > shown ? ` of ${matched}` : ""} branch${
-          matched === 1 ? "" : "es"
-        } in flight`;
   // The toolbar's narrower wordings (see TOOLBAR_FIT_STEPS). Each keeps the
-  // number; the full sentence stays in the DOM and in the tooltip.
-  const countMid =
-    scope === "active"
-      ? `${shown}${matched > shown ? ` of ${matched}` : ""} active`
-      : `${shown}${matched > shown ? ` of ${matched}` : ""} in flight`;
+  // number; the full count stays in the DOM. Which branches it counts is the
+  // toggle's to say.
+  const countMid = `${shown}${matched > shown ? ` of ${matched}` : ""}`;
+  const countLabel = `${countMid} branch${matched === 1 ? "" : "es"}`;
   const countShort = `${shown}`;
 
   // The branch navigator could not be closed from the keyboard at all before
@@ -1353,7 +1344,7 @@ export function LineageGraph({
             className="graph-branches"
             aria-haspopup="menu"
             aria-expanded={branchesOpen}
-            {...hoverTooltip(tip, "Branches drawn in this graph — click one to jump to its tip")}
+            {...hoverTooltip(tip, branchesOpen ? undefined : "Branches in this graph")}
             onClick={() => setBranchesOpen((v) => !v)}
             data-mid={countMid}
             data-short={countShort}
@@ -1389,14 +1380,14 @@ export function LineageGraph({
                          as the card. */
                       aria-label={
                         vm === undefined
-                          ? `${name} — unavailable, its tip is outside the loaded window`
+                          ? `${name}, unavailable: tip not loaded`
                           : undefined
                       }
                       {...hoverTooltip(
                         tip,
                         vm === undefined
-                          ? "Tip is outside the loaded window"
-                          : `Jump to ${name}`
+                          ? "Tip not loaded"
+                          : undefined
                       )}
                       onClick={() => {
                         if (tipHash !== undefined) {
@@ -1429,8 +1420,7 @@ export function LineageGraph({
                 )}
                 {matched > shown && (
                   <div className="branch-pop__more">
-                    +{matched - shown} more not drawn — showing the {shown} most
-                    recent
+                    Showing the {shown} most recent of {matched}
                   </div>
                 )}
               </div>
@@ -1440,29 +1430,25 @@ export function LineageGraph({
         {head !== "" && (
           <button
             className="graph-locate"
-            aria-label="You are here"
+            aria-label="Go to HEAD"
             onClick={() => {
               locateHash(head);
               requestSidebarWorktreeReveal(repoId, worktreeId);
             }}
             {...hoverTooltip(
               tip,
-              "Scroll to this worktree's HEAD commit, and to its row in the sidebar"
+              "Go to HEAD"
             )}
           >
             <LocateGlyph />
-            <span className="fit-text">You are here</span>
+            <span className="fit-text">Go to HEAD</span>
           </button>
         )}
         <button
           className={`only-me${scope === "active" ? " is-on" : ""}`}
-          data-short={scope === "active" ? "Active" : "All"}
-          {...hoverTooltip(
-            tip,
-            scope === "active"
-              ? "Showing your active, unmerged branches. Click to show all branches."
-              : "Showing all branches. Click to show only active ones."
-          )}
+          data-short="Active"
+          aria-pressed={scope === "active"}
+          {...hoverTooltip(tip, "Hide merged and inactive branches")}
           onClick={() => {
             scopeTouchedRef.current = true;
             setScope((s) => (s === "active" ? "all" : "active"));
@@ -1470,7 +1456,7 @@ export function LineageGraph({
         >
           <span className="only-me__dot" />
           <span className="fit-text">
-            {scope === "active" ? "Active" : "All branches"}
+            Active only
           </span>
         </button>
         <span ref={toolbarFitEndRef} className="graph-toolbar__fit-end" aria-hidden="true" />
@@ -1480,7 +1466,6 @@ export function LineageGraph({
         <div
           className="lane-scrollbar"
           ref={laneBarRef}
-          {...hoverTooltip(tip, "Scroll the lane gutter — commits stay put")}
           style={{
             width: gutterW,
             "--lane-track-width": `${prLandingLayout.laneCount * LANE_W}px`,
@@ -1529,8 +1514,8 @@ export function LineageGraph({
               : loading
               ? "Loading history…"
               : scope === "active"
-                ? "No active branches — you're all caught up."
-                : "No commits."}
+                ? "No active branches"
+                : "No commits"}
           </div>
         )}
 
@@ -1548,8 +1533,7 @@ export function LineageGraph({
 
         {scope === "active" && hidden > 0 && (
           <div className="graph-hidden-note">
-            {hidden} more branch{hidden === 1 ? "" : "es"} hidden (merged or
-            inactive).{" "}
+            {hidden} merged or inactive {hidden === 1 ? "branch" : "branches"} hidden.{" "}
             <button onClick={() => setScope("all")}>Show all branches</button>
           </div>
         )}

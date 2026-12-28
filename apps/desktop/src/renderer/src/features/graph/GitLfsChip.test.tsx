@@ -98,18 +98,17 @@ describe("GitLfsChip", () => {
 
     const ready = chip();
     expect(ready?.classList.contains("lfs-chip--ok")).toBe(true);
-    expect(await hoverCard(ready)).toContain("git-lfs/3.7.1 is available");
+    expect(await hoverCard(ready)).toContain("git-lfs/3.7.1 is installed and configured");
     // The card is pointer- and focus-only; the same sentence is mirrored for
     // the accessibility tree.
     expect(ready?.querySelector(".a11y-sr-only")?.textContent).toContain(
-      "git-lfs/3.7.1 is available"
+      "git-lfs/3.7.1 is installed and configured"
     );
     expect(toast.showInfoToast).toHaveBeenCalledExactlyOnceWith({
       key: KEY,
       title: "Git LFS ready",
       message:
-        "proj stores large files with Git LFS. git-lfs/3.7.1 is available " +
-        "to PwrGit and the Git LFS filters are configured.",
+        "proj uses Git LFS. git-lfs/3.7.1 is installed and configured.",
       subject: { repoId: "repo-1" }
     });
     expect(toast.showErrorToast).not.toHaveBeenCalled();
@@ -148,15 +147,14 @@ describe("GitLfsChip", () => {
     const broken = chip();
     expect(broken?.tagName).toBe("BUTTON");
     expect(broken?.classList.contains("lfs-chip--broken")).toBe(true);
-    expect(await hoverCard(broken)).toContain("PwrGit cannot run Git LFS");
+    expect(await hoverCard(broken)).toContain("can't be run");
     expect(toast.showErrorToast).toHaveBeenCalledExactlyOnceWith({
       key: KEY,
       sticky: true,
       showLogsAction: false,
       title: "Git LFS setup needed",
       message: expect.stringContaining(
-        "proj stores large files with Git LFS, but PwrGit cannot run Git " +
-          "LFS and the Git LFS filters are not configured."
+        "proj uses Git LFS, but it can't be run and its filters aren't configured."
       ),
       detail: setupCommands("darwin"),
       copyText: setupCommands("darwin"),
@@ -175,7 +173,7 @@ describe("GitLfsChip", () => {
     expect(toast.showErrorToast).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         message: expect.stringContaining(
-          "but the Git LFS filters are not configured"
+          "but its filters aren't configured"
         ),
         detail: setupCommands("darwin"),
         copyText: expect.stringContaining("brew install git-lfs")

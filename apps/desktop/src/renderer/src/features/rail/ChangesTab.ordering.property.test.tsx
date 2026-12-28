@@ -152,7 +152,7 @@ describe("ChangesTab async ordering and equivalence properties", () => {
               newestList(ok(emptyChanges()));
               newestIgnored(ok(emptyIgnored()));
             });
-            expect(container.textContent).toContain("Worktree is clean.");
+            expect(container.textContent).toContain("No changes");
 
             // Every older in-flight reply resolves late with stale dirty files.
             while (listResolvers.length > 0) {
@@ -176,7 +176,7 @@ describe("ChangesTab async ordering and equivalence properties", () => {
                   })
                 );
               });
-              expect(container.textContent).toContain("Worktree is clean.");
+              expect(container.textContent).toContain("No changes");
               for (const file of uniqueStale) {
                 expect(container.textContent).not.toContain(file);
               }

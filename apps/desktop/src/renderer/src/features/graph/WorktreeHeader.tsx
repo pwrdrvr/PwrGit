@@ -32,6 +32,7 @@ import type {
   WorktreeState
 } from "@pwrgit/shared";
 import { dispatch, subscribe } from "../../lib/pwrgit";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { ChevronGlyph } from "../../lib/ChevronGlyph";
 import { ModalPortal } from "../../lib/ModalPortal";
 import { PullGlyph } from "../../lib/PullGlyph";
@@ -206,48 +207,45 @@ function chipExplanation(
 ): string | undefined {
   const source = fork?.source ?? null;
   if (source !== null && source.behind > 0) {
+    const own = source.ahead > 0 ? `, ${source.ahead} ahead of` : "";
+    // Without the forge's word for it, the source is a guess; say so.
     const who =
       source.parent === undefined
-        ? `${source.remote} is the remote PwrGit takes to be this fork's source.`
-        : `${source.remote} is ${source.parent}, the repository this fork came from.`;
-    const own =
-      source.ahead > 0
-        ? ` ${branch} also has ${commits(source.ahead)} ${source.label} doesn't.`
-        : "";
+        ? `. ${source.remote} is assumed to be this fork's source.`
+        : ` (${source.parent}).`;
     const tracked = fork?.tracked ?? null;
     const trackedLine =
       tracked === null
         ? ""
         : tracked.ahead === 0 && tracked.behind === 0
-          ? ` ${tracked.label}, your fork, matches ${branch}.`
-          : ` ${tracked.label}, your fork: ↓${tracked.behind} ↑${tracked.ahead}.`;
-    return `${who} ${branch} is ${commits(source.behind)} behind ${source.label}.${own}${trackedLine}`;
+          ? ` Your fork matches ${branch}.`
+          : ` Your fork: ↓${tracked.behind} ↑${tracked.ahead}.`;
+    return `${branch} is ${commits(source.behind)} behind${own} ${source.label}${who}${trackedLine}`;
   }
   if (state === null) return undefined;
   if (!state.hasUpstream && landed !== null) {
     const kind = landed.forge ?? ASSUMED_FORGE_KIND;
     const name = `${changeRequestNoun(kind)} ${changeRequestSigil(kind)}${landed.number}`;
     if (state.ahead === 0) {
-      return `${branch} is ${name}'s head, which was merged. ${branch} has no upstream configured.`;
+      return `Merged in ${name}. No upstream.`;
     }
-    return state.ahead === 1
-      ? `This commit is ${name}'s head, which was merged. Its remote branch is gone, so no remote branch holds it.`
-      : `These ${commits(state.ahead)} are ${name}'s head, which was merged. Its remote branch is gone, so no remote branch holds them.`;
+    return `${commits(state.ahead)} merged in ${name}. The remote branch is gone.`;
   }
   if (!state.hasUpstream) {
     const local = state.ahead > 0
-      ? `${commits(state.ahead)} not on fetched remote branches. ` : "";
-    return `${local}${branch} has no upstream configured — Push chooses a remote and sets tracking`;
+      ? `${commits(state.ahead)} not on a fetched remote branch. ` : "";
+    return `${local}Push asks where to publish ${branch}.`;
   }
   if (state.behind > 0) {
-    return `${commits(state.behind)} to pull from the branch ${branch} tracks` +
-      (state.ahead > 0 ? `, and ${commits(state.ahead)} to push` : "");
+    return `${commits(state.behind)} to pull` +
+      (state.ahead > 0 ? `, ${state.ahead} to push` : "");
   }
   if (state.ahead > 0) return `${commits(state.ahead)} to push`;
   if (state.upstreamGone === true) {
-    return `The remote branch ${branch} tracked was deleted, usually because the work landed`;
+    return `The remote branch ${branch} tracked was deleted`;
   }
-  return `${branch} matches the branch it tracks`;
+  // The chip already says it.
+  return undefined;
 }
 
 /**
@@ -278,7 +276,7 @@ function defaultBranchDrift(
   const defaultBranch = s.defaultBranch || "default branch";
   return {
     text: `${defaultBranch} +${s.behindDefault}`,
-    title: `${defaultBranch} has ${s.behindDefault} commits not in ${s.branch}; this is not commits available to pull`
+    title: `${defaultBranch} has ${s.behindDefault} commits not in ${s.branch}. Pull doesn't bring them in.`
   };
 }
 
@@ -414,8 +412,7 @@ function pullMenuRows(
   const ownProject = movedOn.answer === "tracked";
   const stops = (
     <>
-      <code>{branch}</code> has commits of its own, so this stops for the
-      rebase review.
+      Stops for the rebase review.
     </>
   );
   const syncTargets = source.syncTargets;
@@ -461,8 +458,8 @@ function pullMenuRows(
       ? (
           <>
             Fast-forward <code>{branch}</code>
-            {source.behind > 0 ? ` ${commits(source.behind)}` : ""}, then push{" "}
-            {source.behind > 0 ? "them " : ""}to your fork.
+            {source.behind > 0 ? ` ${commits(source.behind)}` : ""}, then push to
+            your fork.
           </>
         )
       : listed
@@ -470,13 +467,12 @@ function pullMenuRows(
           ? (
               <>
                 Fast-forward <code>{branch}</code> {commits(source.behind)}, then
-                push them to each {targetWord} checked below.
+                push to the {targetWord}s checked below.
               </>
             )
           : (
               <>
-                <code>{branch}</code> already has <code>{source.label}</code>; push
-                it to each {targetWord} checked below.
+                Nothing to pull. Push to the {targetWord}s checked below.
               </>
             )
       : enabledRemotes.length === 0
@@ -484,13 +480,13 @@ function pullMenuRows(
             <>
               Fast-forward <code>{branch}</code>
               {source.behind > 0 ? ` ${commits(source.behind)}` : ""}. No {targetWord}{" "}
-              remotes are enabled for push.
+              is enabled for push.
             </>
           )
         : source.behind === 0 && behindEnabledTargets.length > 0
           ? (
               <>
-                Push synced commits to{" "}
+                Nothing to pull. Push to{" "}
                 {andList(behindEnabledTargets.map((target) => target.remote))}.
               </>
             )
@@ -498,7 +494,7 @@ function pullMenuRows(
               <>
                 Fast-forward <code>{branch}</code>
                 {source.behind > 0 ? ` ${commits(source.behind)}` : ""}, then
-                push {source.behind > 0 ? "them " : ""}to{" "}
+                push to{" "}
                 {andList(enabledRemotes)}.
               </>
             );
@@ -542,11 +538,11 @@ function pullMenuRows(
         stops
       ) : mirror ? (
         <>
-          Fast-forward <code>{branch}</code>. Mirrors wait for the next sync.
+          Fast-forward <code>{branch}</code>. Nothing is pushed.
         </>
       ) : (
         <>
-          Fast-forward <code>{branch}</code>. Your fork waits until you push.
+          Fast-forward <code>{branch}</code>. Nothing is pushed.
         </>
       ),
       onSelect: () => on.pick("source")
@@ -569,8 +565,8 @@ function pullMenuRows(
       ),
       detail:
         trackedBehind > 0
-          ? `Your fork's own tip. ${commits(trackedBehind)} to bring in.`
-          : "Your fork's own tip.",
+          ? `${commits(trackedBehind)} to pull.`
+          : "Nothing to pull.",
       onSelect: () => on.pick("tracked")
     }
   ];
@@ -587,10 +583,10 @@ function pullMenuRows(
     return {
       note: (
         <>
-          Watching <code>{source.label}</code> ·{" "}
+          <code>{source.label}</code>{" "}
           {source.behind > 0
-            ? `${repos.original} has ${commits(source.behind)} ${branch} doesn't`
-            : `nothing new on ${repos.original}`}
+            ? `has ${commits(source.behind)} ${branch} doesn't`
+            : "has nothing new"}
         </>
       ),
       actions: [],
@@ -604,8 +600,8 @@ function pullMenuRows(
     return {
       note: (
         <>
-          {repos.fork} has moved on from {repos.original}, so Pull reads{" "}
-          <code>{tracked.label}</code> for now. Pick one below to decide.
+          {repos.fork} has moved on from {repos.original}. Pull uses{" "}
+          <code>{tracked.label}</code> until you pick one.
         </>
       ),
       actions: [],
@@ -631,8 +627,8 @@ function pullMenuRows(
         ),
         detail: pushes ? (
           <>
-            Keeps your {commits(source.ahead)} on top, then pushes the result
-            to <code>{tracked.label}</code>, replacing what it holds.
+            Keeps your {commits(source.ahead)} on top, then force-pushes to{" "}
+            <code>{tracked.label}</code>.
           </>
         ) : (
           <>Keeps your {commits(source.ahead)} on top.</>
@@ -648,8 +644,7 @@ function pullMenuRows(
         ),
         detail: (
           <>
-            Your {commits(source.ahead)} leave <code>{branch}</code>. Opens the
-            reset review with the source selected.
+            Your {commits(source.ahead)} leave <code>{branch}</code>.
           </>
         ),
         onSelect: on.reset
@@ -663,12 +658,12 @@ function pullMenuRows(
 function pullTitle(choice: PullChoice, fork: ForkChoice | null): string {
   if (fork === null || choice === "tracked") {
     return fork === null
-      ? "Pull · fetch + fast-forward"
-      : `Pull ${fork.tracked.label} · fetch + fast-forward`;
+      ? "Pull · fetch and fast-forward"
+      : `Pull ${fork.tracked.label} · fetch and fast-forward`;
   }
   const { branch, source, tracked } = fork;
   if (hasOwnCommits(fork)) {
-    return `Pull · ${branch} has ${commits(source.ahead)} ${source.label} doesn't, so this stops for a rebase review`;
+    return `Pull · stops for a rebase review: ${branch} has ${commits(source.ahead)} ${source.label} doesn't`;
   }
   if (choice === "sync" && source.syncTargets !== undefined) {
     const enabled = source.syncTargets.filter((target) => target.enabled);
@@ -679,7 +674,7 @@ function pullTitle(choice: PullChoice, fork: ForkChoice | null): string {
   }
   return choice === "sync"
     ? `Pull · fast-forward ${branch} to ${source.label}, then push to ${tracked.label}`
-    : `Pull · fast-forward ${branch} to ${source.label}; ${tracked.label} waits for Push`;
+    : `Pull · fast-forward ${branch} to ${source.label}`;
 }
 
 /**
@@ -732,11 +727,11 @@ function forkSyncReceipt(
     }
     for (const entry of failed) {
       parts.push(
-        `pushing ${entry.remote}/${entry.branch} failed — ${entry.message.split("\n")[0]}`
+        `pushing ${entry.remote}/${entry.branch} failed: ${entry.message.split("\n")[0]}`
       );
     }
     for (const entry of fetchFailed) {
-      parts.push(`fetching ${entry.remote} failed — ${entry.message.split("\n")[0]}`);
+      parts.push(`fetching ${entry.remote} failed: ${entry.message.split("\n")[0]}`);
     }
     if (stopped !== undefined) parts.push(`sync stopped at ${stopped.remote}/${stopped.branch}`);
     if (
@@ -767,7 +762,7 @@ function forkSyncReceipt(
     if (failed.length > 0) {
       flash = { text: "synced · push failed", tone: "warn" };
     } else if (fetchFailed.length > 0) {
-      flash = { text: "synced · sibling fetch failed", tone: "warn" };
+      flash = { text: "synced · one fetch failed", tone: "warn" };
     } else if (standingDiverged) {
       flash = {
         text: pushed.length > 0 ? `synced · ${diverged.length} not pushed` : "pulled · not pushed",
@@ -812,9 +807,9 @@ function forkSyncReceipt(
     summary = `${moved} · ${push.remote}/${push.branch} has ${commits(push.overwrites)} ${outcome.source} doesn't, so it was not pushed`;
   } else if (push.outcome === "failed") {
     pushFailed = true;
-    summary = `${moved}, but pushing ${push.remote}/${push.branch} failed — ${push.message.split("\n")[0]}`;
+    summary = `${moved}, but pushing ${push.remote}/${push.branch} failed: ${push.message.split("\n")[0]}`;
   } else if (push.outcome === "fetch_failed") {
-    summary = `${moved} · fetching ${push.remote} failed — ${push.message.split("\n")[0]}`;
+    summary = `${moved} · fetching ${push.remote} failed: ${push.message.split("\n")[0]}`;
   } else if (push.outcome === "stopped") {
     summary = `${moved} · sync stopped at ${push.remote}/${push.branch}`;
   } else if (push.outcome === "skipped") {
@@ -830,7 +825,7 @@ function forkSyncReceipt(
   summary += restored;
   let flash: Chip = { text: `synced with ${outcome.source}`, tone: "ok" };
   if (pushFailed) flash = { text: "synced · push failed", tone: "warn" };
-  else if (push.outcome === "fetch_failed") flash = { text: "synced · sibling fetch failed", tone: "warn" };
+  else if (push.outcome === "fetch_failed") flash = { text: "synced · one fetch failed", tone: "warn" };
   else if (notPushed) flash = { text: "pulled · not pushed", tone: "warn" };
   else if (push.outcome === "stopped") flash = { text: "sync stopped", tone: "muted" };
   else if (push.outcome === "skipped") flash = { text: `pulled ${outcome.source}`, tone: "ok" };
@@ -881,7 +876,7 @@ function showTrackingReceipt(
   showInfoToast({
     key: FORK_TRACKING_RECEIPT,
     title: done.target.remote === "origin" ? "Now using your fork" : "Now using another fork",
-    message: `${done.branch} pulls from and pushes to ${done.target.nameWithOwner}. Sync in the Pull menu still brings in ${done.parent}.`,
+    message: `${done.branch} pulls from and pushes to ${done.target.nameWithOwner}.`,
     ...(push === null ? {} : { action: { label: "Push", run: push } })
   });
 }
@@ -1217,7 +1212,7 @@ export function WorktreeHeader({
       onCard &&
       status.settle({
         status: "error",
-        summary: `${kind} failed — ${firstLine}`,
+        summary: `${kind} failed: ${firstLine}`,
         detail,
         ...(error.detail === undefined ? {} : { gitOutput: error.detail })
       });
@@ -1397,7 +1392,7 @@ export function WorktreeHeader({
         // away in four seconds is the wrong shape for that.
         status.settle({
           status: "error",
-          summary: `Pulled — your stashed changes came back with conflicts${recoveryStash === undefined ? "" : " · recovery stash kept in Stashes"}`
+          summary: `Pulled. Your stashed changes came back with conflicts${recoveryStash === undefined ? "" : " · recovery stash kept in Stashes"}`
         });
       } else if (result.value.trackingWarning) {
         showFlash({ text: "pulled · check watched branches", tone: "warn" }, 4000);
@@ -1640,7 +1635,7 @@ export function WorktreeHeader({
       showFlash({ text: "rebased · push failed", tone: "warn" }, 4000);
       showErrorToast({
         title: "Push failed",
-        message: `Rebased ${divergence.branch} onto ${divergence.upstream}, but pushing ${push.remote}/${push.branch} failed — ${push.message.split("\n")[0]}`,
+        message: `Rebased ${divergence.branch} onto ${divergence.upstream}, but pushing ${push.remote}/${push.branch} failed: ${push.message.split("\n")[0]}`,
         detail: push.message,
         subject: { repoId: repo.id }
       });
@@ -1762,7 +1757,9 @@ export function WorktreeHeader({
   // started somewhere else against the same checkout (the sidebar, a second
   // window). Either one makes the matching button busy.
   const running: Busy = busy ?? activity?.kind ?? null;
-  const IDLE_LABEL = {
+  /** The buttons' own busy words. Fixed, so a phase never resizes a button; the
+   *  phase is the chip's to say. */
+  const WORKING = {
     fetch: "Fetching…",
     pull: "Pulling…",
     push: "Pushing…"
@@ -1773,7 +1770,7 @@ export function WorktreeHeader({
   const busyLabel = (kind: Exclude<Busy, null>): string =>
     activity !== null && activity.kind === kind
       ? `${remoteActivityPhaseLabel(activity.phase)}…`
-      : IDLE_LABEL[kind];
+      : WORKING[kind];
   // The live read is keyed to this checkout already (useForkStatus answers
   // undefined until it has read this one), so there is no stale-selection
   // case to guard.
@@ -1998,7 +1995,7 @@ export function WorktreeHeader({
       : forkDrift.behind > 0
         ? {
             text: `${forkDrift.label} +${forkDrift.behind}`,
-            title: `${forkDrift.label} has ${commits(forkDrift.behind)} not in ${forkStatus?.branch ?? worktree.branch}; it is where this branch's pull request lands, not commits available to pull`
+            title: `${forkDrift.label} has ${commits(forkDrift.behind)} not in ${forkStatus?.branch ?? worktree.branch}. Pull doesn't bring them in.`
           }
         : null;
   // Sync catches the branch up with everything it is behind. Once the source
@@ -2142,10 +2139,8 @@ export function WorktreeHeader({
     return (
       <div className="pull-moved-on" role="group" aria-label="Your fork has moved on">
         <p className="pull-moved-on__text">
-          <b>{names.fork}</b> has moved on from <b>{names.original}</b>.{" "}
-          <code>{fork.tracked.label}</code> has {commits(ahead)}{" "}
-          <code>{fork.source.label}</code> doesn't, and there is nothing new
-          there to bring in.
+          <b>{names.fork}</b> has {commits(ahead)} <b>{names.original}</b>{" "}
+          doesn't, and there is nothing new to pull from it.
         </p>
         <div className="remote-activity__actions pull-moved-on__actions">
           <button
@@ -2169,10 +2164,9 @@ export function WorktreeHeader({
           <label className="pull-moved-on__gh">
             <input type="checkbox" ref={pointGhBox} defaultChecked />
             <span>
-              Also make <code>gh</code> open pull requests on{" "}
-              <b>{ghMismatch.intended.repository}</b>. It targets{" "}
-              <b>{ghMismatch.current ?? "a repository it cannot read"}</b> now.
-              Writes <code>gh repo set-default</code>’s setting to this clone’s Git config.
+              Open <code>gh</code> pull requests on{" "}
+              <b>{ghMismatch.intended.repository}</b>
+              {ghMismatch.current === null ? "" : <>, not <b>{ghMismatch.current}</b></>}
             </span>
           </label>
         )}
@@ -2181,14 +2175,9 @@ export function WorktreeHeader({
         <label className="pull-moved-on__gh pull-moved-on__tags">
           <input type="checkbox" ref={stopTagsBox} defaultChecked />
           <span>
-            Also stop taking <b>{names.original}</b>’s tags. Hides those already here and fetches{" "}
-            <code>{fork.source.remote}</code> without tags (<code>tagOpt --no-tags</code>). Change it on the
-            remote any time.
+            Hide and stop fetching <b>{names.original}</b>’s tags
           </span>
         </label>
-        <p className="pull-moved-on__cap">
-          Remembered for {repo.name}. Change it in the Pull menu.
-        </p>
       </div>
     );
   };
@@ -2204,7 +2193,7 @@ export function WorktreeHeader({
     setPullChoice(next);
     writePullChoice(repo.id, next);
     // A pick from the menu of a moved-on fork answers the question too, and
-    // is how an earlier answer is changed ("Change it in the Pull menu").
+    // is how an earlier answer is changed.
     if (movedOn || movedOnAnswer !== null) {
       const answer: MovedOnAnswer = next === "tracked" ? "tracked" : "sync";
       writeMovedOnAnswer(repo.id, answer, forkChoice?.tracked.remote);
@@ -2259,14 +2248,14 @@ export function WorktreeHeader({
             <ForkRouteLine branch={trackingRepair.branch}
               original={repo.identity?.parent?.nameWithOwner ?? trackingRepair.upstream} />
             <br />
-            {trackingRepair.branch} pulls from and pushes to the original, not your fork.
+            {trackingRepair.branch} pulls from and pushes to the original.
           </>,
           actions: [{
             key: "repair-tracking",
             title: <>Use your fork for <code>{trackingRepair.branch}</code>…</>,
             detail: repo.identity === undefined
-              ? "Pull and push through your fork. Shows what changes first."
-              : `Pull and push through ${repo.identity.nameWithOwner}. Shows what changes first.`,
+              ? "Pull and push through your fork."
+              : `Pull and push through ${repo.identity.nameWithOwner}.`,
             onSelect: () => setForkPrompt({ tracking: { from: "pull" } })
           }],
           choices: []
@@ -2316,7 +2305,7 @@ export function WorktreeHeader({
           repoName={repo.name}
           onComplete={(summary) => showFlash({ text: summary, tone: "ok" }, 2600)}
         />
-        {(repositorySetup?.hooks.active.length ?? 0) > 0 && <button type="button" className="discovery-hooks-chip" title={`${repositorySetup?.hooks.displayDirectory} · ${repositorySetup?.hooks.worktreeCount} worktrees`} onClick={() => onOpenSetup?.()}>hooks {repositorySetup?.hooks.active.length}</button>}
+        {(repositorySetup?.hooks.active.length ?? 0) > 0 && <button type="button" className="discovery-hooks-chip" {...hoverTooltip(tip, `${repositorySetup?.hooks.displayDirectory} · ${repositorySetup?.hooks.worktreeCount} worktrees`)} onClick={() => onOpenSetup?.()}>hooks {repositorySetup?.hooks.active.length}</button>}
         {/* A bare `gh pr create` here would pick a repository by remote NAME
             (`upstream` first), or the user told PwrGit the fork moved on and
             gh still targets the original. A repo fact like the hooks chip. */}
@@ -2325,7 +2314,7 @@ export function WorktreeHeader({
             type="button"
             className="discovery-gh-chip"
             aria-label={`GitHub CLI default repository: ${ghNotice.text}`}
-            {...hoverTooltip(tip, `${ghNotice.text} Click for details.`)}
+            {...hoverTooltip(tip, ghNotice.text)}
             onClick={() => onOpenSetup?.("gh")}
           >
             gh default
@@ -2380,9 +2369,9 @@ export function WorktreeHeader({
               ? hoverTooltip(
                   tip,
                   remoteUnverified && !checkingRemote
-                    ? "The network could not confirm the remote branch. PwrGit will retry quietly."
+                    ? "Couldn't reach the remote"
                     : remoteUnverified
-                      ? "Checking the remote branch for new commits."
+                      ? undefined
                       : rawLocalChip.text === "up to date" && siblingBehind.length > 0
                         ? siblingBehind
                             .map(
@@ -2390,7 +2379,7 @@ export function WorktreeHeader({
                                 `${target.remote}/${target.branch}${target.nameWithOwner === undefined ? "" : ` (${target.nameWithOwner})`} is ${commits(target.pushBack.adds)} behind ${forkChoice?.source.label ?? "upstream"}`
                             )
                             .join(". ") +
-                          ". Pull (Sync) will fast-forward it."
+                          ". Pull updates it."
                         : chipExplanation(
                           state?.worktreeId === worktree.id ? state : null,
                           forkStatus ??
@@ -2446,7 +2435,7 @@ export function WorktreeHeader({
                 onFetch();
               }}
               aria-disabled={running !== null}
-              aria-label={running === "fetch" ? busyLabel("fetch") : "Fetch"}
+              aria-label={running === "fetch" ? WORKING.fetch : "Fetch"}
               aria-busy={running === "fetch"}
               /* The tooltip comes from buttonTriggers: a button that carries the status
                  card gets none, because a native tooltip would cover the card
@@ -2459,7 +2448,7 @@ export function WorktreeHeader({
             >
               <RefreshGlyph />
               <span className="wt-btn__label">
-                {running === "fetch" ? busyLabel("fetch") : "Fetch"}
+                <BusyLabel busy={running === "fetch"} idle="Fetch" working={WORKING.fetch} />
               </span>
             </button>
             <button
@@ -2472,7 +2461,7 @@ export function WorktreeHeader({
               aria-disabled={running !== null}
               {...hoverTooltip(
                 tip,
-                "Fetch options — active branches or all remote branches"
+                fetchMenu === null ? "Fetch options" : undefined
               )}
               onClick={(event) => {
                 if (running !== null) return;
@@ -2497,7 +2486,7 @@ export function WorktreeHeader({
                   {
                     type: "item",
                     label: "Fetch active and watched branches",
-                    hint: "Current branch, recent worktrees, and watched branches",
+                    hint: "Active: the current branch and recent worktrees",
                     onSelect: () => {
                       if (running !== null) return;
                       if (fetchButtonRef.current !== null) {
@@ -2509,7 +2498,7 @@ export function WorktreeHeader({
                   {
                     type: "item",
                     label: "Fetch all branches",
-                    hint: "Discover newly pushed remote branches and prune deleted ones",
+                    hint: "Adds new remote branches, removes deleted ones",
                     onSelect: () => {
                       if (running !== null) return;
                       if (fetchButtonRef.current !== null) {
@@ -2536,7 +2525,7 @@ export function WorktreeHeader({
                 }`}
                 onClick={(event) => runPull(runs, event.currentTarget)}
                 aria-disabled={running !== null}
-                aria-label={running === "pull" ? busyLabel("pull") : "Pull"}
+                aria-label={running === "pull" ? WORKING.pull : "Pull"}
                 aria-busy={running === "pull"}
                 {...pullTrigger}
                 ref={(element) => {
@@ -2550,7 +2539,7 @@ export function WorktreeHeader({
                   <PullGlyph />
                 )}
                 <span className="wt-btn__label">
-                  {running === "pull" ? busyLabel("pull") : "Pull"}
+                  <BusyLabel busy={running === "pull"} idle="Pull" working={WORKING.pull} />
                 </span>
               </button>
             );
@@ -2594,13 +2583,13 @@ export function WorktreeHeader({
               onPush();
             }}
             aria-disabled={running !== null}
-            aria-label={running === "push" ? busyLabel("push") : "Push"}
+            aria-label={running === "push" ? WORKING.push : "Push"}
             aria-busy={running === "push"}
             {...buttonTriggers(
               "push",
               // The label stays "Push" — a button that renamed itself would
               // shift the toolbar — and the tooltip says what it will ask.
-              unpublished ? "Push · publish this branch to a remote…" : "Push"
+              unpublished ? "Push · publish this branch…" : "Push"
             )}
           >
             {running === "push" ? (
@@ -2613,7 +2602,7 @@ export function WorktreeHeader({
               </svg>
             )}
             <span className="wt-btn__label">
-              {running === "push" ? busyLabel("push") : "Push"}
+              <BusyLabel busy={running === "push"} idle="Push" working={WORKING.push} />
             </span>
           </button>
         </div>
@@ -2654,7 +2643,7 @@ export function WorktreeHeader({
             type="button"
             className="wt-btn wt-rail-reopen"
             aria-label="Show panel"
-            {...hoverTooltip(tip, "Show the Changes panel")}
+            {...hoverTooltip(tip, "Show panel")}
             onClick={() => {
               tip.hide();
               onShowRail();

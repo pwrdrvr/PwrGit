@@ -333,7 +333,8 @@ describe("WorktreeHeader pull progress", () => {
     ] as const) {
       await emitActivities([{ phase }]);
       expect(container.textContent).toContain(label);
-      expect(pull?.getAttribute("aria-label")).toBe(label);
+      // The chip narrates; the button keeps one label, and so one width.
+      expect(pull?.getAttribute("aria-label")).toBe("Pulling…");
     }
 
     // Another checkout's operation is another checkout's business: this
@@ -648,7 +649,7 @@ describe("WorktreeHeader pull progress", () => {
     const card = (): Element | null =>
       document.querySelector(".remote-activity-popover");
     await emitActivities([{ kind: "fetch", startedAt, tail: [] }]);
-    expect(card()?.textContent).toContain("Git has produced no output yet.");
+    expect(card()?.textContent).toContain("No output yet.");
 
     await emitActivities([
       { kind: "fetch", startedAt, tail: ["remote: Enumerating objects: 214"] }
@@ -759,7 +760,7 @@ describe("WorktreeHeader pull progress", () => {
     );
     expect(pull?.hasAttribute("title")).toBe(false);
     await hover(pull);
-    expect(tooltip()).toBe("Pull · fetch + fast-forward");
+    expect(tooltip()).toBe("Pull · fetch and fast-forward");
 
     await act(async () => pull?.click());
     expect(document.querySelector(".remote-activity-popover")).not.toBeNull();
@@ -934,7 +935,7 @@ describe("WorktreeHeader offers SSH when Git had no HTTPS credential", () => {
 
       expect(dialog()).toBeNull();
       expect(card()?.textContent).toContain(
-        `${label} failed — fatal: could not read Username`
+        `${label} failed: fatal: could not read Username`
       );
       expect(showErrorToast).not.toHaveBeenCalled();
       expect(button(label)?.getAttribute("aria-busy")).toBe("false");
@@ -1660,7 +1661,7 @@ describe("WorktreeHeader settled status card", () => {
       })
     );
     expect(card()?.textContent).toContain(
-      "Push failed — The remote has newer commits. Pull, then push again."
+      "Push failed: The remote has newer commits. Pull, then push again."
     );
     const output = card()?.querySelector(".remote-activity__output");
     expect(output?.textContent).toContain("! [rejected]");
@@ -1694,7 +1695,7 @@ describe("WorktreeHeader settled status card", () => {
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
     });
     expect(card()?.textContent).toContain(
-      "Pull failed — Pull needs authentication during fetching after 0s."
+      "Pull failed: Pull needs authentication during fetching after 0s."
     );
     const sshOutput = card()?.querySelector(".remote-activity__output");
     expect(sshOutput?.textContent).toContain("no such identity:");
@@ -1714,7 +1715,7 @@ describe("WorktreeHeader settled status card", () => {
       })
     );
     const emptyOutput = card()?.querySelector(".remote-activity__output");
-    expect(emptyOutput?.textContent).toBe("Git produced no output.");
+    expect(emptyOutput?.textContent).toBe("No output.");
   });
 
   it("prefers authoritative error.detail over stale live progress tail on Pull failure", async () => {
@@ -1762,7 +1763,7 @@ describe("WorktreeHeader settled status card", () => {
     expect(card()?.textContent).toContain("Fetched");
     // Cancel goes with the operation it addressed; the way out does not.
     expect(buttonIn(card(), "Cancel")).toBeUndefined();
-    expect(card()?.querySelector(".remote-activity__close")).not.toBeNull();
+    expect(card()?.querySelector(".close-button")).not.toBeNull();
     expect(card()?.querySelector(".remote-activity__rail")).not.toBeNull();
 
     // Not a moment before the rail is out.
@@ -1800,7 +1801,7 @@ describe("WorktreeHeader settled status card", () => {
       "fatal: Could not read from remote repository."
     );
 
-    await act(async () => buttonIn(card(), "Close")?.click());
+    await act(async () => card()?.querySelector<HTMLButtonElement>(".close-button")?.click());
     expect(card()).toBeNull();
   });
 
@@ -1910,7 +1911,7 @@ describe("WorktreeHeader settled status card", () => {
     );
     await act(async () => fetchButton?.click());
     await emitActivities([{ kind: "fetch", phase: "fetch" }]);
-    expect(card()?.querySelector(".remote-activity__close")).not.toBeNull();
+    expect(card()?.querySelector(".close-button")).not.toBeNull();
 
     const tab = new KeyboardEvent("keydown", {
       key: "Tab",
@@ -1935,7 +1936,7 @@ describe("WorktreeHeader settled status card", () => {
     await press("Fetch", ok({ remotes: [] }));
     expect(card()?.textContent).toContain("Fetched");
     expect(card()?.querySelector(".remote-activity__output")?.textContent).toBe(
-      "Git produced no output."
+      "No output."
     );
 
     await press(
@@ -2019,7 +2020,7 @@ describe("WorktreeHeader default-branch drift", () => {
     await render(feature);
     expect(drift()?.textContent).toBe("main +4");
     expect(await driftCard()).toBe(
-      "main has 4 commits not in releases/1.0; this is not commits available to pull"
+      "main has 4 commits not in releases/1.0. Pull doesn't bring them in."
     );
     // Warn is reserved for ↓behind, which Pull actually clears.
     expect(drift()?.classList.contains("sync-chip--warn")).toBe(false);
@@ -2299,7 +2300,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
     // origin/main is level, which is the "up to date" this replaced.
     expect(statusChip()).toBe("↓10 behind upstream");
     expect(pull()?.classList.contains("is-behind")).toBe(true);
-    expect(caret()?.getAttribute("aria-label")).toBe("More pull options");
+    expect(caret()?.getAttribute("aria-label")).toBe("Pull options");
     expect(container.querySelector(".wt-split.is-behind")).not.toBeNull();
     expect(container.querySelector(".sync-chip--fork")).toBeNull();
     // The source's look, as the sidebar's badge draws it: the outline and the
@@ -2558,7 +2559,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
       await settle();
     });
     expect(card()?.textContent).toContain(
-      "Fast-forwarded main to upstream/main · 10 commits, but pushing origin/main failed — Permission to me/sparkline.git denied."
+      "Fast-forwarded main to upstream/main · 10 commits, but pushing origin/main failed: Permission to me/sparkline.git denied."
     );
   });
 
@@ -2584,7 +2585,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
       ["Pull origin/main only", "false"]
     ]);
     expect(row("Sync with upstream/main")?.textContent).toContain(
-      "Your default for this repo. Fast-forward main 10 commits, then push them to your fork."
+      "Default for this repo. Fast-forward main 10 commits, then push to your fork."
     );
     // Each choice draws its route. The original is named by the forge's
     // parent; with no identity for origin, the fork falls back to its
@@ -2594,8 +2595,8 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
     expect(route("Sync with upstream/main")).toBe("octo-labs/sparkline to main, then to origin");
     expect(route("Pull upstream/main only")).toBe("octo-labs/sparkline to main");
     expect(route("Pull origin/main only")).toBe("origin to main");
-    expect(row("Pull origin/main only")?.textContent).toContain("Your fork's own tip.");
-    expect(row("Pull origin/main only")?.textContent).not.toContain("Your default");
+    expect(row("Pull origin/main only")?.textContent).toContain("Nothing to pull.");
+    expect(row("Pull origin/main only")?.textContent).not.toContain("Default for");
 
     await act(async () => {
       row("Pull upstream/main only")?.click();
@@ -2777,12 +2778,12 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
       ["Pull origin/main only", "true"]
     ]);
     expect(row("Sync with upstream/main")?.textContent).toContain(
-      "Your default for this repo."
+      "Default for this repo."
     );
     expect(row("Pull origin/main only")?.textContent).toContain(
-      "Your fork's own tip. 3 commits to bring in."
+      "3 commits to pull."
     );
-    expect(row("Pull origin/main only")?.textContent).not.toContain("Your default");
+    expect(row("Pull origin/main only")?.textContent).not.toContain("Default for");
   });
 
   it("re-reads when a fetch moves only the source's tip", async () => {
@@ -2820,7 +2821,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
       drift()?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
     });
     expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
-      "upstream/main has 7 commits not in fix/label-overflow; it is where this branch's pull request lands, not commits available to pull"
+      "upstream/main has 7 commits not in fix/label-overflow. Pull doesn't bring them in."
     );
 
     // Its work is already in the source's default: nothing to say, even
@@ -2944,7 +2945,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
     });
     expect(bridge.dispatch).toHaveBeenCalledWith("remote:pull", { worktreeId: "worktree-1" });
     expect(bridge.dispatch).not.toHaveBeenCalledWith("remote:syncFork", expect.anything());
-    expect(card()?.textContent).toContain("has moved on from octo-labs/sparkline");
+    expect(card()?.textContent).toContain("origin has 7 commits octo-labs/sparkline doesn't");
     const only = [...document.querySelectorAll<HTMLButtonElement>(".pull-moved-on button")].find(
       (b) => b.textContent === "Pull from origin only"
     );
@@ -2962,7 +2963,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
     await act(async () => document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
     await openMenu();
     expect(menuRows()[0]?.querySelector(".pull-menu__title")?.textContent).toBe("Pull origin/main only");
-    expect(document.querySelector(".pull-menu__note")?.textContent).toContain("Watching upstream/main");
+    expect(document.querySelector(".pull-menu__note")?.textContent).toBe("upstream/main has nothing new");
   });
 
   // 2026-12-04: PwrDisk moved on from tobi/disktree, whose release tags
@@ -2982,7 +2983,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
       });
       const box = document.querySelector<HTMLInputElement>(".pull-moved-on__tags input");
       expect(box?.checked).toBe(true);
-      expect(document.querySelector(".pull-moved-on__tags")?.textContent).toContain("Also stop taking octo-labs/sparkline’s tags");
+      expect(document.querySelector(".pull-moved-on__tags")?.textContent).toContain("Hide and stop fetching octo-labs/sparkline’s tags");
       if (!keep) await act(async () => box?.click());
       const only = [...document.querySelectorAll<HTMLButtonElement>(".pull-moved-on button")].find(
         (b) => b.textContent === "Pull from origin only"
@@ -3056,7 +3057,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
       });
       const box = document.querySelector<HTMLInputElement>(".pull-moved-on__gh input");
       expect(box?.checked).toBe(true);
-      expect(document.querySelector(".pull-moved-on__gh")?.textContent).toContain("It targets octo-labs/sparkline now");
+      expect(document.querySelector(".pull-moved-on__gh")?.textContent).toContain("Open gh pull requests on mara/sparkline, not octo-labs/sparkline");
       if (!keep) await act(async () => box?.click());
       const only = [...document.querySelectorAll<HTMLButtonElement>(".pull-moved-on button")].find(
         (b) => b.textContent === "Pull from origin only"
@@ -3095,7 +3096,7 @@ describe("WorktreeHeader keeps a fork up with its source", () => {
     expect(menuRows()[0]?.getAttribute("aria-checked")).toBe("true");
     expect(menuRows()[0]?.querySelector(".pull-menu__title")?.textContent).toBe("Pull origin/main only");
     expect(document.querySelector(".pull-menu__note")?.textContent).toBe(
-      "origin has moved on from octo-labs/sparkline, so Pull reads origin/main for now. Pick one below to decide."
+      "origin has moved on from octo-labs/sparkline. Pull uses origin/main until you pick one."
     );
   });
 
@@ -3668,7 +3669,7 @@ describe("WorktreeHeader offers a fork when this account cannot push", () => {
     expect(bridge.dispatch.mock.calls.filter(([name]) => name === "remote:push")).toHaveLength(1);
     expect(receipt()).toMatchObject({
       title: "Now using your fork",
-      message: "main pulls from and pushes to me/widget. Sync in the Pull menu still brings in team/widget."
+      message: "main pulls from and pushes to me/widget."
     });
     await act(async () => receipt()!.action!.run());
     expect(bridge.dispatch.mock.calls.filter(([name]) => name === "remote:push")).toHaveLength(2);
@@ -3786,7 +3787,7 @@ describe("WorktreeHeader publishes a branch Push has nowhere to send", () => {
     expect(chip?.textContent).toBe("↑1 local · no upstream");
     await act(async () => chip?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
     expect(document.querySelector('[role="tooltip"]')?.textContent)
-      .toContain("1 commit not on fetched remote branches");
+      .toContain("1 commit not on a fetched remote branch");
     await mount({ state: snapshot({ ahead: 0 }) });
     expect(container.querySelector(".sync-chip:not(.sync-chip--drift)")?.textContent).toBe("no upstream");
   });
@@ -3819,8 +3820,7 @@ describe("WorktreeHeader publishes a branch Push has nowhere to send", () => {
       expect(chip()?.getAttribute("data-mid")).toBe("landed #116");
       expect(chip()?.getAttribute("data-short")).toBe("landed");
       expect(await tooltipOf(chip())).toBe(
-        "These 2 commits are pull request #116's head, which was merged. " +
-          "Its remote branch is gone, so no remote branch holds them."
+        "2 commits merged in pull request #116. The remote branch is gone."
       );
     });
 
@@ -3836,8 +3836,7 @@ describe("WorktreeHeader publishes a branch Push has nowhere to send", () => {
       });
       expect(chip()?.textContent).toBe("landed in !41");
       expect(await tooltipOf(chip())).toBe(
-        "This commit is merge request !41's head, which was merged. " +
-          "Its remote branch is gone, so no remote branch holds it."
+        "1 commit merged in merge request !41. The remote branch is gone."
       );
     });
 
@@ -3947,7 +3946,7 @@ describe("WorktreeHeader publishes a branch Push has nowhere to send", () => {
     await mount({ remotes: Promise.resolve(ok([])) });
     await clickPush();
 
-    expect(dialog()?.textContent).toContain("no remotes to publish to");
+    expect(dialog()?.textContent).toContain("No remote to publish to");
     const publish = [
       ...(dialog()?.querySelectorAll<HTMLButtonElement>("button") ?? [])
     ].find((button) => button.textContent === "Publish");

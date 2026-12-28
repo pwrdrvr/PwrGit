@@ -127,7 +127,8 @@ describe("ToastHost", () => {
       showInfoToast({ title: "Tag created", message: "v1.2.3" });
     });
 
-    const cards = [...container.querySelectorAll(".app-toast")];
+    // Newest first.
+    const cards = [...container.querySelectorAll(".app-toast")].reverse();
     const chips = (card: Element | undefined) =>
       [...(card?.querySelectorAll<HTMLButtonElement>(".app-toast__chip") ?? [])];
     // Only the card with a subject grows the row — a notice about no
@@ -221,7 +222,7 @@ describe("ToastHost", () => {
       showInfoToast({ title: "Tag created", message: "v1.2.3" });
     });
 
-    expect(eyebrows()).toEqual(["error:Push failed", "info:Tag created"]);
+    expect(eyebrows()).toEqual(["info:Tag created", "error:Push failed"]);
   });
 
   it("replaces a keyed toast in place instead of stacking it", async () => {
@@ -231,7 +232,7 @@ describe("ToastHost", () => {
       showInfoToast({ key: "check", title: "Up to date", message: "v1.0.0" });
     });
 
-    expect(eyebrows()).toEqual(["info:Up to date", "error:Push failed"]);
+    expect(eyebrows()).toEqual(["error:Push failed", "info:Up to date"]);
   });
 
   it("keeps a hovered toast paused across a keyed replacement", async () => {
@@ -330,7 +331,7 @@ describe("ToastHost", () => {
     );
     await act(async () => dismiss?.click());
 
-    expect(eyebrows()).toEqual(["error:Push failed"]);
+    expect(eyebrows()).toEqual(["info:Tag created"]);
   });
 
   it("offers release notes only for a toast that names a version", async () => {

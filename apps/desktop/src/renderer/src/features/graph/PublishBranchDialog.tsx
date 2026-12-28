@@ -6,6 +6,7 @@ import {
   type RepoIdentity,
   type RoutedRemote
 } from "@pwrgit/shared";
+import { SteadyLabel } from "../../lib/BusyLabel";
 import { useForgeHostMap } from "../../lib/useForgeHostMap";
 import { useModal } from "../../lib/useModal";
 import { RouteStrip, type RouteArrow, type RouteEnd } from "../sidebar/ForkRoute";
@@ -104,7 +105,7 @@ export function publishRoute(input: {
   // asked about `origin` only, so the push is drawn without a verdict.
   return {
     phase: "after",
-    caption: "PwrGit hasn't asked whether you can push to the original",
+    caption: "Push access to the original is unknown",
     label: `After publishing: ${branch} pulls from and pushes to ${originalSlug}.`,
     original: { ...originalEnd, state: "chosen" },
     fork: forkEnd,
@@ -161,15 +162,26 @@ export function PublishBranchDialog({
   const forkRef = useRef<HTMLButtonElement>(null);
   const rows = routedRemotes(identity, remotes, hosts);
   const picked = rows.find((row) => row.name === remote);
-  const route = publishRoute({
-    branch,
-    rows,
-    picked: remote,
-    parent: identity?.parent?.nameWithOwner ?? null
-  });
+  // One per remote, all laid out in one cell and only the picked one drawn, so
+  // changing the pick never resizes the dialog.
+  const routes = rows.map((row) => ({
+    name: row.name,
+    route: publishRoute({
+      branch,
+      rows,
+      picked: row.name,
+      parent: identity?.parent?.nameWithOwner ?? null
+    })
+  }));
   const named = rows.some((row) => row.role !== "other");
   const refused = picked?.canPush === false;
-  const offerFork = refused && onFork !== undefined && !rows.some((row) => row.role === "fork");
+  const canFork = onFork !== undefined && !rows.some((row) => row.role === "fork");
+  const offerFork = refused && canFork;
+  const forkLabel = (row: RoutedRemote): string => `Fork ${row.nameWithOwner ?? "it"}…`;
+  const primaryLabels = [
+    "Publish",
+    ...(canFork ? rows.filter((row) => row.canPush === false).map(forkLabel) : [])
+  ];
   // Focus lands on the primary action, so the common case is one Enter away
   // from the click that opened this.
   const modalRef = useModal<HTMLDivElement>({
@@ -193,27 +205,9 @@ export function PublishBranchDialog({
         <div className="modal__title" id={titleId}>
           Publish {branch}
         </div>
-        {refused && picked?.nameWithOwner != null ? (
-          <p className="publish-branch__warn" role="note">
-            The forge says this account can't push to{" "}
-            <b>{picked.nameWithOwner}</b>, so publishing there would be
-            refused.
-            {offerFork && <>
-              {" "}Fork it first: {branch} comes with you, and nothing is
-              pushed until you publish.
-            </>}
-          </p>
-        ) : (
-          <p className="publish-branch__lede">
-            This branch isn’t on any remote yet. Publishing pushes it and tracks
-            it there, so Push works on its own from then on.
-          </p>
-        )}
-
         {remotes.length === 0 ? (
           <p className="modal__error">
-            This repository has no remotes to publish to. Add one under Remotes
-            in the sidebar, then try again.
+            No remote to publish to. Add one under Remotes in the sidebar.
           </p>
         ) : (
           <div
@@ -260,15 +254,21 @@ export function PublishBranchDialog({
           </div>
         )}
 
-        {route !== null && (
+        {routes.some((entry) => entry.route !== null) && (
           <div className="publish-branch__route">
-            <RouteStrip branch={branch} {...route} />
+            {routes.map(({ name, route }) => route !== null && (
+              <div key={name} className={name === remote ? undefined : "is-held"}>
+                <RouteStrip branch={branch} {...route} />
+              </div>
+            ))}
           </div>
         )}
 
         {remote !== null && (
-          <div className="modal__hint">
-            Pushes {branch} to {remote}/{branch} and tracks it.
+          <div className={refused ? "modal__hint publish-branch__refused" : "modal__hint"} role="note">
+            {refused
+              ? `You can't push to ${picked?.nameWithOwner ?? remote}.`
+              : `Pushes ${branch} to ${remote}/${branch} and tracks it.`}
           </div>
         )}
 
@@ -295,7 +295,7 @@ export function PublishBranchDialog({
               type="button"
               onClick={onFork}
             >
-              Fork {picked?.nameWithOwner ?? "it"}…
+              <SteadyLabel text={picked === undefined ? "Fork…" : forkLabel(picked)} options={primaryLabels} />
             </button>
           ) : (
             <button
@@ -307,7 +307,7 @@ export function PublishBranchDialog({
                 if (remote !== null) onPublish({ remote });
               }}
             >
-              Publish
+              <SteadyLabel text="Publish" options={primaryLabels} />
             </button>
           )}
         </div>

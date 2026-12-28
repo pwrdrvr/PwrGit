@@ -166,7 +166,7 @@ describe("ImageDiff", () => {
       path: "art/logo.png",
       rev: { kind: "worktree" }
     });
-    expect(container.textContent).not.toContain("Could not read the image");
+    expect(container.textContent).not.toContain("Couldn’t read the image");
   });
 
   it("explains an LFS pointer rather than showing a broken image", async () => {
@@ -183,7 +183,7 @@ describe("ImageDiff", () => {
 
     await render(binaryFile({ status: "added" }));
 
-    expect(container.textContent).toContain("Could not read the image");
+    expect(container.textContent).toContain("Couldn’t read the image");
     expect(container.textContent).not.toContain("Loading");
   });
 
@@ -194,7 +194,7 @@ describe("ImageDiff", () => {
 
     await render(binaryFile({ status: "added" }));
 
-    expect(container.textContent).toContain("24.0 MB — too large to preview");
+    expect(container.textContent).toContain("24.0 MB, too large to preview");
   });
 });
 

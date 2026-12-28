@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Repo, StartupCpuProfileCapturedEvent } from "@pwrgit/shared";
 import { AppUpdateToast } from "../update/AppUpdateToast";
 import { ReleaseNotesLink } from "../update/ReleaseNotesLink";
@@ -15,6 +15,7 @@ import {
   dismissToast,
   dismissToastGroup,
   dismissToastKey,
+  dismissToasts,
   showInfoToast,
   subscribeToasts,
   type Toast,
@@ -25,9 +26,48 @@ import {
   useViewportTooltip,
   type ViewportTooltip
 } from "../../lib/useViewportTooltip";
-import { CloseGlyph } from "../../lib/CloseGlyph";
+import { CloseButton } from "../../lib/CloseButton";
 
 const AUTO_DISMISS_MS = 9_000;
+
+const cardKey = (toast: Toast): string => String(toast.key ?? toast.id);
+
+/**
+ * One countdown for every card that leaves by itself.
+ *
+ * The column is anchored at the bottom, so a card that left on its own clock
+ * would drop everything above it, and a card added below would lift it. New
+ * cards therefore go on top, and they all leave together, on the newest one's
+ * countdown: nothing the reader is looking at moves unless they dismiss
+ * something. Resting the pointer on any of them holds them all.
+ */
+function useSharedCountdown(passing: readonly Toast[]): {
+  newestId: number | undefined;
+  paused: boolean;
+  hover: (key: string | null) => void;
+} {
+  const [hovered, setHovered] = useState<string | null>(null);
+  const newestId = passing.length === 0 ? undefined : Math.max(...passing.map(({ id }) => id));
+  // Read through the list: a card dismissed under the pointer sends no leave.
+  const paused = passing.some((toast) => cardKey(toast) === hovered);
+  const remaining = useRef({ id: newestId, ms: AUTO_DISMISS_MS });
+  const ids = useRef<number[]>([]);
+  ids.current = passing.map(({ id }) => id);
+
+  useEffect(() => {
+    if (newestId === undefined || paused) return;
+    if (remaining.current.id !== newestId) remaining.current = { id: newestId, ms: AUTO_DISMISS_MS };
+    const left = remaining.current;
+    const startedAt = Date.now();
+    const timer = window.setTimeout(() => dismissToasts(ids.current), left.ms);
+    return () => {
+      window.clearTimeout(timer);
+      left.ms = Math.max(0, left.ms - (Date.now() - startedAt));
+    };
+  }, [newestId, paused]);
+
+  return { newestId, paused, hover: useCallback((key) => setHovered(key), []) };
+}
 
 /** Bottom-right stack of error toasts (adapted from PwrAgnt's AppNoticeToast).
  *  Always visible regardless of pane widths — the fallback surface for errors
@@ -121,6 +161,8 @@ export function ToastHost({
   }, []);
 
   const seenGroups = new Set<string>();
+  const passing = toasts.filter((toast) => toast.sticky !== true);
+  const countdown = useSharedCountdown(passing);
 
   return (
     <div className="toast-host" ref={hostRef}>
@@ -128,13 +170,14 @@ export function ToastHost({
           in place: remounting would drop the hover-pause of a pointer that is
           already resting on it and never fires onMouseEnter again.
 
-          Sticky cards sort after the transients for the same reason the
-          update toast anchors the corner: a card that outlives the come-and-go
-          must not be shoved around by it. In this bottom-anchored column the
-          later children sit nearer the corner, and growth above them leaves
-          them still. */}
-      {[...toasts]
-        .sort((a, b) => Number(a.sticky === true) - Number(b.sticky === true))
+          The column is anchored at the bottom, so a card holds still only when
+          nothing below it changes size. Transients go newest first, on top of
+          the ones already standing; sticky cards, which outlive them, sit
+          below, newest first too. A group keeps the place of its first card. */}
+      {[
+        ...toasts.filter((toast) => toast.sticky === true),
+        ...passing
+      ]
         .map((toast) => {
           if (toast.sticky === true && toast.dismissGroup !== undefined) {
             const group = toast.dismissGroup;
@@ -150,8 +193,10 @@ export function ToastHost({
           }
           return (
             <ToastCard
-              key={toast.key ?? toast.id}
+              key={cardKey(toast)}
               toast={toast}
+              timer={toast.id !== countdown.newestId ? null : countdown.paused ? "paused" : "running"}
+              onHover={countdown.hover}
               subject={
                 toast.subject === undefined
                   ? null
@@ -160,7 +205,8 @@ export function ToastHost({
               onReveal={onReveal}
             />
           );
-        })}
+        })
+        .reverse()}
       {/* Live operations sit below the transient notices and above the update
           card, for the reason the sort above gives: they outlive the come-and-go
           and must not be shoved around by it. */}
@@ -248,22 +294,19 @@ function resolveSubject(
 
 function ToastCard({
   toast,
+  timer,
+  onHover,
   subject,
   onReveal
 }: {
   toast: Toast;
+  /** The shared countdown, drawn on the card that sets it. */
+  timer: "running" | "paused" | null;
+  onHover: (key: string | null) => void;
   subject: NamedSubject | null;
   onReveal: (repoId: string, remote: string | null) => void;
 }) {
   const tip = useViewportTooltip();
-  const [paused, setPaused] = useState(false);
-
-  useEffect(() => {
-    if (paused || toast.sticky === true) return;
-    const timer = window.setTimeout(() => dismissToast(toast.id), AUTO_DISMISS_MS);
-    return () => window.clearTimeout(timer);
-  }, [paused, toast.id, toast.sticky]);
-
   const stacked = toast.layout === "stacked";
   const hasFooterActions =
     toast.notesUrl !== undefined ||
@@ -284,18 +327,14 @@ function ToastCard({
   );
 
   const dismissButton = (
-    <button
-      className={stacked ? "app-toast__button app-toast__dismiss" : "app-toast__button"}
-      type="button"
-      aria-label="Dismiss"
-      {...hoverTooltip(tip, "Dismiss")}
-      onClick={() => {
+    <CloseButton
+      label="Dismiss"
+      escape={false}
+      onClose={() => {
         dismissToast(toast.id);
         toast.onDismiss?.();
       }}
-    >
-      <CloseGlyph size={12} />
-    </button>
+    />
   );
 
   return (
@@ -304,8 +343,8 @@ function ToastCard({
       data-toast-group={toast.dismissGroup?.key}
       role="status"
       aria-live="polite"
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
+      onMouseEnter={() => onHover(cardKey(toast))}
+      onMouseLeave={() => onHover(null)}
     >
       <div className="app-toast__content">
         {stacked ? (
@@ -353,7 +392,6 @@ function ToastCard({
             <button
               className="app-toast__button"
               type="button"
-              {...hoverTooltip(tip, "Open the Logs window")}
               onClick={() => void dispatch("logs:openWindow", undefined)}
             >
               Logs
@@ -364,7 +402,6 @@ function ToastCard({
               className="app-toast__button"
               type="button"
               aria-label={toast.copyLabel ?? "Copy error"}
-              {...hoverTooltip(tip, toast.copyLabel ?? "Copy error")}
               onClick={() => {
                 void navigator.clipboard.writeText(
                   toast.copyText ??
@@ -390,14 +427,13 @@ function ToastCard({
         </div>
       )}
       {/* Keyed by id so a replacement restarts the countdown animation, which
-          runs on mount, in step with the timer effect above. A sticky toast
-          has no countdown, so it shows no bar draining toward one. */}
-      {toast.sticky !== true && (
+          runs on mount, in step with the shared timer. */}
+      {timer !== null && (
         <span
           key={toast.id}
           className="app-toast__timer"
           aria-hidden="true"
-          data-paused={paused ? "true" : undefined}
+          data-paused={timer === "paused" ? "true" : undefined}
         />
       )}
       {tip.tooltipNode}

@@ -51,7 +51,7 @@ export function provenanceOf(view: ChangeRequestView): Provenance {
   if (view.state === "needsFetch") {
     return {
       tone: "muted",
-      text: `${view.what} is not in this checkout yet. Nothing gets checked out to look at it.`,
+      text: `${view.what} hasn't been fetched.`,
       fetch: "Fetch"
     };
   }
@@ -107,7 +107,7 @@ function readyProvenance(view: Ready, forge: string): Provenance {
       if (view.local !== null && forgeOid !== undefined && forgeOid !== head.oid) {
         return {
           tone: "warn",
-          text: `${where}. ${forge} shows ${short(forgeOid)}, which is not fetched here.`,
+          text: `${where}. ${forge} shows ${short(forgeOid)}, which hasn't been fetched.`,
           toggle: { label: `Fetch ${forge}'s head`, show: "forge" }
         };
       }

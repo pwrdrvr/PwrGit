@@ -37,7 +37,7 @@ function PullErrorCard({ view }: { view: "before" | "after" }) {
           status: "error" as const,
           startedAt: 1_000,
           endedAt: 1_140,
-          summary: `Pull failed — ${PULL_AUTH_SUMMARY}`,
+          summary: `Pull failed: ${PULL_AUTH_SUMMARY}`,
           command: null,
           output: [PULL_AUTH_SUMMARY],
           steps: activitySteps(["fetch"], "fetch")
@@ -49,7 +49,7 @@ function PullErrorCard({ view }: { view: "before" | "after" }) {
           status: "error" as const,
           startedAt: 1_000,
           endedAt: 1_140,
-          summary: `Pull failed — ${PULL_AUTH_SUMMARY}`,
+          summary: `Pull failed: ${PULL_AUTH_SUMMARY}`,
           command: "git fetch --prune --progress",
           output: SSH_STDERR_LINES,
           steps: activitySteps(["fetch"], "fetch")

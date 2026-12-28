@@ -43,7 +43,7 @@ const STATUS_LABEL: Record<DiffFile["status"], string> = {
  *  neighbours keep theirs reads as a rendering fault, and nothing else on
  *  screen would tell the user that Git's EOF marker is the reason. */
 const ATOMIC_LINE_TITLE =
-  "This file has no trailing newline, so its last change can only move as a whole hunk.";
+  "No newline at end of file. This change moves with its hunk.";
 
 
 export type DiffSelectionControls = {
@@ -111,7 +111,7 @@ export function DiffViewer({
     return { imageFiles, sequence: buildSequence(imageFiles) };
   }, [images, parsed]);
   if (parsed.files.length === 0) {
-    return <div className="diff-empty">{emptyLabel ?? "No changes."}</div>;
+    return <div className="diff-empty">{emptyLabel ?? "No changes"}</div>;
   }
   // Line coordinates are keyed by kind and line number with no file dimension,
   // so a selection snapshot only describes a single-file patch. `diff:fileSelection`
@@ -179,7 +179,7 @@ export function DiffViewer({
             setLightbox(null);
             showErrorToast({
               title: "Couldn’t show the image viewer",
-              message: "It hit an error and was closed. The full error is in the log.",
+              message: "It hit an error and was closed.",
               detail: errorSummary(error),
               subject: { worktreeId: images.worktreeId }
             });
@@ -466,7 +466,7 @@ function DiffFileView({
             {...(onOpenImage === undefined ? {} : { onOpen: onOpenImage })}
           />
         ) : (
-          <div className="diff-binary">Binary file — no preview.</div>
+          <div className="diff-binary">Binary file</div>
         )
       ) : (
         file.hunks.map((hunk, hi) => (
@@ -575,7 +575,7 @@ function DiffHunkView({
                   onClick={toggleHunk}
                   aria-pressed={committedAll}
                   aria-label={`Select every changed line in hunk ${hunk.header}`}
-                  {...hoverTooltip(tip, "Select every changed line in this hunk")}
+                  {...hoverTooltip(tip, "Select hunk")}
                 >
                   {committedAll ? <CheckGlyph size={10} /> : "+"}
                 </button>
@@ -590,7 +590,7 @@ function DiffHunkView({
             className="diff-hunk__action"
             disabled={selection.applying}
             onClick={() => selection.onApply(hunkLines.map((line) => line.id))}
-            {...hoverTooltip(tip, `${verb} all ${hunkLines.length} changed line${hunkLines.length === 1 ? "" : "s"} in this hunk — j / k move between hunks`)}
+            {...hoverTooltip(tip, `${verb} ${hunkLines.length} line${hunkLines.length === 1 ? "" : "s"} (j/k for next, previous)`)}
           >
             {verb} hunk
           </button>
