@@ -166,7 +166,9 @@ const root = createRoot(document.getElementById("root")!);
 const render = () => flushSync(() => root.render(<ToolbarScene key={key} {...scene} />));
 
 export const toolbarFit = {
-  ready: Promise.all(
+  /** Call after any `emulateMedia`: a media change makes Chromium replace every
+   *  declared face with an unloaded one, so an earlier load is lost. */
+  loadFonts: () => Promise.all(
     // The branch navigator also uses regular Geist Sans. Load it before
     // mounting so opening the overlay does not invalidate the fit via fonts.
     ['400 11px "Geist Sans"', '500 11px "Geist Sans"', '600 11px "Geist Sans"', '700 10px "Geist Sans"',
