@@ -199,7 +199,6 @@ test("⌘F finds a local branch with no worktree and checks it out", async () =>
   await expect(hit).toContainText("localonly · no worktree");
   await expect(hit.locator(".pin")).toHaveCount(1);
   await expect(hit.locator(".pin")).toHaveAttribute("aria-label", "Pin branch");
-  await expect(window.locator(".overlay-foot")).toContainText("pin");
 
   await window.keyboard.press("Enter");
 

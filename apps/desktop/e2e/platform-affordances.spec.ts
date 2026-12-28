@@ -111,7 +111,11 @@ test("renderer affordances follow the real OS platform", async () => {
     name: "Jump to repo, branch, commit, or file"
   });
   await search.getByRole("textbox").fill("alpha");
-  await expect(search.locator(".overlay-foot")).toContainText(
-    `${shortcut("P")} pin`
-  );
+  // Arriving results can replace the focused row, so focus again if they do.
+  await expect(async () => {
+    await search.locator(".pin").first().focus();
+    await expect(
+      window.getByRole("tooltip").filter({ hasText: `(${shortcut("P")})` })
+    ).toHaveText(/^(?:Pin|Unpin) /, { timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
 });
