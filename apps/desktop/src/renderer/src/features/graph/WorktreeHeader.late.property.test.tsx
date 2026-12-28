@@ -19,6 +19,8 @@ vi.mock("../../lib/pwrgit", () => ({
 vi.mock("../../lib/toast", () => ({ showErrorToast: bridge.showErrorToast, showInfoToast: vi.fn(), dismissToastKey: vi.fn() }));
 vi.mock("../shell/WorktreeMenu", () => ({ WorktreeMenu: () => null }));
 
+import { REMOTE_ACTIVITY_SETTLED_MS } from "../remote/remote-activity";
+import { WHERE_THE_USER_IS } from "../remote/useRemoteActivityPopover";
 import { WorktreeHeader } from "./WorktreeHeader";
 
 const VERBS = ["fetch", "pull", "push"] as const;
@@ -41,6 +43,12 @@ let container: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   vi.useFakeTimers();
+  // jsdom leaves the pointer resting on whatever was clicked last, and a
+  // resting pointer opens a card of its own. Here it is always elsewhere.
+  const matches = Element.prototype.matches;
+  vi.spyOn(Element.prototype, "matches").mockImplementation(function (this: Element, query: string) {
+    return query !== WHERE_THE_USER_IS && matches.call(this, query);
+  });
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -48,22 +56,23 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
 /** The toolbar speaks for the checkout on screen and no other, and a failure
  *  is always told: on its card, or in a toast once the card has gone. */
 async function replay(steps: readonly Step[]): Promise<void> {
-  const pending: { visit: number; id: string; verb: Verb; answer: (result: Result<unknown>) => void }[] = [];
+  const pending: { visit: number; id: string; verb: Verb; startedAt: number; answer: (result: Result<unknown>) => void }[] = [];
   let visit = 0;
   let selected = "wt-a";
   let toasts = 0;
   bridge.showErrorToast.mockClear();
   // Main registers a record for each operation, and drops it with its answer.
   const publish = () => bridge.handlers.get("remote:activity")?.({
-    activities: pending.map(({ id, verb }): RemoteActivity => ({
+    activities: pending.map(({ id, verb, startedAt }): RemoteActivity => ({
       id: `${id}:${verb}`, kind: verb, phase: "fetch", profileId: "profile-1", repoId: "repo-1", repoName: "orchard",
-      worktreeId: id, branch: id, startedAt: Date.now(), phaseSince: Date.now(), lastOutputAt: Date.now(),
+      worktreeId: id, branch: id, startedAt, phaseSince: startedAt, lastOutputAt: startedAt,
       silent: false, progress: null, command: null, tail: [], canceling: false
     }))
   });
@@ -72,7 +81,7 @@ async function replay(steps: readonly Step[]): Promise<void> {
     const verb = VERBS.find((item) => name === `remote:${item}`);
     return new Promise((answer) => {
       if (verb === undefined) return;
-      pending.push({ visit, id: req!.worktreeId!, verb, answer });
+      pending.push({ visit, id: req!.worktreeId!, verb, startedAt: Date.now(), answer });
     });
   });
   const select = (id: string) => act(async () => root.render(<WorktreeHeader repo={repo} worktree={worktree(id)} state={null} />));
@@ -82,21 +91,29 @@ async function replay(steps: readonly Step[]): Promise<void> {
   const chip = () => container.querySelector(".sync-chip")?.textContent ?? "";
   // The visit whose outcome the chip may still be flashing.
   let flashed = -1;
+  // The status card: up from the press until its receipt runs out, or, when
+  // it has something left to say, until the reader moves on.
+  let card: "none" | "up" | number = "none";
   await act(async () => root.render(null));
   await select(selected);
   await act(async () => publish());
   for (const step of steps) {
     if (step.kind === "select") {
-      if (step.worktree !== selected) visit += 1;
+      if (step.worktree !== selected) { visit += 1; card = "none"; }
       selected = step.worktree;
       await select(selected);
     } else if (step.kind === "press") {
+      if (!pending.some((op) => op.id === selected)) card = "up";
       await act(async () => { button(step.verb).click(); publish(); });
     } else if (step.kind === "wait") {
       await act(async () => { await vi.advanceTimersByTimeAsync(step.ms); });
+      if (typeof card === "number") card = card > step.ms ? card - step.ms : "none";
     } else if (pending.length > 0) {
       const [op] = pending.splice(step.at % pending.length, 1);
-      if (op!.visit === visit) flashed = visit;
+      if (op!.visit === visit) {
+        flashed = visit;
+        if (step.how === "ok" || step.how === "canceled" || op!.verb !== "pull" && step.how === "conflicts") card = REMOTE_ACTIVITY_SETTLED_MS;
+      }
       else if (step.how === "failed" || (step.how === "conflicts" && op!.verb === "pull")) toasts += 1;
       await act(async () => {
         publish();
@@ -110,6 +127,7 @@ async function replay(steps: readonly Step[]): Promise<void> {
       expect(button(verb).getAttribute("aria-busy") === "true").toBe(running?.verb === verb);
       expect(button(verb).getAttribute("aria-disabled") === "true").toBe(running !== undefined);
     }
+    expect(document.querySelector(".remote-activity") !== null).toBe(card !== "none");
     if (flashed !== visit) expect(chip()).not.toMatch(FLASH);
     expect(bridge.showErrorToast).toHaveBeenCalledTimes(toasts);
   }
