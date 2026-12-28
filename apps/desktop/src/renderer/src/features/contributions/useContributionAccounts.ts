@@ -55,6 +55,10 @@ export function useContributionAccounts(profileId: string, timezone: string) {
   // Incremented whenever clear() starts for a host so an in-flight sync/poll
   // resolving during clear cannot resurrect the cleared ledger or clear busy.
   const clearGeneration = useRef(new Map<string, number>());
+  // Hosts with a pass (and the generation it started in) or a clear that has
+  // not come back from main yet.
+  const syncing = useRef(new Map<string, number>());
+  const clearing = useRef(new Set<string>());
   useEffect(() => {
     zone.current = timezone;
   }, [timezone]);
@@ -65,6 +69,15 @@ export function useContributionAccounts(profileId: string, timezone: string) {
       account.row.host === host ? { ...account, ...fields } : account
     );
     setAccounts(current.current);
+  }
+
+  /** Start the request that waited for this host's pass or clear to end. */
+  function runQueued(host: string) {
+    const next = queued.current.get(host);
+    queued.current.delete(host);
+    const fresh = current.current.find((item) => item.row.host === host);
+    if (next && fresh && active.current)
+      void syncAccount(fresh, next.mode, next.requested);
   }
 
   async function syncAccount(
@@ -95,6 +108,7 @@ export function useContributionAccounts(profileId: string, timezone: string) {
       autoPaused: false
     });
     let running = true;
+    syncing.current.set(row.host, generation);
     // A top-up returns its ledger in a few requests; only a long pass streams
     // progress, since each read ships the whole ledger across IPC.
     const long =
@@ -152,13 +166,11 @@ export function useContributionAccounts(profileId: string, timezone: string) {
     } finally {
       running = false;
       clearInterval(poll);
+      if (syncing.current.get(row.host) === generation)
+        syncing.current.delete(row.host);
       if (!stale()) {
         patch(row.host, { busy: false, progress: undefined });
-        const next = queued.current.get(row.host);
-        queued.current.delete(row.host);
-        const fresh = current.current.find((item) => item.row.host === row.host);
-        if (next && fresh && active.current)
-          void syncAccount(fresh, next.mode, next.requested);
+        runQueued(row.host);
       }
     }
   }
@@ -311,46 +323,68 @@ export function useContributionAccounts(profileId: string, timezone: string) {
       if (account.selected) void syncAccount(account, mode, requested);
   }
 
+  // Both reach every account at once: main answers only when a pass has
+  // unwound, and one slow host must not hold up the others.
   async function cancel() {
-    for (const account of current.current) {
-      if (!account.selected || !account.identity || !account.busy) continue;
-      queued.current.delete(account.row.host);
-      try {
-        await dispatchOrThrow("contribution:ledger-cancel", {
-          profileId,
-          host: account.row.host,
-          viewerId: account.identity.id
-        });
-      } catch (cause) {
-        patch(account.row.host, { error: message(cause) });
+    await Promise.all(
+      current.current.map(async (account) => {
+        const { host } = account.row;
+        if (!account.selected || !account.identity || !account.busy) return;
+        queued.current.delete(host);
+        // Stopped means stopped: focus and the timer leave it alone until the
+        // reader asks for a pass again.
+        patch(host, { autoPaused: true });
+        try {
+          await dispatchOrThrow("contribution:ledger-cancel", {
+            profileId,
+            host,
+            viewerId: account.identity.id
+          });
+        } catch (cause) {
+          patch(host, { error: message(cause) });
+        }
+      })
+    );
+  }
+
+  async function clearAccount(account: ContributionAccount) {
+    const { host } = account.row;
+    // Clearing aborts a running pass in main; nothing queued survives it.
+    queued.current.delete(host);
+    if (!account.identity || clearing.current.has(host)) return;
+    clearing.current.add(host);
+    const generation = clearGeneration.current.get(host) ?? 0;
+    clearGeneration.current.set(host, generation + 1);
+    patch(host, { busy: true, autoPaused: true, progress: undefined });
+    const scope = { profileId, host, viewerId: account.identity.id };
+    try {
+      await dispatchOrThrow("contribution:ledger-clear", scope);
+      patch(host, { ledger: null });
+    } catch (cause) {
+      // Nothing was removed. The pass it aborted may have saved more first.
+      const saved = await dispatchOrThrow("contribution:ledger-read", scope).catch(
+        () => null
+      );
+      clearGeneration.current.set(host, generation);
+      patch(host, {
+        error: message(cause),
+        autoPaused: account.autoPaused,
+        ...(saved ? { ledger: saved } : {})
+      });
+    } finally {
+      clearing.current.delete(host);
+      // A pass that outlived a failed clear still owns `busy` and the queue.
+      if (syncing.current.get(host) !== clearGeneration.current.get(host)) {
+        patch(host, { busy: false });
+        runQueued(host);
       }
     }
   }
 
   async function clear() {
-    for (const account of current.current) {
-      if (!account.selected || !account.identity) continue;
-      const { host } = account.row;
-      // Clearing aborts a running pass in main; nothing queued survives it.
-      clearGeneration.current.set(
-        host,
-        (clearGeneration.current.get(host) ?? 0) + 1
-      );
-      queued.current.delete(host);
-      patch(host, { busy: true, autoPaused: true });
-      try {
-        await dispatchOrThrow("contribution:ledger-clear", {
-          profileId,
-          host,
-          viewerId: account.identity.id
-        });
-        patch(host, { ledger: null });
-      } catch (cause) {
-        patch(host, { error: message(cause) });
-      } finally {
-        patch(host, { busy: false });
-      }
-    }
+    await Promise.all(
+      current.current.filter((account) => account.selected).map(clearAccount)
+    );
   }
 
   return { accounts, loading, error, toggle, sync, cancel, clear, verify };

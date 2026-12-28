@@ -34,7 +34,7 @@ test("the toolbar is one row and stays put above a long scrolling repo list", as
   await expect(toolbar).toBeVisible();
   const start = window.getByTestId("start-screen");
   await expect(start.getByRole("button", { name: /^Add folders…/ })).toBeEnabled();
-  await expect(start.getByRole("button", { name: /^Find my repositories/ })).toBeEnabled();
+  await expect(start.getByRole("button", { name: /^Find repositories…/ })).toBeEnabled();
   await expect(window.locator(".sidebar__empty")).toHaveText("No repositories yet.");
   await add.click();
   await expect(window.getByRole("menuitem", { name: /^Find repositories…/ })).toBeEnabled();

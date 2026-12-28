@@ -56,7 +56,7 @@ export const MCP_AGENT_CAPABILITY_DETAILS: Record<
 > = {
   "repository.clone": {
     label: "Clone repositories",
-    detail: "Create and index checkouts inside authorized repository folders.",
+    detail: "Clone into repository folders this role can reach.",
     danger: "sensitive"
   },
   "repository.consolidate": {
@@ -96,7 +96,7 @@ export const MCP_AGENT_CAPABILITY_DETAILS: Record<
   },
   "repository.tracking.write": {
     label: "Manage watched branches",
-    detail: "Choose remote branches for future fetches and safe worktree updates during Pull.",
+    detail: "Choose which remote branches Pull fetches and updates.",
     danger: "sensitive"
   },
   "forge.fork": {
@@ -106,7 +106,7 @@ export const MCP_AGENT_CAPABILITY_DETAILS: Record<
   },
   "repository.roots.read": {
     label: "Discover repository roots",
-    detail: "Inspect bounded folders where repositories may be stored.",
+    detail: "See the folders where repositories are stored.",
     danger: "standard"
   },
   "repository.checkout.locate": {
@@ -116,12 +116,12 @@ export const MCP_AGENT_CAPABILITY_DETAILS: Record<
   },
   "repository.metadata.read": {
     label: "Read repository metadata",
-    detail: "Read app repositories, recent selections, branches, worktrees, and aggregate status.",
+    detail: "Read repositories, branches, worktrees, status and what was opened recently.",
     danger: "sensitive"
   },
   "repository.stack.read": {
     label: "Read stacked pull requests",
-    detail: "Read tracked and inferred stacks and their local branch health in authorized repositories.",
+    detail: "Read stacks and the state of their local branches.",
     danger: "standard"
   },
   "forge.status.read": {
@@ -131,12 +131,12 @@ export const MCP_AGENT_CAPABILITY_DETAILS: Record<
   },
   "app.navigate": {
     label: "Navigate PwrGit",
-    detail: "Open or focus authorized repositories and worktrees in PwrGit windows.",
+    detail: "Open repositories and worktrees in PwrGit windows.",
     danger: "sensitive"
   },
   "status.subscribe": {
     label: "Subscribe to live status",
-    detail: "Keep MCP status resources and subscriptions active for repository updates.",
+    detail: "Receive repository status as it changes.",
     danger: "sensitive"
   }
 };

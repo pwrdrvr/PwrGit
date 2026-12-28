@@ -63,8 +63,8 @@ describe("Git identity launch notice", () => {
   it("claims the notice, and says PwrGit's own commits are fine first", async () => {
     await render();
     expect(mocks.dispatch).toHaveBeenCalledWith("identity:machine", { claimNotice: true });
-    expect(container.textContent).toContain("Git outside PwrGit has no name or email set.");
-    expect(container.textContent).toContain("PwrGit commits as rowan@vale.example from your Personal profile.");
+    expect(container.textContent).toContain("Git has no name or email set.");
+    expect(container.textContent).toContain("PwrGit commits as rowan@vale.example.");
   });
 
   it("shows nothing in a window main did not give the notice to", async () => {
@@ -79,7 +79,7 @@ describe("Git identity launch notice", () => {
       outside: { kind: "guessed", author: { name: "Rowan Vale", email: "rowan@Rowans-MBP.local" }, source: "system" }
     };
     await render();
-    expect(container.textContent).toContain("Git outside PwrGit is guessing your email.");
+    expect(container.textContent).toContain("Git is guessing your email.");
     expect(container.textContent).toContain("rowan@Rowans-MBP.local");
   });
 
@@ -89,14 +89,14 @@ describe("Git identity launch notice", () => {
       outside: { kind: "guessed", author: { name: "Rowan Vale", email: "rowan@vale.example" }, source: "environment" }
     };
     await render();
-    expect(container.textContent).toContain("Git outside PwrGit has no identity of its own.");
-    expect(container.textContent).toContain("a shell that exports EMAIL");
+    expect(container.textContent).toContain("Git has no identity of its own.");
+    expect(container.textContent).toContain("Only shells that export EMAIL can commit");
     expect(container.textContent).not.toContain("computer’s name");
   });
 
   it("goes to Settings › Profiles › Git outside PwrGit", async () => {
     await render();
-    await click("Set up in Settings…");
+    await click("Set identity…");
     expect(mocks.dispatch).toHaveBeenCalledWith("settings:open", { page: "profiles", sub: "git-identity" });
   });
 

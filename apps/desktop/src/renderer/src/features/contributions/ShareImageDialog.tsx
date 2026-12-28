@@ -11,8 +11,10 @@ import {
   type ContributionSnapshot
 } from "@pwrgit/shared";
 import { CloseButton } from "../../lib/CloseButton";
+import { SteadyLabel } from "../../lib/BusyLabel";
 import { useModal } from "../../lib/useModal";
 import { copyPngToClipboard } from "../diff/image-clipboard";
+import { prCount } from "./contribution-view";
 import { downloadFile } from "./download";
 import {
   SHARE_IMAGE_HEIGHT,
@@ -70,11 +72,6 @@ const GROUPS: { value: ContributionShareGroup; label: string }[] = [
   { value: "repo", label: "Repository" },
   { value: "none", label: "Total only" }
 ];
-const GROUP_HINTS: Record<ContributionShareGroup, string> = {
-  org: "Personal namespaces stay separate from orgs.",
-  repo: "Top 8 repositories by volume; the rest stack as Other.",
-  none: "One color, no legend. No org or repository name appears anywhere."
-};
 const THEMES: { value: ShareTheme; label: string }[] = [
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" }
@@ -241,7 +238,7 @@ export function ShareImageDialog({
       return true;
     } catch {
       setStatus("idle");
-      setError("Could not make the image. Try again.");
+      setError("Couldn’t make the image. Try again.");
       return false;
     }
   };
@@ -279,7 +276,7 @@ export function ShareImageDialog({
         <div className="contributions-share__body">
           <figure className="contributions-share__preview">
             <figcaption>
-              <span>Preview · exactly what is copied</span>
+              <span>Preview</span>
               <span>
                 PNG · {SHARE_IMAGE_WIDTH * SHARE_IMAGE_SCALE} ×{" "}
                 {SHARE_IMAGE_HEIGHT * SHARE_IMAGE_SCALE}
@@ -305,10 +302,37 @@ export function ShareImageDialog({
                   setGroup(value);
                 }}
               />
-              <p>{GROUP_HINTS[group]}</p>
+            </section>
+            <section>
+              <h3>Title</h3>
+              <label className="contributions-share__check">
+                <input
+                  type="checkbox"
+                  checked={prefs.showLogin}
+                  onChange={(event) => {
+                    const showLogin = event.target.checked;
+                    setStatus("idle");
+                    setPrefs((previous) => ({ ...previous, showLogin }));
+                  }}
+                />
+                Show account name ({snapshot.identity.login})
+              </label>
+            </section>
+            <section>
+              <h3>Background</h3>
+              <Segments
+                name={`${id}-theme`}
+                label="Background"
+                value={prefs.theme}
+                options={THEMES}
+                onChange={(theme) => {
+                  setStatus("idle");
+                  setPrefs((previous) => ({ ...previous, theme }));
+                }}
+              />
             </section>
             {group !== "none" && owners.length > 0 && (
-              <section>
+              <section className="contributions-share__names">
                 <div className="contributions-share__heading">
                   <h3>Names in the image</h3>
                   <span>
@@ -330,8 +354,8 @@ export function ShareImageDialog({
                           <strong>{owner.owner}</strong>
                           <small>
                             {mode === "mask"
-                              ? `appears as “${ownerLabels.get(owner.ownerId)}”`
-                              : `${owner.viewer ? "your namespace · " : ""}${owner.total} PRs`}
+                              ? `Shown as “${ownerLabels.get(owner.ownerId)}”`
+                              : `${owner.viewer ? "Your namespace · " : ""}${prCount(owner.total)}`}
                           </small>
                         </span>
                         <Segments
@@ -348,58 +372,24 @@ export function ShareImageDialog({
                     );
                   })}
                 </ul>
-                <p>
-                  Masked orgs become Org A, Org B… by volume, and their
-                  repositories Org A/repo 1…. Choices are remembered for this
-                  account.
-                </p>
               </section>
             )}
-            <section>
-              <h3>Title</h3>
-              <label className="contributions-share__check">
-                <input
-                  type="checkbox"
-                  checked={prefs.showLogin}
-                  onChange={(event) => {
-                    const showLogin = event.target.checked;
-                    setStatus("idle");
-                    setPrefs((previous) => ({ ...previous, showLogin }));
-                  }}
-                />
-                Name the account ({snapshot.identity.login})
-              </label>
-            </section>
-            <section>
-              <h3>Background</h3>
-              <Segments
-                name={`${id}-theme`}
-                label="Background"
-                value={prefs.theme}
-                options={THEMES}
-                onChange={(theme) => {
-                  setStatus("idle");
-                  setPrefs((previous) => ({ ...previous, theme }));
-                }}
-              />
-            </section>
           </div>
         </div>
         <footer className="contributions-share__footer">
-          <p>
-            <strong>Names are replaced before drawing.</strong> The PNG holds
-            pixels only: no hidden labels, tooltips or metadata.
-          </p>
-          {error !== null && (
+          {error === null ? (
+            <p>Masked names are not in the file.</p>
+          ) : (
             <p role="alert" className="contributions-share__error">
               {error}
             </p>
           )}
-          <span role="status" className="contributions-share__status">
-            {status === "copied" ? "Copied to the clipboard" : ""}
+          <span role="status" className="a11y-sr-only">
+            {status === "copied" ? "Copied" : ""}
           </span>
           <button
             type="button"
+            className="activity-control"
             aria-disabled={status === "working"}
             onClick={() => void save()}
           >
@@ -407,11 +397,14 @@ export function ShareImageDialog({
           </button>
           <button
             type="button"
-            className="contributions__primary"
+            className="activity-control activity-control--primary"
             aria-disabled={status === "working"}
             onClick={() => void copy()}
           >
-            {status === "copied" ? "Copied" : "Copy image"}
+            <SteadyLabel
+              text={status === "copied" ? "Copied" : "Copy image"}
+              options={["Copy image", "Copied"]}
+            />
           </button>
         </footer>
       </div>

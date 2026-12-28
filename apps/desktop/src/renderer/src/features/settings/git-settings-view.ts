@@ -83,8 +83,7 @@ export const TRACK_LABEL: Record<ManagedGitTrack, string> = {
   prerelease: "Prerelease"
 };
 
-export const TRACK_SUB =
-  "Latest offers promoted builds only. Prerelease offers the newest build, promoted or not. Switching never changes which Git runs.";
+export const TRACK_SUB = "Which builds are offered. Doesn’t change which Git runs.";
 
 /**
  * Both tracks, each with the version it offers as of the last check. A track

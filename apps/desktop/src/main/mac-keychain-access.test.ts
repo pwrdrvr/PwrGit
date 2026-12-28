@@ -57,7 +57,7 @@ describe("ensureMacKeychainAccess", () => {
     ).resolves.toBe(true);
 
     expect(h.dialogs[0]?.message).toBe(
-      "PwrGit is about to ask for Keychain access"
+      "macOS will ask PwrGit for Keychain access"
     );
     expect(h.dialogs[0]?.detail).toContain("Always Allow");
     expect(encryptString).toHaveBeenCalledWith(
@@ -110,7 +110,7 @@ describe("ensureMacKeychainAccess", () => {
 
     expect(h.dialogs).toHaveLength(2);
     expect(h.dialogs[1]?.message).toBe(
-      "PwrGit could not access its Safe Storage key"
+      "PwrGit can’t read its Safe Storage key"
     );
     expect(h.dialogs[1]?.buttons).toEqual(["Try Again", "Quit PwrGit"]);
     expect(onAccessDenied).toHaveBeenCalledOnce();

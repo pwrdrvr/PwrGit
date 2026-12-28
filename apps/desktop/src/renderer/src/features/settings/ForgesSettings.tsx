@@ -8,7 +8,6 @@ import {
 } from "@pwrgit/shared";
 import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch, subscribe } from "../../lib/pwrgit";
-import { copyText } from "../../lib/copyText";
 import { RefreshGlyph } from "../../lib/RefreshGlyph";
 import { ReadError } from "../shell/ReadError";
 import {
@@ -19,8 +18,7 @@ import {
 import {
   ForgeProductSection,
   forgeProductState,
-  forgeStateSentence,
-  signInCommand
+  forgeStateSentence
 } from "./ForgeProductSection";
 import { FORGE_FOCUS_RECHECK_MIN_MS, FORGE_RECHECK_MS } from "./useForgeStatuses";
 
@@ -63,7 +61,6 @@ export function ForgesSettings(props: {
   const [statusError, setStatusError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
-  const [copied, setCopied] = useState<string | undefined>();
   const [rowError, setRowError] = useState<
     { host: string; message: string } | undefined
   >();
@@ -92,10 +89,6 @@ export function ForgesSettings(props: {
       if (!mounted.current || request !== hostsRequest.current) return false;
       if (result.ok) {
         setHosts(result.value.hosts);
-        // A latched "Copied" belongs to the row it was clicked on. Rows can be
-        // removed and added back, and the label would otherwise reappear on a
-        // host nothing was ever copied for.
-        setCopied(undefined);
         setHostsError(undefined);
       } else {
         setHostsError(result.error.message);
@@ -206,14 +199,6 @@ export function ForgesSettings(props: {
     };
   }, [recheck, readHosts, readStatus]);
 
-  // "Copied" is feedback, not a state the row is in. Left latched it never
-  // reverts, so a second copy of the same command confirms nothing.
-  useEffect(() => {
-    if (copied === undefined) return;
-    const timer = window.setTimeout(() => setCopied(undefined), 2000);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-
   /**
    * Write one host's entry, then refresh the list.
    *
@@ -303,7 +288,7 @@ export function ForgesSettings(props: {
     >
       <SettingsPanelHead
         title="Forges"
-        help="PwrGit reads change-request status through the CLI you already sign in with. It never asks for a password and stores no token of its own."
+        help="Each forge’s CLI keeps your credential. PwrGit stores no tokens."
         action={
           // One control for the pane, not one per section: it asks every CLI,
           // so it was never a property of one product.
@@ -332,7 +317,7 @@ export function ForgesSettings(props: {
       )}
       {statusError !== undefined && forges === undefined && (
         <ReadError
-          title="Forge connections couldn’t be checked"
+          title="Couldn’t check forge connections"
           message={statusError}
           onRetry={() => void readStatus()}
         />
@@ -344,7 +329,7 @@ export function ForgesSettings(props: {
           hint the probe has given up. */}
       {statusError !== undefined && forges !== undefined && (
         <p className="settings-field__error" role="alert">
-          Forge status stopped updating: {statusError}
+          Couldn’t refresh forge status: {statusError}
         </p>
       )}
       {/* The one live region for the pane.
@@ -375,17 +360,9 @@ export function ForgesSettings(props: {
           status={forges?.find((forge) => forge.kind === kind)}
           blocked={blocked}
           loading={loading}
-          copied={copied}
           names={names}
           rowError={rowError}
           onWrite={writeRow}
-          onCopy={(row) => {
-            // The command the row RENDERS, from the one function that builds
-            // it. Built here a second time, the clipboard and the text above
-            // the button drift the first time either changes.
-            void copyText(signInCommand(row));
-            setCopied(row.host);
-          }}
           // Every product's hostnames, so adding a GitLab instance cannot
           // silently rewrite the product of a host `gh` already reports.
           listed={listed}

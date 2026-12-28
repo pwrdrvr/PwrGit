@@ -70,7 +70,7 @@ describe("external links", () => {
       ok: false,
       error: {
         code: "external_open_failed",
-        message: expect.stringContaining("copy the address")
+        message: expect.stringContaining("Couldn’t open the link")
       }
     });
   });
@@ -86,7 +86,7 @@ describe("external links", () => {
     expect(mocks.showMessageBox).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "error",
-        message: "Unable to open PwrGit Documentation",
+        message: "Couldn’t open PwrGit Documentation",
         detail: expect.stringContaining("https://docs.pwrgit.com")
       })
     );
@@ -94,7 +94,7 @@ describe("external links", () => {
       "warn",
       "external-link",
       "failed to open PwrGit Documentation:",
-      expect.stringContaining("default browser"),
+      expect.stringContaining("in your browser"),
       "https://docs.pwrgit.com"
     );
   });

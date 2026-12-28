@@ -3,7 +3,7 @@
    follows the theme. */
 .modal.contributions-share {
   width: min(1240px, 94vw);
-  max-height: 92vh;
+  height: min(620px, 92vh);
   display: flex;
   flex-direction: column;
   padding: 0;
@@ -24,6 +24,7 @@
 .contributions-share__body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
+  flex: 1;
   min-height: 0;
   overflow: auto;
 }
@@ -40,7 +41,7 @@
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  font: 500 10.5px var(--font-mono);
+  font-size: 11px;
   color: var(--text-muted);
 }
 .contributions-share__preview img {
@@ -53,20 +54,20 @@
   display: flex;
   flex-direction: column;
   gap: 18px;
+  min-height: 0;
   padding: 16px 18px;
+}
+/* Takes the height that is left, so the list scrolls and the dialog does not. */
+.contributions-share__names {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 140px;
 }
 .contributions .contributions-share__controls h3 {
   margin: 0 0 8px;
-  font: 600 10px/1 var(--font-mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-}
-.contributions .contributions-share__controls p {
-  margin: 8px 0 0;
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--text-muted);
+  font: 600 12px/1 var(--font-sans);
+  color: var(--text-secondary);
 }
 .contributions-share__heading {
   display: flex;
@@ -131,7 +132,7 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  max-height: 260px;
+  min-height: 0;
   overflow: auto;
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
@@ -171,6 +172,7 @@
   color: var(--text-muted);
 }
 .contributions .contributions-share__check {
+  display: flex;
   flex-direction: row;
   align-items: center;
   gap: 8px;
@@ -195,20 +197,8 @@
   font-size: 11px;
   color: var(--text-muted);
 }
-.contributions .contributions-share__footer p strong {
-  color: var(--text-secondary);
-}
 .contributions .contributions-share__footer .contributions-share__error {
   color: var(--danger-text);
-}
-/* Announced, not shown: the Copy button's own label already says Copied. */
-.contributions-share__status {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 @media (max-width: 860px) {
   .contributions-share__body {
@@ -218,6 +208,9 @@
     border-right: 0;
     border-bottom: 1px solid var(--border-subtle);
   }
+  .contributions-share__controls { min-height: auto; }
+  .contributions-share__names { flex: none; }
+  .contributions-share__owners { max-height: 260px; }
 }
 
 .contributions {
@@ -228,7 +221,12 @@
   background: var(--bg-app);
   font: 13px var(--font-sans);
   container: activity / inline-size;
+  display: flex;
+  flex-direction: column;
+  /* Room for `.activity-banner`, which sticks over the bottom edge. */
+  scroll-padding-bottom: 64px;
 }
+.contributions > * { flex: none; }
 .contributions :is(h2, h3, p, ol, dl, dd) { margin: 0; }
 .contributions p { color: var(--text-secondary); line-height: 1.5; }
 .contributions small { color: var(--text-secondary); }
@@ -250,6 +248,7 @@
 .activity-controls__view,
 .activity-controls__accounts,
 .activity-controls__sync,
+.activity-controls__coverage,
 .activity-controls__custom,
 .activity-section__actions {
   display: flex;
@@ -259,7 +258,11 @@
 .activity-controls__accounts { flex-wrap: wrap; }
 .activity-controls__view { flex: 1 0 auto; justify-content: space-between; gap: 12px; max-width: 100%; flex-wrap: wrap; }
 
+/* Chips that arrive after a sync take the free space, so they push nothing. */
+.activity-controls__coverage { margin-inline-end: auto; }
+.activity-controls__sync > :last-child { min-width: 118px; }
 .activity-controls__custom { flex-basis: 100%; }
+.activity-controls__custom [role="alert"] { color: var(--danger-text); }
 .activity-controls__custom label { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); }
 .activity-control {
   display: inline-flex;
@@ -308,17 +311,21 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
 .activity-stamp {
   display: grid;
   gap: 2px;
-  /* Wide enough for "Collecting…", "Saved 11:52 AM" and "Synced 11:52 AM",
-     so a status change never moves Refresh. */
-  min-width: 136px;
+  /* One width for every status and count, so none of them moves Refresh. */
+  width: 156px;
   color: var(--text-primary);
-  font: 600 11px/1.2 var(--font-mono);
+  font: 600 11px/1.2 var(--font-sans);
 }
 .activity-stamp span { display: flex; gap: 5px; align-items: center; }
-.activity-stamp small { font: 400 10.5px/1.2 var(--font-sans); }
+.activity-stamp small {
+  overflow: hidden;
+  font: 400 10.5px/1.2 var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .activity-stamp[data-stale="true"] i { background: var(--status-warning); }
 .activity-split { display: inline-flex; }
-.activity-split .activity-refresh { border-radius: var(--radius-md) 0 0 var(--radius-md); }
+.activity-split .activity-refresh { flex: 1; border-radius: var(--radius-md) 0 0 var(--radius-md); }
 .activity-split .activity-popover > button {
   border-radius: 0 var(--radius-md) var(--radius-md) 0;
   border-inline-start: 0;
@@ -370,23 +377,31 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
 .activity-controls[data-fit="2"] .activity-coverage__long { display: none; }
 .activity-controls[data-fit="2"] .activity-coverage__short { display: inline; }
 
+/* Sticks over the bottom edge: a message covers a strip of the page instead of
+   pushing the figures down. The tint sits on an opaque base. */
 .activity-banner {
+  position: sticky;
+  z-index: 5;
+  bottom: 0;
   display: flex;
   align-items: center;
   gap: 12px;
-  margin: 12px 20px 0;
-  padding: 9px 11px;
-  border: 1px solid color-mix(in srgb, var(--status-warning) 30%, transparent);
-  border-radius: var(--radius-md);
-  background: var(--warn-soft);
+  min-height: 47px;
+  box-sizing: border-box;
+  margin-top: auto;
+  padding: 8px 20px;
+  border-top: 1px solid color-mix(in srgb, var(--status-warning) 30%, var(--border-default));
+  background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--bg-panel);
   color: var(--text-primary);
 }
 .activity-banner > :first-child { flex: 1; }
 .activity-banner strong { color: var(--status-warning); }
-.activity-banner--collecting { background: var(--accent-tint); border-color: var(--accent-border); }
+.activity-banner--collecting {
+  border-color: var(--accent-border);
+  background: linear-gradient(var(--accent-tint), var(--accent-tint)), var(--bg-panel);
+}
 .activity-banner--collecting strong { color: var(--accent); }
 .activity-banner progress { accent-color: var(--accent); width: 100px; }
-.activity-banner details { max-width: 45%; color: var(--text-secondary); }
 .activity-section {
   padding: 14px 20px 16px;
   border-bottom: 1px solid var(--border-subtle);
@@ -400,10 +415,7 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
   margin-block-end: 12px;
 }
 .activity-section__header h2 {
-  font: 650 11px var(--font-mono);
-  text-transform: uppercase;
-  letter-spacing: .065em;
-  color: var(--text-secondary);
+  font: 650 14px var(--font-sans);
   flex: 0 0 auto;
 }
 /* Landed via · Unit · Measure: separate switches, so they sit apart. */
@@ -439,12 +451,14 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
   gap: 26px;
   align-items: start;
 }
+/* The list and figure hold their height before any data lands: six
+   organizations and a Show all link, under four lines of figures. */
+.usage-overview__summary { min-height: 292px; }
 .usage-overview__figure {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
-  margin-bottom: 9px;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 98px;
   color: var(--text-secondary);
 }
 .usage-overview__figure strong {
@@ -513,7 +527,7 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
   position: relative;
   display: flex;
   align-items: stretch;
-  height: 156px;
+  height: 200px;
   isolation: isolate;
 }
 .usage-overview__grid {
@@ -596,7 +610,7 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
 .usage-overview__stat > span, .activity-flow dt { color: var(--text-secondary); font: 550 11px var(--font-sans); }
 .usage-overview__stat strong { font: 600 22px/1 var(--font-mono); }
 .usage-overview__stat strong em { font: 400 11px var(--font-mono); color: var(--text-secondary); }
-.usage-overview__stat small { font-size: 10.5px; line-height: 1.35; }
+.usage-overview__stat small { min-height: 1.35em; font-size: 10.5px; line-height: 1.35; }
 .usage-overview__stat--today {
   border: 0;
   border-inline-end: 1px solid var(--border-subtle);
@@ -612,11 +626,10 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
 .activity-breakdown tr > :nth-child(n + 3) { width: 72px; font: 11px var(--font-mono); text-align: end; }
 .activity-breakdown tr > :first-child { width: 28px; text-align: start; color: var(--text-secondary); }
 .activity-breakdown th { text-align: start; overflow-wrap: anywhere; }
-.activity-breakdown thead th {
+.activity-breakdown thead tr > :nth-child(n) {
   white-space: nowrap;
   color: var(--text-secondary);
-  text-transform: uppercase;
-  font: 550 10.5px var(--font-mono);
+  font: 550 11px var(--font-sans);
 }
 .activity-breakdown .activity-track { margin-top: 4px; height: 3px; max-width: 240px; }
 .activity-empty { padding-block: 8px; }
@@ -638,10 +651,12 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
   gap: 10px;
 }
 .activity-flow dd { margin-top: 6px; font: 600 19px var(--font-mono); }
-.activity-about { border-top: 1px solid var(--border-subtle); margin-top: 6px; }
-.activity-about summary { padding-block: 9px; cursor: pointer; font-weight: 600; }
-.activity-about summary small { margin-inline-start: 5px; font-weight: 400; }
-.activity-about p { max-width: 80ch; margin-bottom: 8px; }
+.activity-about { border-bottom: 0; }
+.activity-about summary { cursor: pointer; font: 650 14px var(--font-sans); }
+.activity-about dl { display: grid; gap: 6px; margin: 12px 0; }
+.activity-about dl > div { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 12px; }
+.activity-about dt { font-weight: 550; }
+.activity-about dd { color: var(--text-secondary); overflow-wrap: anywhere; }
 .activity-confirm { max-width: min(440px, 92vw); }
 .activity-confirm__actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 15px; }
 .activity-confirm h2 { margin-bottom: 8px; }
@@ -652,8 +667,8 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
 .lines-counts { white-space: nowrap; }
 .lines-figure strong { font-size: 30px; }
 .lines-figure__short { display: none; }
-.lines-figure__net { color: var(--text-primary); font: 12px var(--font-mono); flex-basis: 100%; }
-.lines-readout { flex-basis: 100%; font: 11px var(--font-mono); }
+.lines-figure__net { color: var(--text-primary); font: 12px var(--font-mono); }
+.lines-readout { font: 11px var(--font-mono); }
 .lines-readout .activity-link { padding-block: 2px; font: inherit; }
 .lines-org { display: inline-flex; gap: 4px; align-items: center; }
 .lines-partial { color: var(--status-warning); font-weight: 400; }
@@ -728,7 +743,7 @@ button.activity-control--primary:hover:not([aria-disabled="true"]) {
   .usage-overview__stat:nth-child(-n + 3) { border-block-end: 1px solid var(--border-subtle); }
   .activity-controls__view { justify-content: flex-start; }
   /* Stacked above the chart, the org list keeps its counts near the names. */
-  .usage-overview__summary { max-width: 440px; }
+  .usage-overview__summary { max-width: 440px; min-height: 0; }
 }
 @container activity (width < 620px) {
   .activity-controls__range .settings-segmented { display: none; }

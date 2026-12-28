@@ -113,8 +113,8 @@ async function mount(
         repos={[]}
         isReplay={false}
         pickDirectories={vi.fn(async () => [])}
-        onSetRoots={vi.fn(async () => undefined)}
-        onSetIdentity={vi.fn(async () => undefined)}
+        onSetRoots={vi.fn(async () => null)}
+        onSetIdentity={vi.fn(async () => null)}
         onDismiss={onDismiss}
         {...overrides}
       />
@@ -163,16 +163,18 @@ afterEach(async () => {
 });
 
 async function toStep3(): Promise<void> {
-  await click("Start");
+  await click("Continue");
   await click("Continue");
   await click("Continue");
 }
 
 describe("OnboardingWizard", () => {
-  it("opens on Welcome, which is before the rail starts", async () => {
+  it("opens on Welcome, with no step current and Back unavailable", async () => {
     await mount();
-    expect(text()).toContain("Point PwrGit at your code");
-    expect(container.querySelector(".onboarding-wizard__rail")).toBeNull();
+    expect(text()).toContain("Welcome to PwrGit");
+    expect(container.querySelectorAll(".onboarding-wizard__rail-step.is-pending")).toHaveLength(4);
+    expect(container.querySelector('[aria-current="step"]')).toBeNull();
+    expect(button("Back").disabled).toBe(true);
   });
 
   it("opens at the step Finish setup names, when given one", async () => {
@@ -182,7 +184,7 @@ describe("OnboardingWizard", () => {
 
   it("seeds identity from git config, not from the profile's stored email", async () => {
     await mount();
-    await click("Start");
+    await click("Continue");
     const inputs = [...container.querySelectorAll("input")];
     expect(inputs.map((i) => i.value)).toEqual([
       "Dana Whitfield",
@@ -194,8 +196,8 @@ describe("OnboardingWizard", () => {
   it("names the directories a conditional include re-points", async () => {
     identity = { ...identity, conditionalDirs: ["~/work/"] };
     await mount();
-    await click("Start");
-    expect(text()).toContain("sets a different identity for repositories under");
+    await click("Continue");
+    expect(text()).toContain("Commits under");
     expect(text()).toContain("~/work/");
   });
 
@@ -203,12 +205,12 @@ describe("OnboardingWizard", () => {
   // missing instead, and a half-filled pair is not written to the profile.
   it("lets Continue through Identity with a blank field, and does not save it", async () => {
     identity = { name: null, email: null, conditionalDirs: [] };
-    const onSetIdentity = vi.fn(async () => undefined);
+    const onSetIdentity = vi.fn(async () => null);
     const { onDismiss } = await mount({ onSetIdentity });
-    await click("Start");
+    await click("Continue");
     expect(button("Continue").disabled).toBe(false);
     await click("Continue");
-    expect(text()).toContain("Step 2");
+    expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Forges");
     await click("Skip setup");
     expect(onDismiss).toHaveBeenCalledWith(true);
     expect(onSetIdentity).not.toHaveBeenCalled();
@@ -226,33 +228,15 @@ describe("OnboardingWizard", () => {
     expect(onDismiss).toHaveBeenCalledWith(false);
   });
 
-  it("opens step 3 on the choice, with the search selected, and the rules behind a link", async () => {
+  it("opens step 3 on the choice, says what the search reads, and searches only on Continue", async () => {
     await mount();
     await toStep3();
     expect(text()).toContain("Where are your repositories?");
     expect(railLabels()[2]).toBe("Repositories");
-    expect(button("Find my repositories").textContent).toContain("Find my repositories");
-    expect(text()).not.toContain("five levels down");
-    await click("What it opens and what it never does");
-    // The facts that made the old rules page: depth, never inside a
-    // repository, hidden folders, names not files.
-    expect(text()).toContain("five levels down");
-    expect(text()).toContain("never opened");
-    expect(text()).toContain(".ssh");
-    expect(text()).toContain("node_modules");
     expect(text()).toContain("reads folder names, not files");
-    // Nothing searched until the button is pressed.
+    expect(text()).toContain(".ssh");
+    expect(text()).toContain("It asks before opening Documents, Desktop or Downloads.");
     expect(mocks.dispatch).not.toHaveBeenCalledWith("repo:searchHome", expect.anything());
-  });
-
-  it("names the primary button after the selected answer", async () => {
-    await mount();
-    await toStep3();
-    const radios = [...container.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
-    await act(async () => radios[1]!.click());
-    expect(button("Choose folders…")).toBeTruthy();
-    await act(async () => radios[2]!.click());
-    expect(button("Pick a folder")).toBeTruthy();
   });
 
   it("searches on the button, checks what the search proposes, and adds what is checked", async () => {
@@ -267,31 +251,31 @@ describe("OnboardingWizard", () => {
         })
       ]
     };
-    const onSetRoots = vi.fn(async () => undefined);
+    const onSetRoots = vi.fn(async () => null);
     await mount({ onSetRoots });
     await toStep3();
-    await click("Find my repositories");
+    await click("Continue");
     expect(mocks.dispatch).toHaveBeenCalledWith(
       "repo:searchHome",
       expect.objectContaining({ profileId: "personal", includeProtected: false })
     );
-    expect(text()).toContain("Found 2 repositories in 1 folder.");
-    expect(text()).toContain("of repositories in ~/code, which already brings them in");
-    expect(text()).toContain("Also look in Documents, Desktop and Downloads");
+    expect(text()).toContain("Found 2 repositories in 1 folder");
+    expect(text()).toContain("already included with ~/code");
+    expect(text()).toContain("Also search Documents, Desktop and Downloads");
     await click("Add 1 folder");
     expect(onSetRoots).toHaveBeenCalledWith("personal", ["/Users/dana/code"]);
     expect(railLabels()[2]).toBe("Repositories");
   });
 
-  it("keeps the boxes the user changed when Also look in searches again", async () => {
+  it("keeps the boxes the user changed when a wider search runs", async () => {
     search = {
       ...EMPTY_SEARCH,
       folders: [folder("/Users/dana/code", ["api"]), folder("/Users/dana/work", ["billing"])]
     };
-    const onSetRoots = vi.fn(async () => undefined);
+    const onSetRoots = vi.fn(async () => null);
     await mount({ onSetRoots });
     await toStep3();
-    await click("Find my repositories");
+    await click("Continue");
     const work = container.querySelector<HTMLInputElement>('input[id="repo-search-/Users/dana/work"]')!;
     await act(async () => work.click());
     expect(work.checked).toBe(false);
@@ -301,7 +285,7 @@ describe("OnboardingWizard", () => {
       includedProtected: true,
       folders: [...search.folders, folder("/Users/dana/Documents/site", ["site"])]
     };
-    await click("Also look in Documents, Desktop and Downloads");
+    await click("Also search Documents, Desktop and Downloads");
     expect(
       container.querySelector<HTMLInputElement>('input[id="repo-search-/Users/dana/work"]')!.checked
     ).toBe(false);
@@ -309,26 +293,26 @@ describe("OnboardingWizard", () => {
     expect(onSetRoots).toHaveBeenCalledWith("personal", ["/Users/dana/code", "/Users/dana/Documents/site"]);
   });
 
-  it("offers the protected folders, the picker and I do not have any when the search finds nothing", async () => {
+  it("offers the protected folders, the picker and a new folder when the search finds nothing", async () => {
     await mount();
     await toStep3();
-    await click("Find my repositories");
-    expect(text()).toContain("No repositories within three folders of home.");
+    await click("Continue");
+    expect(text()).toContain("No repositories found");
     expect(text()).toContain("Documents, Desktop and Downloads were not searched.");
-    await click("Look in Documents, Desktop and Downloads");
+    await click("Search Documents, Desktop and Downloads");
     expect(mocks.dispatch).toHaveBeenCalledWith(
       "repo:searchHome",
       expect.objectContaining({ includeProtected: true })
     );
-    await click("I do not have any yet");
-    expect(text()).toContain("Pick a folder for your repositories.");
+    await click("Start with a new folder");
+    expect(text()).toContain("Choose a folder for your repositories");
   });
 
   it("says Scanning until the scan reports, then the count", async () => {
     let finish: () => void = () => undefined;
     const onSetRoots = vi.fn(
-      () => new Promise<void>((resolve) => {
-        finish = resolve;
+      () => new Promise<null>((resolve) => {
+        finish = () => resolve(null);
       })
     );
     const pickDirectories = vi.fn(async () => ["/Users/dana/code"]);
@@ -336,32 +320,31 @@ describe("OnboardingWizard", () => {
     await toStep3();
     const radios = [...container.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
     await act(async () => radios[1]!.click());
-    await click("Choose folders…");
+    await click("Continue");
     expect(pickDirectories).toHaveBeenCalled();
-    await click("Scan 1 folder");
+    await click("Continue");
     expect(text()).toContain("Scanning 1 folder…");
     await act(async () => finish());
-    expect(text()).toContain("Nothing found in that folder.");
-    expect(text()).toContain("Find my repositories instead");
+    expect(text()).toContain("No repositories found");
+    expect(text()).toContain("Search my home folder");
   });
 
-  it("I do not have any: creates the suggested folder, then Done offers Clone", async () => {
+  it("A new folder: creates the suggested folder, then Done offers Clone", async () => {
     const onOpenClone = vi.fn();
     const { onDismiss } = await mount({ onOpenClone });
     await toStep3();
     const radios = [...container.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
     await act(async () => radios[2]!.click());
-    await click("Pick a folder");
-    expect(text()).toContain("~/projects does not exist yet. PwrGit will create it when you continue.");
-    await click("Create ~/projects");
+    await click("Continue");
+    expect(text()).toContain("~/projects will be created.");
+    await click("Create folder");
     expect(mocks.dispatch).toHaveBeenCalledWith("profile:createRoot", {
       profileId: "personal",
       root: { kind: "suggested", name: "projects" }
     });
     // Card 3c: next moves, not a key to empty chips.
-    expect(text()).toContain("~/projects is ready. Put a repository in it.");
-    expect(text()).not.toContain("What the five chips will mean");
-    expect(button("Close")).toBeTruthy();
+    expect(text()).toContain("~/projects is ready");
+    expect(button("Done")).toBeTruthy();
     await click("Clone a repository…");
     expect(onDismiss).toHaveBeenCalledWith(true);
     expect(onOpenClone).toHaveBeenCalled();
@@ -372,11 +355,11 @@ describe("OnboardingWizard", () => {
     await toStep3();
     const radios = [...container.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
     await act(async () => radios[2]!.click());
-    await click("Pick a folder");
+    await click("Continue");
     const github = [...container.querySelectorAll<HTMLInputElement>('input[name="home-root"]')][1]!;
     await act(async () => github.click());
-    expect(button("Use ~/github")).toBeTruthy();
-    expect(text()).toContain("~/github already exists.");
+    expect(button("Use folder")).toBeTruthy();
+    expect(text()).toContain("~/github already exists. It will be scanned.");
   });
 
   it("warns when a home directory is added as a root", async () => {
@@ -387,11 +370,11 @@ describe("OnboardingWizard", () => {
     await toStep3();
     const radios = [...container.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
     await act(async () => radios[1]!.click());
-    await click("Choose folders…");
-    expect(text()).toContain("Adding your home folder works, and we would not");
+    await click("Continue");
+    expect(text()).toContain("Every rescan walks your whole home folder");
   });
 
-  it("Done describes the lenses rather than counting what a scan cannot know", async () => {
+  it("Done counts what the scan found", async () => {
     const repo = {
       id: "r1",
       path: "/code/ledger-api",
@@ -401,12 +384,21 @@ describe("OnboardingWizard", () => {
     await toStep3();
     const radios = [...container.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
     await act(async () => radios[1]!.click());
-    await click("Choose folders…");
-    await click("Scan 1 folder");
-    await click("See the result");
-    expect(text()).toContain("1 repository, 2 worktrees, 1 folder.");
-    // No Focused/Pinned/Behind counts — they are explained, not asserted.
-    expect(text()).toContain("Empty until you start working");
-    expect(text()).toContain("a scan does not pin anything for you");
+    await click("Continue");
+    await click("Continue");
+    await click("Continue");
+    expect(text()).toContain("1 repository and 2 worktrees in 1 folder.");
+  });
+
+  it("does not count ~/code2 in ~/code", async () => {
+    const repo = { id: "r1", path: "/Users/dana/code2/api", worktrees: [] } as unknown as Repo;
+    await mount({
+      profile: { ...PROFILE, roots: ["/Users/dana/code", "/Users/dana/code2"] },
+      repos: [repo],
+      initialStep: "repos-scan"
+    });
+    expect(
+      [...container.querySelectorAll(".onboarding-wizard__root")].map((row) => row.textContent)
+    ).toEqual(["/Users/dana/code0 repos", "/Users/dana/code21 repo"]);
   });
 });

@@ -94,11 +94,9 @@ async function measure(n: number): Promise<{ subscriptions: number; commits: num
           status={status}
           blocked={false}
           loading={false}
-          copied={undefined}
           names={new Map()}
           rowError={undefined}
           onWrite={() => {}}
-          onCopy={() => {}}
           listed={rows.map((row) => row.host)}
           onAdd={async () => null}
           onSignedIn={() => {}}
@@ -180,11 +178,9 @@ describe("another-account option fan-out", () => {
             status={status}
             blocked={false}
             loading={false}
-            copied={undefined}
             names={new Map()}
             rowError={undefined}
             onWrite={() => {}}
-            onCopy={() => {}}
             listed={rows.map((row) => row.host)}
             onAdd={async () => null}
             onSignedIn={() => {}}

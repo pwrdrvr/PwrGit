@@ -292,7 +292,7 @@ export class ForkService {
         upstreamChoices,
         blocked: {
           code: "self_owned",
-          message: `${forgeName(input.host)} does not fork a repository into the account that already owns it. ${repository.nameWithOwner} is yours — clone it instead.`
+          message: `You own ${repository.nameWithOwner}. ${forgeName(input.host)} can’t fork it to the same account; clone it instead.`
         }
       });
     }

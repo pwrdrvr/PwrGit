@@ -121,7 +121,7 @@ skip a broader check, explain why in the pull request.
 
 **Settings → Local Agents** enables local-agent access and shows the connection
 commands. The desktop app serves OAuth-protected MCP at
-`http://127.0.0.1:51731/mcp`; the operator approves each client's Session Name
+`http://127.0.0.1:51731/mcp`; the operator approves each client's session name
 and role in PwrGit's native window, and the app must stay running for HTTP
 clients. Standalone stdio clients do not need the app running but cannot see
 profiles or navigation.

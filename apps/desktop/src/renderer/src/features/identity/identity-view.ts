@@ -50,7 +50,7 @@ export function footerView(inspection: CommitIdentityInspection): FooterView {
     }
     return {
       kind: "blocked",
-      message: `Git can’t resolve who this commit is by: ${pwrgit.message}`,
+      message: `Git can’t tell who this commit is by: ${pwrgit.message}`,
       action: "Open Profiles settings…"
     };
   }
@@ -132,7 +132,7 @@ export type OutsideView = {
 };
 
 export function outsideView(outside: OutsideGitIdentity, where: "checkout" | "machine"): OutsideView {
-  const here = where === "checkout" ? " here" : " on this computer";
+  const here = where === "checkout" ? " here" : "";
   if (outside.kind === "configured") {
     const rows = [
       { label: "Name", value: outside.author.name },
@@ -152,8 +152,8 @@ export function outsideView(outside: OutsideGitIdentity, where: "checkout" | "ma
       ],
       consequence:
         outside.source === "environment"
-          ? `Terminal and agent commits${here} record ${outside.author.email} from the EMAIL environment variable, but only in shells that export it; nothing is configured in Git.`
-          : `Terminal and agent commits${here} record ${outside.author.email}, an address Git built from this computer’s name that no forge can link to you.`
+          ? `Only shells that export EMAIL can commit${here}. Other terminals and agents fail.`
+          : `Terminal and agent commits${here} record an address made from this computer’s name. No forge can link it to you.`
     };
   }
   return {
@@ -162,7 +162,7 @@ export function outsideView(outside: OutsideGitIdentity, where: "checkout" | "ma
       { label: "Name", value: "Not configured" },
       { label: "Email", value: "Not configured" }
     ],
-    consequence: `Terminal and agent commits${here} fail with “Author identity unknown”, unless the command supplies its own identity.`
+    consequence: `Terminal and agent commits${here} fail until you set one.`
   };
 }
 
@@ -237,8 +237,8 @@ function capitalize(text: string): string {
  *  rewritten commit keeps its author and gets the profile as committer. */
 export function rebaseIdentityLine(inspection: CommitIdentityInspection): string {
   const { pwrgit, signing } = inspection;
-  if (!pwrgit.ok) return `Apply can’t run until Git can resolve a committer: ${pwrgit.message}`;
+  if (!pwrgit.ok) return `Can’t apply: Git has no committer. ${pwrgit.message}`;
   const committer = formatGitPerson(pwrgit.committer);
-  if (!signing.enabled) return `Apply keeps each commit’s author and records ${committer} as committer, unsigned.`;
-  return `Apply keeps each commit’s author and records ${committer} as committer, signed with ${signingKeyLabel(signing)}.`;
+  if (!signing.enabled) return `Keeps each author. Committer: ${committer}, unsigned.`;
+  return `Keeps each author. Committer: ${committer}, signed with ${signingKeyLabel(signing)}.`;
 }

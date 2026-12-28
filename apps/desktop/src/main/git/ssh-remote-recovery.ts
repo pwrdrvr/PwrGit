@@ -806,7 +806,7 @@ async function revalidateRecovery(
       kind: "remote",
       code: "remote_changed",
       message:
-        "The checked-out branch, upstream, or remote URL changed. Try the operation again to inspect the current authentication failure."
+        "The checked-out branch, upstream, or remote URL changed. Try again."
     });
   }
   return ok(reviewed);

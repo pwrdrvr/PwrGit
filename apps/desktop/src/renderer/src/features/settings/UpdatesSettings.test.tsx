@@ -103,7 +103,7 @@ function slot(train: string, channel: string): HTMLButtonElement {
   const tile = [
     ...container.querySelectorAll<HTMLButtonElement>("button.settings-slot")
   ].find((candidate) =>
-    candidate.getAttribute("aria-label")?.startsWith(`${train} ${channel} —`)
+    candidate.getAttribute("aria-label")?.startsWith(`${train} ${channel},`)
   );
   if (!tile) throw new Error(`no ${train} ${channel} tile`);
   return tile;
@@ -256,14 +256,14 @@ describe("UpdatesSettings — release matrix", () => {
       // published here yet" would be the same false claim, one layer down,
       // that the matrix replaced on the Beta button.
       expect(slot(train, channel).textContent).toContain(
-        "Could not read the release feed."
+        "Couldn’t read the releases."
       );
       expect(slot(train, channel).textContent).not.toContain(
-        "Nothing published here yet."
+        "Nothing published yet."
       );
     }
     expect(container.textContent).toContain(
-      "Could not read published releases: bridge closed"
+      "Couldn’t read the releases: bridge closed"
     );
   });
 
@@ -332,7 +332,7 @@ describe("UpdatesSettings — release matrix", () => {
   it("says the selection is still inferred until it is pinned", async () => {
     await render();
     expect(container.textContent).toContain(
-      "Following the build you installed"
+      "Matches the build you installed."
     );
 
     await render(
@@ -343,7 +343,7 @@ describe("UpdatesSettings — release matrix", () => {
       })
     );
     expect(container.textContent).not.toContain(
-      "Following the build you installed"
+      "Matches the build you installed."
     );
   });
 });
@@ -351,14 +351,14 @@ describe("UpdatesSettings — release matrix", () => {
 describe("UpdatesSettings — check and install", () => {
   it("offers Restart only once an update is downloaded", async () => {
     await render();
-    expect(button("Restart to Update")).toBeUndefined();
+    expect(button("Restart to update")).toBeUndefined();
 
     await act(async () => {
       statusListener?.({ status: "downloaded", version: "0.9.0" });
     });
 
-    expect(button("Restart to Update")?.textContent).toBe(
-      "Restart to Update (0.9.0)"
+    expect(button("Restart to update")?.textContent).toBe(
+      "Restart to update (0.9.0)"
     );
   });
 
@@ -367,7 +367,7 @@ describe("UpdatesSettings — check and install", () => {
 
     await render();
 
-    expect(button("Restart to Update")).toBeDefined();
+    expect(button("Restart to update")).toBeDefined();
   });
 
   it("surfaces a refused restart and lets the user try again", async () => {
@@ -380,14 +380,14 @@ describe("UpdatesSettings — check and install", () => {
       })
     );
 
-    await act(async () => button("Restart to Update")?.click());
+    await act(async () => button("Restart to update")?.click());
 
     expect(mocks.dispatch).toHaveBeenLastCalledWith(
       "app:installUpdate",
       undefined
     );
     expect(container.textContent).toContain("Dev preview (v420.0.0)");
-    expect(button("Restart to Update")?.disabled).toBe(false);
+    expect(button("Restart to update")?.disabled).toBe(false);
   });
 
   it("drops a stale restart error when a newer update is offered", async () => {
@@ -396,7 +396,7 @@ describe("UpdatesSettings — check and install", () => {
     mocks.dispatch.mockResolvedValue(
       ok({ status: "error", message: "Restart refused." })
     );
-    await act(async () => button("Restart to Update")?.click());
+    await act(async () => button("Restart to update")?.click());
     expect(container.textContent).toContain("Restart refused.");
 
     await act(async () => {
@@ -405,8 +405,8 @@ describe("UpdatesSettings — check and install", () => {
 
     // The previous version's failure says nothing about this one.
     expect(container.textContent).not.toContain("Restart refused.");
-    expect(button("Restart to Update")?.textContent).toBe(
-      "Restart to Update (1.0.0)"
+    expect(button("Restart to update")?.textContent).toBe(
+      "Restart to update (1.0.0)"
     );
   });
 
@@ -419,9 +419,9 @@ describe("UpdatesSettings — check and install", () => {
       return Promise.resolve(ok(releases));
     });
 
-    await act(async () => button("Check for Update")?.click());
+    await act(async () => button("Check now")?.click());
 
-    expect(container.textContent).toContain("You're up to date (v0.9.0).");
+    expect(container.textContent).toContain("Up to date (v0.9.0).");
   });
 
   it("refreshes the slot versions from the check's warm cache", async () => {
@@ -437,11 +437,11 @@ describe("UpdatesSettings — check and install", () => {
       return Promise.resolve(ok(releases));
     });
 
-    await act(async () => button("Check for Update")?.click());
+    await act(async () => button("Check now")?.click());
 
     expect(slot("Stable", "Latest").textContent).toContain("v1.0.3");
     expect(container.textContent).not.toContain(
-      "Could not read published releases"
+      "Couldn’t read the releases"
     );
   });
 
@@ -474,8 +474,8 @@ describe("UpdatesSettings — check and install", () => {
       return Promise.resolve(ok(releases));
     });
 
-    await act(async () => button("Check for Update")?.click());
-    expect(container.textContent).toContain("Update available: v1.0.3");
+    await act(async () => button("Check now")?.click());
+    expect(container.textContent).toContain("Downloading v1.0.3…");
 
     const inline = container.querySelector<HTMLButtonElement>(
       "button.settings-notes-link"
@@ -523,10 +523,10 @@ describe("UpdatesSettings — check and install", () => {
       return Promise.resolve(ok(releases));
     });
 
-    await act(async () => button("Check for Update")?.click());
+    await act(async () => button("Check now")?.click());
 
-    expect(container.textContent).toContain("Update ready: v1.0.3");
-    expect(button("Restart to Update")).toBeDefined();
+    expect(container.textContent).toContain("v1.0.3 is ready to install.");
+    expect(button("Restart to update")).toBeDefined();
     expect(
       container.querySelectorAll("button.settings-notes-link")
     ).toHaveLength(1);

@@ -136,9 +136,9 @@ describe("railLabel", () => {
     expect(railLabel(2, 3, { ...NO_ANSWERS, roots: [] })).toBe("None");
   });
 
-  it("never relabels Review", () => {
+  it("never relabels Done", () => {
     expect(railLabel(3, 3, { ...NO_ANSWERS, authorName: "Dana" })).toBe(
-      "Review"
+      "Done"
     );
   });
 });

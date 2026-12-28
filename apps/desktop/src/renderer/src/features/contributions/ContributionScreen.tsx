@@ -34,22 +34,26 @@ import { ChevronGlyph } from "../../lib/ChevronGlyph";
 import { RefreshGlyph } from "../../lib/RefreshGlyph";
 import { PartialGlyph } from "../../lib/PartialGlyph";
 import { WarningGlyph } from "../../lib/WarningGlyph";
+import { CloseGlyph } from "../../lib/CloseGlyph";
+import { SteadyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
 import { restoreFocus, useDismissable } from "../../lib/useDismissable";
 import { useModal } from "../../lib/useModal";
-import { useViewportTooltip } from "../../lib/useViewportTooltip";
+import { hoverTooltip, useViewportTooltip } from "../../lib/useViewportTooltip";
 import { SettingsSegmented } from "../settings/SettingsLayout";
 import {
   ContextMenu,
   placeContextMenu,
   type MenuItem
 } from "../shell/ContextMenu";
+import { ContributionAbout } from "./ContributionAbout";
+import { ContributionNotice } from "./ContributionNotice";
 import { ShareImageDialog } from "./ShareImageDialog";
 import {
   contributionView,
-  formatProgressBanner,
   formatProgressStamp,
   lineCoverage,
+  prCount,
   prepareContributionAccounts,
   summarizeCollectionProgress,
   type OrgFilter
@@ -426,22 +430,26 @@ function feedItems(
   return items.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
-function DiffStat({ lines, files }: { lines: FeedLines; files: number | null }) {
-  if (!lines)
-    return (
-      <span className="lines-diffstat is-unknown" title="Line counts not read yet">
-        —
-      </span>
-    );
+function DiffStat({
+  lines,
+  files,
+  tip
+}: {
+  lines: FeedLines;
+  files: number | null;
+  tip: ReturnType<typeof useViewportTooltip>;
+}) {
+  if (!lines) return <span className="lines-diffstat is-unknown">—</span>;
   const blocks = diffBlocks(lines.added, lines.deleted);
   return (
     <span
       className="lines-diffstat"
-      title={
+      {...hoverTooltip(
+        tip,
         files === null
           ? undefined
           : `${files.toLocaleString()} ${files === 1 ? "file" : "files"} changed`
-      }
+      )}
     >
       <LineCounts added={lines.added} deleted={lines.deleted} short />
       <span className="lines-diffstat__blocks" aria-hidden="true">
@@ -513,12 +521,7 @@ export function LineCounts({
   /** Nothing here has a line count yet: show `—`, never `+0 −0`. */
   unknown?: boolean;
 }) {
-  if (unknown)
-    return (
-      <span className="lines-counts" title="No line counts yet">
-        —
-      </span>
-    );
+  if (unknown) return <span className="lines-counts">—</span>;
   return (
     <span className="lines-counts">
       <span className="lines-add">+{formatLines(added, short)}</span>{" "}
@@ -686,7 +689,7 @@ function LinesBar({
       )}
       {(crossesUp || crossesDown) && <small>Crosses the scale cut</small>}
       {uncovered && (
-        <small>Part of this period is outside saved coverage</small>
+        <small>Partly outside saved history</small>
       )}
     </div>
   );
@@ -775,7 +778,7 @@ const ContributionChart = memo(function ContributionChart({
     ? `Scale cut between +${formatLines(geometry.upCut.lowerMax, true)} and +${formatLines(geometry.upCut.upperMin, true)} lines added`
     : geometry?.downCut
       ? `Scale cut between −${formatLines(geometry.downCut.lowerMax, true)} and −${formatLines(geometry.downCut.upperMin, true)} lines deleted`
-      : "Split the scale so one huge change does not flatten the rest";
+      : "Compress outliers";
   const hourly = options.interval === "hour";
   const weekly = options.interval === "week";
   const max = Math.max(1, ...data.buckets.map((bucket) => bucket.total));
@@ -817,7 +820,7 @@ const ContributionChart = memo(function ContributionChart({
               type="button"
               className="activity-control lines-cut-chip"
               aria-pressed={scaleCut}
-              title={cutText}
+              {...hoverTooltip(tip, cutText)}
               onClick={() => onScaleCut(!scaleCut)}
             >
               ≈ Scale cut
@@ -1023,7 +1026,7 @@ const ContributionChart = memo(function ContributionChart({
                     </span>
                   ))}
                 {uncovered && (
-                  <small>Part of this period is outside saved coverage</small>
+                  <small>Partly outside saved history</small>
                 )}
               </div>
             );
@@ -1103,6 +1106,7 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
   const [sorts, setSorts] = useState<Partial<Record<string, TableSort>>>({});
   const { accounts, loading, error, toggle, sync, cancel, clear, verify } =
     useContributionAccounts(profileId, timezone);
+  const tip = useViewportTooltip();
   useEffect(() => {
     const update = () => setNow(new Date());
     const timer = setInterval(update, 15_000);
@@ -1154,18 +1158,22 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
     () => contributionWindow(today, today, timezone, now),
     [today, timezone, now]
   );
+  // A date half typed is not a range. Keep showing the last one that was,
+  // instead of taking the page away and bringing it back.
+  const lastWindow = useRef(todayWindow);
+  if (bounds.window) lastWindow.current = bounds.window;
+  const viewWindow = lastWindow.current;
   const interval =
     range === "today"
       ? "hour"
       : range === "6m" ||
           range === "1y" ||
           (range === "custom" &&
-            bounds.window &&
-            dates.startDate <=
+            viewWindow.startDate <=
               contributionRangeDates(
                 "6m",
                 timezone,
-                new Date(dates.endDate + "T23:00:00Z")
+                new Date(viewWindow.endDate + "T23:00:00Z")
               ).startDate)
         ? "week"
         : "day";
@@ -1185,7 +1193,6 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
     () => prepareContributionAccounts(saved),
     [saved]
   );
-  const viewWindow = bounds.window ?? todayWindow;
   const view = useMemo(
     () =>
       contributionView(
@@ -1273,7 +1280,7 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
     !busy &&
     (Boolean(retryAt) ||
       problems.length > 0 ||
-      (saved.length > 0 && !connected));
+      (saved.length > 0 && !connected && !checking));
   const blocked = [
     ...new Set(
       saved.flatMap((ledger) =>
@@ -1328,10 +1335,10 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
     : "complete days";
   const coverageText =
     view.stats.completeDays > 0
-      ? `${view.stats.completeDays} ${gap ? "collected days" : "complete days"}${viewWindow.partialDay ? " · today excluded" : ""}`
-      : "No complete days collected";
+      ? `${view.stats.completeDays} ${gap ? "collected days" : "complete days"}`
+      : "No complete days";
   const statusText = checking
-    ? "Checking account"
+    ? "Checking…"
     : busy
       ? initialCollection
         ? "Collecting…"
@@ -1367,10 +1374,10 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
       }));
   };
   const exportData = (format: "csv" | "json" | "flow") => {
-    if (!bounds.window) return;
+    const { startDate, endDate } = viewWindow;
     const metadata = {
       timezone,
-      range: dates,
+      range: { startDate, endDate },
       measure: metric,
       unit,
       ...(lineUnit && via ? { via } : {}),
@@ -1383,7 +1390,7 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
         status: ledger.status
       }))
     };
-    const name = `contributions-${dates.startDate}-${dates.endDate}`;
+    const name = `contributions-${startDate}-${endDate}`;
     if (format === "json") {
       const records = contributionRows(
         view.filtered,
@@ -1640,6 +1647,7 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
   const localFrom = gap
     ? localContributionDate(new Date(gap.start), timezone)
     : today;
+  const gapText = `${formatDay(localFrom, true)} – ${formatDay(localThrough, true)}`;
   const controlsRef = useRef<HTMLDivElement>(null);
   useControlsFit(
     controlsRef,
@@ -1663,11 +1671,12 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
               type="button"
               key={account.row.host}
               className="activity-control activity-account"
-              title={
+              {...hoverTooltip(
+                tip,
                 account.verified
                   ? `${account.row.host} · ${account.identity?.login}`
-                  : "Connect or verify this account"
-              }
+                  : "Connect account"
+              )}
               aria-pressed={account.selected}
               aria-busy={account.checking || undefined}
               onClick={() => {
@@ -1694,6 +1703,31 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
               Connect GitHub…
             </button>
           )}
+        </div>
+        <div className="activity-controls__view">
+          <div className="usage-segmented activity-controls__range">
+            <SettingsSegmented
+              aria-label="Range"
+              options={[...CONTRIBUTION_RANGES]}
+              value={range}
+              onChange={pickRange}
+            />
+            <select
+              className="activity-control activity-range-select"
+              aria-label="Range"
+              value={range}
+              onChange={(event) =>
+                pickRange(event.target.value as ContributionRange)
+              }
+            >
+              {CONTRIBUTION_RANGES.map((item) => (
+                <option key={item.value} value={item.value}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="activity-controls__coverage">
           {lostRepoCount > 0 && (
             <CoveragePopover
               label="Changed repository access"
@@ -1713,9 +1747,9 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                 <>
                   <strong>Repository access changed</strong>
                   <p>
-                    Saved activity remains visible for {lostRepoCount}{" "}
-                    {lostRepoCount === 1 ? "repository" : "repositories"}{" "}
-                    outside the current inventory.
+                    {lostRepoCount}{" "}
+                    {lostRepoCount === 1 ? "repository is" : "repositories are"}{" "}
+                    no longer visible to this account. Saved activity still counts.
                   </p>
                 </>
               )}
@@ -1748,8 +1782,7 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                       : ""}
                   </p>
                   <p>
-                    Authorize the GitHub CLI token for these organizations, then
-                    retry coverage.
+                    Authorize the GitHub CLI token for them, then retry.
                   </p>
                   <button
                     type="button"
@@ -1761,41 +1794,18 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                     }}
                     aria-disabled={!canRefresh}
                   >
-                    Retry these orgs
+                    Retry
                   </button>
                 </>
               )}
             </CoveragePopover>
           )}
-        </div>
-        <div className="activity-controls__view">
-          <div className="usage-segmented activity-controls__range">
-            <SettingsSegmented
-              aria-label="Range"
-              options={[...CONTRIBUTION_RANGES]}
-              value={range}
-              onChange={pickRange}
-            />
-            <select
-              className="activity-control activity-range-select"
-              aria-label="Range"
-              value={range}
-              onChange={(event) =>
-                pickRange(event.target.value as ContributionRange)
-              }
-            >
-              {CONTRIBUTION_RANGES.map((item) => (
-                <option key={item.value} value={item.value}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
           </div>
           <div className="activity-controls__sync">
             <select
               className="activity-control activity-zone"
               aria-label="Time zone"
-              title={timezone}
+              {...hoverTooltip(tip, timezone)}
               value={timezone}
               onChange={(event) => changeZone(event.target.value)}
             >
@@ -1821,9 +1831,9 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                     ? formatProgressStamp(activeProgress)
                     : initialCollection
                       ? "Finding repos…"
-                      : unavailable
+                      : unavailable || selected.some((account) => account.autoPaused)
                         ? "Updates paused"
-                        : "Auto-updates while open"}
+                        : "Updates while open"}
               </small>
             </div>
             {!connected && !checking && !retryAt ? (
@@ -1853,7 +1863,10 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                   }}
                 >
                   <RefreshGlyph size={13} />
-                  {idleResume ? "Resume" : "Refresh"}
+                  <SteadyLabel
+                    text={idleResume ? "Resume" : "Refresh"}
+                    options={["Resume", "Refresh"]}
+                  />
                 </button>
                 <ActivityMenu
                   label="Refresh options"
@@ -1861,21 +1874,19 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                   items={busy ? [
                     {
                       type: "item",
-                      label: "Stop this pass",
-                      hint: "Keep what was read; the next sync resumes it",
+                      label: "Stop",
+                      hint: "Keeps what was read",
                       onSelect: () => void cancel()
                     }
                   ] : [
                     {
                       type: "item",
                       label: "Refresh today",
-                      hint: "Read changes since the last sync",
                       onSelect: () => sync("refresh")
                     },
                     {
                       type: "item",
                       label: "Re-check the last 7 days",
-                      hint: "Re-read the recent days for late activity",
                       onSelect: () => sync("recheck")
                     },
                     ...(coverage.counted < coverage.total
@@ -1883,7 +1894,7 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                           {
                             type: "item" as const,
                             label: "Fill in line counts",
-                            hint: `${coverage.counted.toLocaleString()} of ${coverage.total.toLocaleString()} saved PRs have line counts`,
+                            hint: `${coverage.counted.toLocaleString()} of ${coverage.total.toLocaleString()} PRs counted`,
                             onSelect: () => sync("refresh")
                           }
                         ]
@@ -1892,12 +1903,11 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                     {
                       type: "item",
                       label: "Rebuild everything…",
-                      hint: "Collect the saved range from scratch",
                       onSelect: () =>
                         setConfirm({
                           title: "Rebuild contributions?",
                           description:
-                            "Collect the saved range again for the selected accounts. This can take several minutes.",
+                            "The saved range is collected again. This can take several minutes.",
                           label: "Rebuild",
                           run: () => sync("rebuild")
                         })
@@ -1934,240 +1944,136 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                 }
               />
             </label>
+            {bounds.error && <span role="alert">{bounds.error}</span>}
           </div>
         )}
       </div>
 
-      {bounds.error && (
-        <div role="alert" className="activity-banner">
-          {bounds.error}
-        </div>
-      )}
-      {initialCollection && (
-        <div
-          className="activity-banner activity-banner--collecting"
-          role="status"
-        >
-          <div>
-            <strong>Collecting your last 90 days.</strong>{" "}
-            {activeProgress
-              ? formatProgressBanner(activeProgress)
-              : "Activity appears as it arrives."}
+      <section
+        className="activity-section usage-overview"
+        aria-labelledby="contributions-overview"
+      >
+        <div className="activity-section__header">
+          <h2 id="contributions-overview">Overview</h2>
+          <div className="usage-overview__filters">
+            {[...filters].map(([id, filter]) => (
+              <button
+                type="button"
+                className="activity-control activity-filter"
+                key={id}
+                onClick={() =>
+                  setFilters((previous) => {
+                    const next = new Map(previous);
+                    next.delete(id);
+                    return next;
+                  })
+                }
+              >
+                {filter === "include" ? "Include" : "Exclude"}{" "}
+                {view.orgs.find((org) => org.id === id)?.name ?? "org"}
+                <CloseGlyph size={11} />
+              </button>
+            ))}
+            {filters.size > 1 && (
+              <button
+                type="button"
+                className="activity-link"
+                onClick={() => setFilters(new Map())}
+              >
+                Clear filters
+              </button>
+            )}
           </div>
-          {activeProgress &&
-          activeProgress.total !== null &&
-          activeProgress.total > 0 ? (
-            <progress
-              value={activeProgress.completed}
-              max={activeProgress.total}
-              aria-label={formatProgressBanner(activeProgress)}
-            />
-          ) : (
-            <progress aria-label="Collecting contributions" />
-          )}
-        </div>
-      )}
-      {!initialCollection &&
-        (activeProgress?.stage === "lines" || activeProgress?.stage === "commits") && (
-        <div
-          className="activity-banner activity-banner--collecting"
-          role="status"
-        >
-          <div>{formatProgressBanner(activeProgress)}</div>
-          {activeProgress.total !== null && activeProgress.total > 0 ? (
-            <progress
-              value={activeProgress.completed}
-              max={activeProgress.total}
-              aria-label={
-                activeProgress.stage === "lines" ? "Adding line counts" : "Reading direct commits"
-              }
-            />
-          ) : (
-            <progress
-              aria-label={
-                activeProgress.stage === "lines" ? "Adding line counts" : "Finding direct commits"
-              }
-            />
-          )}
-        </div>
-      )}
-      {gap && !initialCollection && (
-        <div className="activity-banner" role="status">
-          <div>
-            <strong>Saved history is incomplete.</strong> Fill in{" "}
-            {formatDay(localFrom, true)} – {formatDay(localThrough, true)}?
-          </div>
-          <button
-            type="button"
-            className="activity-control activity-control--primary"
-            aria-disabled={!canRefresh}
-            onClick={() => {
-              // During a top-up the backfill queues behind it.
-              if (!canRefresh) return;
-              setConfirm({
-                title: "Backfill this range?",
-                description: `Collect missing activity for ${formatDay(localFrom, true)} – ${formatDay(localThrough, true)}.`,
-                label: "Backfill",
-                run: () => sync("backfill", gapBounds)
-              });
-            }}
-          >
-            Backfill
-          </button>
-        </div>
-      )}
-      {(error || unavailable) && (
-        <div className="activity-banner" role="status">
-          <div>
-            <strong>
-              {error
-                ? "Accounts unavailable"
-                : retryAt
-                  ? "Rate limited"
-                  : "Sync unavailable"}
-            </strong>
-            {error
-              ? ` · ${error}`
-              : retryAt
-                ? ` · Auto-refresh resumes after ${clock.format(new Date(retryAt))}.`
-                : saved.length
-                  ? " · Showing saved activity."
-                  : " · Check your connection and CLI sign-in."}
-          </div>
-          {problems.length > 0 && (
-            <details>
-              <summary>Details</summary>
-              <p>{problems[0]}</p>
-            </details>
-          )}
-        </div>
-      )}
-
-      {bounds.window && (
-        <section
-          className="activity-section usage-overview"
-          aria-labelledby="contributions-overview"
-        >
-          <div className="activity-section__header">
-            <h2 id="contributions-overview">Overview</h2>
-            <div className="usage-overview__filters">
-              {[...filters].map(([id, filter]) => (
-                <button
-                  type="button"
-                  className="activity-control activity-filter"
-                  key={id}
-                  onClick={() =>
-                    setFilters((previous) => {
-                      const next = new Map(previous);
-                      next.delete(id);
-                      return next;
-                    })
-                  }
-                >
-                  {filter === "include" ? "Include" : "Exclude"}{" "}
-                  {view.orgs.find((org) => org.id === id)?.name ?? "org"}{" "}
-                  <span aria-hidden="true">×</span>
-                </button>
-              ))}
-              {filters.size > 1 && (
-                <button
-                  type="button"
-                  className="activity-link"
-                  onClick={() => setFilters(new Map())}
-                >
-                  Clear filters
-                </button>
-              )}
-            </div>
-            <div className="usage-segmented activity-measures">
-              {lineUnit && (view.data.commits > 0 || via) && (
-                <SettingsSegmented
-                  aria-label="Landed via"
-                  options={[...vias]}
-                  value={via ?? "all"}
-                  onChange={(value) =>
-                    setVia(value === "all" ? undefined : value)
-                  }
-                />
-              )}
+          <div className="usage-segmented activity-measures">
+            {lineUnit && (view.data.commits > 0 || via) && (
               <SettingsSegmented
-                aria-label="Unit"
-                options={[...units]}
-                value={unit}
-                onChange={(value) => {
-                  setUnit(value);
-                  setShowAll(false);
-                }}
+                aria-label="Landed via"
+                options={[...vias]}
+                value={via ?? "all"}
+                onChange={(value) =>
+                  setVia(value === "all" ? undefined : value)
+                }
               />
-              <SettingsSegmented
-                aria-label="Measure"
-                options={[...measures]}
-                value={metric}
-                onChange={setMetric}
-              />
-            </div>
+            )}
+            <SettingsSegmented
+              aria-label="Unit"
+              options={[...units]}
+              value={unit}
+              onChange={(value) => {
+                setUnit(value);
+                setShowAll(false);
+              }}
+            />
+            <SettingsSegmented
+              aria-label="Measure"
+              options={[...measures]}
+              value={metric}
+              onChange={setMetric}
+            />
           </div>
-          <div className="usage-overview__body">
-            <div className="usage-overview__summary">
-              {lineUnit ? (
-                <div className="usage-overview__figure lines-figure">
-                  <strong>
-                    <span className="lines-figure__long">
-                      <LineCounts
-                        added={view.data.added}
-                        deleted={view.data.deleted}
-                        unknown={headlineUnknown}
-                      />
-                    </span>
-                    <span className="lines-figure__short">
-                      <LineCounts
-                        added={view.data.added}
-                        deleted={view.data.deleted}
-                        short
-                        unknown={headlineUnknown}
-                      />
-                    </span>
-                  </strong>
-                  <span className="lines-figure__net">
-                    {headlineUnknown ? (
-                      "Line counts not read yet"
-                    ) : (
-                      <>
-                        net {view.data.added >= view.data.deleted ? "+" : "−"}
-                        {formatLines(Math.abs(view.data.added - view.data.deleted))}{" "}
-                        ·{" "}
-                        {formatLines(view.data.added + view.data.deleted)} changed
-                      </>
-                    )}
+        </div>
+        <div className="usage-overview__body">
+          <div className="usage-overview__summary">
+            {lineUnit ? (
+              <div className="usage-overview__figure lines-figure">
+                <strong>
+                  <span className="lines-figure__long">
+                    <LineCounts
+                      added={view.data.added}
+                      deleted={view.data.deleted}
+                      unknown={headlineUnknown}
+                    />
                   </span>
-                  <span>
-                    {view.data.commits > 0
-                      ? `lines landed · ${rangeTitle(range)} · from ${landingText(view.data.total - view.data.commits, view.data.commits).replace(" pull requests", " PRs").replace(" pull request", " PR")} in ${landedRepos} ${landedRepos === 1 ? "repo" : "repos"}`
-                      : `lines in ${metric === "merged" ? "PRs merged by me" : "my merged PRs"} · ${rangeTitle(range)}`}
-                    {view.data.counted < view.data.total && (
-                      <em>
-                        {" "}
-                        · {view.data.counted.toLocaleString()} of{" "}
-                        {view.data.total.toLocaleString()} counted
-                      </em>
-                    )}
-                    {showCoverage && <em> · partial</em>}
+                  <span className="lines-figure__short">
+                    <LineCounts
+                      added={view.data.added}
+                      deleted={view.data.deleted}
+                      short
+                      unknown={headlineUnknown}
+                    />
                   </span>
-                </div>
-              ) : (
-                <div className="usage-overview__figure">
-                  <strong>{view.data.total.toLocaleString()}</strong>
-                  <span>
-                    {metric === "merged" ? "merged by me" : "my PRs merged"} ·{" "}
-                    {rangeTitle(range)}
-                    {showCoverage && <em> · partial</em>}
-                  </span>
+                </strong>
+                <span className="lines-figure__net">
+                  {headlineUnknown ? (
+                    "Line counts not read yet"
+                  ) : (
+                    <>
+                      net {view.data.added >= view.data.deleted ? "+" : "−"}
+                      {formatLines(Math.abs(view.data.added - view.data.deleted))}{" "}
+                      ·{" "}
+                      {formatLines(view.data.added + view.data.deleted)} changed
+                    </>
+                  )}
+                </span>
+                <span>
+                  {view.data.commits > 0
+                    ? `lines landed · ${rangeTitle(range)} · from ${landingText(view.data.total - view.data.commits, view.data.commits).replace(" pull requests", " PRs").replace(" pull request", " PR")} in ${landedRepos} ${landedRepos === 1 ? "repo" : "repos"}`
+                    : `lines in ${metric === "merged" ? "PRs merged by me" : "my merged PRs"} · ${rangeTitle(range)}`}
+                  {view.data.counted < view.data.total && (
+                    <em>
+                      {" "}
+                      · {view.data.counted.toLocaleString()} of{" "}
+                      {view.data.total.toLocaleString()} counted
+                    </em>
+                  )}
+                  {showCoverage && <em> · partial</em>}
+                </span>
+              </div>
+            ) : (
+              <div className="usage-overview__figure">
+                <strong>{view.data.total.toLocaleString()}</strong>
+                <span>
+                  {metric === "merged" ? "merged by me" : "my PRs merged"} ·{" "}
+                  {rangeTitle(range)}
+                  {showCoverage && <em> · partial</em>}
+                </span>
+                <span className="lines-readout">
                   {readout && readout.total > 0 && (
-                    <span className="lines-readout">
+                    <>
                       <button
                         type="button"
                         className="activity-link"
-                        title="Show lines added and deleted"
+                        {...hoverTooltip(tip, "Show lines")}
                         onClick={() => {
                           setUnit("lines");
                           setShowAll(false);
@@ -2189,7 +2095,7 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                           <button
                             type="button"
                             className="activity-link"
-                            title="Show direct commits in Lines"
+                            {...hoverTooltip(tip, "Show direct commits")}
                             onClick={() => {
                               setUnit("lines");
                               setVia("commit");
@@ -2201,402 +2107,214 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
                           </button>
                         </>
                       )}
-                    </span>
+                    </>
                   )}
-                </div>
-              )}
-              {orgRows.map((org) => (
-                <button
-                  className="usage-overview__org"
-                  type="button"
-                  key={org.id}
-                  data-filter={filters.get(org.id)}
-                  aria-label={`${org.name}, ${lineUnit ? `${org.added} lines added, ${org.deleted} deleted${org.counted < org.total ? `, ${org.counted} of ${org.total} counted` : ""}` : `${org.total} PRs`}, ${filters.get(org.id) ?? "unfiltered"}. Click to ${filters.get(org.id) === "include" ? "exclude" : filters.get(org.id) === "exclude" ? "reset" : "include"}.`}
-                  onClick={() => onOrg(org.id)}
-                >
-                  <i style={{ background: colors.get(org.id) }} />
-                  <span className="usage-overview__org-name" title={org.name}>
-                    {org.name} <small>{org.kind}</small>
-                  </span>
-                  {lineUnit ? (
-                    <b className="lines-org">
-                      {org.counted < org.total && (
-                        <span
-                          className="lines-partial"
-                          title={`${org.counted} of ${org.total} counted`}
-                        >
-                          <PartialGlyph />
-                        </span>
-                      )}
-                      <LineCounts
-                        added={org.added}
-                        deleted={org.deleted}
-                        short
-                        unknown={org.total > 0 && org.counted === 0}
-                      />
-                    </b>
-                  ) : (
-                    <b>{org.total.toLocaleString()}</b>
-                  )}
-                  <span className="usage-overview__org-share">
-                    <span className="activity-track">
-                      <i
-                        style={{
-                          width: `${(orgSize(org) / Math.max(1, orgTotal)) * 100}%`,
-                          background: colors.get(org.id)
-                        }}
-                      />
-                    </span>
-                    <small>
-                      {lineUnit && (!orgTotal || (org.total > 0 && org.counted === 0))
-                        ? "—"
-                        : `${Math.round((orgSize(org) / Math.max(1, orgTotal)) * 100)}%`}
-                    </small>
-                  </span>
-                </button>
-              ))}
-              {view.orgs.length > 6 && (
-                <button
-                  type="button"
-                  className="activity-link"
-                  onClick={() => setShowAllOrgs((value) => !value)}
-                >
-                  {showAllOrgs
-                    ? "Show fewer organizations"
-                    : `Show all ${view.orgs.length} organizations`}
-                </button>
-              )}
-              {!orgRows.length && (
-                <p className="activity-empty">
-                  {initialCollection || checking
-                    ? "Waiting for activity…"
-                    : !selected.length
-                      ? "Select an account to see its activity."
-                      : saved.length
-                        ? "No matching activity in this range."
-                        : "Connect an account to collect activity."}
-                </p>
-              )}
-            </div>
-            <ContributionChart
-              data={view.data}
-              window={viewWindow}
-              accounts={saved}
-              options={options}
-              collect={initialCollection || checking}
-              clock={clock}
-              colors={colors}
-              lineUnit={lineUnit}
-              scaleCut={scaleCut}
-              onScaleCut={setScaleCut}
-            />
-          </div>
-          <div
-            className="usage-overview__stats"
-            aria-label="Activity statistics"
-          >
-            <button
-              type="button"
-              className="usage-overview__stat usage-overview__stat--today"
-              onClick={() => pickRange("today")}
-            >
-              <span>Today so far</span>
-              <strong>
+                </span>
+              </div>
+            )}
+            {orgRows.map((org) => (
+              <button
+                className="usage-overview__org"
+                type="button"
+                key={org.id}
+                data-filter={filters.get(org.id)}
+                aria-label={`${org.name}, ${lineUnit ? `${org.added} lines added, ${org.deleted} deleted${org.counted < org.total ? `, ${org.counted} of ${org.total} counted` : ""}` : prCount(org.total)}, ${filters.get(org.id) ?? "unfiltered"}`}
+                {...hoverTooltip(
+                  tip,
+                  filters.get(org.id) === "include"
+                    ? `Exclude ${org.name}`
+                    : filters.get(org.id) === "exclude"
+                      ? `Clear the ${org.name} filter`
+                      : `Show only ${org.name}`
+                )}
+                onClick={() => onOrg(org.id)}
+              >
+                <i style={{ background: colors.get(org.id) }} />
+                <span className="usage-overview__org-name">
+                  {org.name} <small>{org.kind}</small>
+                </span>
                 {lineUnit ? (
-                  <LineCounts
-                    added={view.todayLines.added}
-                    deleted={view.todayLines.deleted}
-                    short
-                    unknown={view.todayRecords.length > 0 && view.todayLines.counted === 0}
-                  />
-                ) : (
-                  view.todayRecords.length
-                )}
-              </strong>
-              <small>
-                {syncText
-                  ? `${unavailable ? "as of" : "by"} ${syncText} · `
-                  : ""}
-                Typical by now{" "}
-                {lineUnit
-                  ? view.typicalAdded === null
-                    ? "—"
-                    : `+${formatLines(Math.round(view.typicalAdded), true)}`
-                  : (view.typical?.toFixed(1) ?? "—")}
-              </small>
-            </button>
-            <div className="usage-overview__stat">
-              <span>Avg / day</span>
-              <strong>
-                {lineUnit ? (
-                  view.stats.averageAdded === null ||
-                  (view.data.completeTotal > 0 && view.data.completeCounted === 0) ? (
-                    "—"
-                  ) : (
-                    <LineCounts
-                      added={Math.round(view.stats.averageAdded)}
-                      deleted={Math.round(view.stats.averageDeleted ?? 0)}
-                      short
-                    />
-                  )
-                ) : (
-                  (view.stats.average?.toFixed(1) ?? "—")
-                )}
-              </strong>
-              <small>
-                {coverageText}
-                {lineUnit &&
-                  view.data.completeCounted < view.data.completeTotal &&
-                  ` · ${Math.floor((100 * view.data.completeCounted) / Math.max(1, view.data.completeTotal))}% counted`}
-              </small>
-            </div>
-            <div className="usage-overview__stat">
-              <span>Active days</span>
-              <strong>
-                {view.stats.active}
-                <em> / {view.stats.completeDays}</em>
-              </strong>
-              <small>
-                {beforeToday}
-                {lineUnit && " · PRs"}
-              </small>
-            </div>
-            <div className="usage-overview__stat">
-              <span>Busiest day</span>
-              <strong>
-                {!view.stats.busiest ? (
-                  "—"
-                ) : lineUnit ? (
-                  <LineCounts
-                    added={view.stats.busiest.added}
-                    deleted={view.stats.busiest.deleted}
-                    short
-                  />
-                ) : (
-                  view.stats.busiest.total
-                )}
-              </strong>
-              <small>
-                {view.stats.busiest
-                  ? `${formatDay(view.stats.busiest.date)} · ${beforeToday}`
-                  : "No complete day with activity"}
-              </small>
-            </div>
-            <div className="usage-overview__stat">
-              <span>Best streak</span>
-              <strong>
-                {view.stats.longest}{" "}
-                <em>{view.stats.longest === 1 ? "day" : "days"}</em>
-              </strong>
-              <small>
-                {view.stats.streakEnd
-                  ? `Ended ${formatDay(view.stats.streakEnd)} · ${beforeToday}`
-                  : beforeToday}
-                {lineUnit && " · PRs"}
-              </small>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {bounds.window && (
-        <section
-          className="activity-section"
-          aria-labelledby="contributions-breakdown"
-        >
-          <div className="activity-section__header">
-            <h2 id="contributions-breakdown">
-              {range === "today" ? "Today’s activity" : "Breakdown"}
-            </h2>
-            <div className="activity-section__actions">
-              {range !== "today" && (
-                <SettingsSegmented
-                  aria-label="Breakdown"
-                  options={[...breakdownModes]}
-                  value={mode}
-                  onChange={(mode) => {
-                    setMode(mode);
-                    setShowAll(false);
-                  }}
-                />
-              )}
-              <ActivityMenu
-                label="Share"
-                text="Share…"
-                unavailable={!saved.length}
-                items={[
-                  {
-                    type: "item",
-                    label: "Share image…",
-                    onSelect: () => setSharing(true)
-                  },
-                  {
-                    type: "item",
-                    label: "Export CSV",
-                    onSelect: () => exportData("csv")
-                  },
-                  {
-                    type: "item",
-                    label: "Export JSON",
-                    onSelect: () => exportData("json")
-                  },
-                  ...(view.flowComplete
-                    ? [
-                        {
-                          type: "item" as const,
-                          label: "Export author flow CSV",
-                          onSelect: () => exportData("flow")
-                        }
-                      ]
-                    : [])
-                ]}
-              />
-            </div>
-          </div>
-          {range === "today" ? (
-            view.todayRecords.length ? (
-              <ol className="activity-feed">
-                {feedItems(view.todayRecords, view.linesOf).map((item) => (
-                  <li key={item.key}>
-                    <time dateTime={item.at}>
-                      {clock.format(new Date(item.at))}
-                    </time>
-                    <i
-                      style={{ background: colors.get(item.repo.ownerId) }}
-                    />
-                    <span>
-                      <b>{item.repo.path}</b>{" "}
-                      <small>
-                        {item.commits
-                          ? `Pushed to default branch · ${item.commits} ${item.commits === 1 ? "commit" : "commits"}`
-                          : `#${item.number}`}
-                      </small>
-                    </span>
-                    <DiffStat lines={item.lines} files={item.files} />
-                    <small>
-                      {item.commits
-                        ? "Direct"
-                        : item.author === view.identity.id
-                          ? "My PR merged"
-                          : "Merged by me"}
-                    </small>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <p className="activity-empty">No matching merges today.</p>
-            )
-          ) : (
-            <>
-              <table className="activity-breakdown">
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    {sortHeader(
-                      "label",
-                      mode === "org"
-                        ? "Namespace"
-                        : mode === "repo"
-                          ? "Repository"
-                          : "Day"
-                    )}
-                    {sortHeader(
-                      "total",
-                      lineUnit && view.data.commits > 0 ? "Landed" : "PRs",
-                      lineUnit ? "is-wide" : undefined
-                    )}
-                    {lineUnit ? (
-                      <>
-                        {sortHeader("added", "+Added", "is-wide")}
-                        {sortHeader("deleted", "−Deleted", "is-wide")}
-                        {sortHeader("share", "Lines", "is-narrow")}
-                        {showVia && <th>Via</th>}
-                      </>
-                    ) : (
-                      mode !== "day" && <th>Avg / day</th>
-                    )}
-                    {sortHeader("share", "Share", lineUnit ? "is-wide" : undefined)}
-                  </tr>
-                </thead>
-                <tbody>
-                  {tableRows.map((row, index) => (
-                    <tr key={row.key}>
-                      <td>{index + 1}</td>
-                      <th scope="row">
-                        {row.label}
-                        {lineUnit && row.counted < row.total && (
-                          <small className="lines-partial">
-                            <PartialGlyph /> {row.counted} of {row.total}{" "}
-                            counted
-                          </small>
+                  <b className="lines-org">
+                    {org.counted < org.total && (
+                      <span
+                        className="lines-partial"
+                        {...hoverTooltip(
+                          tip,
+                          `${org.counted} of ${org.total} counted`
                         )}
-                        <span className="activity-track">
-                          <i
-                            style={{
-                              width: `${(rowSize(row) / Math.max(1, dataSize)) * 100}%`,
-                              background: colors.get(row.key) ?? "var(--accent)"
-                            }}
-                          />
-                        </span>
-                      </th>
-                      <td className={lineUnit ? "is-wide" : undefined}>
-                        {row.total.toLocaleString()}
-                      </td>
-                      {lineUnit ? (
-                        <>
-                          <td className="is-wide lines-add">
-                            {rowUnknown(row) ? "—" : `+${row.added.toLocaleString()}`}
-                          </td>
-                          <td className="is-wide lines-del">
-                            {rowUnknown(row) ? "—" : `−${row.deleted.toLocaleString()}`}
-                          </td>
-                          <td className="is-narrow">
-                            <LineCounts
-                              added={row.added}
-                              deleted={row.deleted}
-                              short
-                              unknown={rowUnknown(row)}
-                            />
-                          </td>
-                          {showVia && <td>{viaText(row.key)}</td>}
-                        </>
-                      ) : (
-                        mode !== "day" && <td>{rowAverage(row)}</td>
-                      )}
-                      <td className={lineUnit ? "is-wide" : undefined}>
-                        {lineUnit && (rowUnknown(row) || !dataSize)
-                          ? "—"
-                          : `${Math.round((rowSize(row) / Math.max(1, dataSize)) * 100)}%`}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {!tableRows.length && (
-                <p className="activity-empty">
-                  No matching activity in this range.
-                </p>
+                      >
+                        <PartialGlyph />
+                      </span>
+                    )}
+                    <LineCounts
+                      added={org.added}
+                      deleted={org.deleted}
+                      short
+                      unknown={org.total > 0 && org.counted === 0}
+                    />
+                  </b>
+                ) : (
+                  <b>{org.total.toLocaleString()}</b>
+                )}
+                <span className="usage-overview__org-share">
+                  <span className="activity-track">
+                    <i
+                      style={{
+                        width: `${(orgSize(org) / Math.max(1, orgTotal)) * 100}%`,
+                        background: colors.get(org.id)
+                      }}
+                    />
+                  </span>
+                  <small>
+                    {lineUnit && (!orgTotal || (org.total > 0 && org.counted === 0))
+                      ? "—"
+                      : `${Math.round((orgSize(org) / Math.max(1, orgTotal)) * 100)}%`}
+                  </small>
+                </span>
+              </button>
+            ))}
+            {view.orgs.length > 6 && (
+              <button
+                type="button"
+                className="activity-link"
+                onClick={() => setShowAllOrgs((value) => !value)}
+              >
+                {showAllOrgs
+                  ? "Show fewer"
+                  : `Show all ${view.orgs.length}`}
+              </button>
+            )}
+            {!checking && !connected && !saved.length && (
+              <p className="activity-empty">
+                {selected.length || !accounts.length
+                  ? "No account connected."
+                  : "No account selected."}
+              </p>
+            )}
+          </div>
+          <ContributionChart
+            data={view.data}
+            window={viewWindow}
+            accounts={saved}
+            options={options}
+            collect={initialCollection || checking}
+            clock={clock}
+            colors={colors}
+            lineUnit={lineUnit}
+            scaleCut={scaleCut}
+            onScaleCut={setScaleCut}
+          />
+        </div>
+        <div
+          className="usage-overview__stats"
+          aria-label="Activity statistics"
+        >
+          <button
+            type="button"
+            className="usage-overview__stat usage-overview__stat--today"
+            onClick={() => pickRange("today")}
+          >
+            <span>Today so far</span>
+            <strong>
+              {lineUnit ? (
+                <LineCounts
+                  added={view.todayLines.added}
+                  deleted={view.todayLines.deleted}
+                  short
+                  unknown={view.todayRecords.length > 0 && view.todayLines.counted === 0}
+                />
+              ) : (
+                view.todayRecords.length
               )}
-              {allTableRows.length > 8 && (
-                <button
-                  type="button"
-                  className="activity-link"
-                  onClick={() => setShowAll((value) => !value)}
-                >
-                  {showAll ? "Show fewer" : `Show all ${allTableRows.length}`}
-                </button>
+            </strong>
+            <small>
+              Typical by now{" "}
+              {lineUnit
+                ? view.typicalAdded === null
+                  ? "—"
+                  : `+${formatLines(Math.round(view.typicalAdded), true)}`
+                : (view.typical?.toFixed(1) ?? "—")}
+            </small>
+          </button>
+          <div className="usage-overview__stat">
+            <span>Avg / day</span>
+            <strong>
+              {lineUnit ? (
+                view.stats.averageAdded === null ||
+                (view.data.completeTotal > 0 && view.data.completeCounted === 0) ? (
+                  "—"
+                ) : (
+                  <LineCounts
+                    added={Math.round(view.stats.averageAdded)}
+                    deleted={Math.round(view.stats.averageDeleted ?? 0)}
+                    short
+                  />
+                )
+              ) : (
+                (view.stats.average?.toFixed(1) ?? "—")
               )}
-            </>
-          )}
-        </section>
-      )}
+            </strong>
+            <small>
+              {coverageText}
+              {lineUnit &&
+                view.data.completeCounted < view.data.completeTotal &&
+                ` · ${Math.floor((100 * view.data.completeCounted) / Math.max(1, view.data.completeTotal))}% counted`}
+            </small>
+          </div>
+          <div className="usage-overview__stat">
+            <span>Active days</span>
+            <strong>
+              {view.stats.active}
+              <em> / {view.stats.completeDays}</em>
+            </strong>
+            <small>
+              {beforeToday}
+              {lineUnit && " · PRs"}
+            </small>
+          </div>
+          <div className="usage-overview__stat">
+            <span>Busiest day</span>
+            <strong>
+              {!view.stats.busiest ? (
+                "—"
+              ) : lineUnit ? (
+                <LineCounts
+                  added={view.stats.busiest.added}
+                  deleted={view.stats.busiest.deleted}
+                  short
+                />
+              ) : (
+                view.stats.busiest.total
+              )}
+            </strong>
+            <small>
+              {view.stats.busiest
+                ? formatDay(view.stats.busiest.date)
+                : ""}
+            </small>
+          </div>
+          <div className="usage-overview__stat">
+            <span>Best streak</span>
+            <strong>
+              {view.stats.longest}{" "}
+              <em>{view.stats.longest === 1 ? "day" : "days"}</em>
+            </strong>
+            <small>
+              {view.stats.streakEnd
+                ? `Ended ${formatDay(view.stats.streakEnd)}${lineUnit ? " · PRs" : ""}`
+                : ""}
+            </small>
+          </div>
+        </div>
+      </section>
 
       <section className="activity-section activity-flow">
         <div className="activity-section__header">
           <h2>Authored flow</h2>
           <small>
             Your PRs · {rangeTitle(range)}
-            {lineUnit && " · pull requests · ignores the Lines unit"}
+            {lineUnit && " · counts PRs, not lines"}
+            {!view.flowComplete && " · open and closed counts need full PR history"}
           </small>
         </div>
         <dl>
@@ -2607,84 +2325,239 @@ export function ContributionScreen({ profileId }: { profileId: string }) {
             </div>
           ))}
         </dl>
-        {!view.flowComplete && (
-          <p className="activity-empty">
-            Open and closed totals need complete PR histories.
-          </p>
-        )}
-        <details className="activity-about">
-          <summary>
-            About these numbers{" "}
-            <small>Coverage, attribution, and saved data</small>
-          </summary>
-          <p>
-            Merge activity uses GitHub’s recorded merge actor and time for
-            repositories visible to your account. Authored activity uses the
-            verified author ID, including PRs merged by other people. Days and
-            hourly activity use the selected time zone.
-          </p>
-          <p>
-            Today counts toward the total. Averages, active days, busiest day,
-            and streaks use collected, complete days. Typical by now uses the
-            last 30 complete days with coverage and compares activity up to the
-            same local time.
-          </p>
-          <p>
-            The local ledger keeps 400 days of PR metadata. Author flow also
-            uses older open and closed PRs for its starting balance. Incomplete
-            histories can show observed creations and merges while leaving stock
-            totals unavailable.
-          </p>
-          {saved.map((ledger) => {
-            const lines = lineCoverage([ledger]);
-            return (
-            <p key={ledger.identity.host}>
-              {ledger.identity.host} · {lines.total.toLocaleString()} saved
-              PRs · Line counts · {lines.counted.toLocaleString()} of{" "}
-              {lines.total.toLocaleString()} saved PRs
-              {lines.commits
-                ? ` · ${lines.commits.toLocaleString()} direct ${lines.commits === 1 ? "commit" : "commits"}`
-                : ""}
-              {ledger.coveredFrom
-                ? ` · coverage from ${formatDay(localContributionDate(new Date(ledger.coveredFrom), timezone), true)}`
-                : ""}
-            </p>
-            );
-          })}
-          <p>
-            Lines count what each PR added and deleted, as the forge reports
-            it. In Lines, commits pushed straight to a default branch count
-            too; a commit that belongs to a merged PR never counts twice, and a
-            promotion PR counts only the lines its merged branches did not
-            already bring. A PR whose count has not been read is never counted
-            as zero.
-          </p>
-          <button
-            type="button"
-            className="activity-control"
-            aria-disabled={!saved.length || busy}
-            onClick={() => {
-              if (!saved.length || busy) return;
-              setConfirm({
-                title: "Clear saved contributions?",
-                description:
-                  "Remove the local contribution history for the selected accounts.",
-                label: "Clear saved data",
-                run: () => void clear()
-              });
-            }}
-          >
-            Clear saved data…
-          </button>
-        </details>
       </section>
-      {sharing && bounds.window && (
+
+      <section
+        className="activity-section"
+        aria-labelledby="contributions-breakdown"
+      >
+        <div className="activity-section__header">
+          <h2 id="contributions-breakdown">
+            {range === "today" ? "Today’s activity" : "Breakdown"}
+          </h2>
+          <div className="activity-section__actions">
+            {range !== "today" && (
+              <SettingsSegmented
+                aria-label="Breakdown"
+                options={[...breakdownModes]}
+                value={mode}
+                onChange={(mode) => {
+                  setMode(mode);
+                  setShowAll(false);
+                }}
+              />
+            )}
+            <ActivityMenu
+              label="Share"
+              text="Share"
+              unavailable={!saved.length}
+              items={[
+                {
+                  type: "item",
+                  label: "Share image…",
+                  onSelect: () => setSharing(true)
+                },
+                {
+                  type: "item",
+                  label: "Export CSV",
+                  onSelect: () => exportData("csv")
+                },
+                {
+                  type: "item",
+                  label: "Export JSON",
+                  onSelect: () => exportData("json")
+                },
+                ...(view.flowComplete
+                  ? [
+                      {
+                        type: "item" as const,
+                        label: "Export authored flow CSV",
+                        onSelect: () => exportData("flow")
+                      }
+                    ]
+                  : [])
+              ]}
+            />
+          </div>
+        </div>
+        {range === "today" ? (
+          view.todayRecords.length ? (
+            <ol className="activity-feed">
+              {feedItems(view.todayRecords, view.linesOf).map((item) => (
+                <li key={item.key}>
+                  <time dateTime={item.at}>
+                    {clock.format(new Date(item.at))}
+                  </time>
+                  <i
+                    style={{ background: colors.get(item.repo.ownerId) }}
+                  />
+                  <span>
+                    <b>{item.repo.path}</b>{" "}
+                    <small>
+                      {item.commits
+                        ? `Pushed to default branch · ${item.commits} ${item.commits === 1 ? "commit" : "commits"}`
+                        : `#${item.number}`}
+                    </small>
+                  </span>
+                  <DiffStat lines={item.lines} files={item.files} tip={tip} />
+                  <small>
+                    {item.commits
+                      ? "Direct"
+                      : item.author === view.identity.id
+                        ? "My PR merged"
+                        : "Merged by me"}
+                  </small>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="activity-empty">{initialCollection ? "Collecting…" : "No activity today."}</p>
+          )
+        ) : (
+          <>
+            <table className="activity-breakdown">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  {sortHeader(
+                    "label",
+                    mode === "org"
+                      ? "Namespace"
+                      : mode === "repo"
+                        ? "Repository"
+                        : "Day"
+                  )}
+                  {sortHeader(
+                    "total",
+                    lineUnit && view.data.commits > 0 ? "Landed" : "PRs",
+                    lineUnit ? "is-wide" : undefined
+                  )}
+                  {lineUnit ? (
+                    <>
+                      {sortHeader("added", "+Added", "is-wide")}
+                      {sortHeader("deleted", "−Deleted", "is-wide")}
+                      {sortHeader("share", "Lines", "is-narrow")}
+                      {showVia && <th>Via</th>}
+                    </>
+                  ) : (
+                    mode !== "day" && <th>Avg / day</th>
+                  )}
+                  {sortHeader("share", "Share", lineUnit ? "is-wide" : undefined)}
+                </tr>
+              </thead>
+              <tbody>
+                {tableRows.map((row, index) => (
+                  <tr key={row.key}>
+                    <td>{index + 1}</td>
+                    <th scope="row">
+                      {row.label}
+                      {lineUnit && row.counted < row.total && (
+                        <small className="lines-partial">
+                          <PartialGlyph /> {row.counted} of {row.total}{" "}
+                          counted
+                        </small>
+                      )}
+                      <span className="activity-track">
+                        <i
+                          style={{
+                            width: `${(rowSize(row) / Math.max(1, dataSize)) * 100}%`,
+                            background: colors.get(row.key) ?? "var(--accent)"
+                          }}
+                        />
+                      </span>
+                    </th>
+                    <td className={lineUnit ? "is-wide" : undefined}>
+                      {row.total.toLocaleString()}
+                    </td>
+                    {lineUnit ? (
+                      <>
+                        <td className="is-wide lines-add">
+                          {rowUnknown(row) ? "—" : `+${row.added.toLocaleString()}`}
+                        </td>
+                        <td className="is-wide lines-del">
+                          {rowUnknown(row) ? "—" : `−${row.deleted.toLocaleString()}`}
+                        </td>
+                        <td className="is-narrow">
+                          <LineCounts
+                            added={row.added}
+                            deleted={row.deleted}
+                            short
+                            unknown={rowUnknown(row)}
+                          />
+                        </td>
+                        {showVia && <td>{viaText(row.key)}</td>}
+                      </>
+                    ) : (
+                      mode !== "day" && <td>{rowAverage(row)}</td>
+                    )}
+                    <td className={lineUnit ? "is-wide" : undefined}>
+                      {lineUnit && (rowUnknown(row) || !dataSize)
+                        ? "—"
+                        : `${Math.round((rowSize(row) / Math.max(1, dataSize)) * 100)}%`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {!tableRows.length && (
+              <p className="activity-empty">
+                {initialCollection ? "Collecting…" : "No activity in this range."}
+              </p>
+            )}
+            {allTableRows.length > 8 && (
+              <button
+                type="button"
+                className="activity-link"
+                onClick={() => setShowAll((value) => !value)}
+              >
+                {showAll ? "Show fewer" : `Show all ${allTableRows.length}`}
+              </button>
+            )}
+          </>
+        )}
+      </section>
+
+      <ContributionAbout
+        saved={saved}
+        timezone={timezone}
+        formatDay={formatDay}
+        canClear={saved.length > 0 && !busy}
+        onClear={() =>
+          setConfirm({
+            title: "Clear saved contributions?",
+            description:
+              "Removes the saved history for the selected accounts. The next refresh collects it again.",
+            label: "Clear saved data",
+            run: () => void clear()
+          })
+        }
+      />
+      <ContributionNotice
+        error={error}
+        collecting={initialCollection}
+        progress={activeProgress}
+        resetsAt={retryAt ? clock.format(new Date(retryAt)) : null}
+        problem={busy ? undefined : problems[0]}
+        disconnected={unavailable}
+        gap={gap && !initialCollection ? gapText : null}
+        canBackfill={canRefresh}
+        onBackfill={() =>
+          setConfirm({
+            title: "Backfill this range?",
+            description: `Collects missing activity for ${gapText}.`,
+            label: "Backfill",
+            run: () => sync("backfill", gapBounds)
+          })
+        }
+      />
+      {tip.tooltipNode}
+      {sharing && (
         <ShareImageDialog
           profileId={profileId}
           snapshot={{
             identity: view.identity,
             records: view.filtered,
-            window: bounds.window
+            window: viewWindow
           }}
           options={options}
           partialCoverage={showCoverage}

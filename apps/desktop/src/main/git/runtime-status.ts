@@ -350,11 +350,11 @@ export async function readGitReflinkStatus(deps: GitDiscoveryDeps = machine): Pr
 }
 
 const PROBLEM_MESSAGE: Record<GitRuntimeProblem, (path: string) => string> = {
-  not_found: (path) => `There is no executable at ${path}.`,
-  no_version: (path) => `${path} did not answer “git --version”, so PwrGit can’t use it as Git.`,
+  not_found: (path) => `No executable at ${path}.`,
+  no_version: (path) => `${path} did not answer git --version.`,
   lfs_missing: (path) =>
-    `${path} has no working Git LFS, so repositories that use LFS would check out pointer files. Install Git LFS for it, or keep the bundled Git.`,
-  failed_check: (path) => `${path} failed PwrGit’s check of its files and signatures, so PwrGit won’t run it.`
+    `${path} has no working Git LFS, so LFS files would check out as pointers. Install Git LFS for it, or use another Git.`,
+  failed_check: (path) => `${path} failed its file and signature check and will not run.`
 };
 
 type Choice = { kind: "bundled" } | { kind: "installed"; path: string } | { kind: "managed"; id: string };
@@ -395,7 +395,7 @@ export async function selectManagedGitRuntime(
     return err({
       kind: "git",
       code: "git_runtime_failed_check",
-      message: `PwrGit’s Git ${id} failed its check, so PwrGit won’t run it: ${cause instanceof Error ? cause.message : String(cause)}`
+      message: `PwrGit’s Git ${id} failed its check and will not run: ${cause instanceof Error ? cause.message : String(cause)}`
     });
   }
   const path = join(directory, "bin", "git");
@@ -462,7 +462,7 @@ export function registerGitRuntimeHandlers(
     const selected =
       req.managed !== undefined
         ? managed === null
-          ? err({ kind: "git" as const, code: "git_runtime_managed_unsupported", message: "PwrGit offers no build of its Git here." })
+          ? err({ kind: "git" as const, code: "git_runtime_managed_unsupported", message: "PwrGit’s Git is not available for this system." })
           : await selectManagedGitRuntime(settings, managed, req.managed)
         : await selectGitRuntime(settings, req.path);
     if (!selected.ok) return selected;

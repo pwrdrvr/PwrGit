@@ -117,8 +117,8 @@ test("Settings offers a solid primary restart action in both themes", async ({},
   const nativeWindow = await app.browserWindow(settings);
   await nativeWindow.evaluate((window) => window.setIgnoreMouseEvents(true));
   await settings.locator(".settings-nav__button", { hasText: "Updates" }).click();
-  await settings.getByRole("button", { name: "Check for Update", exact: true }).click();
-  const restart = settings.getByRole("button", { name: `Restart to Update (${FAKE_VERSION})`, exact: true });
+  await settings.getByRole("button", { name: "Check now", exact: true }).click();
+  const restart = settings.getByRole("button", { name: `Restart to update (${FAKE_VERSION})`, exact: true });
   await expect(restart).toBeVisible();
   await settings.mouse.move(5, 5);
   await expect.poll(() => restart.evaluate((button) => button.matches(":hover"))).toBe(false);
@@ -127,7 +127,7 @@ test("Settings offers a solid primary restart action in both themes", async ({},
       if (value === "light") document.documentElement.dataset.theme = "light";
       else delete document.documentElement.dataset.theme;
     }, theme);
-    const check = settings.getByRole("button", { name: "Check for Update", exact: true });
+    const check = settings.getByRole("button", { name: "Check now", exact: true });
     const restartBox = await restart.boundingBox();
     const checkBox = await check.boundingBox();
     expect(restartBox).not.toBeNull();

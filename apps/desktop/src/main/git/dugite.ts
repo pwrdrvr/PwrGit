@@ -387,10 +387,10 @@ function spawnFailureMessage(binary: string, cause: unknown): string {
   const message = cause instanceof Error ? cause.message : String(cause);
   const code = (cause as { code?: unknown } | null)?.code;
   if (binary === installedGit) {
-    return `The Git selected in Settings could not run (${binary}): ${message}. Choose another Git, or the bundled one, in Settings › Git.`;
+    return `The Git selected in Settings could not run (${binary}): ${message}. Choose another Git in Settings → Git.`;
   }
   return code === "ENOENT"
-    ? `PwrGit's bundled Git could not run (${binary}). Reinstalling PwrGit restores it.`
+    ? `PwrGit's bundled Git could not run (${binary}). Reinstall PwrGit.`
     : message;
 }
 

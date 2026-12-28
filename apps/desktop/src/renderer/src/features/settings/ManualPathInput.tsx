@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { executablePathExample, normalizeManualExecutablePath } from "@pwrgit/shared";
 
 /**
@@ -74,7 +75,7 @@ export function ManualPathInput(props: {
             void run(() => props.onSave(normalized.path));
           }}
         >
-          {busy ? "Saving…" : props.saveLabel}
+          <BusyLabel busy={busy} idle={props.saveLabel} working="Saving…" />
         </button>
         <button
           aria-disabled={busy || (props.saved === "" && draft === "")}

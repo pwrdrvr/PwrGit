@@ -11,7 +11,7 @@
 - **`app:updateCheckResult`** is emitted from exactly one place —
   `menu-update-check.ts`, i.e. Help → Check for Updates. It is the only thing
   that distinguishes "the user is waiting for this answer" from "the hour hand
-  looked again". Settings' own **Check for Update** button deliberately does
+  looked again". Settings' own **Check now** button deliberately does
   not emit it: that surface reports its result inline, and a toast repeating
   the answer next to it would be saying the same thing twice.
 

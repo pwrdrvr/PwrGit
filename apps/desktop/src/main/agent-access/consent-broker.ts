@@ -48,7 +48,7 @@ export class ConsentBroker {
       ? this.pending.get(context.webContentsId) : undefined;
   }
   register(bus: CommandBus) {
-    const forbidden = () => err({ kind: "validation" as const, code: "untrusted_consent", message: "Approval is only available in the requesting PwrGit window." });
+    const forbidden = () => err({ kind: "validation" as const, code: "untrusted_consent", message: "Approve this request in the PwrGit window that asked." });
     bus.register("agentAccess:consentRead", (_request, context) => {
       const pending = this.trusted(context);
       return pending ? ok(pending.prompt) : forbidden();
@@ -61,12 +61,12 @@ export class ConsentBroker {
         typeof request.sessionName !== "string" || !request.sessionName.trim() ||
         request.sessionName.trim().length > 200 ||
         !pending.prompt.roles.some(r => r.id === request.roleId)
-      )) return err({ kind: "validation", code: "invalid_consent", message: "Enter a Session Name and choose an available role." });
+      )) return err({ kind: "validation", code: "invalid_consent", message: "Enter a name and choose a role." });
       if (request.decision === "allow") {
         const shown = pending.prompt.roles.find(role => role.id === request.roleId);
         const current = this.policy.snapshot().roles.find(role => role.id === request.roleId);
         if (!shown || !current || JSON.stringify(shown) !== JSON.stringify(current))
-          return err({ kind: "validation", code: "role_changed", message: "This role changed while consent was open. Deny and reconnect to review its current permissions." });
+          return err({ kind: "validation", code: "role_changed", message: "This role changed while you were reviewing it. Deny, then reconnect to see its current permissions." });
       }
       pending.finish(request);
       return ok(null);

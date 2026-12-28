@@ -581,7 +581,7 @@ export function registerPruneHandlers(
               plannedBytes: 0,
               plannedPaths,
               message:
-                "Cancelled while deleting — some ignored files in this worktree may already be gone."
+                "Canceled while deleting. Some ignored files in this worktree may already be gone."
             };
           }
           return {

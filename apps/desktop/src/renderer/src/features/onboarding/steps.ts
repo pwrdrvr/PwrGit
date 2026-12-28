@@ -39,7 +39,7 @@ export const RAIL_LABELS: readonly string[] = [
   "Identity",
   "Forges",
   "Repositories",
-  "Review"
+  "Done"
 ];
 
 /** Which rail step a surface belongs to; -1 for the pre-rail Welcome. */

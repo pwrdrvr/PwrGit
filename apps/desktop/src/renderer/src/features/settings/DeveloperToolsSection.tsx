@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AppProcessIds } from "@pwrgit/shared";
+import { CopyButton } from "../../lib/CopyButton";
 import { copyText } from "../../lib/copyText";
 import { dispatchOrThrow } from "../../lib/pwrgit";
 import {
@@ -9,12 +10,6 @@ import {
 } from "../../lib/platform";
 import { SettingsField, SettingsSection } from "./SettingsLayout";
 import { SettingsSwitch } from "./SettingsSwitch";
-
-type Feedback = { kind: "status" | "error"; message: string };
-
-function errorText(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause);
-}
 
 function readProcessIds(): Promise<AppProcessIds> {
   return dispatchOrThrow("app:readProcessIds", undefined);
@@ -36,7 +31,6 @@ export function DeveloperToolsSection(props: {
 }) {
   const [processIds, setProcessIds] = useState<AppProcessIds | null>(null);
   const [readFailed, setReadFailed] = useState(false);
-  const [feedback, setFeedback] = useState<Feedback | null>(null);
 
   const platform = props.platform ?? currentPlatform();
   const developerShortcuts = [
@@ -66,71 +60,39 @@ export function DeveloperToolsSection(props: {
   }, []);
 
   const copyProcessIds = async (): Promise<void> => {
+    // Prefer a fresh read; if main can't answer, the line on screen is still
+    // worth copying.
+    let text = processIds?.diagnosticsText;
     try {
-      // Prefer a fresh read; if main can't answer, the table on screen is
-      // still worth copying.
-      let text = processIds?.diagnosticsText;
-      let message = "Process IDs copied.";
-      try {
-        const fresh = await readProcessIds();
-        setProcessIds(fresh);
-        setReadFailed(false);
-        text = fresh.diagnosticsText;
-      } catch (cause) {
-        if (text === undefined) throw cause;
-        message = "Copied the process IDs shown; a fresh read failed.";
-      }
-      await copyText(text);
-      setFeedback({ kind: "status", message });
+      const fresh = await readProcessIds();
+      setProcessIds(fresh);
+      setReadFailed(false);
+      text = fresh.diagnosticsText;
     } catch (cause) {
-      setFeedback({
-        kind: "error",
-        message: `Couldn’t copy process IDs: ${errorText(cause)}`
-      });
+      if (text === undefined) throw cause;
     }
+    await copyText(text);
   };
 
   const line = processIds?.line ?? "";
 
   return (
-    <SettingsSection
-      title="Chrome DevTools"
-      description="Electron development helpers stay hidden unless you opt in."
-      chip={props.developerMode ? "On" : "Off"}
-      chipKind={props.developerMode ? "ok" : "default"}
-    >
+    <SettingsSection title="Developer tools">
       <div className="settings-fields">
         <SettingsField
-          label="Developer Mode"
-          sub="Expose Reload, Force Reload, and Developer Tools in the View menu."
-          help={`Also enables their shortcuts (${developerShortcuts}). Takes effect immediately in every window.`}
+          label="Developer mode"
+          sub={`Adds Reload, Force Reload and Developer Tools to the View menu (${developerShortcuts}).`}
           control={
             <SettingsSwitch
               checked={props.developerMode}
               disabled={props.saving}
-              label="Developer Mode"
+              label="Developer mode"
               onChange={props.onDeveloperModeChange}
             />
           }
         />
         <SettingsField
           label="Process IDs"
-          sub="Attach a debugger or profiler to the right process when several Electron apps are running."
-          help={
-            feedback === null ? undefined : (
-              <span
-                className={
-                  feedback.kind === "error"
-                    ? "about-feedback about-feedback--error"
-                    : "about-feedback"
-                }
-                role={feedback.kind === "error" ? "alert" : "status"}
-                aria-live="polite"
-              >
-                {feedback.message}
-              </span>
-            )
-          }
           control={
             <div className="about-resource-actions">
               {line !== "" ? (
@@ -142,15 +104,11 @@ export function DeveloperToolsSection(props: {
                     : "Unavailable"}
                 </span>
               )}
-              <button
+              <CopyButton
                 className="settings-button"
-                type="button"
-                onClick={() => {
-                  void copyProcessIds();
-                }}
-              >
-                Copy process IDs
-              </button>
+                copy={copyProcessIds}
+                label="Copy process IDs"
+              />
             </div>
           }
         />

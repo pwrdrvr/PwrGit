@@ -31,11 +31,11 @@ type MacKeychainAccessOptions = {
 
 const INTRO_DIALOG: KeychainMessageBoxOptions = {
   type: "info",
-  title: "A quick note about macOS Keychain",
-  message: "PwrGit is about to ask for Keychain access",
+  title: "PwrGit",
+  message: "macOS will ask PwrGit for Keychain access",
   detail:
-    "PwrGit uses its private “PwrGit Safe Storage” key to encrypt local app data, including browser cookies. The macOS request is for that PwrGit key—not permission to browse your passwords or other keychain items.\n\n" +
-    "PwrGit needs to read the key whenever it starts. In the macOS prompt, enter your Mac login password and choose Always Allow to prevent this prompt on future launches.",
+    "PwrGit encrypts its local data, including cookies, with its own “PwrGit Safe Storage” key. The request covers only that key, not your passwords or other keychain items.\n\n" +
+    "Enter your Mac login password and choose Always Allow, or macOS asks at every launch.",
   buttons: ["Continue", "Quit PwrGit"],
   defaultId: 0,
   cancelId: 1,
@@ -44,11 +44,11 @@ const INTRO_DIALOG: KeychainMessageBoxOptions = {
 
 const DENIED_DIALOG: KeychainMessageBoxOptions = {
   type: "warning",
-  title: "Keychain access is required",
-  message: "PwrGit could not access its Safe Storage key",
+  title: "PwrGit",
+  message: "PwrGit can’t read its Safe Storage key",
   detail:
-    "Without that key, PwrGit cannot safely open its local browser session. No other passwords or keychain items were requested.\n\n" +
-    "Choose Try Again, then enter your Mac login password and select Always Allow in the macOS prompt.",
+    "PwrGit can’t open its encrypted data without that key. No other keychain item was requested.\n\n" +
+    "Choose Try Again, enter your Mac login password, then choose Always Allow.",
   buttons: ["Try Again", "Quit PwrGit"],
   defaultId: 0,
   cancelId: 1,

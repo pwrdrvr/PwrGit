@@ -34,13 +34,7 @@ const PENDING = [
   "features/graph/reset-impact.ts",
 
   // sidebar
-  "features/sidebar/",
-
-  // windows
-  "features/contributions/",
-  "features/identity/",
-  "features/onboarding/",
-  "features/settings/"
+  "features/sidebar/"
 ];
 
 export const RULES = [

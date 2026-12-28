@@ -91,7 +91,7 @@ describe("rebase handler approval gate", () => {
     expect(checked.ok && checked.value.status).toBe("clean");
     if (checked.ok && checked.value.status === "clean") {
       expect(checked.value.message).toContain(
-        "Other repo-local Git settings can still affect Apply"
+        "Hooks and commit signing were not tested"
       );
     }
 

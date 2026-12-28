@@ -9,7 +9,8 @@ import {
   type ForgeSignInEvent,
   type ForgeSignInMode
 } from "@pwrgit/shared";
-import { BusyLabel } from "../../lib/BusyLabel";
+import { BusyLabel, SteadyLabel } from "../../lib/BusyLabel";
+import { CopyButton } from "../../lib/CopyButton";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { copyText } from "../../lib/copyText";
 import { ExternalGlyph } from "../../lib/ExternalGlyph";
@@ -303,13 +304,10 @@ export function ForgeSignInDoor(props: {
         <div className="forge-door__device" aria-label={`Sign in to ${host}`} role="group">
           <span className="forge-door__lead">
             {props.mode === "addAccount" ? (
-              <>
-                Enter this code on {host} while signed in there as the account you want{" "}
-                <code>{cli}</code> to use:
-              </>
+              <>Signed in to {host} as the other account, enter this code:</>
             ) : (
               <>
-                Enter this code on {host} to let <code>{cli}</code> sign in:
+                Enter this code on {host} to sign in <code>{cli}</code>:
               </>
             )}
           </span>
@@ -333,13 +331,14 @@ export function ForgeSignInDoor(props: {
                 }
               }}
             >
-              {url === undefined
-                ? copied
-                  ? "Copied"
-                  : "Copy code"
-                : copied
-                  ? `Copied — open ${host} again`
-                  : `Copy code and open ${host}`}
+              {url === undefined ? (
+                <SteadyLabel text={copied ? "Copied" : "Copy code"} options={["Copy code", "Copied"]} />
+              ) : (
+                <SteadyLabel
+                  text={copied ? `Open ${host} again` : `Copy code and open ${host}`}
+                  options={[`Copy code and open ${host}`, `Open ${host} again`]}
+                />
+              )}
               {url === undefined ? null : <ExternalGlyph />}
             </button>
             <button className="settings-button settings-button--quiet" type="button" onClick={() => back("browser")}>
@@ -348,7 +347,7 @@ export function ForgeSignInDoor(props: {
           </div>
           <span className="forge-door__wait" role="status">
             <span className="forge-door__spinner" aria-hidden="true" />
-            Waiting for you to approve in the browser…
+            Waiting for approval in the browser…
           </span>
         </div>
       );
@@ -444,10 +443,9 @@ export function ForgeSignInDoor(props: {
                 >
                   Create one on {host} ↗
                 </button>{" "}
-                opens the form with these ticked.{" "}
               </>
             )}
-            <code>{cli}</code> stores it; PwrGit doesn’t keep a copy.
+            <code>{cli}</code> stores it; PwrGit keeps no copy.
           </span>
         )}
       </div>
@@ -539,7 +537,7 @@ export function ForgeSelfHostedDoor(props: {
     if (props.unavailable || value.trim() === "") return;
     const host = parseForgeHostInput(value);
     if (host === null) {
-      reject(`That is not a hostname. Enter one like ${product.addHost.placeholder}.`);
+      reject(`Enter a hostname like ${product.addHost.placeholder}.`);
       return;
     }
     // Any product's row, not just this one's: a host `gh` reports must not
@@ -613,8 +611,7 @@ export function ForgeSelfHostedDoor(props: {
               }}
             >
               <BusyLabel busy={adding} idle="Add without signing in" working="Adding…" />
-            </button>{" "}
-            lists the host now; a terminal sign-in with <code>{product.cli}</code> lights it up later.
+            </button>
           </span>
         )}
       </div>
@@ -684,14 +681,16 @@ export function ForgeSignedInLine(props: { host: string; account: string | undef
 }
 
 /** The terminal, demoted to the quiet last line of a card (design 3a). */
-export function ForgeTerminalLine(props: { command: string; copied: boolean; onCopy: () => void }) {
+export function ForgeTerminalLine(props: { command: string }) {
   return (
     <p className="forge-door__terminal">
-      Prefer a terminal? <code>{props.command}</code>
-      <button className="settings-inline-button" type="button" onClick={props.onCopy}>
-        {props.copied ? "Copied" : "Copy"}
-      </button>
-      — this card updates when you come back.
+      Or run <code>{props.command}</code>
+      <CopyButton
+        label="Copy"
+        ariaLabel={`Copy ${props.command}`}
+        className="settings-inline-button"
+        copy={() => copyText(props.command)}
+      />
     </p>
   );
 }

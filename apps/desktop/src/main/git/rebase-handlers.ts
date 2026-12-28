@@ -186,7 +186,7 @@ export function registerRebaseHandlers(
       approvalToken,
       sourceHead: checked.value.sourceHead,
       message:
-        "Check passed in an isolated copy, with hooks off and nothing signed. Apply signs only if Git is set to sign commits. Other repo-local Git settings can still affect Apply.",
+        "The rebase applies cleanly in a test copy. Hooks and commit signing were not tested.",
       proof: checked.value.proof
     });
   });

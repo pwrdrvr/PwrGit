@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import {
   GENERAL_DEFAULTS,
@@ -10,7 +12,7 @@ import "../../../src/renderer/src/styles/app.css";
 import { Sidebar } from "../../../src/renderer/src/features/sidebar/Sidebar";
 import { SidebarToolbar } from "../../../src/renderer/src/features/sidebar/SidebarToolbar";
 import { CloneRepoDialog } from "../../../src/renderer/src/features/sidebar/CloneRepoDialog";
-import { StartScreen } from "../../../src/renderer/src/features/onboarding/StartScreen";
+import { FindRepositoriesDialog, StartScreen } from "../../../src/renderer/src/features/onboarding/StartScreen";
 import { OnboardingWizard } from "../../../src/renderer/src/features/onboarding/OnboardingWizard";
 import { unansweredSteps, type WizardStep } from "../../../src/renderer/src/features/onboarding/steps";
 
@@ -84,6 +86,7 @@ const NOTHING: RepoSearchResult = { ...FOUND, folders: [], foldersOpened: 212 };
 
 type SearchMode = "found" | "nothing" | "running";
 let searchMode: SearchMode = "found";
+let finishSearch: () => void = () => undefined;
 const listeners = new Map<string, Set<(payload: unknown) => void>>();
 const emit = (channel: string, payload: unknown): void => {
   for (const l of listeners.get(channel) ?? []) l(payload);
@@ -97,6 +100,11 @@ const github = {
   },
   hosts: [{ host: "github.com", enabled: true, loggedIn: true }]
 };
+const gitlab = {
+  ...github, kind: "gitlab", cli: "glab", loggedIn: false,
+  hosts: [{ host: "gitlab.com", enabled: true, loggedIn: false }]
+};
+const gitcafe = { ...github, kind: "gitcafe", cli: "cafe", installed: false, loggedIn: false, hosts: [] };
 const atlas = {
   owner: "acme",
   name: "atlas",
@@ -123,13 +131,13 @@ const bridge = {
       case "git:readIdentity":
         return ok({ name: "Dana Whitfield", email: "dana@example.com", conditionalDirs: [] });
       case "forge:status":
-        return ok([github]);
+        return ok({ forges: [github, gitlab, gitcafe] });
       case "repo:searchHome":
         if (searchMode === "running") {
           setTimeout(() => emit("repo:searchProgress", {
             searchId: req.searchId, profileId: "personal", foldersOpened: 212, repositoriesFound: 14
           }), 10);
-          return new Promise(() => undefined);
+          return new Promise((resolve) => (finishSearch = () => resolve(ok(FOUND))));
         }
         return ok(searchMode === "found" ? FOUND : NOTHING);
       case "repo:cloneCatalog":
@@ -232,7 +240,7 @@ function Window(props: { profile: Profile; searching: boolean; width: number }) 
             onSearchingChange={noop}
             onAddFolders={noop}
             onClone={noop}
-            onSetRoots={async () => undefined}
+            onSetRoots={async () => null}
             unanswered={unanswered}
             onFinishSetup={noop}
           />
@@ -244,6 +252,8 @@ function Window(props: { profile: Profile; searching: boolean; width: number }) 
 }
 
 let root: Root | null = null;
+/** Drawn before `mount` returns, so a check right after it has something to measure. */
+const show = (scene: ReactNode): void => flushSync(() => root!.render(scene));
 const harness = {
   ready: (async () => {
     await Promise.all(
@@ -253,7 +263,7 @@ const harness = {
     );
     await document.fonts.ready;
   })(),
-  mount(scene: string, theme: "light" | "dark", opts: { width?: number; step?: WizardStep; search?: SearchMode; roots?: string[] } = {}): void {
+  mount(scene: string, theme: "light" | "dark", opts: { width?: number; step?: WizardStep; search?: SearchMode; roots?: string[]; refuse?: boolean } = {}): void {
     root?.unmount();
     if (theme === "light") document.documentElement.dataset["theme"] = "light";
     else delete document.documentElement.dataset["theme"];
@@ -265,10 +275,10 @@ const harness = {
       ...(scene === "window-folder" ? { email: "dana@example.com", authorName: "Dana Whitfield" } : {})
     };
     if (scene === "window" || scene === "window-folder" || scene === "window-search") {
-      root.render(<Window profile={profile} searching={scene === "window-search"} width={opts.width ?? 1100} />);
+      show(<Window profile={profile} searching={scene === "window-search"} width={opts.width ?? 1100} />);
     } else if (scene === "pane") {
       // The start screen alone in a narrow main pane (sidebar collapsed).
-      root.render(
+      show(
         <div className="app" style={{ width: opts.width ?? 420, height: 640 }}>
           <main className="pane pane--main" style={{ height: "100%" }}>
             <StartScreen
@@ -278,7 +288,7 @@ const harness = {
               onSearchingChange={noop}
               onAddFolders={noop}
               onClone={noop}
-              onSetRoots={async () => undefined}
+              onSetRoots={async () => null}
               unanswered={unansweredSteps({ authorName: null, email: "", forgeConnected: false, gitIdentity: { name: null, email: null } })}
               onFinishSetup={noop}
             />
@@ -286,7 +296,7 @@ const harness = {
         </div>
       );
     } else if (scene === "menu") {
-      root.render(
+      show(
         <div className="pane pane--sidebar" style={{ width: 320 }}>
           <SidebarToolbar
             hasProfile
@@ -303,24 +313,35 @@ const harness = {
         </div>
       );
     } else if (scene === "wizard") {
-      root.render(
+      show(
         <OnboardingWizard
           profile={{ ...profile, email: "dana@example.com", authorName: "Dana Whitfield" }}
           repos={[]}
           isReplay
           {...(opts.step === undefined ? {} : { initialStep: opts.step })}
-          pickDirectories={async () => []}
-          onSetRoots={async () => undefined}
-          onSetIdentity={async () => undefined}
+          pickDirectories={async () => [`${HOME}/code`]}
+          onSetRoots={async () => (opts.refuse === true ? "~/code is already in the profile “Acme”." : null)}
+          onSetIdentity={async () => null}
           onDismiss={noop}
           onOpenClone={noop}
         />
       );
+    } else if (scene === "find") {
+      show(
+        <FindRepositoriesDialog
+          profile={profile}
+          onSetRoots={async () => null}
+          onChooseMyself={noop}
+          onClose={noop}
+        />
+      );
     } else if (scene === "clone") {
-      root.render(
+      show(
         <CloneRepoDialog profile={profile} onCloned={noop} onReveal={noop} onClose={noop} />
       );
     }
-  }
+  },
+  /** Answers a search mounted with `search: "running"`. */
+  finishSearch: (): void => finishSearch()
 };
 (window as unknown as { __harness: typeof harness }).__harness = harness;

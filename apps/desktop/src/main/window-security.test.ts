@@ -112,7 +112,7 @@ describe("window-open hardening", () => {
       "warn",
       "window-guards",
       "refused a window-open link:",
-      expect.stringContaining("HTTP or HTTPS"),
+      expect.stringContaining("only HTTP and HTTPS"),
       expect.any(String)
     );
   });

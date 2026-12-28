@@ -136,36 +136,28 @@ export function LocalAgentsSettings() {
     }
   };
 
-  const activeSessions = snapshot?.sessions.filter((session) => session.revokedAt === null).length ?? 0;
-
   return (
     <SettingsSectionStack
       aria-label="Local agent settings"
       className="settings-stack--agents"
       paneId="agents"
     >
-      <SettingsPanelHead
-        title="Local agents"
-        help="Relay connections use the role named by pwrgit-mcp --role and default to PwrGit Workspace Manager. Agents with clone permission can clone into registered profile folders. Forking also requires fork permission. Approve direct HTTP clients in PwrGit’s window. Manage Sessions, roles and repository access here. Revocation applies to every tool and resource request."
-      />
+      <SettingsPanelHead title="Local Agents" />
 
       <AgentAccessSection />
 
       <SettingsSection
-        title="Authorization graph"
-        description="Select a Session to trace its effective role, permissions, and repository boundary."
-        chip={snapshot === null ? undefined : `${activeSessions} active`}
-        chipKind={activeSessions === 0 ? "warn" : "ok"}
+        title="Sessions and roles"
       >
         {loading ? (
-          <p className="settings-empty">Loading MCP authorization policy…</p>
+          <p className="settings-empty">Loading…</p>
         ) : snapshot === null ? (
-          <p className="settings-empty">The MCP authorization policy is unavailable.</p>
+          <p className="settings-empty">Couldn’t read the agent roles.</p>
         ) : (
-          <div className="agent-auth-graph" aria-label="Authorization graph">
-            <GraphColumn title="Sessions" count={snapshot.sessions.length}>
+          <div className="agent-auth-graph" aria-label="Sessions and roles">
+            <GraphColumn title="Sessions">
               {snapshot.sessions.length === 0 ? (
-                <p className="agent-auth-empty">No approved Sessions.</p>
+                <p className="agent-auth-empty">No sessions.</p>
               ) : snapshot.sessions.map((session) => {
                 const revoked = session.revokedAt !== null;
                 return (
@@ -182,7 +174,7 @@ export function LocalAgentsSettings() {
                       }}
                     >
                       <b>{session.name}</b>
-                      <span>{revoked ? "Revoked" : "Active"}</span>
+                      {revoked ? <span>Revoked</span> : null}
                     </button>
                     <select
                       aria-label={`Role for ${session.name}`}
@@ -208,7 +200,7 @@ export function LocalAgentsSettings() {
               })}
             </GraphColumn>
 
-            <GraphColumn title="Roles" count={snapshot.roles.length}>
+            <GraphColumn title="Roles">
               {snapshot.roles.map((role) => (
                 <button
                   key={role.id}
@@ -219,8 +211,8 @@ export function LocalAgentsSettings() {
                     setSelectedRoleId(role.id);
                   }}
                 >
-                  <span className="agent-auth-node__title"><b>{role.name}</b><i>{role.builtIn ? "built-in" : "custom"}</i></span>
-                  <small>{role.permissions.length} permissions · {scopeLabel(role)}</small>
+                  <span className="agent-auth-node__title"><b>{role.name}</b>{role.builtIn ? <i>Built-in</i> : null}</span>
+                  <small>{role.permissions.length} {role.permissions.length === 1 ? "permission" : "permissions"} · {scopeLabel(role)}</small>
                 </button>
               ))}
               <button
@@ -228,20 +220,20 @@ export function LocalAgentsSettings() {
                 type="button"
                 onClick={() => setRoleDraft(newRoleDraft(selectedRole))}
               >
-                {selectedRole === null ? "New custom role" : "Duplicate selected role"}
+                {selectedRole === null ? "New role…" : "Duplicate role…"}
               </button>
             </GraphColumn>
 
-            <GraphColumn title="Permissions & scope" count={MCP_AGENT_CAPABILITIES.length}>
+            <GraphColumn title="Access">
               <div className="agent-auth-scope">
-                <span>{selectedSession?.consent ? "Current role boundary" : "Repository boundary"}</span>
+                <span>{selectedSession?.consent ? "The role allows" : "Repositories"}</span>
                 <b>{selectedRole === null ? "Select a role" : scopeLabel(selectedRole)}</b>
                 {selectedRole?.repositoryRoots?.map((root) => <code key={root}>{root}</code>)}
                 {selectedSession?.consent ? <>
-                  <span>Native consent ceiling</span>
-                  <b>{selectedSession.consent.repositoryRoots === null ? "All bounded repositories" : "Approved roots"}</b>
+                  <span>You approved</span>
+                  <b>{selectedSession.consent.repositoryRoots === null ? "Every repository" : "These folders"}</b>
                   {selectedSession.consent.repositoryRoots?.map(root => <code key={root}>{root}</code>)}
-                  <small>Both boundaries apply. A role change cannot widen this Session; reconnect to approve more access.</small>
+                  <small>A new role can’t give this session more than you approved. Reconnect the agent to approve more.</small>
                 </> : null}
               </div>
               {MCP_AGENT_CAPABILITIES.map((capability) => {
@@ -254,7 +246,7 @@ export function LocalAgentsSettings() {
                   >
                     <span>{allowed ? <CheckGlyph /> : "—"}</span>
                     <div><b>{detail.label}</b><small>{detail.detail}</small></div>
-                    <i>{detail.danger}</i>
+                    {detail.danger === "sensitive" ? <i>Sensitive</i> : null}
                   </div>
                 );
               })}
@@ -264,7 +256,7 @@ export function LocalAgentsSettings() {
                   type="button"
                   onClick={() => setRoleDraft(newRoleDraft(selectedRole, false))}
                 >
-                  Edit selected role
+                  Edit role…
                 </button>
               ) : null}
             </GraphColumn>
@@ -290,10 +282,10 @@ export function LocalAgentsSettings() {
   );
 }
 
-function GraphColumn(props: { title: string; count: number; children: ReactNode }) {
+function GraphColumn(props: { title: string; children: ReactNode }) {
   return (
     <section className="agent-auth-column" aria-label={props.title}>
-      <header><span>{props.title}</span><b>{props.count}</b></header>
+      <header>{props.title}</header>
       <div>{props.children}</div>
     </section>
   );
@@ -315,8 +307,7 @@ function RoleEditor(props: {
       // one — which would re-register the section, drop whatever fold it had,
       // and strand the old key in the pane's collapse map.
       sectionId="role-editor"
-      title={draft.id === null ? "Create custom role" : "Edit custom role"}
-      description="Permissions are additive. Repository roots narrow every path-taking tool and both live-notification transports."
+      title={draft.id === null ? "New role" : "Edit role"}
     >
       <div className="agent-role-editor">
         <label>Role name<input className="agent-auth-input" value={draft.name} onChange={(event) => props.onChange({ ...draft, name: event.target.value })} /></label>
@@ -340,14 +331,14 @@ function RoleEditor(props: {
           ))}
         </fieldset>
         <fieldset>
-          <legend>Repository scope</legend>
-          <label className="agent-role-radio"><input type="radio" checked={draft.allRepositories} onChange={() => props.onChange({ ...draft, allRepositories: true })} />All repositories reachable through bounded discovery</label>
-          <label className="agent-role-radio"><input type="radio" checked={!draft.allRepositories} onChange={() => props.onChange({ ...draft, allRepositories: false })} />Only these existing roots</label>
+          <legend>Repositories</legend>
+          <label className="agent-role-radio"><input type="radio" checked={draft.allRepositories} onChange={() => props.onChange({ ...draft, allRepositories: true })} />Every repository</label>
+          <label className="agent-role-radio"><input type="radio" checked={!draft.allRepositories} onChange={() => props.onChange({ ...draft, allRepositories: false })} />Only in these folders</label>
           {!draft.allRepositories ? (
             <textarea
               className="agent-auth-input agent-auth-textarea selectable"
-              aria-label="Repository roots"
-              placeholder="One absolute directory per line"
+              aria-label="Repository folders"
+              placeholder="One folder path per line"
               value={draft.repositoryRoots}
               onChange={(event) => props.onChange({ ...draft, repositoryRoots: event.target.value })}
             />
@@ -366,8 +357,8 @@ function RoleEditor(props: {
 }
 
 function scopeLabel(role: McpAgentRole): string {
-  if (role.repositoryRoots === null) return "All bounded repositories";
-  return `${role.repositoryRoots.length} approved root${role.repositoryRoots.length === 1 ? "" : "s"}`;
+  if (role.repositoryRoots === null) return "Every repository";
+  return `${role.repositoryRoots.length} folder${role.repositoryRoots.length === 1 ? "" : "s"}`;
 }
 
 function newRoleDraft(role: McpAgentRole | null, duplicate = true): RoleDraft {
@@ -391,9 +382,3 @@ function draftInput(draft: RoleDraft): McpAgentRoleInput {
       : [...new Set(draft.repositoryRoots.split(/\r?\n/u).map((root) => root.trim()).filter(Boolean))]
   };
 }
-
-/** Prefers a complete, paste-ready client config over two environment
- * variables: the variables still left the operator to work out the command,
- * the script path, and the JSON shape by hand, which is most of the setup
- * cost this pane exists to remove. Falls back to the variables when the app
- * ships no single-file server to point at. */

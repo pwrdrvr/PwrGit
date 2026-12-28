@@ -48,6 +48,11 @@ const enterprise = {
   identity: { id: "DEMO_U2", login: "demo-engineer", host: enterpriseHost },
   records: []
 };
+// `?late`: a first run. The account has no saved ledger, and its first sync
+// answers only when the spec calls `__arrive()`.
+const late = query.has("late");
+let arrive: () => void = () => undefined;
+Object.assign(window, { __arrive: () => arrive() });
 document.documentElement.dataset["platform"] = "darwin";
 if (query.has("light")) document.documentElement.dataset["theme"] = "light";
 Object.assign(window, {
@@ -58,6 +63,9 @@ Object.assign(window, {
       const ledger = request?.host === enterpriseHost ? enterprise : fixture;
       if (name === "contribution:ledger-sync" && state === "collecting")
         return new Promise(() => {});
+      if (late && name === "contribution:ledger-sync")
+        return new Promise((resolve) => (arrive = () => resolve({ ok: true, value: fixture })));
+      if (late && name === "contribution:ledger-read") return { ok: true, value: null };
       return {
         ok: true,
         value:
@@ -72,18 +80,22 @@ Object.assign(window, {
                       enabled: true,
                       account: "demo-user"
                     },
-                    {
-                      kind: "github",
-                      host: enterpriseHost,
-                      enabled: true,
-                      account: "demo-engineer"
-                    }
+                    ...(late
+                      ? []
+                      : [
+                          {
+                            kind: "github",
+                            host: enterpriseHost,
+                            enabled: true,
+                            account: "demo-engineer"
+                          }
+                        ])
                   ]
                 }
               : name === "contribution:ledger-hosts"
                 ? []
                 : name === "contribution:ledger-verify"
-                  ? { identity: ledger.identity, ledger }
+                  ? { identity: ledger.identity, ledger: late ? null : ledger }
                   : name.startsWith("contribution:ledger-")
                     ? ledger
                     : null

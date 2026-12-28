@@ -166,23 +166,15 @@ function ReflinkCheckoutField(props: {
   const offer = capable
     ? undefined
     : props.status.candidates.find((candidate) => candidate.problem === null && candidate.reflink?.checkout === true);
-  const running =
-    current?.git == null
-      ? "The Git in use"
-      : `The Git in use (${describeVersion("git", current.git).version}, ${SOURCE_LABEL[current.source]})`;
   const help = capable
-    ? props.setting.enabled
-      ? current?.reflink?.reshare === true
-        ? "Checkout, switch, reset and new worktrees clone files the main checkout holds unchanged, so the copies take no extra space until one is edited. Maintenance › Clones re-shares worktrees that lost it. APFS, Btrfs and XFS; elsewhere files are written as usual."
-        : "Checkout, switch, reset and new worktrees clone files the main checkout holds unchanged, so the copies take no extra space until one is edited. APFS, Btrfs and XFS; elsewhere files are written as usual."
-      : "PwrGit writes every file as usual. A worktree created with --reflink elsewhere, or your own checkout.reflink config, still applies."
+    ? "On APFS, Btrfs and XFS."
     : offer === undefined
-      ? `Needs PwrGit’s Git (2.56.0-dev-pwrgit.1 or newer). ${running} can’t clone files, and no Git found here can.`
-      : `Needs PwrGit’s Git. ${running} can’t clone files.`;
+      ? "Needs PwrGit’s Git, 2.56.0-dev-pwrgit.1 or newer."
+      : "Needs PwrGit’s Git.";
   return (
     <SettingsField
       label="Copy-on-write checkout"
-      sub="Worktrees share unchanged files with the main checkout"
+      sub="Unchanged files in a new worktree take no extra disk space."
       control={
         <>
           <SettingsSwitch
@@ -250,10 +242,10 @@ function InUseDetails(props: {
           !gitMissing
             ? undefined
             : active === "bundled"
-              ? "PwrGit can’t run its bundled Git, so repository operations will fail. Reinstalling PwrGit restores it."
+              ? "The bundled Git doesn’t run, so nothing in PwrGit will work. Reinstall PwrGit."
               : active === "managed"
-                ? "PwrGit can’t run the downloaded build it was told to use, so repository operations will fail. Choose another Git under Installs, or the bundled one."
-                : "PwrGit can’t run the Git chosen below, so repository operations will fail. Choose another Git, or the bundled one."
+                ? "This download doesn’t run, so nothing in PwrGit will work. Choose another Git under Installs."
+                : "This Git doesn’t run, so nothing in PwrGit will work. Choose another under Installs."
         }
       />
       <SettingsField
@@ -264,8 +256,8 @@ function InUseDetails(props: {
           gitMissing || current?.lfs != null
             ? undefined
             : active === "installed"
-              ? "Repositories that use Git LFS will check out pointer files. Install Git LFS for this Git, or choose another."
-              : "Repositories that use Git LFS will fail to check out or push their LFS files. Reinstalling PwrGit restores it."
+              ? "LFS files check out as pointers. Install Git LFS for this Git, or choose another."
+              : "LFS files won’t check out or push. Reinstall PwrGit."
         }
       />
       {/* Only PwrGit's own builds borrow a helper: an installed Git reads its
@@ -287,8 +279,8 @@ function InUseDetails(props: {
           }
           help={
             status.keychainHelper === null
-              ? "PwrGit’s Git signs in to HTTPS remotes through the keychain helper of an installed Git, and none was found. Install Git from Homebrew or the Xcode Command Line Tools, or use an SSH remote."
-              : "Borrowed from your installed Git, so the passwords it saved keep working."
+              ? "HTTPS remotes can’t sign in. Install Git from Homebrew or the Xcode Command Line Tools, or use SSH."
+              : undefined
           }
         />
       ) : null}
@@ -328,13 +320,11 @@ function InstallsDetails(props: {
   return (
     <div className="settings-fields">
       <SettingsField
-        label="Available"
-        sub="Bundled, downloaded by PwrGit, or found on this machine. A Git needs Git LFS to be chosen."
+        label="Found on this computer"
         control={<GitInstalls status={status} busy={props.busy} onSelect={props.onSelect} />}
       />
       <SettingsField
         label="Custom path"
-        sub="A Git the list does not find."
         control={
           <ManualPathInput
             executable="git"
@@ -397,18 +387,19 @@ function GitCards(props: GitCardsProps) {
   }, [supported, check]);
 
   const chip = inUseChip(runtime, runtimeError !== null);
+  // "Bundled" and the like are only news while the card can't answer: the row
+  // under the header names the Git that runs.
+  const alarmed = chip.tone === "err" || chip.tone === "warn";
   return (
     <>
       <SettingsSection
         title="In use"
         sectionId="runtime"
-        description="PwrGit runs its own Git and Git LFS, so repository operations don’t depend on what’s installed on this machine."
-        chip={chip.label}
-        chipKind={chip.tone}
+        {...(alarmed ? { chip: chip.label, chipKind: chip.tone } : {})}
       >
         {runtimeError !== null ? (
           <ReadError
-            title="Git versions couldn’t be read"
+            title="Couldn’t read the Git versions"
             message={runtimeError}
             onRetry={requestRuntime}
           />
@@ -431,11 +422,11 @@ function GitCards(props: GitCardsProps) {
       <SettingsSection
         title="Installs"
         sectionId="installs"
-        description="Every Git PwrGit can run. A Git you choose here is used for every repository until you choose another."
+        description="The Git you choose runs for every repository."
       >
         {runtime === null ? (
           <p className="settings-empty">
-            {runtimeError !== null ? "Git versions couldn’t be read." : "Checking Git versions…"}
+            {runtimeError !== null ? "Couldn’t read the Git versions." : "Checking Git versions…"}
           </p>
         ) : (
           <InstallsDetails status={runtime} busy={git.selecting} onSelect={git.select} />
@@ -455,10 +446,7 @@ export function GitSettings(props: GitCardsProps & { focusSection?: SettingsFocu
       className="settings-stack--git"
       {...(focusSection === undefined ? {} : { focusSection })}
     >
-      <SettingsPanelHead
-        title="Git"
-        help="The Git and Git LFS PwrGit runs for every repository operation."
-      />
+      <SettingsPanelHead title="Git" />
       <GitRuntimeSettings {...cards} />
     </SettingsSectionStack>
   );

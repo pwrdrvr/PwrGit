@@ -58,12 +58,12 @@ describe("CommitIdentityFooter", () => {
     );
     await act(async () => button("as Rowan Vale <rowan@vale.example>").click());
     const popover = container.querySelector("[role='dialog']");
-    expect(popover?.textContent).toContain("PwrGit will record");
+    expect(popover?.textContent).toContain("This commit");
     expect(popover?.textContent).toContain("From your Personal profile");
-    expect(popover?.textContent).toContain("Terminal and agent commits here fail with “Author identity unknown”");
+    expect(popover?.textContent).toContain("Terminal and agent commits here fail until you set one");
     expect(popover?.textContent).toContain("GitHub noreply");
 
-    await act(async () => button("Set up Git identity…").click());
+    await act(async () => button("Set identity…").click());
     expect(mocks.dispatch).toHaveBeenCalledWith("settings:open", { page: "profiles", sub: "git-identity" });
     expect(container.querySelector("[role='dialog']")).toBeNull();
   });

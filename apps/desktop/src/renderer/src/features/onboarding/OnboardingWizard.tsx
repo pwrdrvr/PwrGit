@@ -10,7 +10,6 @@ import {
 } from "@pwrgit/shared";
 import { CloseButton } from "../../lib/CloseButton";
 import { dispatch } from "../../lib/pwrgit";
-import { pathLeaf } from "../../lib/platform";
 import { useModal } from "../../lib/useModal";
 import { forgeProductState } from "../settings/ForgeProductSection";
 import { useForgeStatuses } from "../settings/useForgeStatuses";
@@ -32,9 +31,11 @@ import { CloseGlyph } from "../../lib/CloseGlyph";
 import { CheckGlyph } from "../../lib/CheckGlyph";
 import { CloneGlyph } from "../../lib/CloneGlyph";
 import { InfoGlyph } from "../../lib/InfoGlyph";
+import { countInFolders, currentPlatform, pathLeaf } from "../../lib/platform";
 import { WarningGlyph } from "../../lib/WarningGlyph";
 import { RepoSearchView, addFoldersLabel, useRepoSearch } from "./RepoSearch";
 import { NewRootPicker, tildeFor, useSuggestedRoots } from "./NewRootPicker";
+import { useFolderSaves, withFolders } from "./useFolderSaves";
 
 export type OnboardingWizardProps = {
   profile: Profile;
@@ -45,11 +46,13 @@ export type OnboardingWizardProps = {
   /** Where to open: Welcome, or the first step "Finish setup" named. */
   initialStep?: WizardStep;
   pickDirectories: () => Promise<string[]>;
-  onSetRoots: (profileId: string, roots: string[]) => Promise<unknown>;
+  /** Null once saved and scanned, else why main refused the list. */
+  onSetRoots: (profileId: string, roots: string[]) => Promise<string | null>;
+  /** Null once saved, else why it was not. */
   onSetIdentity: (
     profileId: string,
     identity: { authorName: string; email: string }
-  ) => Promise<void>;
+  ) => Promise<string | null>;
   /** Clear the overlay. `persistCompleted` is false only for a replay. */
   onDismiss: (persistCompleted: boolean) => void;
   /** Done with no repositories: close and open the clone dialog (card 3c). */
@@ -57,16 +60,30 @@ export type OnboardingWizardProps = {
 };
 
 export function OnboardingWizard(props: OnboardingWizardProps) {
-  const { profile, repos, isReplay, onDismiss } = props;
+  const { profile, repos, isReplay, onDismiss, onSetRoots, onSetIdentity, pickDirectories } = props;
   const [step, setStep] = useState<WizardStep>(props.initialStep ?? "welcome");
+  // Counts the moves, so work that finishes late can tell the reader has left
+  // the step that started it.
+  const visit = useRef(0);
+  const goTo = useCallback((next: WizardStep) => {
+    visit.current += 1;
+    setStep(next);
+  }, []);
+  const closed = useRef(false);
   const [choice, setChoice] = useState<RepoChoice>("find");
   const [identity, setIdentity] = useState<GitIdentityRead | null>(null);
   const [authorName, setAuthorName] = useState(profile.authorName ?? "");
   const [email, setEmail] = useState(profile.email);
-  const [roots, setRoots] = useState<string[]>(profile.roots);
-  const [busy, setBusy] = useState(false);
-  /** Scans started by this wizard that have not reported yet. */
-  const [scansPending, setScansPending] = useState(0);
+  /** Fields the reader has typed in: theirs, even when left blank. */
+  const typed = useRef({ name: false, email: false });
+  const folders = useFolderSaves(
+    profile.roots,
+    useCallback((next) => onSetRoots(profile.id, next), [onSetRoots, profile.id])
+  );
+  const { roots, scanning, save: saveFolders, create: createFolder } = folders;
+  /** The step whose button is waiting on main. */
+  const [busy, setBusy] = useState<WizardStep | null>(null);
+  const [finishError, setFinishError] = useState<string | null>(null);
   const [homeChoice, setHomeChoice] = useState<NewRootChoice>({
     kind: "suggested",
     name: SUGGESTED_ROOTS[0]
@@ -79,16 +96,18 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
 
   // Asked of git, not parsed out of ~/.gitconfig — the seed that filled this
   // profile is not section-aware and does not follow `include`, so it can hold
-  // a forge handle, or nothing while git answers fine. Only fills blanks: a
-  // value the user has already set for this profile is theirs.
+  // a forge handle, or nothing while git answers fine. Only fills blanks the
+  // reader has not touched.
   useEffect(() => {
     let live = true;
     void dispatch("git:readIdentity", undefined).then((result) => {
       if (!live || !result.ok) return;
       setIdentity(result.value);
-      setAuthorName((prev) => (prev.trim() === "" ? result.value.name ?? "" : prev));
-      setEmail((prev) => (prev.trim() === "" ? result.value.email ?? "" : prev));
-    });
+      const fill = (field: "name" | "email") => (prev: string) =>
+        prev.trim() === "" && !typed.current[field] ? result.value[field] ?? "" : prev;
+      setAuthorName(fill("name"));
+      setEmail(fill("email"));
+    }, () => undefined);
     return () => {
       live = false;
     };
@@ -117,59 +136,37 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     [authorName, forgeSummary, roots]
   );
 
-  /** Save the folders and scan them. The scan step says it is scanning until
-   *  this reports. */
-  const saveRoots = useCallback(
-    async (next: string[]) => {
-      setRoots(next);
-      setScansPending((n) => n + 1);
-      try {
-        await props.onSetRoots(profile.id, next);
-      } finally {
-        setScansPending((n) => n - 1);
-      }
-    },
-    [profile.id, props]
-  );
-
-  const finish = useCallback(async () => {
-    setBusy(true);
-    try {
-      // Identity no longer blocks Continue (card 3d), so a half-filled pair is
-      // not written: the start screen names what is still missing instead.
-      if (identityComplete) {
-        await props.onSetIdentity(profile.id, {
+  /** Save the commit author and close; false when setup stays open. */
+  const finish = useCallback(async (): Promise<boolean> => {
+    setBusy("done");
+    setFinishError(null);
+    // Identity no longer blocks Continue (card 3d), so a half-filled pair is
+    // not written: the start screen names what is still missing instead.
+    const refusal = identityComplete
+      ? await onSetIdentity(profile.id, {
           authorName: authorName.trim(),
           email: email.trim()
-        });
-      }
-      onDismiss(!isReplay);
-    } finally {
-      setBusy(false);
+        }).catch((cause: unknown) => (cause instanceof Error ? cause.message : String(cause)))
+      : null;
+    setBusy(null);
+    if (closed.current) return false;
+    if (refusal !== null) {
+      setFinishError(refusal);
+      return false;
     }
-  }, [
-    authorName,
-    email,
-    identityComplete,
-    isReplay,
-    onDismiss,
-    profile.id,
-    props
-  ]);
+    closed.current = true;
+    onDismiss(!isReplay);
+    return true;
+  }, [authorName, email, identityComplete, isReplay, onDismiss, onSetIdentity, profile.id]);
 
   const addFolders = useCallback(async () => {
-    const picked = await props.pickDirectories();
-    if (picked.length === 0) return;
-    const merged = [...roots];
-    for (const p of picked) if (!merged.includes(p)) merged.push(p);
-    await saveRoots(merged);
-  }, [props, roots, saveRoots]);
+    const picked = await pickDirectories().catch(() => []);
+    await saveFolders((current) => withFolders(current, picked));
+  }, [pickDirectories, saveFolders]);
 
   const removeRoot = useCallback(
-    async (root: string) => {
-      await saveRoots(roots.filter((r) => r !== root));
-    },
-    [roots, saveRoots]
+    (root: string) => saveFolders((current) => current.filter((r) => r !== root)),
+    [saveFolders]
   );
 
   /** Go to one of step 3's answers, doing what its button promised. */
@@ -177,36 +174,31 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     (picked: RepoChoice) => {
       setChoice(picked);
       if (picked === "find") {
-        setStep("repos-find");
+        goTo("repos-find");
         search.start(false);
       } else if (picked === "pick") {
-        setStep("repos-pick");
+        goTo("repos-pick");
         void addFolders();
       } else {
-        setStep("repos-home");
+        goTo("repos-home");
       }
     },
-    [addFolders, search]
+    [addFolders, goTo, search]
   );
 
   const createHomeFolder = useCallback(async () => {
-    setBusy(true);
+    setBusy("repos-home");
     setHomeError(null);
-    try {
-      const result = await dispatch("profile:createRoot", {
-        profileId: profile.id,
-        root: homeChoice
-      });
-      if (!result.ok) {
-        setHomeError(result.error.message);
-        return;
-      }
-      setRoots((prev) => (prev.includes(result.value.path) ? prev : [...prev, result.value.path]));
-      setStep("done");
-    } finally {
-      setBusy(false);
-    }
-  }, [homeChoice, profile.id]);
+    const from = visit.current;
+    const result = await createFolder(() =>
+      dispatch("profile:createRoot", { profileId: profile.id, root: homeChoice })
+    );
+    setBusy(null);
+    // The folder is the profile's either way; the step is the reader's.
+    if (visit.current !== from) return;
+    if (result.ok) goTo("done");
+    else setHomeError(result.error.message);
+  }, [createFolder, goTo, homeChoice, profile.id]);
 
   const advance = useCallback(() => {
     if (step === "repos-choose") {
@@ -214,11 +206,9 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       return;
     }
     if (step === "repos-find") {
-      const add = search.checkedPaths();
-      const merged = [...roots];
-      for (const p of add) if (!merged.includes(p)) merged.push(p);
-      setStep("repos-scan");
-      void saveRoots(merged);
+      const found = search.checkedPaths();
+      goTo("repos-scan");
+      void saveFolders((current) => withFolders(current, found));
       return;
     }
     if (step === "repos-home") {
@@ -230,20 +220,22 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       void finish();
       return;
     }
-    setStep(next);
-  }, [choice, createHomeFolder, enterChoice, finish, roots, saveRoots, search, step]);
+    goTo(next);
+  }, [choice, createHomeFolder, enterChoice, finish, goTo, saveFolders, search, step]);
 
   const goBack = useCallback(() => {
     const prev = previousStep(step, choice);
     if (prev === null) return;
     if (step === "repos-find") search.reset();
-    setStep(prev);
-  }, [choice, search, step]);
+    goTo(prev);
+  }, [choice, goTo, search, step]);
 
   // Close and Skip are the same act. A wizard that re-fires because you closed
   // it is a wizard you close harder — so both persist completion, except on a
   // replay, which is a look rather than a run.
   const skip = useCallback(() => {
+    if (closed.current) return;
+    closed.current = true;
     onDismiss(!isReplay);
   }, [isReplay, onDismiss]);
 
@@ -252,36 +244,18 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   const frameRef = useRef<HTMLDivElement | null>(null);
   const modalRef = useModal<HTMLDivElement>({ onClose: skip, initialFocusRef: frameRef });
 
-  const scanning = scansPending > 0;
   const noRepos = repos.length === 0 && !scanning;
-  const nextLabel = (() => {
-    switch (step) {
-      case "welcome":
-        return "Start";
-      case "repos-choose":
-        return choice === "find"
-          ? "Find my repositories"
-          : choice === "pick"
-            ? "Choose folders…"
-            : "Pick a folder";
-      case "repos-find":
-        return addFoldersLabel(search.state);
-      case "repos-pick":
-        return roots.length === 0
-          ? "Continue without folders"
-          : `Scan ${roots.length} ${roots.length === 1 ? "folder" : "folders"}`;
-      case "repos-home":
-        return homeActionLabel(homeChoice, suggested, tilde);
-      case "repos-scan":
-        return "See the result";
-      case "done":
-        return noRepos ? "Close" : "Start working";
-      default:
-        return "Continue";
-    }
-  })();
+  // "Continue", except where the button itself adds or creates something.
+  const nextLabel =
+    step === "repos-find"
+      ? addFoldersLabel(search.state)
+      : step === "repos-home"
+        ? homeActionLabel(homeChoice, suggested)
+        : step === "done"
+          ? "Done"
+          : "Continue";
   const nextDisabled =
-    busy ||
+    busy === step ||
     (step === "repos-find" &&
       (search.state.status !== "done" || search.state.checked.size === 0));
 
@@ -298,9 +272,8 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       tabIndex={-1}
     >
       <div className="onboarding-wizard-overlay__scrim" />
-      {/* One frame width across every step. PwrAgnt narrowed Welcome and Done
-          first and reverted: the jump between a cozy and an expansive canvas
-          was jarring as the operator advanced. */}
+      {/* One frame size across every step: the rail and the footer never move,
+          and a long step scrolls between them. */}
       <div className="onboarding-wizard">
         <header className="onboarding-wizard__titlebar">
           <span className="onboarding-wizard__crumb">Set up PwrGit</span>
@@ -308,36 +281,29 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
           <CloseButton label="Close setup" onClose={skip} />
         </header>
 
-        {railIndex >= 0 && (
-          <nav className="onboarding-wizard__rail" aria-label="Setup progress">
-            {RAIL_LABELS.map((_, i) => {
-              const state =
-                i < railIndex ? "done" : i === railIndex ? "current" : "pending";
-              return (
-                <div
-                  key={i}
-                  className={`onboarding-wizard__rail-step is-${state}`}
-                  {...(state === "current" ? { "aria-current": "step" } : {})}
-                >
-                  <div className="onboarding-wizard__rail-num">
-                    {state === "done" ? (
-                      <>
-                        Step {i + 1} <CheckGlyph size={9} />
-                      </>
-                    ) : i === 3
-                        ? "Done"
-                        : `Step ${i + 1}`}
-                  </div>
-                  <div className="onboarding-wizard__rail-label">
-                    {railLabel(i, railIndex, answers)}
-                  </div>
-                </div>
-              );
-            })}
-          </nav>
-        )}
+        <nav className="onboarding-wizard__rail" aria-label="Setup progress">
+          {RAIL_LABELS.map((_, i) => {
+            const state =
+              i < railIndex ? "done" : i === railIndex ? "current" : "pending";
+            return (
+              <div
+                key={i}
+                className={`onboarding-wizard__rail-step is-${state}`}
+                {...(state === "current" ? { "aria-current": "step" } : {})}
+              >
+                <span className="onboarding-wizard__rail-num">
+                  {state === "done" ? <CheckGlyph size={9} /> : i + 1}
+                </span>
+                <span className="onboarding-wizard__rail-label">
+                  {railLabel(i, railIndex, answers)}
+                </span>
+              </div>
+            );
+          })}
+        </nav>
 
-        <div className="onboarding-wizard__body">
+        {/* Keyed so each step opens at its top. */}
+        <div className="onboarding-wizard__body" key={step}>
           {step === "welcome" && <WelcomeStep />}
           {step === "identity" && (
             <IdentityStep
@@ -345,8 +311,14 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
               authorName={authorName}
               email={email}
               identity={identity}
-              onAuthorName={setAuthorName}
-              onEmail={setEmail}
+              onAuthorName={(value) => {
+                typed.current.name = true;
+                setAuthorName(value);
+              }}
+              onEmail={(value) => {
+                typed.current.email = true;
+                setEmail(value);
+              }}
             />
           )}
           {step === "forges" && <ForgesStep forges={forges} />}
@@ -363,6 +335,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
           {step === "repos-pick" && (
             <FolderPickStep
               roots={roots}
+              error={folders.error}
               onAdd={() => void addFolders()}
               onRemove={(r) => void removeRoot(r)}
             />
@@ -376,7 +349,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
                 setHomeChoice(c);
                 setHomeError(null);
               }}
-              pickDirectories={props.pickDirectories}
+              pickDirectories={pickDirectories}
               error={homeError}
             />
           )}
@@ -385,6 +358,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
               roots={roots}
               repos={repos}
               scanning={scanning}
+              error={folders.error}
               onFind={() => enterChoice("find")}
             />
           )}
@@ -393,45 +367,48 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
               <NoRepositoriesDone
                 roots={roots}
                 tilde={tilde}
-                forgeSummary={forgeSummary}
                 {...(props.onOpenClone === undefined
                   ? {}
                   : {
                       onClone: () => {
-                        void finish().then(() => props.onOpenClone?.());
+                        void finish().then((done) => {
+                          if (done) props.onOpenClone?.();
+                        });
                       }
                     })}
               />
             ) : (
               <DoneStep roots={roots} repos={repos} />
             ))}
+          {step === "done" && <StepError message={finishError} />}
         </div>
 
         <footer className="onboarding-wizard__footer">
-          <button
-            type="button"
-            className="onboarding-wizard__btn onboarding-wizard__btn--link"
-            onClick={skip}
-          >
-            {step === "done" ? "Replay this later from Help" : "Skip setup"}
-          </button>
-          <span className="onboarding-wizard__spacer" />
-          {step !== "welcome" && (
+          {step !== "done" && (
             <button
               type="button"
-              className="onboarding-wizard__btn onboarding-wizard__btn--ghost"
-              onClick={goBack}
+              className="onboarding-wizard__btn onboarding-wizard__btn--link"
+              onClick={skip}
             >
-              Back
+              Skip setup
             </button>
           )}
+          <span className="onboarding-wizard__spacer" />
           <button
             type="button"
-            className="onboarding-wizard__btn onboarding-wizard__btn--primary"
+            className="onboarding-wizard__btn onboarding-wizard__btn--ghost"
+            disabled={step === "welcome"}
+            onClick={goBack}
+          >
+            Back
+          </button>
+          <button
+            type="button"
+            className="onboarding-wizard__btn onboarding-wizard__btn--primary onboarding-wizard__next"
             disabled={nextDisabled}
             onClick={() => void advance()}
           >
-            {nextLabel} →
+            {nextLabel}
           </button>
         </footer>
       </div>
@@ -439,32 +416,33 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   );
 }
 
-/** "Create ~/projects" for a folder that is not there yet, else "Use …". */
-function homeActionLabel(
-  choice: NewRootChoice,
-  suggested: SuggestedRoot[] | null,
-  tilde: (path: string) => string
-): string {
-  if (choice.kind === "picked") return `Use ${tilde(choice.path)}`;
-  const root = suggested?.find((s) => s.name === choice.name);
-  const display = root?.display ?? `~/${choice.name}`;
-  return root !== undefined && root.exists ? `Use ${display}` : `Create ${display}`;
+/** Last on its step, so it moves nothing when it appears. */
+function StepError(props: { message: string | null }): ReactElement | null {
+  if (props.message === null) return null;
+  return (
+    <p className="onboarding-wizard__hint new-root__error" role="alert">
+      {props.message}
+    </p>
+  );
+}
+
+/** The folder itself is named beside the picker; the button says what it does. */
+function homeActionLabel(choice: NewRootChoice, suggested: SuggestedRoot[] | null): string {
+  if (choice.kind === "picked") return "Use folder";
+  return suggested?.find((s) => s.name === choice.name)?.exists === true
+    ? "Use folder"
+    : "Create folder";
 }
 
 function WelcomeStep() {
   return (
     <div className="onboarding-wizard__welcome">
-      <div className="onboarding-wizard__brand">
-        Pwr<span>Git</span>
-      </div>
-      <h1 className="onboarding-wizard__title onboarding-wizard__title--center">
-        Point PwrGit at your code, and it does the finding.
+      <h1 className="onboarding-wizard__title">
+        Welcome to Pwr<span>Git</span>
       </h1>
       <p className="onboarding-wizard__sub onboarding-wizard__sub--center">
-        Three short steps: who your commits come from, which forges you are
-        signed in to, and which folders hold your repositories. The third one is
-        the whole app — PwrGit walks the folders you name and indexes every git
-        checkout under them, including every worktree.
+        Set your commit author, sign in to your forges and add the folders that
+        hold your repositories.
       </p>
     </div>
   );
@@ -479,17 +457,15 @@ function IdentityStep(props: {
   onEmail: (v: string) => void;
 }) {
   const { identity } = props;
+  // Blank until Git answers: "Not set" is a claim, and the line keeps its place.
+  const source = (value: string | null | undefined): string =>
+    identity === null ? "\u00a0" : value ? "From your Git config" : "Not set in your Git config";
   return (
     <div>
       <div className="onboarding-wizard__head">
-        <h1 className="onboarding-wizard__title">
-          Commits from this profile will be signed off as…
-        </h1>
+        <h1 className="onboarding-wizard__title">Commit author</h1>
         <p className="onboarding-wizard__sub">
-          This is the author line git writes on every commit you make in
-          PwrGit. It is <b>not</b> your PwrGit profile name — that one is a
-          workspace label, and it stays &ldquo;{props.profileName}&rdquo;
-          whatever you put here.
+          Git records this name and e-mail on every commit you make in PwrGit.
         </p>
       </div>
       <div className="onboarding-wizard__field-row">
@@ -501,11 +477,7 @@ function IdentityStep(props: {
             placeholder="Your name"
             onChange={(e) => props.onAuthorName(e.target.value)}
           />
-          <span className="onboarding-wizard__field-sub">
-            {identity?.name !== null && identity?.name !== undefined
-              ? "from git config --get user.name"
-              : "git has no user.name set"}
-          </span>
+          <span className="onboarding-wizard__field-sub">{source(identity?.name)}</span>
         </label>
         <label className="onboarding-wizard__field">
           <span className="onboarding-wizard__field-label">Author e-mail</span>
@@ -515,83 +487,68 @@ function IdentityStep(props: {
             placeholder="you@example.com"
             onChange={(e) => props.onEmail(e.target.value)}
           />
-          <span className="onboarding-wizard__field-sub">
-            {identity?.email !== null && identity?.email !== undefined
-              ? "from git config --get user.email"
-              : "git has no user.email set"}
-          </span>
+          <span className="onboarding-wizard__field-sub">{source(identity?.email)}</span>
         </label>
       </div>
+      <p className="onboarding-wizard__hint">
+        Saved to the profile “{props.profileName}”. Your global{" "}
+        <code>~/.gitconfig</code> is not changed.
+      </p>
       {identity !== null && identity.conditionalDirs.length > 0 && (
         <div className="onboarding-wizard__notice">
           <span className="onboarding-wizard__notice-icon" aria-hidden="true">
             <InfoGlyph />
           </span>
           <div>
-            Your <code>~/.gitconfig</code> sets a different identity for
-            repositories under{" "}
+            Commits under{" "}
             {identity.conditionalDirs.map((d, i) => (
               <span key={d}>
                 {i > 0 ? ", " : ""}
                 <code>{d}</code>
               </span>
-            ))}
-            . PwrGit does not override it — commits there keep that identity.
-            This name and e-mail are the default everywhere else.
+            ))}{" "}
+            use the identity your <code>~/.gitconfig</code> sets for them.
           </div>
         </div>
       )}
-      <p className="onboarding-wizard__hint">
-        Changing these here writes them to this PwrGit profile only. Your global{" "}
-        <code>~/.gitconfig</code> is not edited. Leave either blank to set it
-        later; the start screen will remind you.
-      </p>
     </div>
   );
 }
 
 const CHOICES: ReadonlyArray<{
   value: RepoChoice;
-  eyebrow: string;
   title: string;
   body: string;
 }> = [
   {
     value: "find",
-    eyebrow: "Recommended",
-    title: "Find them for me",
-    body: "Looks through your home folder, three levels down, and shows you the folders that hold repositories. You pick which to add."
+    title: "Search my home folder",
+    body: "Looks three folders deep. You choose which folders to add."
   },
   {
     value: "pick",
-    eyebrow: "I know where",
-    title: "I will choose the folders",
-    body: "Opens the folder picker. Add as many as you like."
+    title: "Choose folders",
+    body: "Add the folders you already keep code in."
   },
   {
     value: "home",
-    eyebrow: "New here",
-    title: "I do not have any on this computer",
-    body: "Pick a folder for them to live in. Then clone from your account."
+    title: "Start with a new folder",
+    body: "For a computer with no repositories yet."
   }
 ];
 
-/** Step 3 opens on a choice, with the search as the default (card 3a). The
- *  scan's rules, once a page of their own, sit behind a link. */
+/** Step 3 opens on a choice, with the search as the default (card 3a). */
 function RepoChoiceStep(props: {
   choice: RepoChoice;
   onChoice: (choice: RepoChoice) => void;
   onPick: (choice: RepoChoice) => void;
 }): ReactElement {
-  const [rulesOpen, setRulesOpen] = useState(false);
   return (
     <div>
       <div className="onboarding-wizard__head">
         <h1 className="onboarding-wizard__title">Where are your repositories?</h1>
         <p className="onboarding-wizard__sub">
-          PwrGit works from folders. You name the folders your code lives in,
-          and it finds every repository and worktree inside them, now and
-          whenever one is added.
+          PwrGit shows every repository and worktree in the folders you add.
         </p>
       </div>
       <div className="repo-choice" role="radiogroup" aria-label="Where are your repositories?">
@@ -609,68 +566,24 @@ function RepoChoiceStep(props: {
               checked={props.choice === c.value}
               onChange={() => props.onChoice(c.value)}
             />
-            <span className="repo-choice__eyebrow">{c.eyebrow}</span>
             <span className="repo-choice__title">{c.title}</span>
             <span className="repo-choice__body">{c.body}</span>
           </label>
         ))}
       </div>
-      <div className="onboarding-wizard__notice">
-        <span className="onboarding-wizard__notice-icon" aria-hidden="true">
-          <InfoGlyph />
-        </span>
-        <div>
-          <b>The search reads folder names, not your files.</b> It skips hidden
-          folders, so it cannot reach <code>.ssh</code> or <code>.aws</code>,
-          and it asks before opening Documents, Desktop or Downloads.{" "}
-          <button
-            type="button"
-            className="onboarding-wizard__inline-link"
-            aria-expanded={rulesOpen}
-            onClick={() => setRulesOpen((open) => !open)}
-          >
-            What it opens and what it never does
-          </button>
-        </div>
-      </div>
-      {rulesOpen && <ScanRules />}
+      <p className="onboarding-wizard__hint">
+        The search reads folder names, not files, and skips hidden folders such as{" "}
+        <code>.ssh</code>.
+        {currentPlatform() === "darwin" &&
+          " It asks before opening Documents, Desktop or Downloads."}
+      </p>
     </div>
-  );
-}
-
-/** The rules page that used to be a step of its own. */
-function ScanRules(): ReactElement {
-  return (
-    <ol className="onboarding-wizard__rules">
-      <li>
-        <b>The search looks three levels into your home folder.</b> It lists
-        folder names and checks for <code>.git</code>. It proposes the folders
-        that hold repositories and adds nothing until you say so.
-      </li>
-      <li>
-        <b>Neither the search nor the scan looks inside a repository.</b> Once
-        either finds a <code>.git</code> it stops there, so worktrees and
-        submodules kept inside a repository are never opened.
-      </li>
-      <li>
-        <b>Hidden folders are never opened.</b> Anything whose name starts with
-        a dot is skipped outright — <code>.ssh</code>, <code>.config</code>,{" "}
-        <code>.aws</code>, <code>.gnupg</code> — and so are{" "}
-        <code>node_modules</code>, <code>dist</code>, <code>out</code>,{" "}
-        <code>build</code>, <code>target</code>, <code>vendor</code> and macOS{" "}
-        <code>Library</code>.
-      </li>
-      <li>
-        <b>A folder you add is scanned five levels down</b>, now and whenever
-        something is added to it. It reads folder names, not files: it never
-        opens, reads, copies or sends the contents of anything.
-      </li>
-    </ol>
   );
 }
 
 function FolderPickStep(props: {
   roots: string[];
+  error: string | null;
   onAdd: () => void;
   onRemove: (root: string) => void;
 }) {
@@ -679,15 +592,18 @@ function FolderPickStep(props: {
   return (
     <div>
       <div className="onboarding-wizard__head">
-        <h1 className="onboarding-wizard__title">
-          Which folders hold your repositories?
-        </h1>
+        <h1 className="onboarding-wizard__title">Choose folders</h1>
         <p className="onboarding-wizard__sub">
-          Add as many as you like. Most people have one; a work machine often
-          has two. Nesting is expected — <code>~/github/org/repo</code> all
-          comes from adding <code>~/github</code> once.
+          PwrGit finds repositories up to five levels inside each folder.
         </p>
       </div>
+      <button
+        type="button"
+        className="onboarding-wizard__btn onboarding-wizard__add-folders"
+        onClick={props.onAdd}
+      >
+        Add folders…
+      </button>
       <ul className="onboarding-wizard__roots">
         {props.roots.map((root) => (
           <li key={root} className="onboarding-wizard__root">
@@ -708,38 +624,21 @@ function FolderPickStep(props: {
           </li>
         ))}
         {props.roots.length === 0 && (
-          <li className="onboarding-wizard__roots-empty">
-            No folders yet. Add one below — PwrGit has nothing to show until you
-            do.
-          </li>
+          <li className="onboarding-wizard__roots-empty">No folders added</li>
         )}
       </ul>
-      <button
-        type="button"
-        className="onboarding-wizard__btn onboarding-wizard__btn--ghost"
-        onClick={props.onAdd}
-      >
-        + Add a folder…
-      </button>
       {homeish && (
         <div className="onboarding-wizard__notice onboarding-wizard__notice--warn">
           <span className="onboarding-wizard__notice-icon" aria-hidden="true">
             <WarningGlyph />
           </span>
           <div>
-            <b>Adding your home folder works, and we would not.</b> It holds
-            thousands of directories that are not code, and PwrGit walks past
-            all of them on every rescan. A dedicated parent —{" "}
-            {SUGGESTED_ROOTS.map((s) => (
-              <span key={s}>
-                <code>~/{s}</code>{" "}
-              </span>
-            ))}
-            — keeps the scan quick and the sidebar honest: the folder you add
-            becomes a group heading.
+            Every rescan walks your whole home folder. Add a folder that holds only
+            code instead, such as <code>~/{SUGGESTED_ROOTS[0]}</code>.
           </div>
         </div>
       )}
+      <StepError message={props.error} />
       {tip.tooltipNode}
     </div>
   );
@@ -762,11 +661,8 @@ function HomeFolderStep(props: {
   return (
     <div>
       <div className="onboarding-wizard__head">
-        <h1 className="onboarding-wizard__title">Pick a folder for your repositories.</h1>
-        <p className="onboarding-wizard__sub">
-          PwrGit creates it if it is not there yet, and watches it. Everything
-          you clone goes in here unless you say otherwise.
-        </p>
+        <h1 className="onboarding-wizard__title">Choose a folder for your repositories</h1>
+        <p className="onboarding-wizard__sub">Clones go here by default.</p>
       </div>
       <NewRootPicker
         choice={choice}
@@ -779,19 +675,12 @@ function HomeFolderStep(props: {
       <p className="onboarding-wizard__hint" role="status">
         {props.error !== null ? (
           <span className="new-root__error">{props.error}</span>
-        ) : choice.kind === "picked" ? (
-          <>
-            <code>{tilde(choice.path)}</code> will be added to this profile.
-          </>
-        ) : chosen === undefined ? null : chosen.exists ? (
-          <>
-            <code>{chosen.display}</code> already exists. PwrGit will add it and
-            look inside.
-          </>
+        ) : chosen === undefined ? (
+          "\u00a0"
         ) : (
           <>
-            <code>{chosen.display}</code> does not exist yet. PwrGit will create
-            it when you continue.
+            <code>{chosen.display}</code>{" "}
+            {chosen.exists ? "already exists. It will be scanned." : "will be created."}
           </>
         )}
       </p>
@@ -803,36 +692,34 @@ function ScanResultStep(props: {
   roots: string[];
   repos: Repo[];
   scanning: boolean;
+  error: string | null;
   onFind: () => void;
 }) {
   const { roots, repos, scanning } = props;
+  const counts = useMemo(() => countInFolders(repos.map((r) => r.path), roots), [repos, roots]);
   const folders = `${roots.length} ${roots.length === 1 ? "folder" : "folders"}`;
+  const result = scanning
+    ? `Scanning ${folders}…`
+    : roots.length === 0
+      ? "No folders added"
+      : repos.length === 0
+        ? "No repositories found"
+        : `Found ${repos.length} ${repos.length === 1 ? "repository" : "repositories"}`;
   return (
     <div>
       <div className="onboarding-wizard__head">
-        <h1 className="onboarding-wizard__title" role="status">
-          {scanning
-            ? `Scanning ${folders}…`
-            : roots.length === 0
-              ? "No folders added."
-              : repos.length === 0
-                ? `Nothing found in ${roots.length === 1 ? "that folder" : `those ${folders}`}.`
-                : `Found ${repos.length} ${repos.length === 1 ? "repository" : "repositories"}.`}
-        </h1>
-        <p className="onboarding-wizard__sub">
-          {scanning
-            ? "PwrGit is looking five levels into each folder for repositories and their worktrees."
-            : "Per-repository git state — ahead, behind, uncommitted — is read when you first open a repo, not now. That is why the Focused, Behind and Stale lenses stay empty until you have looked around."}
-        </p>
+        <h1 className="onboarding-wizard__title">{result}</h1>
+        {/* Beside the heading: a live role on or in it would take its name. */}
+        <p className="a11y-sr-only" role="status">{result}</p>
       </div>
       <ul className="onboarding-wizard__roots">
         {roots.map((root) => {
-          const count = repos.filter((r) => r.path.startsWith(root)).length;
+          const count = counts.get(root) ?? 0;
           return (
             <li key={root} className="onboarding-wizard__root">
               <span className="onboarding-wizard__root-path">{root}</span>
               <span className="onboarding-wizard__root-count">
-                {scanning ? "scanning…" : `${count} ${count === 1 ? "repo" : "repos"}`}
+                {scanning ? "Scanning…" : `${count} ${count === 1 ? "repo" : "repos"}`}
               </span>
             </li>
           );
@@ -840,49 +727,41 @@ function ScanResultStep(props: {
       </ul>
       {!scanning && repos.length === 0 && (
         <button type="button" className="onboarding-wizard__btn" onClick={props.onFind}>
-          Find my repositories instead
+          Search my home folder
         </button>
       )}
+      <StepError message={props.error} />
     </div>
   );
 }
 
-/** Done, when there are no repositories: next moves, not a key to empty
+/** Done, when there are no repositories: the next move, not a key to empty
  *  chips (card 3c). New repository… joins here once it exists. */
 function NoRepositoriesDone(props: {
   roots: string[];
   tilde: (path: string) => string;
-  forgeSummary: string | null;
   onClone?: () => void;
 }): ReactElement {
   const { roots } = props;
   const only = roots.length === 1 ? roots[0]! : null;
-  const signedIn =
-    props.forgeSummary !== null && props.forgeSummary !== "None"
-      ? `Signed in to ${props.forgeSummary}. Search your repositories or paste a URL.`
-      : "From GitHub, GitLab, or any URL.";
   return (
     <div>
       <div className="onboarding-wizard__head">
         <h1 className="onboarding-wizard__title">
-          {only !== null
-            ? `${props.tilde(only)} is ready. Put a repository in it.`
-            : roots.length > 1
-              ? `Nothing in your ${roots.length} folders yet.`
-              : "No repositories yet."}
+          {only !== null ? `${props.tilde(only)} is ready` : "No repositories yet"}
         </h1>
-        <p className="onboarding-wizard__sub">
-          {roots.length > 0
-            ? `Whatever lands in ${roots.length === 1 ? "this folder" : "these folders"} shows up in the sidebar on its own.`
-            : "The start screen keeps every way to add them, whenever you are ready."}
-        </p>
+        {roots.length > 0 && (
+          <p className="onboarding-wizard__sub">
+            {`Repositories in ${only !== null ? "this folder" : "your folders"} appear in the sidebar.`}
+          </p>
+        )}
       </div>
       {props.onClone !== undefined && (
         <div className="start-doors">
           <button type="button" className="start-door is-primary" onClick={props.onClone}>
             <span className="start-door__icon"><CloneGlyph size={15} /></span>
             <span className="start-door__title">Clone a repository…</span>
-            <span className="start-door__body">{signedIn}</span>
+            <span className="start-door__body">From GitHub, GitLab or any URL.</span>
           </button>
         </div>
       )}
@@ -896,56 +775,11 @@ function DoneStep(props: { roots: string[]; repos: Repo[] }) {
   return (
     <div>
       <div className="onboarding-wizard__head">
-        <h1 className="onboarding-wizard__title">
-          {`${repos.length} ${repos.length === 1 ? "repository" : "repositories"}, ${worktrees} ${worktrees === 1 ? "worktree" : "worktrees"}, ${roots.length} ${roots.length === 1 ? "folder" : "folders"}.`}
-        </h1>
+        <h1 className="onboarding-wizard__title">Setup complete</h1>
         <p className="onboarding-wizard__sub">
-          This is your sidebar. A repository added to these folders shows up
-          on its own, and Rescan folders in the Add menu looks right away.
+          {`${repos.length} ${repos.length === 1 ? "repository" : "repositories"} and ${worktrees} ${worktrees === 1 ? "worktree" : "worktrees"} in ${roots.length} ${roots.length === 1 ? "folder" : "folders"}.`}
         </p>
       </div>
-      {/* Only what a scan knows. Per-worktree state is computed lazily on
-          expand and nothing is pinned by a scan, so the four lenses that
-          depend on either are described rather than counted. */}
-      <div className="onboarding-wizard__lens-key">
-        <div className="onboarding-wizard__choice-eyebrow">
-          What the five chips will mean
-        </div>
-        <ul>
-          <li>
-            <b>Focused</b> — what you touched, pinned or changed in the last 30
-            days. Empty until you start working.
-          </li>
-          <li>
-            <b>Pinned</b> — what you star. Nothing yet; a scan does not pin
-            anything for you.
-          </li>
-          <li>
-            <b>Behind</b> — behind its upstream. Known once a repo has been
-            opened or fetched.
-          </li>
-          <li>
-            <b>Stale</b> — worktrees safe to prune: clean, merged, untouched for
-            two weeks.
-          </li>
-          <li>
-            <b>All</b> — everything the scan found. The one lens that is right
-            from the first second, which is why you are standing in it.
-          </li>
-        </ul>
-      </div>
-      {roots.length > 0 && (
-        <p className="onboarding-wizard__hint">
-          Grouped by the folder you added:{" "}
-          {roots.map((r, i) => (
-            <span key={r}>
-              {i > 0 ? ", " : ""}
-              <b>{pathLeaf(r).toUpperCase()}</b>
-            </span>
-          ))}
-          .
-        </p>
-      )}
     </div>
   );
 }

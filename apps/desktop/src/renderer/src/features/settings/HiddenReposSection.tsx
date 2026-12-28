@@ -25,7 +25,7 @@ export function groupHiddenByProfile(
  * place, since the Settings window is shared by all of them. An entry whose
  * folder is gone can only be forgotten — there is nothing left to unhide.
  */
-export function HiddenReposSection({ activeProfileId }: { activeProfileId: string | null }) {
+export function HiddenReposSection() {
   const { hidden } = useHiddenRepos(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
@@ -43,8 +43,7 @@ export function HiddenReposSection({ activeProfileId }: { activeProfileId: strin
     <SettingsSection
       sectionId="hidden"
       title="Hidden repositories"
-      description="Repositories that stay in a scanned folder but out of that profile's window, search, bulk sync and agent results. Hide one from its row menu in the sidebar."
-      chip={`${hidden.length} hidden`}
+      description="Left out of the sidebar, search, bulk sync and agent results."
     >
       {hidden.length === 0 ? (
         <p className="settings-empty">No hidden repositories.</p>
@@ -58,9 +57,6 @@ export function HiddenReposSection({ activeProfileId }: { activeProfileId: strin
             >
               <div className="settings-hidden-repos__profile">
                 {group.profileName}
-                {group.profileId === activeProfileId ? (
-                  <span className="settings-card__chip settings-card__chip--ok">Active</span>
-                ) : null}
               </div>
               {group.entries.map((entry) => {
                 const key = `${entry.profileId}:${entry.path}`;
@@ -70,7 +66,7 @@ export function HiddenReposSection({ activeProfileId }: { activeProfileId: strin
                       <span className="settings-hidden-repos__name">{entry.name}</span>
                       <span className="settings-hidden-repos__meta">
                         {entry.missing
-                          ? "Not found on disk. It was moved or deleted."
+                          ? "Not found. The folder was moved or deleted."
                           : entry.worktreeCount > 1
                             ? `${entry.path} · ${entry.worktreeCount - 1} ${entry.worktreeCount === 2 ? "worktree" : "worktrees"}`
                             : entry.path}

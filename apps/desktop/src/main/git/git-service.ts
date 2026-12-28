@@ -1237,14 +1237,14 @@ function worktreeAdminDir(worktreePath: string): string | null {
  */
 export type WorktreeRemoveError = PwrGitError & { lead?: string };
 
-/** errno → [lead, the rest of the sentence]. */
+/** errno → [lead, what to know or do after it]. */
 const DELETE_REASONS: Record<string, [string, string]> = {
-  EACCES: ["Permission denied", "the folder is read-only or in use"],
-  EPERM: ["Permission denied", "the folder is read-only or in use"],
-  EBUSY: ["A file is in use", "by another app — close it, then retry"],
-  ETXTBSY: ["A file is in use", "by another app — close it, then retry"],
-  ENOTEMPTY: ["Something kept writing", "to the folder while it was being deleted"],
-  EROFS: ["The volume is read-only", "so nothing on it can be deleted"]
+  EACCES: ["Permission denied", "It is read-only or in use."],
+  EPERM: ["Permission denied", "It is read-only or in use."],
+  EBUSY: ["A file is in use", "Close the app that uses it, then retry."],
+  ETXTBSY: ["A file is in use", "Close the app that uses it, then retry."],
+  ENOTEMPTY: ["Something kept writing", "Stop what writes to it, then retry."],
+  EROFS: ["The volume is read-only", "Nothing on it can be deleted."]
 };
 
 /** Say what stopped a delete in words, and keep the errno for Details. */
@@ -1256,22 +1256,21 @@ export function describeDeleteFailure(
 ): WorktreeRemoveError {
   const code = stillRegistered ? "delete_failed" : "not_a_worktree";
   const left = stillRegistered
-    ? `The rest of ${worktreePath} is still on disk and still a worktree, so removing it again picks up where this left off.`
-    : `The rest of ${worktreePath} is still on disk, and Git no longer lists it as a worktree; delete it yourself if it is no longer needed.`;
+    ? `The rest of ${worktreePath} is still on disk and still a worktree. Remove it again to continue.`
+    : `The rest of ${worktreePath} is still on disk, but Git no longer lists it as a worktree. Delete the folder yourself.`;
   if (!(cause instanceof DeleteTreeError)) {
     const raw = cause instanceof Error ? cause.message : String(cause);
     return {
       kind: "repo",
       code,
       lead: "Couldn’t delete the folder",
-      message: "Couldn’t delete the folder. Details has what PwrGit saw.",
+      message: "Couldn’t delete the folder. See Details.",
       detail: `${worktreePath}: ${raw}\n${left}`
     };
   }
-  const [lead, rest] = (cause.code === undefined
-    ? undefined
-    : DELETE_REASONS[cause.code]) ?? ["Couldn’t delete the folder", "Details has what PwrGit saw"];
-  const what = cause.relativePath === "" ? "the folder itself" : cause.relativePath;
+  const what = cause.relativePath === "" ? "the folder" : cause.relativePath;
+  const known = cause.code === undefined ? undefined : DELETE_REASONS[cause.code];
+  const lead = known?.[0] ?? `Couldn’t delete ${what}`;
   const why =
     cause.cause instanceof Error ? cause.cause.message : String(cause.cause);
   const items = cause.itemsDeleted === 1 ? "1 item was" : `${cause.itemsDeleted} items were`;
@@ -1279,7 +1278,9 @@ export function describeDeleteFailure(
     kind: "repo",
     code,
     lead,
-    message: `${lead} deleting ${what} — ${rest}.`,
+    // The dialog sets `lead` in bold only when the message opens with it.
+    message:
+      known === undefined ? `${lead}. See Details.` : `${lead}: couldn’t delete ${what}. ${known[1]}`,
     detail: `${why}\n${items} deleted before it stopped. ${left}`
   };
 }
@@ -1348,7 +1349,7 @@ async function gitWorktreeRemove(
       kind: "repo",
       code,
       lead: "Git couldn’t remove it",
-      message: `Git couldn’t remove it — ${firstLine}.`,
+      message: `Git couldn’t remove it: ${firstLine}.`,
       detail: message || "worktree remove failed"
     });
   }
@@ -1412,8 +1413,8 @@ export async function worktreeRemove(
       return err({
         kind: "repo",
         code: "not_a_worktree",
-        lead: "Folder is no longer registered",
-        message: "Folder is no longer registered as a Git worktree, so it was left in place. Delete it yourself if it is no longer needed.",
+        lead: "Git no longer lists this folder",
+        message: "Git no longer lists this folder as a worktree, so it was left in place. Delete it yourself.",
         detail: `${worktreePath} is not listed by git worktree list for this repository.`
       });
     }
@@ -6064,7 +6065,7 @@ export async function switchBranchCarryingChanges(
     return err({
       kind: "repo",
       code: "carry_conflicts",
-      message: `Your changes conflict with ${branch}, so they could not be brought over. Nothing moved: you are still on ${origin.value} with your changes exactly as they were.`,
+      message: `Your changes conflict with ${branch}, so they could not be brought over. You are still on ${origin.value} and your changes are untouched.`,
       ...(detail === "" ? {} : { cause: detail })
     });
   }

@@ -6,12 +6,11 @@ import {
 import { hoverTooltip, useViewportTooltip } from "../../lib/useViewportTooltip";
 import { SettingsField, SettingsSegmented } from "./SettingsLayout";
 
-const LAST_RULE = "At least one rule stays on. To stop capturing, turn off Arm hot CPU capture.";
-const THRESHOLD_HELP = "Percent of one CPU core, averaged over each sample. 100% is one core fully busy. Multi-threaded work can go above 100%.";
-const SLOW_HELP = "A lower threshold for steady background work that never spikes.";
+const LAST_RULE = "At least one rule stays on. Turn off Capture high CPU to stop.";
+const THRESHOLD_HELP = "100% is one core fully busy. Multi-threaded work can go above 100%.";
 const HIGH_MODES = [
-  { value: "spike", label: "Spike", tooltip: "Starts a capture on one sample at or above the threshold." },
-  { value: "sustained", label: "Sustained", tooltip: "Needs every sample in the duration to stay at or above the threshold." }
+  { value: "spike", label: "Spike", tooltip: "One sample at the threshold." },
+  { value: "sustained", label: "Sustained", tooltip: "Every sample at the threshold." }
 ] satisfies Array<{ value: HotCpuCaptureRules["high"]["mode"]; label: string; tooltip: string }>;
 
 function samples(count: number): string {
@@ -123,7 +122,7 @@ export function HotCpuRulesField(props: {
           type="checkbox"
           checked={rules[group].enabled}
           aria-disabled={lastRule || undefined}
-          {...hoverTooltip(tip, lastRule ? LAST_RULE : group === "slowburn" ? SLOW_HELP : undefined)}
+          {...hoverTooltip(tip, lastRule ? LAST_RULE : undefined)}
           onChange={() => {
             setLastRuleStatus(lastRule ? LAST_RULE : "");
             if (!lastRule) void onEdit((current) => toggleHotCpuRule(current, group));
@@ -149,7 +148,6 @@ export function HotCpuRulesField(props: {
       <select
         className="settings-select"
         aria-label={`${HOT_CPU_RULE_LABELS[id]} duration`}
-        {...hoverTooltip(tip, "Each sample in the duration must meet the threshold. A short burst is averaged with the rest of its sample.")}
         disabled={disabled}
         value={rules[id].durationMs}
         onChange={(event) => {
@@ -169,7 +167,7 @@ export function HotCpuRulesField(props: {
       label="Capture rules"
       labelId={labelId}
       className="settings-field--cpu-rules"
-      sub="Start a capture when any checked rule matches. Rules apply to the main process and each window independently."
+      sub="Any checked rule starts a capture."
       control={
         <div className="settings-cpu-rules" role="group" aria-labelledby={labelId} aria-describedby={summaryId}>
           <div className="settings-cpu-rules__rule">
@@ -190,27 +188,25 @@ export function HotCpuRulesField(props: {
           <div className="settings-cpu-rules__rule">
             <div className="settings-cpu-rules__heading">
               {checkbox("slowburn", "Slow burn")}
-              <span className="settings-field__sub">Lower threshold, longer window</span>
             </div>
             {values("slowburn", !rules.slowburn.enabled)}
           </div>
           {override ? <p className="settings-callout settings-callout--warn">
-            The editor shows saved preferences. This session uses environment overrides
-            {" "}<code>{override.keys.join(", ")}</code>.
+            This session ignores these rules because it is set by{" "}
+            <code>{override.keys.join(", ")}</code>.
           </p> : null}
           <p className="settings-cpu-rules__summary" id={summaryId} aria-live="polite">
             {effective.length
-              ? `Matches ${effective.map((rule) => summarize(rule, override?.intervalMs ?? cadence)).join(" or ")}. CPU is measured per core.`
+              ? `Matches ${effective.map((rule) => summarize(rule, override?.intervalMs ?? cadence)).join(" or ")}.`
               : "No capture rules are active."}
           </p>
           {redundant ? <p className="settings-callout settings-callout--warn">
-            Slow burn adds no independent trigger with this threshold and window. Set a lower threshold or shorter window to catch different load.
+            Slow burn never matches first. Lower its threshold or shorten its duration.
           </p> : null}
           <div role="status" className="settings-cpu-rules__status">{lastRuleStatus}</div>
           {tip.tooltipNode}
         </div>
       }
-      help="A rule matches when the last required sample ends. When rules match on the same sample, one capture is saved and names each match."
     />
   );
 }

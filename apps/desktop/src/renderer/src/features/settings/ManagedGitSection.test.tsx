@@ -134,9 +134,9 @@ describe("PwrGit’s Git", () => {
     expect(calls("gitManaged:check")).toEqual([["gitManaged:check", { force: false }]]);
     expect(card().textContent).toContain(V5);
     expect(card().textContent).toContain("38.9 MB");
-    expect(card().textContent).toContain("Downloading doesn’t switch Git.");
+    expect(card().textContent).toContain("Downloading doesn’t change which Git runs.");
 
-    await act(async () => button("Download and verify").click());
+    await act(async () => button("Download").click());
     expect(calls("gitManaged:install")).toEqual([["gitManaged:install", { version: V5 }]]);
 
     // Main reports progress; the reader's focus follows to Cancel.
@@ -147,7 +147,6 @@ describe("PwrGit’s Git", () => {
     expect(bar.getAttribute("aria-valuenow")).toBe("41");
     expect(bar.getAttribute("aria-valuetext")).toBe("16.3 of 38.9 MB");
     expect(document.activeElement?.textContent).toBe("Cancel");
-    expect(card().textContent).toContain("Repositories keep using 2.56.0-dev-pwrgit.4 meanwhile.");
     const live = card().querySelector("[aria-live='polite']")!;
     expect(live.textContent).toBe("Downloading");
     await push({ phase: "downloading", version: V5, receivedBytes: 30_000_000, totalBytes: 38_900_000 });
@@ -198,7 +197,7 @@ describe("PwrGit’s Git", () => {
 
     const rows = Array.from(card().querySelectorAll(".settings-git-install"), (row) => row.textContent);
     expect(rows[0]).toContain("Using");
-    expect(rows[1]).toContain("Previous, kept for rollback");
+    expect(rows[1]).toContain("Previous");
     await act(async () => button(`Use ${V5}`).click());
     expect(calls("git:selectRuntime").at(-1)).toEqual(["git:selectRuntime", { path: null, managed: build(V5).id }]);
     await act(async () => button("Use bundled 2.56.0-dev-pwrgit.4").click());
@@ -212,13 +211,13 @@ describe("PwrGit’s Git", () => {
       return ok(managed);
     });
     await render();
-    await act(async () => button("Download and verify").click());
+    await act(async () => button("Download").click());
     const error = "libexec/git-core/git-remote-https isn’t signed by PwrDrvr (team T44CNHC4UH). Nothing was installed.";
     managed = { ...UPDATE, progress: { phase: "failed", version: V5, failedPhase: "verifying", error, updatedAt: 3 } };
     await push({ phase: "failed", version: V5, failedPhase: "verifying", error });
 
     expect(chip()).toBe("Failed");
-    expect(card().querySelector("[role='alert']")?.textContent).toBe(`${error} You’re still on 2.56.0-dev-pwrgit.4.`);
+    expect(card().querySelector("[role='alert']")?.textContent).toBe(`${error} Still using 2.56.0-dev-pwrgit.4.`);
     expect(card().querySelector(".settings-git-step.is-failed")?.textContent).toContain("Files and signatures");
     expect(document.activeElement?.textContent).toBe("Try again");
     await act(async () => button("Try again").click());
@@ -236,7 +235,7 @@ describe("PwrGit’s Git", () => {
       return ok(managed);
     });
     await render();
-    await act(async () => button("Download and verify").click());
+    await act(async () => button("Download").click());
     managed = { ...UPDATE, progress: { phase: "failed", version: V5, failedPhase: "verifying", error, updatedAt: 3 } };
     await push({ phase: "failed", version: V5, failedPhase: "verifying", error });
     await act(async () => answer(err({ kind: "git", code: "managed_install_failed", message: error })));
@@ -276,8 +275,8 @@ describe("PwrGit’s Git", () => {
     managed = { ...UPDATE, latest: null, tracks: { latest: null, prerelease: V5 } };
     await render();
     expect(chip()).toBe("Up to date");
-    expect(card().textContent).toContain(`Prerelease offers ${V5}, not yet promoted.`);
-    expect(() => button("Download and verify")).toThrow();
+    expect(card().textContent).toContain(`Prerelease has ${V5}.`);
+    expect(() => button("Download")).toThrow();
   });
 
   it("doesn't point at a Prerelease build already in use", async () => {
@@ -309,7 +308,7 @@ describe("PwrGit’s Git", () => {
     managed = { ...UPDATE, tracks: { latest: V5, prerelease: V6 }, builds: [build(V6)], selected: build(V6).id, inUse: true };
     await render();
     expect(chip()).toBe("Up to date");
-    expect(() => button("Download and verify")).toThrow();
+    expect(() => button("Download")).toThrow();
     expect(card().textContent).toContain(`Nothing newer than ${V6}`);
   });
 
@@ -318,9 +317,8 @@ describe("PwrGit’s Git", () => {
     managed = { ...UPDATE, builds: [build(V5)] };
     await render();
 
-    expect(card().textContent).toContain("In use instead");
-    expect(card().textContent).toContain("Homebrew · not verified by PwrGit");
-    expect(card().textContent).toContain("You chose this Git by path, so PwrGit keeps running it.");
+    expect(card().textContent).toContain("In use");
+    expect(card().textContent).toContain("Homebrew, not verified by PwrGit");
     expect(calls("git:selectRuntime")).toEqual([]);
   });
 
@@ -336,7 +334,7 @@ describe("PwrGit’s Git", () => {
     await render();
 
     expect(chip()).toBe("Not in use");
-    expect(card().textContent).toContain("In use instead");
+    expect(card().textContent).toContain("In use");
     const useBundled = card().querySelector<HTMLButtonElement>(
       `button[aria-label="Use bundled ${managed.bundledVersion}"]`
     );
@@ -351,7 +349,6 @@ describe("PwrGit’s Git", () => {
 
     expect(chip()).toBe("Couldn’t check");
     expect(card().textContent).toContain("getaddrinfo ENOTFOUND api.github.com");
-    expect(card().textContent).toContain("work offline");
     await act(async () => button("Check now").click());
     expect(calls("gitManaged:check").at(-1)).toEqual(["gitManaged:check", { force: true }]);
   });
@@ -361,9 +358,9 @@ describe("PwrGit’s Git", () => {
     const openUpdates = vi.fn();
     await render(openUpdates);
 
-    expect(card().textContent).toContain("2.57.0-dev-pwrgit.1 is published but needs a newer PwrGit to verify it.");
-    expect(() => button("Download and verify")).toThrow();
-    await act(async () => button("Settings › Updates").click());
+    expect(card().textContent).toContain("2.57.0-dev-pwrgit.1 needs a newer PwrGit.");
+    expect(() => button("Download")).toThrow();
+    await act(async () => button("Open Updates").click());
     expect(openUpdates).toHaveBeenCalled();
   });
 
@@ -392,5 +389,30 @@ describe("PwrGit’s Git", () => {
     expect(installs.textContent).toContain(`PwrGit download · Signed by PwrDrvr · ${V5} · LFS 3.7.1`);
     await act(async () => button(`Use ${build(V5).path}`).click());
     expect(calls("git:selectRuntime").at(-1)).toEqual(["git:selectRuntime", { path: null, managed: build(V5).id }]);
+  });
+
+  // The install finishes while a Re-check is still probing. That probe may have
+  // listed the Gits before the new build was there.
+  it("lists a build that landed while the Gits were being checked", async () => {
+    await render();
+    let finish!: () => void;
+    const before = runtime;
+    mocks.dispatch.mockImplementationOnce(
+      () => new Promise((resolve) => (finish = () => resolve(ok(before))))
+    );
+    await act(async () => button("Re-check").click());
+    const probes = calls("git:runtimeStatus").length;
+    runtime = {
+      ...RUNTIME,
+      candidates: [
+        ...RUNTIME.candidates,
+        { path: build(V5).path, source: "managed", git: `git version ${V5}`, lfs: "git-lfs/3.7.1", problem: null }
+      ]
+    };
+    await push({ phase: "ready", version: V5 });
+    expect(calls("git:runtimeStatus")).toHaveLength(probes);
+    await act(async () => finish());
+    expect(calls("git:runtimeStatus")).toHaveLength(probes + 1);
+    expect(container.querySelector("section[aria-label='Installs']")?.textContent).toContain(build(V5).path);
   });
 });

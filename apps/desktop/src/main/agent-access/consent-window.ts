@@ -12,7 +12,7 @@ import { applyWindowSecurityHardening } from "../window-security";
 export function createConsentWindow(appearance: AppAppearance): BrowserWindow {
   const window = new BrowserWindow({
     width: 620, height: 660, minWidth: 500, minHeight: 480,
-    show: false, title: "PwrGit — Approve agent access",
+    show: false, title: "Approve agent access",
     ...auxiliaryWindowChromeOptions(appearance.resolvedTheme),
     backgroundColor: windowChrome(appearance.resolvedTheme).background,
     webPreferences: {
