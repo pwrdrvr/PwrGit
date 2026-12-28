@@ -50,26 +50,13 @@ export function GeneralSettings(props: {
 
   return (
     <SettingsSectionStack aria-label="General settings" paneId="general">
-      <SettingsPanelHead
-        eyebrow="General"
-        title="General settings"
-        help="Defaults that apply across PwrGit windows unless a profile overrides them."
-      />
+      <SettingsPanelHead title="General" />
 
-      <SettingsSection
-        eyebrow="Appearance"
-        title="Color theme"
-        description="Choose a fixed palette or follow the operating system."
-        chip={
-          theme === "system" ? "System" : theme === "light" ? "Light" : "Dark"
-        }
-        chipKind="default"
-      >
+      <SettingsSection title="Appearance">
         <div className="settings-fields">
           <SettingsField
             label="Theme"
-            sub="Default for PwrGit windows and native window chrome. Profiles can choose their own fixed palette."
-            help="System follows macOS or Windows appearance changes while PwrGit is running; inheriting profiles follow it too."
+            sub="Profiles can choose their own."
             control={
               <SettingsSegmented
                 aria-label="Color theme"
@@ -80,21 +67,8 @@ export function GeneralSettings(props: {
               />
             }
           />
-        </div>
-      </SettingsSection>
-
-      <SettingsSection
-        eyebrow="Appearance"
-        title="Sidebar"
-        description="Two independent axes: how big the names are, and how tightly the rows pack."
-        chip={density === "compact" ? "Compact" : textSize.toUpperCase()}
-        chipKind="default"
-      >
-        <div className="settings-fields">
           <SettingsField
-            label="Text size"
-            sub="Repo names in the left bar; worktree branches follow one step down."
-            help="Counts, tags, and section labels hold still on purpose, so a larger size reads as bigger names rather than as zooming the whole app."
+            label="Sidebar text size"
             control={
               <SettingsSegmented
                 aria-label="Sidebar text size"
@@ -106,9 +80,7 @@ export function GeneralSettings(props: {
             }
           />
           <SettingsField
-            label="Density"
-            sub="Row padding and the gaps between repos."
-            help="Independent of text size — Compact with a larger text size is a valid combination."
+            label="Sidebar density"
             control={
               <SettingsSegmented
                 aria-label="Sidebar density"
@@ -122,18 +94,11 @@ export function GeneralSettings(props: {
         </div>
       </SettingsSection>
 
-      <SettingsSection
-        eyebrow="Search"
-        title="Search scope"
-        description="Which profiles the command palette looks in."
-        chip={searchAllProfiles ? "All profiles" : "This profile"}
-        chipKind={searchAllProfiles ? "ok" : "default"}
-      >
+      <SettingsSection title="Search">
         <div className="settings-fields">
           <SettingsField
             label="Search all profiles"
-            sub="Find repositories, branches and change requests in your other profiles too."
-            help="Each result says which profile it belongs to, and picking one opens that profile's window rather than changing this one. Off by default: a result from a profile you are not looking at is a surprise unless you asked for it. The palette's This profile / All profiles control sets this too."
+            sub="Results from another profile open in its window."
             control={
               <SettingsSwitch
                 checked={searchAllProfiles}

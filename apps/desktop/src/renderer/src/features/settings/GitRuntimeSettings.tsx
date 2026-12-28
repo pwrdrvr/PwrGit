@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { GitRuntimeCandidate, GitRuntimeStatus } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { RefreshGlyph } from "../../lib/RefreshGlyph";
 import { hoverTooltip, useViewportTooltip } from "../../lib/useViewportTooltip";
 import { ReadError } from "../shell/ReadError";
@@ -310,7 +311,7 @@ function InUseDetails(props: {
           }}
         >
           <RefreshGlyph />
-          {props.checking ? "Checking…" : "Re-check"}
+          <BusyLabel busy={props.checking} idle="Re-check" working="Checking…" />
         </button>
       </div>
     </div>
@@ -399,7 +400,6 @@ function GitCards(props: GitCardsProps) {
   return (
     <>
       <SettingsSection
-        eyebrow="Git"
         title="In use"
         sectionId="runtime"
         description="PwrGit runs its own Git and Git LFS, so repository operations don’t depend on what’s installed on this machine."
@@ -429,7 +429,6 @@ function GitCards(props: GitCardsProps) {
       </SettingsSection>
       <ManagedGitSection git={git} onOpenUpdates={props.onOpenUpdates} />
       <SettingsSection
-        eyebrow="Git"
         title="Installs"
         sectionId="installs"
         description="Every Git PwrGit can run. A Git you choose here is used for every repository until you choose another."
@@ -457,7 +456,6 @@ export function GitSettings(props: GitCardsProps & { focusSection?: SettingsFocu
       {...(focusSection === undefined ? {} : { focusSection })}
     >
       <SettingsPanelHead
-        eyebrow="Git"
         title="Git"
         help="The Git and Git LFS PwrGit runs for every repository operation."
       />

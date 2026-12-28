@@ -487,8 +487,8 @@ export function ChangeRequestTable({
                     label={`Copy branch name ${location.kind === "fork" ? location.localBranch : head}`}
                     hint={
                       location.kind === "fork"
-                        ? `${location.headRepoPath}:${head}\nClick to copy ${location.localBranch}`
-                        : `${head}\nClick to copy branch name`
+                        ? `${location.headRepoPath}:${head}\nCopy ${location.localBranch}`
+                        : `${head}\nCopy branch name`
                     }
                     className="refs-copyable-name copyable"
                     deferForDoubleClick

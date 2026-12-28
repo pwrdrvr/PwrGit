@@ -38,9 +38,9 @@ export function elideMiddle(text: string, maxLength = 72): string {
   return `${text.slice(0, left)}…${text.slice(-right)}`;
 }
 
-/** Tooltip body for a click-to-copy affordance: the value + a copy hint. */
+/** Tooltip body for a click-to-copy affordance: the value, then the action. */
 export function copyHint(value: string, maxLength = 72): string {
-  return `${elideMiddle(value, maxLength)}\nClick to copy`;
+  return `${elideMiddle(value, maxLength)}\nCopy`;
 }
 
 /** PwrAgnt's notice copy format: plain text plus a literal rich-text block. */

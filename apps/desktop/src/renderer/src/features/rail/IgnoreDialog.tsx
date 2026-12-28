@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { IgnoreDestination, IgnoreOptions, IgnorePatternChoice } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
 import { showErrorToast, showInfoToast } from "../../lib/toast";
 import { useModal } from "../../lib/useModal";
@@ -102,7 +103,7 @@ export function IgnoreDialog({
           )}
           {error !== null && <div className="modal__error">{error}</div>}
         </div>
-        <div className="discovery-ignore__footer"><button className="modal__cancel" onClick={onClose}>Cancel</button><button className="modal__create" disabled={busy || selectedPattern === undefined} onClick={() => void submit()}>{busy ? "Adding…" : "Add ignore rule"}</button></div>
+        <div className="discovery-ignore__footer"><button className="modal__cancel" onClick={onClose}>Cancel</button><button className="modal__create" disabled={busy || selectedPattern === undefined} onClick={() => void submit()}><BusyLabel busy={busy} idle="Add ignore rule" working="Adding…" /></button></div>
       </div>
     </div>
   );

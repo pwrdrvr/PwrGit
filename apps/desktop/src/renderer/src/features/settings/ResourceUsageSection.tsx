@@ -28,7 +28,6 @@ export function ResourceUsageSection(props: {
   return (
     <SettingsSection
       sectionId="resource-usage"
-      eyebrow="CPU and energy"
       title="Resource Usage Recording"
       description={`Record ${RECORDING_HOURS} hours of CPU and Git workload samples to investigate energy use. Starts live and turns itself off ${RECORDING_HOURS} hours after it starts, including across restarts. Off by default.`}
       chip={props.enabled ? "Recording" : "Off"}

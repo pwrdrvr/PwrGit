@@ -203,7 +203,7 @@ test("a file the destination changed is asked about, and a failed merge moves no
     .click();
 
   const overwrite = window.locator(".modal--choice", {
-    hasText: "feature has its own version of this file"
+    hasText: "feature changed this file too"
   });
   await expect(overwrite).toBeVisible({ timeout: SETTLE_MS });
   await expect(overwrite.locator(".dialog__facts")).toContainText("shared.txt");
@@ -241,7 +241,7 @@ test("a file the destination changed can be left behind instead", async () => {
     .click();
 
   const overwrite = window.locator(".modal--choice", {
-    hasText: "feature has its own version of this file"
+    hasText: "feature changed this file too"
   });
   await expect(overwrite).toBeVisible({ timeout: SETTLE_MS });
   await overwrite

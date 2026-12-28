@@ -51,6 +51,9 @@ agents must not repurpose a runner for an interactive lab run.
 - `PWRGIT_HARNESS_SHOTS=<dir>` writes that spec's grid as a PNG for a PR's
   before/after shots. [docs/pr-screenshots.md](../../../docs/pr-screenshots.md)
   has the other routes.
+- `PWRGIT_HARNESS_SHIFTS=<file>` appends one JSON line per painted layout
+  shift. [UI ground rules](../../../docs/guides/ui/ground-rules.md#holding-still)
+  says what counts.
 
 ## How a test is isolated
 

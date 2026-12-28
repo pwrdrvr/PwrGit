@@ -74,7 +74,7 @@ export function updateCheckToastCopy(
   if (result.status === "canceled") {
     return {
       title: "Download canceled",
-      message: `PwrGit v${result.version} is still available — check again to download it.`,
+      message: `PwrGit v${result.version} is still available.`,
       isError: false,
       notesUrl: releaseNotesUrl(result.version)
     };

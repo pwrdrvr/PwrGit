@@ -19,6 +19,7 @@ import type {
   BulkSyncWorktreeResult,
   Repo
 } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { readMovedOnAnswer, readPullChoice } from "../graph/pull-choice";
 import { displayPath } from "../../lib/platform";
@@ -901,7 +902,7 @@ export function BulkSyncDialog({
                 onClick={() => void cancel()}
                 autoFocus
               >
-                {cancelling ? "Cancelling…" : "Cancel"}
+                <BusyLabel busy={cancelling} idle="Cancel" working="Cancelling…" />
               </button>
             ) : (
               <button className="modal__create" onClick={onClose} autoFocus>

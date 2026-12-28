@@ -244,7 +244,7 @@ export function RepoWorktreeTable({
                   <CopyTarget
                     value={worktree.branch}
                     label={`Copy branch name ${worktree.branch}`}
-                    hint={`${worktree.branch}\nClick to copy branch name`}
+                    hint={`${worktree.branch}\nCopy branch name`}
                     className="refs-copyable-name copyable"
                     deferForDoubleClick
                   >
@@ -260,7 +260,7 @@ export function RepoWorktreeTable({
             <CopyTarget
               value={worktree.path}
               label={`Copy path ${worktree.path}`}
-              hint={`${worktree.path}\nClick to copy path`}
+              hint={`${worktree.path}\nCopy path`}
               className="refs-table__muted refs-copyable-upstream copyable"
               deferForDoubleClick
             >

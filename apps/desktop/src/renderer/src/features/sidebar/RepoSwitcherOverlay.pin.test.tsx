@@ -74,9 +74,10 @@ it("pins a local branch through branch:setPin, and never offers a pin on a remot
   expect(pinButtons()[0]!.getAttribute("aria-label")).toBe("Unpin branch");
 });
 
-it("pins the selected local branch with the ⌘P shortcut and says so in the footer", async () => {
+it("pins the selected local branch with the ⌘P shortcut and names it on the star", async () => {
   await render([{ ...hit, kind: "local_branch", name: "main", repoId: "codex" }]);
-  expect(container.querySelector(".overlay-foot")?.textContent).toContain("pin");
+  await act(async () => container.querySelector<HTMLElement>(".pin")!.focus());
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toMatch(/^Pin branch \((?:⌘|Ctrl\+)P\)$/);
   mocks.dispatch.mockClear();
   await key("p", { metaKey: true });
   expect(mocks.dispatch).toHaveBeenCalledWith("branch:setPin", {

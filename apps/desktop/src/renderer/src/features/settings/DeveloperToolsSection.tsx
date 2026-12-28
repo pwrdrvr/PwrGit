@@ -94,7 +94,6 @@ export function DeveloperToolsSection(props: {
 
   return (
     <SettingsSection
-      eyebrow="Troubleshooting"
       title="Chrome DevTools"
       description="Electron development helpers stay hidden unless you opt in."
       chip={props.developerMode ? "On" : "Off"}

@@ -6,6 +6,8 @@ import type {
   TrackingOption,
   WorktreeId
 } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
+import { CloseButton } from "../../lib/CloseButton";
 import { dispatch } from "../../lib/pwrgit";
 import { useModal } from "../../lib/useModal";
 import { useRelativeClock } from "../../lib/useRelativeClock";
@@ -513,7 +515,7 @@ export function BranchSwitcher({
               }
             }}
           />
-          <span className="kbd">esc</span>
+          <CloseButton onClose={onClose} />
         </div>
 
         <div className="overlay-results" role="listbox" id="branch-switcher-list" aria-label="Branches">
@@ -646,7 +648,7 @@ export function BranchSwitcher({
                     aria-disabled={discovering || fetchingAll}
                     onClick={() => void checkRemotes()}
                   >
-                    {discovering ? "Checking remotes…" : "Check remotes"}
+                    <BusyLabel busy={discovering} idle="Check remotes" working="Checking remotes…" />
                   </button>
                   <button
                     type="button"
@@ -655,7 +657,7 @@ export function BranchSwitcher({
                     aria-disabled={discovering || fetchingAll}
                     onClick={() => void fetchAllRemotes()}
                   >
-                    {fetchingAll ? "Fetching…" : "Fetch all remotes"}
+                    <BusyLabel busy={fetchingAll} idle="Fetch all remotes" working="Fetching…" />
                   </button>
                 </div>
               )}
@@ -710,9 +712,6 @@ export function BranchSwitcher({
           <div className="overlay-foot overlay-foot--error">{error}</div>
         ) : menu !== null ? (
           <div className="overlay-foot">
-            <span>↑↓ remote</span>
-            <span>↵ review</span>
-            <span>← back</span>
             <span style={{ flex: 1 }} />
             <span>
               {rows.length} {rows.length === 1 ? "branch" : "branches"}
@@ -720,15 +719,11 @@ export function BranchSwitcher({
           </div>
         ) : (
           <div className="overlay-foot">
-            <span>↑↓ navigate</span>
-            <span>
-              {selectedDiscovered !== undefined
-                ? "↵ fetch & switch"
-                : selected !== undefined && pickFor(selected) !== null
-                  ? "↵ review tracking change"
-                  : "↵ switch"}
-            </span>
-            {selected !== undefined && selected.alternates.length > 0 && <span>→ other remotes</span>}
+            {selectedDiscovered !== undefined ? (
+              <span>Fetches this branch first</span>
+            ) : selected !== undefined && pickFor(selected) !== null ? (
+              <span>Changes what this branch tracks</span>
+            ) : null}
             {repoId !== undefined && (
               <button
                 type="button"
@@ -737,7 +732,7 @@ export function BranchSwitcher({
                 aria-disabled={discovering || fetchingAll}
                 onClick={() => void checkRemotes()}
               >
-                {discovering ? "Checking remotes…" : "Check remotes"}
+                <BusyLabel busy={discovering} idle="Check remotes" working="Checking remotes…" />
               </button>
             )}
             <span style={{ flex: 1 }} />

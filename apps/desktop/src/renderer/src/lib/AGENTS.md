@@ -16,6 +16,8 @@ Rules that always apply here:
   and skips a key that is `defaultPrevented`.**
 - **A window-level command returns early on `isModalOpen()`**, and work that
   finishes later opens through `whenNoModal`. See "One dialog is on top".
+- **Close with `CloseButton`; label a button that works with `BusyLabel`.**
+  See [UI ground rules](../../../../../../docs/guides/ui/ground-rules.md).
 - **Pass `subject` on every toast about a repository.**
 - **Never list remote branches or tags whole.** Page them through main.
 

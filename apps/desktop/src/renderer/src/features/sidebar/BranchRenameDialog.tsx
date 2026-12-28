@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { LocalBranchSummary } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
 import { showErrorToast, showInfoToast } from "../../lib/toast";
 import { branchNameProblem } from "../graph/branch-from-commit";
@@ -117,7 +118,7 @@ export function BranchRenameDialog({
             disabled={busy || problem !== null || unchanged}
             onClick={() => void submit()}
           >
-            {busy ? "Renaming…" : "Rename branch"}
+            <BusyLabel busy={busy} idle="Rename branch" working="Renaming…" />
           </button>
         </div>
       </div>

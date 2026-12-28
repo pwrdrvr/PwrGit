@@ -5,6 +5,7 @@ import type {
   Repo,
   RepoRefs
 } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
 import {
   BranchRefPicker,
@@ -220,7 +221,7 @@ export function PushRefsDialog({
                 <CopyTarget
                   value={plans[0].sourceLabel}
                   label={`Copy source branch ${plans[0].sourceLabel}`}
-                  hint={`${plans[0].sourceLabel}\nClick to copy source branch`}
+                  hint={`${plans[0].sourceLabel}\nCopy source branch`}
                   className="refs-plan__copy copyable"
                 >
                   {plans[0].sourceLabel}
@@ -241,7 +242,7 @@ export function PushRefsDialog({
                   <CopyTarget
                     value={plan.destinationBranch}
                     label={`Copy destination branch ${plan.destinationBranch}`}
-                    hint={`${plan.destinationRemote}/${plan.destinationBranch}\nClick to copy branch name`}
+                    hint={`${plan.destinationRemote}/${plan.destinationBranch}\nCopy branch name`}
                     className="refs-plan__copy copyable"
                   >
                     {plan.destinationRemote}/{plan.destinationBranch}
@@ -323,7 +324,7 @@ export function PushRefsDialog({
               }
               onClick={() => void review()}
             >
-              {busy === "plan" ? "Fetching and comparing…" : "Review push"}
+              <BusyLabel busy={busy === "plan"} idle="Review push" working="Fetching and comparing…" />
             </button>
           )}
           {results === null && plans !== null && (

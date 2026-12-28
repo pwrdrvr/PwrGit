@@ -254,7 +254,7 @@ export function remoteActivityStatus(
   const phase = remoteActivityPhaseLabel(activity.phase);
   if (activity.phase === "queued") {
     return {
-      label: `${phase} — ${formatElapsed(now - activity.startedAt)}`,
+      label: `${phase} · ${formatElapsed(now - activity.startedAt)}`,
       tone: "muted"
     };
   }
@@ -264,8 +264,8 @@ export function remoteActivityStatus(
   if (quiet < REMOTE_ACTIVITY_QUIET_MS) return { label: phase, tone: "muted" };
   return {
     label: activity.silent
-      ? `Contacting the remote — no response for ${formatElapsed(quiet)}`
-      : `${phase} — no Git output for ${formatElapsed(quiet)}`,
+      ? `Contacting the remote · no response for ${formatElapsed(quiet)}`
+      : `${phase} · no Git output for ${formatElapsed(quiet)}`,
     tone: "warn"
   };
 }

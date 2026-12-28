@@ -5,6 +5,7 @@ import {
   type ShallowHistory,
   type SshRemoteRecovery
 } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { ModalPortal } from "../../lib/ModalPortal";
 import { dispatch } from "../../lib/pwrgit";
 import { hoverTooltip, useViewportTooltip } from "../../lib/useViewportTooltip";
@@ -127,7 +128,7 @@ export function ShallowHistoryNote({
             {...hoverTooltip(tip, FULL_HISTORY_TIP)}
             onClick={() => void run({ kind: "unshallow" })}
           >
-            {running === "unshallow" ? "Fetching full history…" : "Fetch full history"}
+            <BusyLabel busy={running === "unshallow"} idle="Fetch full history" working="Fetching full history…" />
           </button>
           <span>from {remote}</span>
         </div>

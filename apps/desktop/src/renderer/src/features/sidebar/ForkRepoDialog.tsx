@@ -60,7 +60,8 @@ import { forkInPlaceAction, upstreamAnswerIsCurrent } from "./fork-checkout-dial
 import { autoPickSource } from "./fork-auto-pick";
 import { ForkRemotePlan } from "./ForkRemotePlan";
 import { GitForkIcon, RepoIdentityChips } from "./RepoIdentityMarks";
-import { CloseGlyph } from "../../lib/CloseGlyph";
+import { SteadyLabel } from "../../lib/BusyLabel";
+import { CloseButton } from "../../lib/CloseButton";
 
 function destinationMeta(destination: CloneDestination): string {
   if (destination.lastUsedAt !== undefined) return "recent";
@@ -843,15 +844,7 @@ export function ForkRepoDialog({
               Create your own copy, then check it out in {profile.name}
             </small>
           </span>
-          <button
-            type="button"
-            className="clone-dialog__close"
-            aria-label="Close"
-            disabled={busy}
-            onClick={onClose}
-          >
-            <CloseGlyph />
-          </button>
+          <CloseButton disabled={busy} onClose={onClose} />
         </div>
 
         <div className="clone-dialog__body">
@@ -1430,8 +1423,6 @@ export function ForkRepoDialog({
         )}
 
         <div className="clone-dialog__foot">
-          <span>↑↓ navigate</span>
-          <span>↵ select / fork</span>
           <span className="clone-dialog__spacer" />
           <button
             type="button"
@@ -1439,11 +1430,10 @@ export function ForkRepoDialog({
             disabled={canceling || progress?.phase === "indexing"}
             onClick={() => void cancel()}
           >
-            {canceling
-              ? "Canceling…"
-              : progress?.phase === "indexing"
-                ? "Finishing…"
-                : "Cancel"}
+            <SteadyLabel
+              text={canceling ? "Canceling…" : progress?.phase === "indexing" ? "Finishing…" : "Cancel"}
+              options={["Cancel", "Canceling…", "Finishing…"]}
+            />
           </button>
           <button
             type="button"

@@ -8,6 +8,7 @@ import {
   type Repo,
   type SuggestedRoot
 } from "@pwrgit/shared";
+import { CloseButton } from "../../lib/CloseButton";
 import { dispatch } from "../../lib/pwrgit";
 import { pathLeaf } from "../../lib/platform";
 import { useModal } from "../../lib/useModal";
@@ -302,18 +303,9 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
           was jarring as the operator advanced. */}
       <div className="onboarding-wizard">
         <header className="onboarding-wizard__titlebar">
-          <span className="onboarding-wizard__eyebrow">Setup</span>
-          <span className="onboarding-wizard__sep">/</span>
-          <span className="onboarding-wizard__crumb">{crumbFor(step)}</span>
+          <span className="onboarding-wizard__crumb">Set up PwrGit</span>
           <span className="onboarding-wizard__spacer" />
-          <button
-            type="button"
-            className="onboarding-wizard__close"
-            aria-label="Close setup"
-            onClick={skip}
-          >
-            <CloseGlyph />
-          </button>
+          <CloseButton label="Close setup" onClose={skip} />
         </header>
 
         {railIndex >= 0 && (
@@ -445,14 +437,6 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       </div>
     </div>
   );
-}
-
-function crumbFor(step: WizardStep): string {
-  if (step === "welcome") return "Welcome";
-  if (step === "identity") return "Step 1 — Identity";
-  if (step === "forges") return "Step 2 — Forges";
-  if (step === "done") return "Done";
-  return "Step 3 — Repositories";
 }
 
 /** "Create ~/projects" for a folder that is not there yet, else "Use …". */

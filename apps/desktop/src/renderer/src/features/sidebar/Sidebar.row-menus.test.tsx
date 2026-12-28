@@ -167,7 +167,7 @@ describe("A worktree row's two menus", () => {
       "Fork atlas…",
       "Sparse checkout…",
       "Reset to remote branch…",
-      "Remove worktreeGoes with the repository: Remove repository… on its row."
+      "Remove worktreeRemove the repository instead."
     ]);
     expect(menuLabels()).toEqual(fromRightClick);
   });

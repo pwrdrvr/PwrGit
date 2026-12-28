@@ -14,6 +14,7 @@ export function profileWindowTitle(
   const nameShared = profiles.some(
     (p) => p.id !== active.id && p.name === active.name
   );
+  // ui-copy-ok: the window title separator macOS and Windows both use.
   return nameShared && active.email !== ""
     ? `PwrGit — ${active.name} (${active.email})`
     : `PwrGit — ${active.name}`;

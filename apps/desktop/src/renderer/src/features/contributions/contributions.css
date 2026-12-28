@@ -21,15 +21,6 @@
   margin: 0;
   font-size: 14px;
 }
-.contributions button.contributions-share__close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  min-height: 28px;
-  padding: 0;
-  color: var(--text-secondary);
-}
 .contributions-share__body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;

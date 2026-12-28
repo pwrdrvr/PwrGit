@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { RemoteDivergence } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { useModal } from "../../lib/useModal";
 import {
   CommitAlignment,
@@ -107,7 +108,7 @@ export function PullDivergenceDialog({
                 disabled={busy !== null}
                 onClick={onReset}
               >
-                {busy === "reset" ? "Resetting…" : "Reset to remote"}
+                <BusyLabel busy={busy === "reset"} idle="Reset to remote" working="Resetting…" />
               </button>
             </div>
           </>

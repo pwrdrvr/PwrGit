@@ -12,7 +12,7 @@ export function forkMenuLabel(repo: Pick<Repo, "name" | "identity">): string {
 /** Said by a primary checkout's disabled Remove: it goes with the repository,
  *  and the repository's own menu is the row above it. */
 export const PRIMARY_REMOVE_HINT =
-  "Goes with the repository: Remove repository… on its row.";
+  "Remove the repository instead.";
 
 /** Said by a missing checkout's disabled Reset: there is nothing to reset. */
 export const MISSING_RESET_HINT = "Its folder is missing.";

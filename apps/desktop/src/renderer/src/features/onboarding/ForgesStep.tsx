@@ -7,6 +7,7 @@ import {
   type ForgeKind,
   type ForgeStatus
 } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
 import { copyText } from "../../lib/copyText";
 import { currentPlatform } from "../../lib/platform";
@@ -287,7 +288,7 @@ export function ForgesStep(props: { forges: ForgeStatus[] | undefined }) {
           onClick={() => void recheck()}
         >
           <RefreshGlyph />
-          {checking ? "Checking…" : "Re-check"}
+          <BusyLabel busy={checking} idle="Re-check" working="Checking…" />
         </button>
       </div>
       <div

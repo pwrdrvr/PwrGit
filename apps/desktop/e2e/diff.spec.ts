@@ -52,7 +52,7 @@ test("clicking a changed file opens its diff, then close returns to lineage", as
   ).toBeVisible();
 
   // Close returns to the lineage graph.
-  await window.locator(".diff-pane__close").click();
+  await window.locator(".diff-pane .close-button").click();
   await expect(window.locator(".graph-toolbar")).toBeVisible();
 });
 
@@ -257,7 +257,7 @@ test("clicking a commit scopes the rail to its files; a file opens its diff", as
   await expect(window.locator(".diff-pane__scope")).toContainText("in ");
 
   // Close → lineage; ‹ Changes → the working-tree view returns.
-  await window.locator(".diff-pane__close").click();
+  await window.locator(".diff-pane .close-button").click();
   await expect(window.locator(".graph-toolbar")).toBeVisible();
   await commitTab.locator(".commit-tab__close").click();
   await expect(window.locator(".commit-tab")).toHaveCount(0);

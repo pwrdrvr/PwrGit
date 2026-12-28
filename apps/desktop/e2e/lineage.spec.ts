@@ -278,7 +278,6 @@ test("hovering an aligned commit SHA chip opens its context window", async () =>
   // The pointer is now on the portalled card, not this row. Keep its visual
   // anchor highlighted until the card has actually dismissed.
   await expect(row).toHaveClass(/is-context-open/);
-  await expect(card).toContainText("Commit context");
   await expect(card).toContainText("Someone Else");
   await expect(card).toContainText("someone@example.com");
   await expect(card).toContainText("Age");

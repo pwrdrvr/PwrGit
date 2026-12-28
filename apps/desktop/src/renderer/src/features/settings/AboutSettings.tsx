@@ -6,6 +6,7 @@ import {
   type AppIdentity,
   type PwrGitLinkName
 } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { copyText } from "../../lib/copyText";
 import { dispatch } from "../../lib/pwrgit";
 import { ReleaseNotesLink } from "../update/ReleaseNotesLink";
@@ -253,13 +254,11 @@ export function AboutSettings() {
   return (
     <SettingsSectionStack aria-label="About PwrGit" paneId="about">
       <SettingsPanelHead
-        eyebrow="About"
         title="About PwrGit"
         help="Open-source Git tools from PwrDrvr LLC. Build identity and first-party support links remain available from inside the app."
       />
 
       <SettingsSection
-        eyebrow="Identity"
         title="This build"
         description="Runtime facts come from the desktop main process, not browser or renderer guesses."
         chip={
@@ -386,7 +385,6 @@ export function AboutSettings() {
       </SettingsSection>
 
       <SettingsSection
-        eyebrow="Product"
         title="Resources"
         description="These canonical addresses can be copied for later if a browser or network is unavailable."
       >
@@ -394,7 +392,6 @@ export function AboutSettings() {
       </SettingsSection>
 
       <SettingsSection
-        eyebrow="Support"
         title="Help and reporting"
         description="Use public issues for ordinary bugs. Potential vulnerabilities belong in the private security channel."
       >
@@ -402,7 +399,6 @@ export function AboutSettings() {
       </SettingsSection>
 
       <SettingsSection
-        eyebrow="License"
         title="Attribution"
         description="Review the exact license documents packaged with this app build."
       >
@@ -419,9 +415,7 @@ export function AboutSettings() {
                   void openDocument("license");
                 }}
               >
-                {openingDocument === "license"
-                  ? "Opening…"
-                  : "View MIT license"}
+                <BusyLabel busy={openingDocument === "license"} idle="View MIT license" working="Opening…" />
               </button>
             }
             error={
@@ -442,9 +436,7 @@ export function AboutSettings() {
                   void openDocument("third-party-notices");
                 }}
               >
-                {openingDocument === "third-party-notices"
-                  ? "Opening…"
-                  : "View third-party notices"}
+                <BusyLabel busy={openingDocument === "third-party-notices"} idle="View third-party notices" working="Opening…" />
               </button>
             }
             error={

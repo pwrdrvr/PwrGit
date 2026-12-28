@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Repo, TagDetails } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { showErrorToast, showInfoToast } from "../../lib/toast";
 import { useModal } from "../../lib/useModal";
@@ -186,7 +187,7 @@ export function TagDetailsDialog({
                         aria-label={`Check ${remote.remote}'s tags`}
                         onClick={() => void check(remote.remote)}
                       >
-                        {busy === `check:${remote.remote}` ? "Checking…" : "Check"}
+                        <BusyLabel busy={busy === `check:${remote.remote}`} idle="Check" working="Checking…" />
                       </button>
                     ) : remote.value === null ? null : (
                       <span className={`refs-tag-compare__flag${remote.value.available === true ? " is-here" : " is-missing"}`}>
@@ -221,7 +222,7 @@ export function TagDetailsDialog({
                       aria-disabled={busy !== null}
                       onClick={() => void restore(replaced.ref, replaced.objectId)}
                     >
-                      {busy === `restore:${replaced.ref}` ? "Restoring…" : "Restore"}
+                      <BusyLabel busy={busy === `restore:${replaced.ref}`} idle="Restore" working="Restoring…" />
                     </button>
                   </div>
                 ))}

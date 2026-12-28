@@ -3,6 +3,7 @@ import type { MachineGitIdentity, Profile } from "@pwrgit/shared";
 import { ProfileModal } from "../sidebar/ProfileModal";
 import { reorder, type DropPosition } from "../sidebar/repo-view";
 import { useListReorder } from "../sidebar/useListReorder";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { shortcutLabel } from "../../lib/platform";
 import { SettingsSwitch } from "./SettingsSwitch";
 import { ReadError } from "../shell/ReadError";
@@ -134,7 +135,6 @@ export function ProfilesSettings(props: {
       {...(props.focusSection === undefined ? {} : { focusSection: props.focusSection })}
     >
       <SettingsPanelHead
-        eyebrow="Profiles"
         title="PwrGit profiles"
         help="Profiles are workspaces: each has its own window theme, commit identity, and repo folders. Picking one from the Profiles menu opens its window."
         action={
@@ -165,7 +165,6 @@ export function ProfilesSettings(props: {
 
       <SettingsSection
         sectionId="list"
-        eyebrow="Profiles"
         title="Profile list"
         description={`Drag a profile, or use the arrow keys on its grip, to change the order. The Profiles menu lists them in this order, and the first nine it shows get ${shortcutLabel({ key: "1" })} through ${shortcutLabel({ key: "9" })}.`}
         chip={
@@ -515,7 +514,7 @@ function DeleteProfileDialog(props: {
             disabled={busy || !matches}
             onClick={() => void remove()}
           >
-            {busy ? "Deleting…" : "Delete profile"}
+            <BusyLabel busy={busy} idle="Delete profile" working="Deleting…" />
           </button>
         </div>
       </div>

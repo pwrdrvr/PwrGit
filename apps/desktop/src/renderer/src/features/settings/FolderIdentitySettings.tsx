@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { ProfileAvatar } from "../../lib/ProfileAvatar";
 import type {
   FolderProfileIdentity,
@@ -62,7 +63,6 @@ export function FolderIdentitySection({
   return (
     <SettingsSection
       sectionId="git-folders"
-      eyebrow="Git outside PwrGit"
       title="Identity by folder"
       description="Git can use a different identity for repositories under a folder. PwrGit can set that up for each profile’s folders, so Terminal and coding agents commit as the profile does."
       chip={chip.label}
@@ -426,7 +426,7 @@ function ClearOverrideDialog({
             Cancel
           </button>
           <button className="modal__create" type="button" disabled={busy} onClick={() => void apply()}>
-            {busy ? "Removing…" : "Remove override"}
+            <BusyLabel busy={busy} idle="Remove override" working="Removing…" />
           </button>
         </div>
       </div>

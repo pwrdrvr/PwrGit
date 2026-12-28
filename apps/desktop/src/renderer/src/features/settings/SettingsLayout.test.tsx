@@ -51,7 +51,7 @@ async function renderStack(paneId?: string): Promise<void> {
   await act(async () => {
     root.render(
       <SettingsSectionStack aria-label="Test pane" paneId={id}>
-        <SettingsPanelHead eyebrow="Test" title="Test pane" />
+        <SettingsPanelHead title="Test pane" />
         <SettingsSection title="First">
           <button type="button">inside first</button>
         </SettingsSection>
@@ -200,7 +200,7 @@ describe("SettingsSection — disclosure", () => {
     function Pane(props: { withMiddle: boolean }) {
       return (
         <SettingsSectionStack aria-label="Test pane" paneId={`order-${paneSeq}`}>
-          <SettingsPanelHead eyebrow="Test" title="Test pane" />
+          <SettingsPanelHead title="Test pane" />
           <SettingsSection title="First">
             <p>first</p>
           </SettingsSection>
@@ -232,7 +232,7 @@ describe("SettingsSection — disclosure", () => {
     await act(async () => {
       root.render(
         <SettingsSectionStack aria-label="Test pane" paneId={`slug-${paneSeq}`}>
-          <SettingsPanelHead eyebrow="Test" title="Test pane" />
+          <SettingsPanelHead title="Test pane" />
           <SettingsSection title="Memory / CPU">
             <p>a</p>
           </SettingsSection>
@@ -297,7 +297,7 @@ describe("SettingsSection — disclosure", () => {
     await act(async () => {
       root.render(
         <SettingsSectionStack aria-label="Empty" paneId="empty">
-          <SettingsPanelHead eyebrow="Test" title="Empty pane" />
+          <SettingsPanelHead title="Empty pane" />
         </SettingsSectionStack>
       );
     });
@@ -318,7 +318,7 @@ describe("SettingsSectionStack — nav reveal", () => {
           paneId={`focus-pane-${paneSeq}`}
           {...(focusSection === undefined ? {} : { focusSection })}
         >
-          <SettingsPanelHead eyebrow="Test" title="Test pane" />
+          <SettingsPanelHead title="Test pane" />
           <SettingsSection sectionId="first" title="First">
             <button type="button">inside first</button>
           </SettingsSection>

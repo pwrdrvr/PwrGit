@@ -17,7 +17,7 @@ const twoFrames = () => new Promise<void>((resolve) =>
 const controlSelector = "button, [role=button]";
 
 function readControls() {
-  return [...document.querySelectorAll<HTMLElement>(`.overlay-result :is(${controlSelector}), .overlay-close`)].map((control) => {
+  return [...document.querySelectorAll<HTMLElement>(`.overlay-result :is(${controlSelector}), .close-button`)].map((control) => {
     const { left, right, top, bottom } = control.getBoundingClientRect();
     const x = (left + right) / 2;
     const y = (top + bottom) / 2;

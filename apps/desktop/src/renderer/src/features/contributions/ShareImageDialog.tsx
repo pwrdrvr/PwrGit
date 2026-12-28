@@ -10,7 +10,7 @@ import {
   type ContributionShareIdentity,
   type ContributionSnapshot
 } from "@pwrgit/shared";
-import { CloseGlyph } from "../../lib/CloseGlyph";
+import { CloseButton } from "../../lib/CloseButton";
 import { useModal } from "../../lib/useModal";
 import { copyPngToClipboard } from "../diff/image-clipboard";
 import { downloadFile } from "./download";
@@ -274,14 +274,7 @@ export function ShareImageDialog({
       >
         <header className="contributions-share__header">
           <h2 id={`${id}-title`}>Share image</h2>
-          <button
-            type="button"
-            className="contributions-share__close"
-            aria-label="Close"
-            onClick={onClose}
-          >
-            <CloseGlyph />
-          </button>
+          <CloseButton onClose={onClose} />
         </header>
         <div className="contributions-share__body">
           <figure className="contributions-share__preview">

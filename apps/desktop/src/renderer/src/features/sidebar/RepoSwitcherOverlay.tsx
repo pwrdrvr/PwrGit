@@ -49,7 +49,7 @@ import {
   useHiddenRepos
 } from "../../state/useHiddenRepos";
 import { PinIcon } from "./WorktreeRow";
-import { CloseGlyph } from "../../lib/CloseGlyph";
+import { CloseButton } from "../../lib/CloseButton";
 import { DotGlyph } from "../../lib/DotGlyph";
 
 // The kind's own identity within its repo: a worktree id, a fetched ref, or —
@@ -1331,15 +1331,7 @@ export function RepoSwitcherOverlay({
               />
             </div>
           )}
-          <button
-            type="button"
-            className="overlay-close"
-            aria-label="Close"
-            onClick={onClose}
-            {...hoverTooltip(tip, "Close (Esc)")}
-          >
-            <CloseGlyph />
-          </button>
+          <CloseButton onClose={onClose} />
         </div>
 
         {branchError !== null && (
@@ -1668,7 +1660,7 @@ export function RepoSwitcherOverlay({
                   className={`pin${r.pinned ? " is-pinned" : ""}`}
                   {...hoverTooltip(
                     tip,
-                    `${r.pinned ? "Unpin" : "Pin"} ${pinNoun(r)}`
+                    `${r.pinned ? "Unpin" : "Pin"} ${pinNoun(r)} (${shortcutLabel({ key: "P" }, platform)})`
                   )}
                   aria-label={`${r.pinned ? "Unpin" : "Pin"} ${pinNoun(r)}`}
                   tabIndex={-1}
@@ -1726,19 +1718,7 @@ export function RepoSwitcherOverlay({
         )}
 
         <div className="overlay-foot">
-          <span>↑↓ navigate</span>
-          <span>
-            {items[sel]?.kind === "remote-advertised"
-              ? "↵ fetch & open"
-              : items.length === 0 && !showSetupCommand && showRemoteCheck
-                ? "↵ check remotes"
-                : "↵ open"}
-          </span>
-          {items.length > 0 && <span>tab actions</span>}
-          {items[sel]?.kind === "repo" &&
-            canPin(items[sel].hit) && (
-              <span>{shortcutLabel({ key: "P" }, platform)} pin</span>
-            )}
+          {items[sel]?.kind === "remote-advertised" && <span>Fetches this branch first</span>}
           <span style={{ flex: 1 }} />
           <span>
             {items.length + (showSetupCommand ? 1 : 0)} {items.length + (showSetupCommand ? 1 : 0) === 1 ? "result" : "results"}

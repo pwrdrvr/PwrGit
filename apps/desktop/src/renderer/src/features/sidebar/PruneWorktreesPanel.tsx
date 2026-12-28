@@ -15,6 +15,7 @@ import {
 } from "@pwrgit/shared";
 import { confirmDialog } from "../shell/dialogs";
 import { revealLabel, revealPath } from "../shell/reveal";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import type { RemoveWorktreesOutcome } from "../../state/useRepoTree";
 import { currentPlatform } from "../../lib/platform";
@@ -609,7 +610,7 @@ export function PruneWorktreesPanel({
                   disabled={cancelling}
                   onClick={() => void cancelSweep()}
                 >
-                  {cancelling ? "Stopping…" : "Cancel"}
+                  <BusyLabel busy={cancelling} idle="Cancel" working="Stopping…" />
                 </button>
               ) : !step && stage.kind === "review" && candidates.length === 0 ? (
                 // Nothing left to remove: the job is done, so Close is the

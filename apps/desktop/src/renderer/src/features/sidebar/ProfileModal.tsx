@@ -264,7 +264,7 @@ export function ProfileModal({
           <span className="field__label">
             Window theme{" "}
             <span className="field__hint">
-              · App setting follows General → Color theme
+              · App setting follows General → Theme
             </span>
           </span>
           <SettingsSegmented

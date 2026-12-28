@@ -143,7 +143,7 @@ test("both prompts name where the work goes, and nothing moves on cancel", async
     .getByRole("button", { name: /^Bring my changes to feature\/rate-cards/ })
     .click();
   const overwrite = page.locator(".modal--choice", {
-    hasText: "feature/rate-cards has its own version of this file"
+    hasText: "feature/rate-cards changed this file too"
   });
   await expect(overwrite).toBeVisible();
   await expect(overwrite.locator(".dialog__facts")).toContainText(

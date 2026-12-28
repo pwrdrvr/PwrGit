@@ -12,6 +12,7 @@ import {
   type RepoRefs,
   type Worktree
 } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
 import { useForgeHostMap } from "../../lib/useForgeHostMap";
 import { RouteStrip, type RouteArrow, type RouteEnd } from "./ForkRoute";
@@ -91,7 +92,7 @@ export function ForkRemoteStatus({ repo, refs, focusedWorktree, onRefresh }: {
     <div className="refs-remote-card__actions">
       {offer !== null && worktree != null && <button className="is-primary" disabled={busy}
         onClick={() => setReviewing(true)}>Use your fork for {offer.branch}…</button>}
-      <button disabled={busy} aria-busy={busy} onClick={() => void recheck()}>{busy ? "Checking…" : "Re-check origin"}</button>
+      <button disabled={busy} aria-busy={busy} onClick={() => void recheck()}><BusyLabel busy={busy} idle="Re-check origin" working="Checking…" /></button>
     </div>
     {route !== null && <div className="refs-fork-route"><RouteStrip {...route.strip} /></div>}
     {reviewing && worktree != null && <ForkTrackingRecoveryDialog repo={repo} worktreeId={worktree.id}

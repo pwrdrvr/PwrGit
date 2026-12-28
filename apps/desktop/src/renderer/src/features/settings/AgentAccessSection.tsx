@@ -57,7 +57,7 @@ export function AgentAccessSection() {
     servers: { pwrgit: { type: "http", url: snapshot.mcpUrl, headers: { Authorization: `Bearer \u0024{input:${credential.inputId}}` } } }
   }, null, 2) : null;
   return <>
-    <SettingsSection title="MCP server" eyebrow="Local agent access"
+    <SettingsSection title="MCP server"
       description="The running PwrGit desktop owns every MCP connection. Each new Session requires your approval in PwrGit."
       chip={snapshot?.listening ? "Listening" : snapshot?.error ? "Failed" : "Off"}>
       <div className="agent-access-toggle">
@@ -70,7 +70,7 @@ export function AgentAccessSection() {
       </div>
       {snapshot?.error || error ? <p className="settings-field__error" role="alert">{error ?? snapshot?.error}</p> : null}
     </SettingsSection>
-    <SettingsSection title="Connect an agent" eyebrow="Claude Code and Codex"
+    <SettingsSection title="Connect an agent"
       description="Keep PwrGit open. Add the native stdio relay, then choose a Session Name and role in PwrGit’s approval window.">
       {snapshot?.listening ? connectionRecipes(snapshot.executable, snapshot.platform).map(recipe => <div className="agent-connect-recipe" key={recipe.name}>
         <b>{recipe.name}</b><pre className="selectable">{recipe.command}</pre>
@@ -78,7 +78,7 @@ export function AgentAccessSection() {
       </div>) : <p className="settings-empty">Enable local-agent access to show the connection commands.</p>}
       <p className="settings-empty">Replace old TCP/OAuth or standalone configurations and approve a new Session. If PwrGit closes, reconnect manually in your host. Calls and approvals are never replayed.</p>
     </SettingsSection>
-    <SettingsSection title="Direct IPC HTTP" eyebrow="VS Code and compatible hosts"
+    <SettingsSection title="Direct IPC HTTP"
       description="Connect HTTP directly over the same socket or pipe. Create a Session here first; browser OAuth is not used.">
       <button className="settings-button" type="button" disabled={!snapshot?.listening || busy} onClick={() => void bootstrap()}>Approve a direct HTTP Session</button>
       {credential && config ? <div className="agent-connect-recipe">

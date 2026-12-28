@@ -17,7 +17,7 @@ import {
   hoverTooltip,
   useViewportTooltip
 } from "../../lib/useViewportTooltip";
-import { CloseGlyph } from "../../lib/CloseGlyph";
+import { CloseButton } from "../../lib/CloseButton";
 
 export type DiffTarget =
   | { kind: "file"; path: string; staged: boolean }
@@ -570,14 +570,7 @@ export function DiffPane({
               </button>
             </div>
           )}
-          <button
-            className="diff-pane__close"
-            onClick={onClose}
-            aria-label="Close"
-            {...hoverTooltip(tip, "Close (Esc)")}
-          >
-            <CloseGlyph />
-          </button>
+          <CloseButton onClose={onClose} />
         </div>
         {subject !== null &&
           (body === "" ? (
