@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AgentAccessSnapshot } from "@pwrgit/shared";
+import { CopyButton } from "../../lib/CopyButton";
+import { copyText } from "../../lib/copyText";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { SettingsSection } from "./SettingsLayout";
 import { SettingsSwitch } from "./SettingsSwitch";
@@ -15,7 +17,6 @@ export function AgentAccessSection() {
   const [snapshot, setSnapshot] = useState<AgentAccessSnapshot | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState<string | null>(null);
   const [credential, setCredential] = useState<{ token: string; expiresAt: string; inputId: string } | null>(null);
   useEffect(() => {
     let changed = false;
@@ -28,10 +29,6 @@ export function AgentAccessSection() {
     return () => { changed = true; stop(); };
   }, []);
   useEffect(() => { if (!snapshot?.listening) setCredential(null); }, [snapshot?.listening]);
-  const copy = async (text: string, name: string) => {
-    try { await navigator.clipboard.writeText(text); setCopied(name); }
-    catch { setError("Could not copy. Select the text and copy it manually."); }
-  };
   const toggle = async (enabled: boolean) => {
     if (busy) return;
     setBusy(true); setError(null); setCredential(null);
@@ -39,17 +36,17 @@ export function AgentAccessSection() {
       const result = await dispatch("agentAccess:setEnabled", { enabled });
       if (result.ok) setSnapshot(result.value);
       else setError(result.error.message);
-    } catch { setError("Could not change local-agent access."); }
+    } catch { setError("Couldn’t change agent access."); }
     finally { setBusy(false); }
   };
   const bootstrap = async () => {
     if (busy) return;
-    setBusy(true); setError(null); setCredential(null); setCopied(null);
+    setBusy(true); setError(null); setCredential(null);
     try {
       const result = await dispatch("agentAccess:bootstrapHttp", undefined);
       if (result.ok) setCredential({ ...result.value, inputId: "pwrgit-mcp-" + crypto.randomUUID() });
       else setError(result.error.message);
-    } catch { setError("Approve a new Session in PwrGit, then reconnect manually."); }
+    } catch { setError("Couldn’t create a credential."); }
     finally { setBusy(false); }
   };
   const config = credential && snapshot ? JSON.stringify({
@@ -57,37 +54,38 @@ export function AgentAccessSection() {
     servers: { pwrgit: { type: "http", url: snapshot.mcpUrl, headers: { Authorization: `Bearer \u0024{input:${credential.inputId}}` } } }
   }, null, 2) : null;
   return <>
-    <SettingsSection title="MCP server"
-      description="The running PwrGit desktop owns every MCP connection. Each new Session requires your approval in PwrGit."
-      chip={snapshot?.listening ? "Listening" : snapshot?.error ? "Failed" : "Off"}>
+    <SettingsSection title="Agent access"
+      {...(snapshot?.enabled && !snapshot.listening ? { chip: "Not running", chipKind: "warn" as const } : {})}>
       <div className="agent-access-toggle">
         <div className="agent-access-toggle__copy">
-          <b>Enable local-agent access</b>
-          <span>Uses a protected local socket or pipe. When off, connections end and saved roles remain available.</span>
+          <b>Allow local agents</b>
+          <span>Turning this off disconnects every agent. Roles are kept.</span>
         </div>
         <SettingsSwitch checked={snapshot?.enabled === true} disabled={snapshot === null || busy}
-          label="Enable local-agent access" onChange={value => void toggle(value)} />
+          label="Allow local agents" onChange={value => void toggle(value)} />
       </div>
       {snapshot?.error || error ? <p className="settings-field__error" role="alert">{error ?? snapshot?.error}</p> : null}
     </SettingsSection>
     <SettingsSection title="Connect an agent"
-      description="Keep PwrGit open. Add the native stdio relay, then choose a Session Name and role in PwrGit’s approval window.">
-      {snapshot?.listening ? connectionRecipes(snapshot.executable, snapshot.platform).map(recipe => <div className="agent-connect-recipe" key={recipe.name}>
-        <b>{recipe.name}</b><pre className="selectable">{recipe.command}</pre>
-        <button className="settings-button" type="button" onClick={() => void copy(recipe.command, recipe.name)}>{copied === recipe.name ? "Copied" : "Copy " + recipe.name + " command"}</button>
-      </div>) : <p className="settings-empty">Enable local-agent access to show the connection commands.</p>}
-      <p className="settings-empty">Replace old TCP/OAuth or standalone configurations and approve a new Session. If PwrGit closes, reconnect manually in your host. Calls and approvals are never replayed.</p>
+      description="Agents added this way connect without asking you. They can read, open, clone and fork repositories.">
+      {snapshot?.listening ? <>
+        {connectionRecipes(snapshot.executable, snapshot.platform).map(recipe => <div className="agent-connect-recipe" key={recipe.name}>
+          <b>{recipe.name}</b><pre className="selectable">{recipe.command}</pre>
+          <CopyButton ariaLabel={`Copy ${recipe.name} command`} className="settings-button" copy={() => copyText(recipe.command)} label="Copy command" />
+        </div>)}
+        <p className="settings-empty">To allow reading only, add <code>--role builtin.local-reader</code> to the command.</p>
+      </> : <p className="settings-empty">Allow local agents to see the commands.</p>}
     </SettingsSection>
-    <SettingsSection title="Direct IPC HTTP"
-      description="Connect HTTP directly over the same socket or pipe. Create a Session here first; browser OAuth is not used.">
-      <button className="settings-button" type="button" disabled={!snapshot?.listening || busy} onClick={() => void bootstrap()}>Approve a direct HTTP Session</button>
+    <SettingsSection title="Connect over HTTP"
+      description="Each connection asks for your approval first.">
+      <button className="settings-button" type="button" disabled={!snapshot?.listening || busy} onClick={() => void bootstrap()}>Create credential…</button>
       {credential && config ? <div className="agent-connect-recipe">
-        <p>Initialize within two minutes ({new Date(credential.expiresAt).toLocaleTimeString()}). This credential binds one live Session. A disconnect requires fresh approval.</p>
-        <label>Session credential<input className="settings-input selectable" type="password" readOnly value={credential.token} autoComplete="off" /></label>
-        <button className="settings-button" type="button" onClick={() => void copy(credential.token, "credential")}>{copied === "credential" ? "Copied" : "Copy credential"}</button>
+        <p>Connect by {new Date(credential.expiresAt).toLocaleTimeString()}. The credential works for one connection.</p>
+        <label>Credential<input className="settings-input selectable" type="password" readOnly value={credential.token} autoComplete="off" /></label>
+        <CopyButton className="settings-button" copy={() => copyText(credential.token)} label="Copy credential" />
+        <p>Add this to <code>mcp.json</code>. VS Code asks for the credential when it connects.</p>
         <pre className="selectable">{config}</pre>
-        <button className="settings-button" type="button" onClick={() => void copy(config, "configuration")}>{copied === "configuration" ? "Copied" : "Copy VS Code configuration"}</button>
-        <p>Paste the configuration into mcp.json. Enter the credential separately when your host prompts.</p>
+        <CopyButton className="settings-button" copy={() => copyText(config)} label="Copy configuration" />
       </div> : null}
     </SettingsSection>
   </>;

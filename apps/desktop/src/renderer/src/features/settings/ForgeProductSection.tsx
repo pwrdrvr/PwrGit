@@ -16,24 +16,23 @@ import {
 import {
   SettingsField,
   SettingsSection,
-  settingsChipClass,
   type SettingsChipTone
 } from "./SettingsLayout";
 import { SettingsSwitch } from "./SettingsSwitch";
 import { ForgeSelfHostedDoor, ForgeSignedInLine, ForgeSignInDoor, ForgeTerminalLine } from "./ForgeSignIn";
+import { CopyButton } from "../../lib/CopyButton";
 import { copyText } from "../../lib/copyText";
 import { currentPlatform } from "../../lib/platform";
 import { dispatch } from "../../lib/pwrgit";
 
-/** What each capability buys the user, in their words rather than the API's. */
-const CAPABILITY_LABELS: Record<keyof ForgeCapabilities, string> = {
-  batchedBranchLookup: "Branch status in bulk",
-  batchedCommitAssociation: "Commit links in bulk",
-  changeSizeAndTimeline: "Diff size and timeline",
-  forkDefaultBranchOnly: "Fork just the default branch",
-  commitAuthorIdentity: "Commit author avatars",
-  commitSignatures: "Verified commit signatures",
-  addToMergeQueue: "Add to merge queue"
+/** What a product cannot do here, in the user's words. The batched lookups are
+ *  absent on purpose: they change how fast an answer comes, not which. */
+const CAPABILITY_LABELS: Partial<Record<keyof ForgeCapabilities, string>> = {
+  changeSizeAndTimeline: "diff size and timeline",
+  forkDefaultBranchOnly: "forking only the default branch",
+  commitAuthorIdentity: "commit author avatars",
+  commitSignatures: "commit signature checks",
+  addToMergeQueue: "adding to a merge queue"
 };
 
 /**
@@ -176,7 +175,6 @@ export function ForgeProductSection(props: {
   blocked: boolean;
   /** The host list has not loaded yet, so Add is genuinely unavailable. */
   loading: boolean;
-  copied: string | undefined;
   /**
    * Every host's resolved short name, keyed by hostname — the placeholder each
    * name field states as its default.
@@ -190,7 +188,6 @@ export function ForgeProductSection(props: {
   names: ReadonlyMap<string, string>;
   rowError: { host: string; message: string } | undefined;
   onWrite: (row: ForgeHostRow, value: ForgeHostConfig | null) => void;
-  onCopy: (row: ForgeHostRow) => void;
   /** Every product's hostnames, for the add field's duplicate check. */
   listed: readonly string[];
   /** Adds a host of this product; resolves to an error message, or null. */
@@ -248,7 +245,6 @@ export function ForgeProductSection(props: {
     // Signed in through the CLI's default host, or switched off by an env
     // allowlist: either way there is nothing to sign in to here.
     !(status?.assumedHost?.host === saasHost && (status.assumedHost.loggedIn || !status.assumedHost.enabled));
-  const [terminalCopied, setTerminalCopied] = useState(false);
   /** The last sign-in a door here finished. Held by the card, not the door:
    *  the host re-read that follows usually replaces the door with a row. */
   const [justSignedIn, setJustSignedIn] = useState<JustSignedIn | null>(null);
@@ -279,11 +275,6 @@ export function ForgeProductSection(props: {
     });
     props.onSignedIn();
   };
-  useEffect(() => {
-    if (!terminalCopied) return;
-    const timer = window.setTimeout(() => setTerminalCopied(false), 2000);
-    return () => window.clearTimeout(timer);
-  }, [terminalCopied]);
   // The account select per host, so "Use active account" can hand focus to
   // the control that now shows the choice it just made.
   const [accountSelects] = useState(() => ({
@@ -304,19 +295,12 @@ export function ForgeProductSection(props: {
   const saasDoorField = (
     <SettingsField
       label={saasHost}
-      sub={signIn.saasSub}
       control={
         <ForgeSignInDoor
           kind={kind}
           host={saasHost}
           quiet={connectedElsewhere}
           onDone={signedInHere}
-          idleHelp={
-            <>
-              <code>{cli}</code> keeps the credential in your keychain.
-              PwrGit never sees a password and stores no token.
-            </>
-          }
         />
       }
     />
@@ -365,11 +349,8 @@ export function ForgeProductSection(props: {
         <ForgeSignedInLine host={justSignedIn.host} account={justSignedIn.account} card />
       )}
       {props.hosts === undefined ? (
-        <SettingsField
-          label="Checking…"
-          control={<span className={settingsChipClass()}>Reading</span>}
-        />
-      ) : rows.length === 0 && !saasDoor ? (
+        <p className="settings-empty">Checking…</p>
+      ) : rows.length === 0 && !saasDoor && state !== "missing" ? (
         <p className="settings-empty">{emptyNote(kind, state)}</p>
       ) : (
         rowsWithStatus.map(({ row, connected, needsSignIn, offersSignIn, offersAddAccount }) => (
@@ -430,7 +411,7 @@ export function ForgeProductSection(props: {
                 ) : null}
                 {needsSignIn ? (
                   <span>
-                    Or run <code>{signInCommand(row)}</code> in a terminal.
+                    Or run <code>{signInCommand(row)}</code>
                   </span>
                 ) : null}
                 {/* An env-pinned or switched-off row still needs its
@@ -440,7 +421,6 @@ export function ForgeProductSection(props: {
                 {sourceNote(row) === null ? null : <span>{sourceNote(row)}</span>}
                 <ForgeHostAccountNote
                   row={row}
-                  copied={props.copied === row.host}
                   blocked={props.blocked}
                   onUseActive={() => {
                     if (props.blocked) return;
@@ -449,7 +429,6 @@ export function ForgeProductSection(props: {
                     // where the choice now reads.
                     accountSelects.current.get(row.host)?.focus();
                   }}
-                  onCopy={() => props.onCopy(row)}
                 />
                 {offersAddAccount && addingTo?.host === row.host ? (
                   <>
@@ -472,9 +451,8 @@ export function ForgeProductSection(props: {
                       // here — approving there just adds it again.
                       idleHelp={
                         <>
-                          Approve it in a browser signed in to {row.host} as the other
-                          account. A private window keeps your current session out of
-                          the way.
+                          Approve it signed in to {row.host} as the other account, such as
+                          in a private window.
                         </>
                       }
                     />
@@ -483,13 +461,11 @@ export function ForgeProductSection(props: {
                 {needsSignIn || row.kindSource === "config" || (offersAddAccount && addingTo?.host !== row.host) ? (
                   <span className="settings-field__actions">
                     {needsSignIn ? (
-                      <button
+                      <CopyButton
+                        label="Copy command"
                         className="settings-inline-button"
-                        type="button"
-                        onClick={() => props.onCopy(row)}
-                      >
-                        {props.copied === row.host ? "Copied" : "Copy command"}
-                      </button>
+                        copy={() => copyText(signInCommand(row))}
+                      />
                     ) : null}
                     {offersAddAccount && addingTo?.host !== row.host ? (
                       <button
@@ -542,7 +518,7 @@ export function ForgeProductSection(props: {
       )}
       {rows.length === 0 ? null : (
         <p className="settings-hosts-note" id={shortNameHelpId(kind)}>
-          Short name: what repository rows show instead of the hostname.
+          Repository rows show the short name instead of the hostname.
         </p>
       )}
       {/* One slot, always: moving the row when the card turns Connected
@@ -555,7 +531,7 @@ export function ForgeProductSection(props: {
       {state === "missing" ? null : (
         <SettingsField
           label={signIn.selfHostedLabel}
-          sub={signIn.selfHostedSub}
+          {...(signIn.selfHostedSub === undefined ? {} : { sub: signIn.selfHostedSub })}
           control={
             <ForgeSelfHostedDoor
               kind={kind}
@@ -577,31 +553,20 @@ export function ForgeProductSection(props: {
           the quiet last line rather than a "What to do" row that sent every
           reader there first. */}
       {state === "signedOut" && status !== undefined ? (
-        <ForgeTerminalLine
-          command={signInCommandFor(status)}
-          copied={terminalCopied}
-          onCopy={() => {
-            void copyText(signInCommandFor(status))
-              .then(() => setTerminalCopied(true))
-              .catch(() => {});
-          }}
+        <ForgeTerminalLine command={signInCommandFor(status)} />
+      ) : null}
+      {state === "missing" ? (
+        <SettingsField
+          label="Install"
+          control={<InstallHelp kind={kind} />}
         />
       ) : null}
-      {state === "unknown" || state === "signedOut" || status === undefined ? null : (
+      {state === "connected" && status !== undefined && unavailable(status) !== "" ? (
         <SettingsField
-          label={blocks(state) ? "What to do" : "Available in PwrGit"}
-          control={
-            <div className="settings-field__help">
-              {/* One sentence, one child. `.settings-field__help` is a flex
-                  column, so bare inline content around a <code> becomes three
-                  anonymous flex items and the command lands on a line of its
-                  own — which is how "Install the GitLab CLI (glab) to see
-                  status here." was reading as three stacked fragments. */}
-              {blocks(state) ? <p>{remedy(status, state)}</p> : capabilities(status)}
-            </div>
-          }
+          label="Not available"
+          control={<div className="settings-field__help">{unavailable(status)}</div>}
         />
-      )}
+      ) : null}
     </SettingsSection>
   );
 }
@@ -717,14 +682,14 @@ function ForgeAccountAddedLine(props: {
   const moved =
     props.accountChoice && pinned !== true && previous !== undefined && account !== undefined && !same;
   const sentence = same
-    ? `${host} is still signed in as ${account}: the browser approved as that same account. To add another, open the code in a private window and sign in to ${host} as the other account there.`
+    ? `Still signed in to ${host} as ${account}: the browser approved that account. To add another, approve in a private window.`
     : `${account === undefined ? `Signed in another account on ${host}.` : `Signed in ${account} on ${host}.`}${
         !props.accountChoice
           ? ""
           : pinned === true && previous !== undefined
-            ? ` PwrGit still reads ${host} as ${previous}; choose the account below to change it.`
+            ? ` PwrGit still reads ${host} as ${previous}.`
             : moved
-              ? ` ${props.cli} made it the active account, so PwrGit now reads ${host} as ${account}.`
+              ? ` It’s now the active ${props.cli} account, so PwrGit reads ${host} as ${account}.`
               : ""
       }`;
   return (
@@ -866,18 +831,15 @@ function ForgeHostAccountField(props: {
  */
 function ForgeHostAccountNote(props: {
   row: ForgeHostRow;
-  copied: boolean;
   blocked: boolean;
   onUseActive: () => void;
-  onCopy: () => void;
 }) {
   const { row } = props;
   if (!forgeProduct(row.kind).accountChoice) return null;
   if (row.tokenEnv !== undefined) {
     return (
       <span>
-        Token from <code>{row.tokenEnv}</code>. The account choice does not
-        apply.
+        Uses the token in <code>{row.tokenEnv}</code>.
       </span>
     );
   }
@@ -897,9 +859,8 @@ function ForgeHostAccountNote(props: {
   return (
     <>
       <span className="settings-field__warning" id={accountWarningId(row)}>
-        {chosen} is not signed in to <code>{row.cli}</code> here. PwrGit reads
-        nothing from this host until {chosen} signs in again or you choose
-        another account.
+        {chosen} is not signed in to <code>{row.cli}</code>, so PwrGit reads
+        nothing from this host.
       </span>
       <span className="settings-field__actions">
         {active === undefined ? null : (
@@ -913,13 +874,11 @@ function ForgeHostAccountNote(props: {
             Use active account ({active})
           </button>
         )}
-        <button
+        <CopyButton
+          label="Copy sign-in command"
           className="settings-inline-button"
-          type="button"
-          onClick={props.onCopy}
-        >
-          {props.copied ? "Copied" : "Copy sign-in command"}
-        </button>
+          copy={() => copyText(signInCommand(row))}
+        />
       </span>
     </>
   );
@@ -957,7 +916,8 @@ function describeRow(row: ForgeHostRow, connected: boolean): string {
   if (row.kindSource === "config") parts.push("added by you");
   if (parts.length === 0 && row.origin === "cli") parts.push(`reported by ${row.cli}`);
   if (parts.length === 0 && connected) parts.push(`connected through ${row.cli}`);
-  return parts.join(" · ");
+  const line = parts.join(" · ");
+  return line.charAt(0).toUpperCase() + line.slice(1);
 }
 
 /**
@@ -972,10 +932,10 @@ function describeRow(row: ForgeHostRow, connected: boolean): string {
  */
 function sourceNote(row: ForgeHostRow): string | null {
   if (row.enabledSource === "env") {
-    return "Set by an environment variable; the switch cannot change it.";
+    return "Set by an environment variable.";
   }
   if (!row.enabled) {
-    return "Off. PwrGit doesn't read from, clone from or fork on this host. Only the sign-in check that lists it here still runs.";
+    return "PwrGit doesn’t read, clone from or fork on this host. Its sign-in is still checked.";
   }
   // On needs no sentence: the switch says it. The token's scopes are the one
   // thing worth adding, and only a signed-in host has any.
@@ -1071,33 +1031,14 @@ function awaitingSignIn(status: ForgeStatus): string[] {
 /** The body a product with no rows of its own still owes the reader. */
 function emptyNote(kind: ForgeKind, state: ForgeProductState): ReactNode {
   const { label, cli } = forgeProduct(kind);
-  if (state === "missing") {
-    return (
-      <>
-        The <code>{cli}</code> CLI is not installed, so no {label} host can be
-        listed.
-      </>
-    );
-  }
   if (state === "connected") {
     return (
       <>
-        <code>{cli}</code> is signed in to its own default host, which has no
-        switch of its own.
+        <code>{cli}</code> is signed in to its default host, which has no switch.
       </>
     );
   }
-  return (
-    <>
-      <code>{cli}</code> is not signed in to a {label} host yet.
-    </>
-  );
-}
-
-/** Whether this product can be read at all. A blocked one owes the user a
- *  remedy; a working one lists what it is able to report. */
-function blocks(state: ForgeProductState): boolean {
-  return state === "missing" || state === "off" || state === "signedOut";
+  return `Not signed in to a ${label} host.`;
 }
 
 /**
@@ -1120,37 +1061,26 @@ export function codeSpans(text: string): ReactNode {
   );
 }
 
-/**
- * A blocked product gets the exact thing that unblocks it — install the CLI,
- * sign in, or turn a host back on. Only called when `blocks` says so.
- */
-function remedy(status: ForgeStatus, state: ForgeProductState): ReactNode {
-  const label = forgeProduct(status.kind).label;
-  const noun = changeRequestNoun(status.kind);
-  if (state === "missing") {
-    // The wizard's Forges step reads the same entry, so the two surfaces
-    // cannot name different commands for one machine.
-    const install = forgeInstall(status.kind, currentPlatform());
-    return (
-      <>
-        {install.note === undefined ? (
-          <>
-            Install the {label} CLI, <code>{status.cli}</code>, to see status
-            here.
-          </>
-        ) : (
-          codeSpans(install.note)
-        )}{" "}
-        In a terminal, run{" "}
+/** The commands that install a missing CLI on this machine. The wizard's Forges
+ *  step reads the same entry, so the two cannot name different commands. */
+function InstallHelp(props: { kind: ForgeKind }): ReactNode {
+  const install = forgeInstall(props.kind, currentPlatform());
+  return (
+    // One <p> per sentence: `.settings-field__help` is a flex column, so bare
+    // inline content around a <code> becomes separate stacked items.
+    <div className="settings-field__help">
+      {install.note === undefined ? null : <p>{codeSpans(install.note)}</p>}
+      <p>
+        Run{" "}
         {install.steps.map((step, index) => (
           <span key={step}>
             {index > 0 ? ", then " : ""}
             <code>{step}</code>
           </span>
         ))}
-        .{install.via === undefined ? "" : ` Uses ${install.via}.`}{" "}
-        {/* The guide is the way in for anyone without that package manager —
-            on Linux, most people. */}
+        {install.via === undefined ? "" : ` (uses ${install.via})`}.{" "}
+        {/* The way in for anyone without that package manager: on Linux, most
+            people. */}
         <button
           type="button"
           className="settings-inline-button"
@@ -1162,50 +1092,18 @@ function remedy(status: ForgeStatus, state: ForgeProductState): ReactNode {
         >
           {install.guideLabel ?? "Install guide"} ↗
         </button>
-      </>
-    );
-  }
-  if (state === "off") {
-    // Says what is actually true: no host is read and no token is minted. The
-    // earlier wording claimed no `${cli}` command runs at all, while the probe
-    // spawns `--version` on every pass to learn the CLI is there — which is how
-    // this section knows to say "Off" rather than "Not installed".
-    return `Turn a host on above to read ${noun} status. PwrGit reads no host and mints no token while every host is off.`;
-  }
-  return (
-    <>
-      Run <code>{signInCommandFor(status)}</code> in a terminal, then this
-      updates on its own.
-    </>
+      </p>
+    </div>
   );
 }
 
-/** Core workflows are available even when every optional capability is false. */
-function capabilities(status: ForgeStatus): ReactNode {
-  const keys = Object.keys(CAPABILITY_LABELS) as (keyof ForgeCapabilities)[];
-  const supported = keys.filter((key) => status.capabilities[key]);
-  const missing = keys.filter((key) => !status.capabilities[key]);
-  // Lowercased like the missing list below it: these are sentence fragments
-  // after "Also available:", not headings, and the two lines sit adjacent.
-  const supportedText = supported
-    .map((key) => CAPABILITY_LABELS[key].toLowerCase())
-    .join(" · ");
-  const missingText =
-    missing.length === 0
-      ? ""
-      : `Not available through this integration: ${missing
-          .map((key) => CAPABILITY_LABELS[key].toLowerCase())
-          .join(", ")}.`;
-  return (
-    <>
-      <p>
-        {forgeProduct(status.kind).changeRequestLabel} lookup by branch or number
-        {" · Repository lookup · Clone · Fork"}
-      </p>
-      {supportedText !== "" && <p>Also available: {supportedText}.</p>}
-      {missingText !== "" && <p>{missingText}</p>}
-    </>
-  );
+/** What this product cannot do here, or "" when it can do everything. */
+function unavailable(status: ForgeStatus): string {
+  const names = (Object.keys(status.capabilities) as (keyof ForgeCapabilities)[])
+    .filter((key) => !status.capabilities[key])
+    .flatMap((key) => CAPABILITY_LABELS[key] ?? []);
+  const text = names.join(", ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /**

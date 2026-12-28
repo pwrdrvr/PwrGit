@@ -56,7 +56,7 @@ export function FolderIdentitySection({
         if (result.ok) setPlan(result.value);
         else setError(result.error.message);
       })
-      .catch(() => setError("PwrGit couldn’t read Git’s config."))
+      .catch(() => setError("Couldn’t read Git’s config."))
       .finally(() => setPlanning(false));
   };
 
@@ -64,20 +64,18 @@ export function FolderIdentitySection({
     <SettingsSection
       sectionId="git-folders"
       title="Identity by folder"
-      description="Git can use a different identity for repositories under a folder. PwrGit can set that up for each profile’s folders, so Terminal and coding agents commit as the profile does."
-      chip={chip.label}
-      chipKind={chip.kind}
+      description="Terminal and coding agents commit as the profile whose folder they are in."
+      {...(chip.kind === "warn" ? { chip: chip.label, chipKind: chip.kind } : {})}
     >
       <div className="settings-fields">
         <SettingsField
           label="Match Git to each profile"
           sub={
             <>
-              An <code>includeIf</code> per profile folder in{" "}
+              Adds an <code>includeIf</code> per folder to{" "}
               <code>{report?.globalFile ?? "the global Git config"}</code>
             </>
           }
-          help={enabled ? "PwrGit keeps these in step when you edit a profile’s email, name or folders." : undefined}
           error={error}
           control={
             <SettingsSwitch
@@ -171,7 +169,7 @@ function FolderProfileRow({
       <ProfileAvatar profile={profile} tileClassName="settings-profile-row__mono" />
       <div className="folder-identity__main">
         <span className="folder-identity__name">{profile.name}</span>
-        <span className="folder-identity__who">{profile.email !== "" ? profile.email : "no commit email"}</span>
+        <span className="folder-identity__who">{profile.email !== "" ? profile.email : "No commit email"}</span>
         {profile.roots.length > 0 && (
           <ul className="folder-identity__roots">
             {profile.roots.map((root) => {
@@ -182,7 +180,7 @@ function FolderProfileRow({
                   <code>{root}</code>
                   <span>
                     {overlap !== undefined
-                      ? ` · ${overlapText(overlap)} — repos move between the two profiles`
+                      ? ` · ${overlapText(overlap)}`
                       : ` · ${count} repo${count === 1 ? "" : "s"}`}
                   </span>
                 </li>
@@ -229,7 +227,7 @@ function FolderProfileRow({
 const SKIP_REASONS: Record<FolderSyncPlan["skipped"][number]["reason"], string> = {
   no_email: "no commit email",
   no_roots: "no repo folders",
-  unwritable: "its email or author name has a control character"
+  unwritable: "control character in its name or email"
 };
 
 /** The exact lines, then Write. Off removes PwrGit's includes and files. */
@@ -255,7 +253,7 @@ function FolderSyncDialog({
     const result = await dispatch("identity:setFolderSync", { enabled: plan.enabled }).catch(() => null);
     setBusy(false);
     if (result === null) {
-      setError("PwrGit couldn’t reach Git to write the config.");
+      setError("Couldn’t run Git to write the config.");
       return;
     }
     if (!result.ok) {
@@ -277,17 +275,16 @@ function FolderSyncDialog({
         onClick={(event) => event.stopPropagation()}
       >
         <div className="modal__title" id="folder-sync-title">
-          {plan.enabled ? "Match Git to each profile" : "Stop matching Git to profiles"}
+          {plan.enabled ? "Match Git to each profile?" : "Stop matching Git to profiles?"}
         </div>
         <p className="git-identity-setup__lede">
           {plan.enabled
-            ? "Repositories under a profile’s folders will commit as that profile, in Terminal, scripts and coding agents too. Existing commits don’t change. Repositories that set their own email keep it."
-            : "PwrGit removes the includes it wrote and their files. Repositories go back to Git’s global identity. Includes you wrote yourself stay."}
+            ? "New commits use the profile’s identity in every app. Repositories that set their own email keep it."
+            : "Repositories go back to Git’s global identity. Includes you wrote yourself stay."}
         </p>
         <div className="folder-sync__diff" aria-label="What will change">
           <p className="folder-sync__file">
             <code>{plan.globalFile}</code>
-            {plan.enabled ? " — appended at the end, so they win over [user]" : ""}
           </p>
           <pre>
             {[
@@ -298,7 +295,7 @@ function FolderSyncDialog({
           {plan.files.map((file) => (
             <div key={file.path}>
               <p className="folder-sync__file">
-                <code>{file.path}</code> — {file.exists ? "replaced" : "new"}
+                <code>{file.path}</code> · {file.exists ? "replaced" : "new"}
               </p>
               <pre>{file.content.trimEnd()}</pre>
             </div>
@@ -322,14 +319,8 @@ function FolderSyncDialog({
               .
             </p>
           )}
-          {plan.enabled && (
-            <p className="folder-sync__skip">
-              A profile without an author name keeps Git’s user.name. While this is on, PwrGit rewrites these when
-              you edit a profile’s email, name or folders.
-            </p>
-          )}
         </div>
-        {error !== null && <p className="settings-field__error" role="alert">{error}</p>}
+        <div className="modal-error-slot">{error !== null && <p className="settings-field__error" role="alert">{error}</p>}</div>
         <div className="modal__actions">
           <button className="modal__cancel" type="button" disabled={busy} onClick={onClose}>
             Cancel
@@ -340,7 +331,11 @@ function FolderSyncDialog({
             disabled={busy || (plan.enabled && nothing)}
             onClick={() => void apply()}
           >
-            {busy ? "Writing…" : plan.enabled ? "Write to Git config" : nothing ? "Turn off" : "Remove includes"}
+            <BusyLabel
+              busy={busy}
+              idle={plan.enabled ? "Write to Git config" : nothing ? "Turn off" : "Remove includes"}
+              working="Writing…"
+            />
           </button>
         </div>
       </div>
@@ -377,7 +372,7 @@ function ClearOverrideDialog({
     const result = await dispatch("identity:clearRepoOverride", { repoId: repo.repoId }).catch(() => null);
     setBusy(false);
     if (result === null || !result.ok) {
-      setError(result === null ? "PwrGit couldn’t reach Git." : result.error.message);
+      setError(result === null ? "Couldn’t run Git." : result.error.message);
       return;
     }
     onApplied(result.value);
@@ -398,19 +393,13 @@ function ClearOverrideDialog({
         <p className="git-identity-setup__lede">
           {enabled ? (
             <>
-              This repository sets <code>{repo.email}</code> in its own config, which wins over the{" "}
-              {profile.name} profile’s folder identity. Afterwards it commits as <code>{profile.email}</code>.
+              It will commit as <code>{profile.email}</code> instead of <code>{repo.email}</code>.
             </>
           ) : (
             <>
-              This repository sets <code>{repo.email}</code> in its own config. Afterwards it follows Git’s global
-              identity
-              {machine?.kind === "configured" ? (
-                <>
-                  , <code>{machine.author.email}</code>
-                </>
-              ) : null}
-              , until “Match Git to each profile” is on.
+              It will commit as{" "}
+              {machine?.kind === "configured" ? <code>{machine.author.email}</code> : "Git’s global identity"} instead
+              of <code>{repo.email}</code>.
             </>
           )}
         </p>
@@ -420,7 +409,7 @@ function ClearOverrideDialog({
           </p>
           <pre>{keys.map((key) => `git config --local --unset-all ${key}`).join("\n")}</pre>
         </div>
-        {error !== null && <p className="settings-field__error" role="alert">{error}</p>}
+        <div className="modal-error-slot">{error !== null && <p className="settings-field__error" role="alert">{error}</p>}</div>
         <div className="modal__actions">
           <button className="modal__cancel" type="button" disabled={busy} onClick={onClose}>
             Cancel

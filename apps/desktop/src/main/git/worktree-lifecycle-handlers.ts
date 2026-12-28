@@ -135,7 +135,7 @@ export function registerWorktreeLifecycleHandlers(
       for (const id of req.worktreeIds) {
         const wt = stmt.get(id) as Row | undefined;
         if (wt === undefined) {
-          fail(id, null, { message: "Worktree not found — it may have been removed already." });
+          fail(id, null, { message: "Worktree not found. It may already be removed." });
           continue;
         }
         if (wt.is_primary === 1) {

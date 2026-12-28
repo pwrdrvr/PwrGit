@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { cleanEnv } from "./fixtures/electron-app";
 import { buildHarness } from "./harness/build";
 
@@ -73,6 +73,9 @@ test.afterAll(async () => {
 });
 
 const gitlab = () => page.locator("section[aria-label='GitLab']");
+/** A field by its label: the hosted service's row has nothing else to name it. */
+const hostField = (card: Locator, host: string) =>
+  card.locator(".settings-field", { has: page.locator(".settings-field__label").getByText(host, { exact: true }) });
 const gitcafe = () => page.locator("section[aria-label='GitCafe']");
 
 for (const theme of ["light", "dark"] as const) {
@@ -81,7 +84,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(gitlab().locator(".settings-panel__header .settings-card__chip")).toHaveText("Signed out");
 
     // The hosted service leads, named, with a primary button.
-    const door = gitlab().locator(".settings-field", { hasText: "GitLab’s hosted service" });
+    const door = hostField(gitlab(), "gitlab.com");
     await expect(door).toContainText("gitlab.com");
     const signIn = door.getByRole("button", { name: "Sign in with browser" });
     await expect(signIn).toBeVisible();
@@ -109,7 +112,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(device.locator(".forge-door__code")).toHaveText("WDJBMJHT");
     const copy = device.getByRole("button", { name: /Copy code and open gitlab\.com/ });
     await expect(copy).toBeFocused();
-    await expect(device).toContainText("Waiting for you to approve in the browser");
+    await expect(device).toContainText("Waiting for approval in the browser");
     await shoot(`settings-device-code-${theme}`, "section[aria-label='GitLab']");
 
     // Approved: the card says so, and its chip flips without a re-check.
@@ -118,7 +121,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(gitlab().locator(".settings-panel__header .settings-card__chip")).toHaveText("Connected");
     // The new host's row arrives without a re-check or a focus change (a
     // token sign-in never leaves the window), and the door it replaces goes.
-    await expect(gitlab().locator(".settings-field", { hasText: "signed in as o.dev" })).toBeVisible();
+    await expect(gitlab().locator(".settings-field", { hasText: "Signed in as o.dev" })).toBeVisible();
     await expect(gitlab().getByRole("button", { name: "Sign in with browser" })).toHaveCount(0);
     await shoot(`settings-signed-in-${theme}`, "section[aria-label='GitLab']");
   });
@@ -126,7 +129,7 @@ for (const theme of ["light", "dark"] as const) {
 
 test("Settings › Forges: a token, and a self-managed instance", async () => {
   await mountSettings("light");
-  const door = gitlab().locator(".settings-field", { hasText: "GitLab’s hosted service" });
+  const door = hostField(gitlab(), "gitlab.com");
   await door.getByRole("button", { name: "Use a token" }).click();
   // A password input has no textbox role, so it is found by its label.
   const field = door.locator("input[aria-label='Access token for gitlab.com']");
@@ -159,12 +162,12 @@ test("GitHub gets the same door, and Enterprise keeps its browser sign-in", asyn
   await expect(github().locator(".settings-panel__header .settings-card__chip")).toHaveText("Signed out");
   // The same shape as GitLab's: the hosted service named, browser first,
   // a token second (gh takes one), then the self-hosted row.
-  const door = github().locator(".settings-field", { hasText: "GitHub’s hosted service" });
+  const door = hostField(github(), "github.com");
   await expect(door).toContainText("github.com");
   await expect(door.getByRole("button", { name: "Sign in with browser" })).toHaveClass(/settings-button--primary/);
   await expect(door.getByRole("button", { name: "Use a token" })).toBeVisible();
   await expect(github()).toContainText("GitHub Enterprise");
-  await expect(github()).toContainText("Enterprise Server, or a GHE.com tenant");
+  await expect(github()).toContainText("Enterprise Server or GHE.com");
   await expect(github().locator(".forge-door__terminal")).toContainText("gh auth login");
   await shoot("parity-github-signed-out", "section[aria-label='GitHub']");
 
@@ -201,21 +204,21 @@ test("GitLab: a second self-managed instance after signing in to the first", asy
     // The card says so, the host arrives as a row like GitHub's, and the
     // field is empty again for the next instance.
     await expect(gitlab()).toContainText(`Signed in to ${host} as o.dev.`);
-    await expect(gitlab().locator(".settings-field", { hasText: host }).first()).toContainText("signed in as o.dev");
+    await expect(gitlab().locator(".settings-field", { hasText: host }).first()).toContainText("Signed in as o.dev");
     await expect(box).toHaveValue("");
   }
   await expect(gitlab().locator(".settings-panel__header .settings-card__chip")).toHaveText("Connected");
   // Connected through its instances, gitlab.com is an optional extra: below
   // the rows, and not the card's primary button.
-  const saas = gitlab().locator(".settings-field", { hasText: "GitLab’s hosted service" });
+  const saas = hostField(gitlab(), "gitlab.com");
   const saasButton = saas.getByRole("button", { name: "Sign in with browser" });
   await expect(saasButton).toBeVisible();
   await expect(saasButton).not.toHaveClass(/settings-button--primary/);
   const order = await gitlab().evaluate((section) => {
     const fields = [...section.querySelectorAll(".settings-field")].map((field) => field.textContent ?? "");
     return {
-      saas: fields.findIndex((text) => text.includes("GitLab’s hosted service")),
-      lastRow: fields.findLastIndex((text) => text.includes("signed in as o.dev"))
+      saas: fields.findIndex((text) => text.startsWith("gitlab.com")),
+      lastRow: fields.findLastIndex((text) => text.includes("Signed in as o.dev"))
     };
   });
   expect(order.saas).toBeGreaterThan(order.lastRow);
@@ -227,7 +230,7 @@ const mountConnected = (): Promise<void> =>
 
 test("GitHub: sign in another account on a host gh already holds", async () => {
   await mountSettings("light");
-  const row = github().locator(".settings-field", { hasText: "signed in as octo-dev" }).first();
+  const row = github().locator(".settings-field", { hasText: "Signed in as octo-dev" }).first();
   await row.getByRole("button", { name: "Sign in another account" }).click();
   await row.getByRole("button", { name: "Sign in with browser" }).click();
   await expect(row.locator(".forge-door__code")).toHaveText("6FE0-0737");
@@ -237,7 +240,7 @@ test("GitHub: sign in another account on a host gh already holds", async () => {
   // the way back in one click.
   const outcome = github().locator(".forge-door__added");
   await expect(outcome).toContainText("Signed in octo-bot on github.com.");
-  await expect(outcome).toContainText("gh made it the active account, so PwrGit now reads github.com as octo-bot.");
+  await expect(outcome).toContainText("It’s now the active gh account, so PwrGit reads github.com as octo-bot.");
   await shoot("add-account-github-done", "section[aria-label='GitHub']");
   await outcome.getByRole("button", { name: "Keep reading as octo-dev" }).click();
   const writes = await page.evaluate(
@@ -248,14 +251,14 @@ test("GitHub: sign in another account on a host gh already holds", async () => {
 
 test("GitHub: approving as the account already there is said, not called an add", async () => {
   await mountSettings("light");
-  const row = github().locator(".settings-field", { hasText: "signed in as octo-dev" }).first();
+  const row = github().locator(".settings-field", { hasText: "Signed in as octo-dev" }).first();
   await row.getByRole("button", { name: "Sign in another account" }).click();
   await row.getByRole("button", { name: "Sign in with browser" }).click();
   await expect(row.locator(".forge-door__code")).toHaveText("6FE0-0737");
   // The usual browser is still signed in as octo-dev, so that is who approves.
   await approve("octo-dev");
   const outcome = github().locator(".forge-door__added--same");
-  await expect(outcome).toContainText("github.com is still signed in as octo-dev");
+  await expect(outcome).toContainText("Still signed in to github.com as octo-dev");
   await expect(outcome).toContainText("private window");
   await expect(outcome.getByRole("button", { name: /Keep reading as/ })).toHaveCount(0);
   await shoot("add-account-github-same", "section[aria-label='GitHub']");
@@ -265,7 +268,7 @@ test("GitHub: approving as the account already there is said, not called an add"
 
 test("GitLab: sign in as someone else says it replaces the account", async () => {
   await mountConnected();
-  const row = gitlab().locator(".settings-field", { hasText: "signed in as o.dev" }).first();
+  const row = gitlab().locator(".settings-field", { hasText: "Signed in as o.dev" }).first();
   await row.getByRole("button", { name: "Sign in as someone else" }).click();
   await expect(row).toContainText("Replaces o.dev on gitlab.com: glab keeps one account per host.");
   await expect(row.getByRole("button", { name: "Sign in with browser" })).toBeVisible();
@@ -289,7 +292,7 @@ test("Setup › Forges: the same door, and it still fits the dialog", async () =
     const panel = page.locator(".onboarding-wizard__panel");
     const signIn = panel.getByRole("button", { name: "Sign in to gitlab.com" });
     await expect(signIn).toBeVisible();
-    await expect(panel).toContainText("or run glab auth login");
+    await expect(panel).toContainText("Or run glab auth login");
     expect(await bodyOverflow()).toBeLessThanOrEqual(1);
     await shoot("wizard-signed-out", ".onboarding-wizard");
 

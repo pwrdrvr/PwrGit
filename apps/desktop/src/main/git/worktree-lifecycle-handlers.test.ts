@@ -277,7 +277,7 @@ describe("worktree:removeMany × pruned worktree", () => {
     if (res.ok) {
       expect(res.value.removed).toEqual([]);
       expect(res.value.failed).toHaveLength(1);
-      expect(res.value.failed[0]?.message).toMatch(/no longer registered/i);
+      expect(res.value.failed[0]?.message).toMatch(/no longer lists this folder/i);
     }
     expect(existsSync(wt.path)).toBe(true);
     expect(rowExists(wt.id)).toBe(false);

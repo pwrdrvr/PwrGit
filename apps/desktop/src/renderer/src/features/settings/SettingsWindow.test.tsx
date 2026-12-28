@@ -352,12 +352,11 @@ it("shows when a resource recording stops, and turns the switch off when main en
       : answer(name));
   await render();
   await act(async () => navButton("Troubleshooting").click());
-  const section = () => container.querySelector<HTMLElement>('section[aria-label="Resource Usage Recording"]')!;
+  const section = () => container.querySelector<HTMLElement>('section[aria-label="Resource usage"]')!;
   const toggle = () => container.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Record resource usage for 24 hours"]')!;
   expect(toggle().getAttribute("aria-checked")).toBe("true");
   const stop = new Date(expiresAt).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-  expect(section().textContent).toContain(`Stops automatically ${stop}`);
-  expect(section().textContent).toContain("turns itself off 24 hours after it starts");
+  expect(section().textContent).toContain(`Stops ${stop}.`);
 
   // Main's expiry: settings:changed with the recording off and no stop time.
   const changed = mocks.subscribe.mock.calls.filter(([name]) => name === "settings:changed").map(([, handler]) => handler);
@@ -378,7 +377,7 @@ it("labels startup profiling as one launch, with no reminder to turn it back off
   await act(async () => navButton("Troubleshooting").click());
   const toggle = container.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Profile next launch"]');
   expect(toggle?.getAttribute("aria-checked")).toBe("true");
-  expect(container.textContent).toContain("the switch turns itself off as that launch starts");
+  expect(container.textContent).toContain("Quit and reopen PwrGit to capture.");
   expect(container.textContent).not.toContain("Remember to turn this back off");
 });
 
@@ -671,7 +670,7 @@ describe("Settings nav — Profiles and MCP", () => {
   it("opens Local Agents for MCP from the Settings nav", async () => {
     await render();
     await act(async () => navButton("Local Agents").click());
-    expect(card("MCP server")).toBeDefined();
+    expect(card("Agent access")).toBeDefined();
     expect(mocks.dispatch).toHaveBeenCalledWith("localAgents:read", undefined);
     expect(mocks.dispatch).toHaveBeenCalledWith("agentAccess:read", undefined);
   });
@@ -680,7 +679,7 @@ describe("Settings nav — Profiles and MCP", () => {
     await render();
     await act(async () => navButton("Profiles").click());
     // Configured: a plain jump link, like any other card.
-    expect(dotTone(navChild("Git identity"))).toBeUndefined();
+    expect(dotTone(navChild("Identity"))).toBeUndefined();
 
     machineIdentity = {
       ...CONFIGURED_GIT,
@@ -690,10 +689,10 @@ describe("Settings nav — Profiles and MCP", () => {
     root = createRoot(container);
     await render();
     await act(async () => navButton("Profiles").click());
-    const row = navChild("Git identity");
+    const row = navChild("Identity");
     expect(dotTone(row)).toBe("warn");
     expect(chip(row)).toBe("guessed");
-    expect(row.getAttribute("aria-label")).toBe("Git identity: Git is guessing your email");
+    expect(row.getAttribute("aria-label")).toBe("Identity: Git is guessing your email");
     expect(navChild("Profile list")).toBeDefined();
     expect(navChild("Hidden repos")).toBeDefined();
   });

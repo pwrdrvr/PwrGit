@@ -121,7 +121,7 @@ test("GitCafe appears alongside GitHub and GitLab and saves its host switch", as
     await page.getByRole("button", { name: "Re-check", exact: true }).click();
     await expect(cafeNav).toHaveAttribute("aria-label", "GitCafe: Connected");
     await expect(
-      page.getByText("signed in as fixture-user · added by you", { exact: true })
+      page.getByText("Signed in as fixture-user · added by you", { exact: true })
     ).toBeVisible();
     // Entirely contrived providers and account data, safe for a PR.
     for (const product of ["GitHub", "GitLab"]) {

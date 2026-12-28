@@ -289,7 +289,7 @@ function serialAnswer(input: Scenario, repos: Map<string, CloneRepository>): Res
   const target = { owner, name, nameWithOwner: owner + "/" + name };
   const answer: ForkPreflight = { source: metadata, target, upstreamChoices: upstreamChoicesFor(metadata) };
   if (metadata.owner.toLowerCase() === owner.toLowerCase()) {
-    answer.blocked = { code: "self_owned", message: `GitHub does not fork a repository into the account that already owns it. ${metadata.nameWithOwner} is yours — clone it instead.` };
+    answer.blocked = { code: "self_owned", message: `You own ${metadata.nameWithOwner}. GitHub can’t fork it to the same account; clone it instead.` };
   } else {
     const existing = repos.get(target.nameWithOwner);
     if (existing && isForkOf(existing, metadata)) {

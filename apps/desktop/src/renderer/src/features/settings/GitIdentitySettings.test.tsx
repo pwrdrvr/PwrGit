@@ -7,7 +7,7 @@ import { GENERAL_DEFAULTS, ok, type MachineGitIdentity, type Profile } from "@pw
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const mocks = vi.hoisted(() => ({ dispatch: vi.fn(), subscribe: vi.fn(() => () => undefined) }));
 vi.mock("../../lib/pwrgit", () => mocks);
-import { GitIdentitySection, setupCommands, setupSeeds } from "./GitIdentitySettings";
+import { GitIdentitySection, setupSeeds } from "./GitIdentitySettings";
 import type { AppSettingsState } from "./useAppSettings";
 
 const ROWAN = { name: "Rowan Vale", email: "rowan@vale.example" };
@@ -79,14 +79,13 @@ describe("Settings › Profiles › Git outside PwrGit", () => {
       root.render(<GitIdentitySection machine={MISSING} profiles={[personal]} settings={settings()} />);
     });
     expect(container.textContent).toContain("Not configured");
-    expect(container.textContent).toContain("“Author identity unknown”");
+    expect(container.textContent).toContain("fail until you set one");
 
-    await act(async () => button("Set up Git identity…").click());
+    await act(async () => button("Set identity…").click());
     const dialog = container.querySelector("[role='dialog']");
     // Seeded from the profile, and the file named before anything is written.
     expect(dialog?.textContent).toContain("Personal · rowan@vale.example");
     expect(dialog?.textContent).toContain("/home/rowan/.gitconfig");
-    expect(dialog?.textContent).toContain("git config --global user.name \"Rowan Vale\"");
     expect(mocks.dispatch).not.toHaveBeenCalledWith("identity:writeGlobal", expect.anything());
 
     await act(async () => button("Write to Git config").click());
@@ -101,10 +100,10 @@ describe("Settings › Profiles › Git outside PwrGit", () => {
     await act(async () => {
       root.render(<GitIdentitySection machine={MISSING} profiles={[personal]} settings={settings()} />);
     });
-    await act(async () => button("Set up Git identity…").click());
+    await act(async () => button("Set identity…").click());
     await act(async () => button("Write to Git config").click());
     expect(container.querySelector("[role='dialog'] [role='alert']")?.textContent).toBe(
-      "Written, but Git still doesn’t resolve an identity."
+      "Saved, but Git still has no identity."
     );
   });
 
@@ -127,7 +126,7 @@ describe("the set-up dialog's preview and check", () => {
     await act(async () => {
       root.render(<GitIdentitySection machine={systemOnly} profiles={[personal]} settings={settings()} />);
     });
-    await act(async () => button("Set up Git identity…").click());
+    await act(async () => button("Set identity…").click());
     const from = [...container.querySelectorAll(".git-identity-setup__from")].map((cell) => cell.textContent);
     expect(from).toEqual(["not set", "not set"]);
   });
@@ -160,21 +159,17 @@ describe("the set-up dialog's preview and check", () => {
         />
       );
     });
-    await act(async () => button("Set up Git identity…").click());
+    await act(async () => button("Set identity…").click());
     await act(async () => button("Write to Git config").click());
     expect(mocks.dispatch).toHaveBeenCalledWith("identity:writeGlobal", { name: quoted, email: ROWAN.email });
     expect(container.querySelector("[role='dialog']")).toBeNull();
   });
 });
 
-describe("setupSeeds / setupCommands", () => {
-  it("skips profiles without an email and quotes what a shell would need", () => {
+describe("setupSeeds", () => {
+  it("skips profiles without an email", () => {
     expect(setupSeeds(MISSING, [personal, { ...personal, id: "x", email: "" }])).toEqual([
       { label: "Personal · rowan@vale.example", name: "Rowan Vale", email: "rowan@vale.example" }
-    ]);
-    expect(setupCommands("Rowan Vale", "rowan@vale.example")).toEqual([
-      'git config --global user.name "Rowan Vale"',
-      "git config --global user.email rowan@vale.example"
     ]);
   });
 });

@@ -606,7 +606,7 @@ async function runReleaseCheck(
     // re-runs only on that answer, and must read the feed for itself.
     return {
       status: "skipped",
-      reason: "Automatic update check deferred; use Check for Update to check now."
+      reason: "Checked recently."
     };
   }
   // Reserve the whole check before network work, including metadata/download
@@ -1327,14 +1327,13 @@ async function readGitHubReleases(
   }
   if (state.retryNotBefore !== undefined && now < state.retryNotBefore) {
     if (maxAgeMs > 0 && state.cache) return state.cache.releases;
-    throw new Error("Update checks are backing off after a failed request. Try again shortly.");
+    throw new Error("The last update check failed. Try again in a few minutes.");
   }
   if (maxAgeMs > 0 && now < store.automaticFetchAt()) {
     if (state.cache) return state.cache.releases;
     const resumesAt = new Date(store.automaticFetchAt()).toLocaleTimeString();
     throw new DeferredReleaseCheck(
-      `Automatic release checks are deferred until ${resumesAt}.` +
-      (linuxManualPackageUpdatesEnabled() ? "" : " Use Check for Update to check now.")
+      `Next release check at ${resumesAt}.`
     );
   }
   releaseFetchInFlight = fetchGitHubReleases().finally(() => {
@@ -1368,7 +1367,7 @@ export async function readAppUpdateReleaseVersions(): Promise<AppUpdateReleaseVe
   // machine's IP gets, and make the panel depend on the network.
   if (!productionUpdatesEnabled()) {
     return unavailableReleaseVersions(
-      "Release versions are not fetched in development builds."
+      "Not checked in development builds."
     );
   }
   try {
@@ -1568,8 +1567,8 @@ export async function installDownloadedAppUpdate(): Promise<AppUpdateInstallResu
     return {
       status: "error",
       message: heldDownloadedUpdate
-        ? "The downloaded update is not for the selected channel."
-        : "No downloaded update is ready to install."
+        ? "The downloaded update is for another channel."
+        : "No update is ready to install."
     };
   }
   if (!productionUpdatesEnabled()) {
@@ -1580,7 +1579,7 @@ export async function installDownloadedAppUpdate(): Promise<AppUpdateInstallResu
     logMain("info", "updater", `dev fake update ${version} — restart is a no-op`);
     return {
       status: "error",
-      message: `Dev preview (v${version}): Restart only works in production builds.`
+      message: `Development builds can’t install v${version}.`
     };
   }
   if (nativeLinuxInstallAccepted) return { status: "restarting" };
@@ -1602,7 +1601,7 @@ export async function installDownloadedAppUpdate(): Promise<AppUpdateInstallResu
       }
       if (installError) return withLinuxUpdateHelp({
         status: "error" as const,
-        message: `Installation failed or authorization was canceled: ${installError.message}`
+        message: `Couldn’t install the update: ${installError.message}`
       }, `v${version}`);
       nativeLinuxInstallAccepted = true;
       const warn = (error: unknown): void => logMain("warn", "updater", "Linux restart failed", error);

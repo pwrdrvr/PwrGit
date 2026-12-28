@@ -468,7 +468,7 @@ describe("a newer release replaces a downloaded update", () => {
     expect(mocks.autoUpdater.autoInstallOnAppQuit).toBe(true);
     await expect(updater.installDownloadedAppUpdate()).resolves.toEqual({
       status: "error",
-      message: "No downloaded update is ready to install."
+      message: "No update is ready to install."
     });
     expect(mocks.autoUpdater.quitAndInstall).not.toHaveBeenCalled();
   });
@@ -518,7 +518,7 @@ describe("Windows: a download on another track replaces the held one", () => {
     expect(updater.readAppUpdateStatus()).not.toMatchObject({ status: "downloaded" });
     await expect(updater.installDownloadedAppUpdate()).resolves.toEqual({
       status: "error",
-      message: "No downloaded update is ready to install."
+      message: "No update is ready to install."
     });
     expect(mocks.autoUpdater.quitAndInstall).not.toHaveBeenCalled();
   });

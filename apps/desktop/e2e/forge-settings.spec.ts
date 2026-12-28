@@ -83,12 +83,12 @@ test("Settings › Forges never contradicts itself about a GitLab host", async (
     for (const theme of ["light", "dark"] as const) {
       await mount(page, "host-accounts", theme);
       await expect(github).not.toContainText("Checking…");
-      await expect(github).toContainText("reads as release-bot · 2 accounts");
+      await expect(github).toContainText("Reads as release-bot · 2 accounts");
       await expect(
         github.getByRole("combobox", { name: "GitHub account for ghe.contoso-labs.test" })
       ).toHaveValue("release-bot");
       await expect(github).toContainText(
-        "b.liskov is not signed in to gh here. PwrGit reads nothing from this host until b.liskov signs in again or you choose another account."
+        "b.liskov is not signed in to gh, so PwrGit reads nothing from this host."
       );
       await expect(
         github.getByRole("button", { name: "Use the active gh account for ghe.build.test" })
@@ -112,7 +112,7 @@ test("Settings › Forges never contradicts itself about a GitLab host", async (
     // command beneath it as the alternative.
     const enterpriseRow = github.locator(".settings-field", { hasText: "github.northwind-labs.net" }).first();
     await expect(enterpriseRow.getByRole("button", { name: "Sign in with browser" })).toBeVisible();
-    await expect(github).toContainText("Or run gh auth login --hostname github.northwind-labs.net in a terminal.");
+    await expect(github).toContainText("Or run gh auth login --hostname github.northwind-labs.net");
     const shortName = github.getByRole("textbox", { name: "Short name for github.northwind-labs.net" });
     await expect(shortName).toHaveAttribute("placeholder", "northwind-labs");
     const clipped = await shortName.evaluate((input: HTMLInputElement) => {
@@ -139,7 +139,7 @@ test("Settings › Forges never contradicts itself about a GitLab host", async (
         .__harness.signInToEnterprise();
       window.dispatchEvent(new Event("focus"));
     });
-    await expect(github).toContainText("signed in as northwind-dev · added by you");
+    await expect(github).toContainText("Signed in as northwind-dev · added by you");
     await expect(github).toContainText("Reading pull requests from github.com, github.northwind-labs.net");
     await expect(github).not.toContainText("Or run gh auth login --hostname github.northwind-labs.net");
     await expect(github.getByRole("button", { name: "Sign in with browser" })).toHaveCount(0);

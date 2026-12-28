@@ -109,19 +109,18 @@ describe("LocalAgentsSettings", () => {
     await render();
 
     expect(mocks.dispatch).toHaveBeenCalledWith("localAgents:read", undefined);
-    expect(container.textContent).toContain("Authorization graph");
-    expect(container.textContent).toContain("Forking also requires fork permission.");
+    expect(container.textContent).toContain("Sessions and roles");
     expect(container.textContent).toContain("PwrAgent");
     expect(container.textContent).toContain("Acme Status");
     expect(container.textContent).toContain(`${MCP_AGENT_CAPABILITIES.length} permissions`);
-    expect(container.textContent).toContain("1 approved root");
+    expect(container.textContent).toContain("1 folder");
     expect(container.textContent).toContain("/Users/test/src/acme");
     expect(container.textContent).toContain("Read forge status");
   });
 
   it.each([
-    ["Edit selected role", "localAgents:roleUpdate"],
-    ["Duplicate selected role", "localAgents:roleCreate"]
+    ["Edit role…", "localAgents:roleUpdate"],
+    ["Duplicate role…", "localAgents:roleCreate"]
   ])("%s preserves full role permissions for a narrowly consented Session", async (buttonText, command) => {
     const scopedSnapshot: McpAgentPolicySnapshot = {
       ...snapshot,

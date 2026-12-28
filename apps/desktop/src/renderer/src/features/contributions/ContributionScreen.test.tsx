@@ -290,7 +290,7 @@ describe("live Contributions window", () => {
     await click("Refresh");
     await click("Refresh options");
     const stop = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find(
-      (item) => item.textContent?.includes("Stop this pass")
+      (item) => item.textContent?.startsWith("Stop")
     );
     expect(stop).toBeDefined();
     mocks.dispatchOrThrow.mockImplementationOnce(async () => null);
@@ -418,7 +418,7 @@ describe("live Contributions window", () => {
     progressResult = { stage: "lines", completed: 1_200, total: 6_500 };
     await act(async () => vi.advanceTimersByTimeAsync(1_000));
     expect(stamp()).toBe("1,200 of 6,500 line counts");
-    expect(banner()?.textContent).toContain("Adding line counts to saved PRs (1,200 of 6,500)");
+    expect(banner()?.textContent).toContain("Adding line counts (1,200 of 6,500)");
     expect(bar()?.value).toBe(1_200);
     expect(bar()?.max).toBe(6_500);
     progressResult = { stage: "commits", completed: 3, total: 9 };

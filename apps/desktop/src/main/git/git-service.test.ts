@@ -466,7 +466,7 @@ describe("worktreeRemove", () => {
     expect(res.ok).toBe(false);
     if (!res.ok) {
       expect(res.error.code).toBe("not_a_worktree");
-      expect(res.error.message).toMatch(/no longer registered/i);
+      expect(res.error.message).toMatch(/no longer lists this folder/i);
     }
     expect(existsSync(orphan)).toBe(true);
   });

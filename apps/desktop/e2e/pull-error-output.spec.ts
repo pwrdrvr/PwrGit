@@ -67,7 +67,7 @@ test("pull failure card shows Git command and real SSH stderr instead of echoing
     for (const theme of ["dark", "light"]) {
       await mount(page, "before", theme);
       await expect(page.locator(".remote-activity__output")).toContainText(
-        "PwrGit does not open terminal credential prompts."
+        "Set up a credential manager or SSH key, then retry."
       );
       await expect(page.locator(".remote-activity__command")).toHaveCount(0);
       await shoot(`before-${theme}`);

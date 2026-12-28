@@ -257,19 +257,11 @@ describe("ForgesStep", () => {
     expect(mocks.dispatch).toHaveBeenCalledWith("forge:status", undefined);
   });
 
-  it("labels the panel by its selected tab, and points to Settings for later", async () => {
+  it("labels the panel by its selected tab", async () => {
     await mount(NOTHING_INSTALLED);
     const panel = container.querySelector('[role="tabpanel"]');
     expect(panel?.getAttribute("aria-labelledby")).toBe(tab("github").id);
     expect(tab("github").getAttribute("aria-controls")).toBe(panel?.id);
-    expect(text()).toContain("all of this stays in Settings › Forges.");
-  });
-
-  it("says 'these' under GitCafe's two commands and 'it' under one", async () => {
-    await mount(NOTHING_INSTALLED);
-    expect(panelText()).toContain("Run it in a terminal");
-    await select("gitcafe");
-    expect(panelText()).toContain("Run these in a terminal");
   });
 
   it("keeps the strip's order and the selection for the whole visit", async () => {
@@ -288,7 +280,7 @@ describe("ForgesStep", () => {
     ]);
     expect(selectedTab()).toBe("GitLab");
     expect(panelText()).toContain(
-      "glab is installed and signed in. PwrGit reads merge requests through it."
+      "Signed in. PwrGit reads merge requests through glab."
     );
   });
 
@@ -323,7 +315,7 @@ describe("ForgesStep", () => {
     // one-line "or run" beneath it, not a well of its own.
     expect(button("Sign in to github.com")).toBeDefined();
     expect(commands()).toEqual([]);
-    expect(panelText()).toContain("or run gh auth login");
+    expect(panelText()).toContain("Or run gh auth login");
 
     await act(async () => {
       button("Copy gh auth login").click();
@@ -335,19 +327,6 @@ describe("ForgesStep", () => {
       vi.advanceTimersByTime(2_000);
     });
     expect(button("Copy gh auth login").textContent).toBe("Copy");
-  });
-
-  it("only says to run something in a terminal beside a command", async () => {
-    await mount(NOTHING_INSTALLED);
-    expect(panelText()).toContain("Run it in a terminal");
-    const allConnected = FORGE_KINDS.map((kind) =>
-      status(kind, { installed: true, loggedIn: true })
-    );
-    await act(async () => root.unmount());
-    root = createRoot(container);
-    await mount(allConnected);
-    expect(panelText()).toContain("gh is installed and signed in.");
-    expect(text()).not.toContain("Run it in a terminal");
   });
 
   it("forces a probe on arrival, so stepping back and forward sees an install", async () => {

@@ -40,8 +40,8 @@ test("Troubleshooting explains one-launch startup profiling and the 24-hour reco
     const page = await app.firstWindow();
     await page.waitForFunction(() => "__harness" in window);
     await page.evaluate(() => (window as unknown as { __harness: { ready: Promise<void> } }).__harness.ready);
-    const resource = page.locator("section[aria-label='Resource Usage Recording']");
-    const startup = page.locator("section[aria-label='Startup CPU Profiling']");
+    const resource = page.locator("section[aria-label='Resource usage']");
+    const startup = page.locator("section[aria-label='Startup CPU profiling']");
     const notice = page.locator("[data-toast-group='startup-cpu-profile']");
 
     const shoot = async (name: string, target: ReturnType<Page["locator"]>) => {
@@ -54,15 +54,13 @@ test("Troubleshooting explains one-launch startup profiling and the 24-hour reco
     await expect(resource).toBeVisible();
     await shoot("resource-armed", resource);
     await shoot("startup-armed", startup);
-    await shoot("hot-cpu", page.locator("section[aria-label='Hot CPU Profiling']"));
-    await expect(resource).toContainText("Stops automatically Sat, Nov 21, 10:43 AM");
-    await expect(resource).toContainText("turns itself off 24 hours after it starts");
+    await shoot("hot-cpu", page.locator("section[aria-label='Hot CPU profiling']"));
+    await expect(resource).toContainText("Stops Sat, Nov 21, 10:43 AM.");
     await expect(startup.locator(".settings-panel__header")).toContainText("Next launch");
-    await expect(startup).toContainText("the switch turns itself off as that launch starts");
     await expect(startup).not.toContainText("Remember to turn this back off");
 
     await mount(page, "cpu-rules");
-    const hotCpu = page.locator("section[aria-label='Hot CPU Profiling']");
+    const hotCpu = page.locator("section[aria-label='Hot CPU profiling']");
     const rules = hotCpu.getByRole("group", { name: "Capture rules" });
     await expect(rules).toBeVisible();
     await expect(rules).toContainText("15 consecutive 2 s samples (30 s)");
@@ -81,8 +79,8 @@ test("Troubleshooting explains one-launch startup profiling and the 24-hour reco
     await expect(resource.getByRole("switch")).toHaveAttribute("aria-checked", "false");
     await shoot("resource-idle", resource);
     await shoot("startup-idle", startup);
-    await expect(resource).not.toContainText("Stops automatically");
-    await expect(startup).toContainText("One launch only");
+    await expect(resource).not.toContainText("Stops Sat");
+    await expect(startup).toContainText("Captures one launch, then turns off.");
 
     for (const view of ["notice-completed", "notice-partial"] as const) {
       await mount(page, view);

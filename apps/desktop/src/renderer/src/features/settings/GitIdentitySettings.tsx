@@ -32,22 +32,14 @@ export function GitIdentitySection({
   const [setup, setSetup] = useState(false);
   const reminder = settings.snapshot?.general.gitIdentityReminder ?? true;
   const view = machine === null ? null : outsideView(machine.outside, "machine");
-  const chip =
-    view === null
-      ? "Checking"
-      : view.status === "configured"
-        ? "Configured"
-        : view.status === "guessed"
-          ? "Guessing"
-          : "Not configured";
-
   return (
     <SettingsSection
       sectionId="git-identity"
       title="Git identity"
-      description="The identity Terminal, scripts and coding agents get on this computer. PwrGit’s own commits use each profile’s identity below."
-      chip={chip}
-      chipKind={view === null ? "default" : view.status === "configured" ? "ok" : "warn"}
+      description="Used by Terminal, scripts and coding agents. PwrGit commits with each profile’s own identity."
+      {...(view === null || view.status === "configured"
+        ? {}
+        : { chip: view.status === "guessed" ? "Guessed" : "Not set", chipKind: "warn" as const })}
     >
       <div className="settings-fields">
         {machine !== null && view !== null && (
@@ -56,12 +48,12 @@ export function GitIdentitySection({
               <dt>Name</dt>
               <dd>
                 {view.rows[0]?.value}
-                <EntryOrigin entry={lastConfigEntry(machine.config, "user.name")} keyName="user.name" />
+                <EntryOrigin entry={lastConfigEntry(machine.config, "user.name")} />
               </dd>
               <dt>Email</dt>
               <dd>
                 {view.rows[1]?.value}
-                <EntryOrigin entry={lastConfigEntry(machine.config, "user.email")} keyName="user.email" />
+                <EntryOrigin entry={lastConfigEntry(machine.config, "user.email")} />
               </dd>
             </dl>
             {view.consequence !== null && (
@@ -77,21 +69,20 @@ export function GitIdentitySection({
                 }
                 onClick={() => setSetup(true)}
               >
-                {view.status === "configured" ? "Change…" : "Set up Git identity…"}
+                {view.status === "configured" ? "Change…" : "Set identity…"}
               </button>
             </div>
           </div>
         )}
         <SettingsField
-          label="Remind me"
-          sub="Notify at launch when Git outside PwrGit has no identity"
-          help="This card keeps reporting the state either way."
+          label="Warn at launch"
+          sub="When Git has no identity of its own."
           control={
             <SettingsSwitch
               checked={reminder}
               busy={settings.saving}
               disabled={settings.snapshot === null}
-              label="Notify when Git outside PwrGit has no identity"
+              label="Warn at launch"
               onChange={(next) => void settings.update({ general: { gitIdentityReminder: next } })}
             />
           }
@@ -108,13 +99,10 @@ export function GitIdentitySection({
   );
 }
 
-function EntryOrigin({ entry, keyName }: { entry: IdentityConfigEntry | undefined; keyName: string }) {
-  return (
-    <span className="git-identity-card__origin">
-      <code>{keyName}</code>
-      {entry !== undefined && entry.origin !== "" ? ` · ${entry.origin}` : ""}
-    </span>
-  );
+/** The file a value came from, when Git named one. */
+function EntryOrigin({ entry }: { entry: IdentityConfigEntry | undefined }) {
+  if (entry === undefined || entry.origin === "") return null;
+  return <code className="git-identity-card__origin">{entry.origin}</code>;
 }
 
 type Seed = { label: string; name: string; email: string };
@@ -131,18 +119,6 @@ export function setupSeeds(machine: MachineGitIdentity, profiles: readonly Profi
     seeds.push({ label: `${profile.name} · ${profile.email}`, name, email: profile.email });
   }
   return seeds;
-}
-
-/** `git config --global` as someone would type it, for the preview. */
-export function setupCommands(name: string, email: string): string[] {
-  return [
-    `git config --global user.name ${shellQuote(name)}`,
-    `git config --global user.email ${shellQuote(email)}`
-  ];
-}
-
-function shellQuote(value: string): string {
-  return /^[A-Za-z0-9@._+-]+$/.test(value) ? value : `"${value.replace(/(["\\$`])/g, "\\$1")}"`;
 }
 
 function GitIdentitySetupDialog({
@@ -177,7 +153,7 @@ function GitIdentitySetupDialog({
     const result = await dispatch("identity:writeGlobal", trimmed).catch(() => null);
     setBusy(false);
     if (result === null) {
-      setError("PwrGit couldn’t reach Git to write the identity.");
+      setError("Couldn’t run Git to write the identity.");
       return;
     }
     if (!result.ok) {
@@ -201,8 +177,8 @@ function GitIdentitySetupDialog({
     }
     setError(
       outside.kind === "configured"
-        ? `Written, but Git still resolves ${outside.author.name} <${outside.author.email}>. Another config file overrides it.`
-        : "Written, but Git still doesn’t resolve an identity."
+        ? `Saved, but another config file overrides it. Git still uses ${outside.author.name} <${outside.author.email}>.`
+        : "Saved, but Git still has no identity."
     );
   };
 
@@ -217,15 +193,14 @@ function GitIdentitySetupDialog({
         className="modal git-identity-setup"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="modal__title" id="git-identity-setup-title">Set up Git identity</div>
+        <div className="modal__title" id="git-identity-setup-title">Git identity</div>
         <p className="git-identity-setup__lede">
-          Used by Git everywhere on this computer, unless a repository sets its own. Existing
-          commits do not change.
+          For every repository on this computer that doesn’t set its own.
         </p>
 
         {seeds.length > 0 && (
           <div className="field">
-            <span className="field__label">Start from</span>
+            <span className="field__label">Use a profile</span>
             <div className="git-identity-setup__seeds">
               {seeds.map((seed) => (
                 <button
@@ -258,7 +233,7 @@ function GitIdentitySetupDialog({
         <label className="field">
           <span className="field__label">
             Email{" "}
-            <span className="field__hint">· a forge’s noreply address keeps your email private</span>
+            <span className="field__hint">· a noreply address keeps yours private</span>
           </span>
           <input
             className="modal__input"
@@ -270,7 +245,7 @@ function GitIdentitySetupDialog({
 
         <div className="git-identity-setup__preview" aria-label="What will be written">
           <p className="git-identity-setup__file">
-            Writes <code>{machine.globalFile}</code>, the file <code>git config --global</code> uses here
+            Changes to <code>{machine.globalFile}</code>
           </p>
           <table>
             <tbody>
@@ -278,16 +253,11 @@ function GitIdentitySetupDialog({
               <PreviewRow keyName="user.email" from={current.email} to={trimmed.email} />
             </tbody>
           </table>
-          <p className="git-identity-setup__same">Same as</p>
-          <pre>{setupCommands(trimmed.name, trimmed.email).join("\n")}</pre>
-          <p className="git-identity-setup__same">
-            Repositories that set their own identity keep it. PwrGit’s profiles are unchanged.
-          </p>
         </div>
 
-        {error !== null && (
-          <p className="settings-field__error" role="alert">{error}</p>
-        )}
+        <div className="modal-error-slot">
+          {error !== null && <p className="settings-field__error" role="alert">{error}</p>}
+        </div>
 
         <div className="modal__actions">
           <button className="modal__cancel" type="button" disabled={busy} onClick={onClose}>

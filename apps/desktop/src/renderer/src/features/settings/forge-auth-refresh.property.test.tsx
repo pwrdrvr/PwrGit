@@ -182,10 +182,10 @@ async function replayLogin(
     fixture.setLogin(nextLogin);
     await fixture.enter(route, focusEvents);
     if (nextLogin === null) {
-      expect(fixture.row()).toContain(`Or run gh auth login --hostname ${GHE} in a terminal.`);
-      expect(fixture.row()).not.toContain(`signed in as ${initialLogin}`);
+      expect(fixture.row()).toContain(`Or run gh auth login --hostname ${GHE}`);
+      expect(fixture.row()).not.toContain(`Signed in as ${initialLogin}`);
     } else {
-      expect(fixture.row()).toContain(`signed in as ${nextLogin}`);
+      expect(fixture.row()).toContain(`Signed in as ${nextLogin}`);
       expect(fixture.row()).not.toContain("Not signed in");
     }
     expect(fixture.scans() - before).toBe(1);
@@ -212,7 +212,7 @@ it("drops the old account after an Enterprise logout while SaaS stays connected"
 it("does not ask for a login when only host enumeration is unavailable", async () => {
   await withForges(async (fixture) => {
     await fixture.enter("recheck");
-    expect(fixture.row()).toContain("added by you");
+    expect(fixture.row()).toContain("Added by you");
     expect(fixture.row()).not.toContain("Not signed in");
   }, { initialLogin: "northwind-dev", enumerates: false });
 });
@@ -233,11 +233,11 @@ it("keeps the new account when a short-name save reads cached rows during a scan
     await fixture.enter("focus");
     try {
       await fixture.saveShortName("Northwind");
-      expect(fixture.row()).toContain("signed in as northwind-dev");
+      expect(fixture.row()).toContain("Signed in as northwind-dev");
     } finally {
       await resume();
     }
-    expect(fixture.row()).toContain("signed in as release-bot");
+    expect(fixture.row()).toContain("Signed in as release-bot");
   }, { initialLogin: "northwind-dev" });
 });
 
@@ -256,7 +256,7 @@ it.each([false, true])("refreshes after another window return within the focus i
         await resume?.();
       }
       await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-      expect(fixture.row()).toContain("signed in as release-bot");
+      expect(fixture.row()).toContain("Signed in as release-bot");
       expect(fixture.scans() - before).toBe(2);
     }, { initialLogin: "northwind-dev" });
   } finally {
@@ -276,7 +276,7 @@ it("joins Re-check to a pending background scan without duplicating host probes"
     } finally {
       await resume();
     }
-    expect(fixture.row()).toContain("signed in as release-bot");
+    expect(fixture.row()).toContain("Signed in as release-bot");
     expect(fixture.scans() - before).toBe(1);
     expect(fixture.credentialReads() - reads).toBe(2);
   }, { initialLogin: "northwind-dev" });

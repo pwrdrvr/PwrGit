@@ -10,7 +10,7 @@ import "../../../src/renderer/src/styles/app.css";
 import { Sidebar } from "../../../src/renderer/src/features/sidebar/Sidebar";
 import { SidebarToolbar } from "../../../src/renderer/src/features/sidebar/SidebarToolbar";
 import { CloneRepoDialog } from "../../../src/renderer/src/features/sidebar/CloneRepoDialog";
-import { StartScreen } from "../../../src/renderer/src/features/onboarding/StartScreen";
+import { FindRepositoriesDialog, StartScreen } from "../../../src/renderer/src/features/onboarding/StartScreen";
 import { OnboardingWizard } from "../../../src/renderer/src/features/onboarding/OnboardingWizard";
 import { unansweredSteps, type WizardStep } from "../../../src/renderer/src/features/onboarding/steps";
 
@@ -84,6 +84,7 @@ const NOTHING: RepoSearchResult = { ...FOUND, folders: [], foldersOpened: 212 };
 
 type SearchMode = "found" | "nothing" | "running";
 let searchMode: SearchMode = "found";
+let finishSearch: () => void = () => undefined;
 const listeners = new Map<string, Set<(payload: unknown) => void>>();
 const emit = (channel: string, payload: unknown): void => {
   for (const l of listeners.get(channel) ?? []) l(payload);
@@ -97,6 +98,11 @@ const github = {
   },
   hosts: [{ host: "github.com", enabled: true, loggedIn: true }]
 };
+const gitlab = {
+  ...github, kind: "gitlab", cli: "glab", loggedIn: false,
+  hosts: [{ host: "gitlab.com", enabled: true, loggedIn: false }]
+};
+const gitcafe = { ...github, kind: "gitcafe", cli: "cafe", installed: false, loggedIn: false, hosts: [] };
 const atlas = {
   owner: "acme",
   name: "atlas",
@@ -123,13 +129,13 @@ const bridge = {
       case "git:readIdentity":
         return ok({ name: "Dana Whitfield", email: "dana@example.com", conditionalDirs: [] });
       case "forge:status":
-        return ok([github]);
+        return ok({ forges: [github, gitlab, gitcafe] });
       case "repo:searchHome":
         if (searchMode === "running") {
           setTimeout(() => emit("repo:searchProgress", {
             searchId: req.searchId, profileId: "personal", foldersOpened: 212, repositoriesFound: 14
           }), 10);
-          return new Promise(() => undefined);
+          return new Promise((resolve) => (finishSearch = () => resolve(ok(FOUND))));
         }
         return ok(searchMode === "found" ? FOUND : NOTHING);
       case "repo:cloneCatalog":
@@ -309,11 +315,20 @@ const harness = {
           repos={[]}
           isReplay
           {...(opts.step === undefined ? {} : { initialStep: opts.step })}
-          pickDirectories={async () => []}
+          pickDirectories={async () => [`${HOME}/code`]}
           onSetRoots={async () => undefined}
           onSetIdentity={async () => undefined}
           onDismiss={noop}
           onOpenClone={noop}
+        />
+      );
+    } else if (scene === "find") {
+      root.render(
+        <FindRepositoriesDialog
+          profile={profile}
+          onSetRoots={async () => undefined}
+          onChooseMyself={noop}
+          onClose={noop}
         />
       );
     } else if (scene === "clone") {
@@ -321,6 +336,8 @@ const harness = {
         <CloneRepoDialog profile={profile} onCloned={noop} onReveal={noop} onClose={noop} />
       );
     }
-  }
+  },
+  /** Answers a search mounted with `search: "running"`. */
+  finishSearch: (): void => finishSearch()
 };
 (window as unknown as { __harness: typeof harness }).__harness = harness;

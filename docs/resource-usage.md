@@ -1,7 +1,7 @@
 # Investigating long-running CPU and energy use
 
 Resource recording is **off by default**. Enable **Settings → Troubleshooting
-→ Resource Usage Recording → Record resource usage for 24 hours** for a
+→ Resource usage → Record resource usage for 24 hours** for a
 representative session. It starts live, independently of heap/CPU profiling,
 and turns itself off 24 hours after it was turned on. The stop time is stored
 with the setting, so a restart continues the same recording instead of
@@ -234,7 +234,7 @@ this instrumentation establishes a comparable baseline first.
 
 ## Automatic CPU profiles
 
-Settings → Troubleshooting → Hot CPU Profiling arms one recorder for the main
+Settings → Troubleshooting → Hot CPU profiling → Capture high CPU arms one recorder for the main
 process and one for each profile window. The shared recorder follows PwrAgent's
 hot-CPU capture behavior: sample process CPU every two seconds, evaluate the
 selected trigger, and save recent history plus 15 seconds after the trigger.

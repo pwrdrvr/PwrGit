@@ -4,9 +4,9 @@ import { CloneGlyph } from "../../lib/CloneGlyph";
 import { FolderGlyph } from "../../lib/FolderGlyph";
 import { SearchGlyph } from "../../lib/SearchGlyph";
 import { useModal } from "../../lib/useModal";
-import { hoverTooltip, useViewportTooltip } from "../../lib/useViewportTooltip";
+import { CloseButton } from "../../lib/CloseButton";
 import { tildeFor, useSuggestedRoots } from "./NewRootPicker";
-import { RAIL_LABELS, railIndexForStep, type Unanswered, type WizardStep } from "./steps";
+import type { Unanswered, WizardStep } from "./steps";
 import { RepoSearchView, addFoldersLabel, useRepoSearch, type RepoSearch } from "./RepoSearch";
 
 /**
@@ -73,7 +73,7 @@ export function StartScreen(props: StartScreenProps): ReactElement {
       <div className="start-screen" data-testid="start-screen">
         <div className="start-screen__inner" role="status" aria-live="polite">
           <h1 className="start-screen__title">
-            Looking in {roots.length === 1 ? tilde(roots[0]!) : `${roots.length} folders`}…
+            Scanning {roots.length === 1 ? tilde(roots[0]!) : `${roots.length} folders`}…
           </h1>
         </div>
       </div>
@@ -82,7 +82,7 @@ export function StartScreen(props: StartScreenProps): ReactElement {
 
   const find = () => props.onSearchingChange(true);
   const findDoor = (body: string, primary: boolean) => (
-    <Door key="find" primary={primary} icon={<SearchGlyph size={15} />} title="Find my repositories" body={body} onClick={find} />
+    <Door key="find" primary={primary} icon={<SearchGlyph size={15} />} title="Find repositories…" body={body} onClick={find} />
   );
   const addDoor = (body: string) => (
     <Door key="add" icon={<FolderGlyph size={15} />} title="Add folders…" body={body} onClick={props.onAddFolders} />
@@ -95,22 +95,20 @@ export function StartScreen(props: StartScreenProps): ReactElement {
       <div className="start-screen" data-testid="start-screen">
         <div className="start-screen__inner">
           <h1 className="start-screen__title">
-            {only !== null ? `Nothing in ${only} yet` : `Nothing in your ${roots.length} folders yet`}
+            {only !== null ? `No repositories in ${only}` : `No repositories in your ${roots.length} folders`}
           </h1>
           <p className="start-screen__sub">
-            PwrGit looked five levels into{" "}
-            {only !== null ? <code>{only}</code> : "them"} and found no
-            repositories. Anything added there appears on its own.
+            PwrGit looked five levels deep.
           </p>
           <div className="start-doors">
             <Door
               primary
               icon={<CloneGlyph size={15} />}
               title={only !== null ? `Clone into ${only}…` : "Clone a repository…"}
-              body="From GitHub, GitLab, or any URL."
+              body="From GitHub, GitLab or any URL."
               onClick={props.onClone}
             />
-            {findDoor("They may be in another folder.", false)}
+            {findDoor("Search your home folder.", false)}
             {addDoor("Choose another folder.")}
           </div>
           <FinishSetup unanswered={props.unanswered} onFinishSetup={props.onFinishSetup} />
@@ -125,16 +123,15 @@ export function StartScreen(props: StartScreenProps): ReactElement {
       <div className="start-screen__inner">
         <h1 className="start-screen__title">Add your repositories</h1>
         <p className="start-screen__sub">
-          PwrGit shows the repositories in the folders you give it. Start with
-          whichever of these fits.
+          PwrGit shows the repositories in the folders you add.
         </p>
         <div className="start-doors">
-          {findDoor("Search your home folder and choose which folders to add.", true)}
-          {addDoor("Choose the folders that hold your repositories.")}
+          {findDoor("Search your home folder.", true)}
+          {addDoor("Choose the folders you keep code in.")}
           <Door
             icon={<CloneGlyph size={15} />}
             title="Clone a repository…"
-            body="From GitHub, GitLab, or any URL."
+            body="From GitHub, GitLab or any URL."
             onClick={props.onClone}
           />
         </div>
@@ -170,12 +167,10 @@ function FinishSetup(props: {
   unanswered: Unanswered[];
   onFinishSetup: (step: WizardStep) => void;
 }): ReactElement | null {
-  const tip = useViewportTooltip();
   const first = props.unanswered[0];
   if (first === undefined) return null;
   const labels = props.unanswered.map((u) => u.label);
   const sentence = `${labels.join(" and ")} yet.`;
-  const stepName = RAIL_LABELS[railIndexForStep(first.step)] ?? "setup";
   return (
     <div className="start-screen__setup">
       <span className="start-screen__setup-text">
@@ -185,11 +180,9 @@ function FinishSetup(props: {
         type="button"
         className="onboarding-wizard__btn"
         onClick={() => props.onFinishSetup(first.step)}
-        {...hoverTooltip(tip, `Reopens setup at ${stepName}`)}
       >
         Finish setup
       </button>
-      {tip.tooltipNode}
     </div>
   );
 }
@@ -202,6 +195,20 @@ function FindRepositories(props: {
   onChooseMyself: () => void;
   onDone: () => void;
 }): ReactElement {
+  return (
+    <>
+      <RepoSearchView search={props.search} onChooseMyself={props.onChooseMyself} />
+      <FindRepositoriesActions {...props} />
+    </>
+  );
+}
+
+function FindRepositoriesActions(props: {
+  search: RepoSearch;
+  profile: Profile;
+  onSetRoots: (profileId: string, roots: string[]) => Promise<unknown>;
+  onDone: () => void;
+}): ReactElement {
   const { search, profile } = props;
   const add = () => {
     const merged = [...profile.roots];
@@ -211,29 +218,27 @@ function FindRepositories(props: {
   };
   const ready = search.state.status === "done" && search.state.checked.size > 0;
   return (
-    <>
-      <RepoSearchView search={search} onChooseMyself={props.onChooseMyself} />
-      <div className="start-screen__actions">
-        <button type="button" className="onboarding-wizard__btn onboarding-wizard__btn--ghost" onClick={props.onDone}>
-          Cancel
-        </button>
-        <button
-          type="button"
-          className="onboarding-wizard__btn onboarding-wizard__btn--primary"
-          disabled={!ready}
-          onClick={add}
-        >
-          {addFoldersLabel(search.state)}
-        </button>
-      </div>
-    </>
+    <div className="start-screen__actions">
+      <button type="button" className="onboarding-wizard__btn onboarding-wizard__btn--ghost" onClick={props.onDone}>
+        Cancel
+      </button>
+      <button
+        type="button"
+        className="onboarding-wizard__btn onboarding-wizard__btn--primary onboarding-wizard__next"
+        disabled={!ready}
+        onClick={add}
+      >
+        {addFoldersLabel(search.state)}
+      </button>
+    </div>
   );
 }
 
 /**
  * Add ▾ → Find repositories… on a profile that already has repositories:
  * "how someone with twelve folders finds the thirteenth" (card 4d). The same
- * search and checklist as the start screen, in a dialog.
+ * search and checklist as the start screen, in a dialog that keeps one size
+ * from searching to done and scrolls the list.
  */
 export function FindRepositoriesDialog(props: {
   profile: Profile;
@@ -257,19 +262,28 @@ export function FindRepositoriesDialog(props: {
         ref={modalRef}
         role="dialog"
         aria-modal="true"
-        aria-label="Find repositories"
+        aria-labelledby="find-repos-title"
         tabIndex={-1}
         className="modal find-repos"
         onClick={(e) => e.stopPropagation()}
       >
-        <FindRepositories
+        <header className="find-repos__head">
+          <h2 id="find-repos-title">Find repositories</h2>
+          <CloseButton onClose={props.onClose} />
+        </header>
+        <div className="find-repos__body">
+          <RepoSearchView
+            search={search}
+            onChooseMyself={() => {
+              props.onClose();
+              props.onChooseMyself();
+            }}
+          />
+        </div>
+        <FindRepositoriesActions
           search={search}
           profile={props.profile}
           onSetRoots={props.onSetRoots}
-          onChooseMyself={() => {
-            props.onClose();
-            props.onChooseMyself();
-          }}
           onDone={props.onClose}
         />
       </div>

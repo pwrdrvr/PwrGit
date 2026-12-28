@@ -156,7 +156,7 @@ describe("SSO-isolated authored pagination", () => {
       else raw.data.rateLimit.remaining = 199;
       const { provider } = transport(JSON.stringify(raw));
       await expect(provider.authored(identity, null, signal)).rejects.toThrow(
-        change === "account" ? /account changed/ : /rate budget/
+        change === "account" ? /account changed/ : /rate limit/
       );
     }
   });

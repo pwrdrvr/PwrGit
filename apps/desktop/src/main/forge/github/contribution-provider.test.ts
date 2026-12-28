@@ -58,7 +58,7 @@ describe("GitHub contribution read adapter", () => {
         return raw;
       });
       await expect(provider.authored(identity, "PAGE_3", signal)).rejects.toThrow(
-        /SAML SSO.*GitHub CLI.*resume/
+        /SAML SSO.*GitHub CLI.*retry/
       );
       await expect(
         provider.authored(identity, "PAGE_3", signal)
@@ -78,7 +78,7 @@ describe("GitHub contribution read adapter", () => {
       );
     });
     await expect(provider.authored(identity, null, signal)).rejects.toThrow(
-      /denied access.*repository permissions/
+      /denied access.*access policy.*permissions/
     );
     await expect(provider.authored(identity, null, signal)).rejects.not.toThrow(
       /SAML|private-org/

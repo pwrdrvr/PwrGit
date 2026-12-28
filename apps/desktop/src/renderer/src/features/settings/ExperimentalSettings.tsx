@@ -18,26 +18,20 @@ export function ExperimentalSettings(props: {
   return (
     <SettingsSectionStack aria-label="Experimental settings" paneId="experimental">
       <SettingsPanelHead
-        title="Experimental features"
-        help="Features that may change shape or be removed without notice."
+        title="Experimental"
+        help="These can change or be removed."
       />
 
-      <SettingsSection
-        title="Lineage Graph Scope"
-        description="Open the lineage graph showing every branch instead of only the active ones. The in-graph scope toggle still works either way."
-        chip={lineageAllBranches ? "On" : "Off"}
-        chipKind={lineageAllBranches ? "ok" : "default"}
-      >
+      <SettingsSection title="Lineage graph">
         <div className="settings-fields">
           <SettingsField
-            label="Default to all branches"
-            sub="New graph views start in the All branches scope."
-            help="Applies to newly opened worktree views; the toggle in the graph header overrides per view."
+            label="Show all branches"
+            sub="New graph views start with every branch, not only the active ones."
             control={
               <SettingsSwitch
                 checked={lineageAllBranches}
                 disabled={props.saving}
-                label="Default to all branches"
+                label="Show all branches"
                 onChange={props.onLineageAllBranchesChange}
               />
             }

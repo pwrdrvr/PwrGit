@@ -177,8 +177,7 @@ describe("GitRuntimeSettings", () => {
     await render();
 
     expect(mocks.dispatch).toHaveBeenCalledWith("git:runtimeStatus", undefined);
-    expect(chip()?.textContent).toBe("Bundled");
-    expect(chip()?.className).toBe("settings-card__chip");
+    expect(chip()).toBeNull();
     expect(values().slice(0, 2)).toEqual(["2.50.9", "3.6.9"]);
     expect(details()).toContain(BUNDLED);
     expect(details()).toContain("git-lfs/3.6.9 (GitHub; fixture arm64; go 1.0.0)");
@@ -219,9 +218,9 @@ describe("GitRuntimeSettings", () => {
 
     const signIn = field("HTTPS sign-in");
     expect(signIn.querySelector(".settings-field__value--absent")?.textContent).toBe("No keychain helper");
-    expect(signIn.textContent).toContain("use an SSH remote");
+    expect(signIn.textContent).toContain("or use SSH");
     // Guidance, not an outage: the runtime itself still runs.
-    expect(chip()?.textContent).toBe("Bundled");
+    expect(chip()).toBeNull();
   });
 
   it("leaves HTTPS sign-in out off macOS, and while an installed Git reads its own config", async () => {
@@ -244,7 +243,7 @@ describe("GitRuntimeSettings", () => {
     await act(async () => button("Use /fixture/homebrew/bin/git").click());
 
     expect(mocks.dispatch).toHaveBeenLastCalledWith("git:selectRuntime", { path: "/fixture/homebrew/bin/git" });
-    expect(chip()?.textContent).toBe("Installed");
+    expect(chip()).toBeNull();
     expect(details()).toContain("/fixture/homebrew/bin/git");
     expect(rows().map((row) => row.action)).toEqual(["Use", "Using", "LFS missing"]);
     // The custom-path field names what is in use, so Clear has something to clear.
@@ -260,7 +259,7 @@ describe("GitRuntimeSettings", () => {
     await act(async () => button(`Use ${BUNDLED}`).click());
 
     expect(mocks.dispatch).toHaveBeenLastCalledWith("git:selectRuntime", { path: null });
-    expect(chip()?.textContent).toBe("Bundled");
+    expect(chip()).toBeNull();
   });
 
   it("puts main's refusal beside the list, and changes nothing", async () => {
@@ -274,7 +273,7 @@ describe("GitRuntimeSettings", () => {
     expect(container.querySelector("[role='alert']")?.textContent).toBe(
       "/fixture/homebrew/bin/git has no working Git LFS."
     );
-    expect(chip()?.textContent).toBe("Bundled");
+    expect(chip()).toBeNull();
   });
 
   it("uses a typed path through the same command", async () => {
@@ -323,7 +322,7 @@ describe("GitRuntimeSettings", () => {
 
     expect(chip()?.textContent).toBe("Unavailable");
     expect(chip()?.classList.contains("settings-card__chip--err")).toBe(true);
-    expect(field("Git").querySelector(".settings-field__error")?.textContent).toContain("Choose another Git");
+    expect(field("Git").querySelector(".settings-field__error")?.textContent).toContain("Choose another under Installs");
     expect(rows().at(-1)).toEqual({ path: "/fixture/removed/git", meta: "Custom", action: "Not found" });
     // One statement of the outage: LFS does not add a second one.
     expect(container.querySelectorAll(".settings-field__error")).toHaveLength(1);
@@ -341,7 +340,7 @@ describe("GitRuntimeSettings", () => {
     expect(chip()?.textContent).toBe("Unavailable");
     expect(chip()?.classList.contains("settings-card__chip--err")).toBe(true);
     expect(field("Git").querySelector(".settings-field__error")?.textContent).toContain(
-      "repository operations will fail"
+      "nothing in PwrGit will work"
     );
     expect(container.querySelectorAll(".settings-field__error")).toHaveLength(1);
     expect(field("Git").textContent).toContain(BUNDLED);
@@ -356,8 +355,8 @@ describe("GitRuntimeSettings", () => {
     );
     await render();
 
-    expect(chip()?.textContent).toBe("Bundled");
-    expect(field("Git LFS").querySelector(".settings-field__error")?.textContent).toContain("Git LFS will fail");
+    expect(chip()).toBeNull();
+    expect(field("Git LFS").querySelector(".settings-field__error")?.textContent).toContain("LFS files won’t check out or push");
   });
 
   it("offers Try again when the probe itself fails, and says it could not look", async () => {
@@ -369,14 +368,14 @@ describe("GitRuntimeSettings", () => {
     expect(chip()?.textContent).toBe("Unknown");
     expect(chip()?.classList.contains("settings-card__chip--warn")).toBe(true);
     const alert = container.querySelector("[role='alert']");
-    expect(alert?.textContent).toContain("Git versions couldn’t be read");
+    expect(alert?.textContent).toContain("Couldn’t read the Git versions");
     expect(alert?.textContent).toContain("Probe timed out.");
 
     const retry = alert?.querySelector("button");
     await act(async () => retry?.click());
 
     expect(mocks.dispatch).toHaveBeenCalledTimes(2);
-    expect(chip()?.textContent).toBe("Bundled");
+    expect(chip()).toBeNull();
     expect(values()[0]).toBe("2.50.9");
   });
 
@@ -425,7 +424,7 @@ describe("Copy-on-write checkout", () => {
     expect(toggle.disabled).toBe(true);
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     expect(field("Copy-on-write checkout").textContent).toContain(
-      "Needs PwrGit’s Git. The Git in use (2.40.9, Homebrew) can’t clone files."
+      "Needs PwrGit’s Git."
     );
     mocks.dispatch.mockResolvedValue(ok(PWRGIT_BUNDLE));
     await act(async () => button("Use PwrGit’s Git").click());
@@ -435,7 +434,7 @@ describe("Copy-on-write checkout", () => {
   it("says so when no Git here can clone", async () => {
     const toggle = await renderSwitch(HEALTHY);
     expect(toggle.disabled).toBe(true);
-    expect(field("Copy-on-write checkout").textContent).toContain("no Git found here can");
+    expect(field("Copy-on-write checkout").textContent).toContain("Needs PwrGit’s Git, 2.56.0-dev-pwrgit.1 or newer.");
     expect(container.textContent).not.toContain("Use PwrGit’s Git");
   });
 });

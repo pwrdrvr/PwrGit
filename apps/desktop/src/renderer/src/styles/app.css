@@ -6913,6 +6913,10 @@ a.forge-chip:focus-visible {
   outline-offset: 1px;
   scroll-margin: 4px;
 }
+/* A line held for a failure, so it never moves the button that raised it. */
+.modal-error-slot {
+  min-height: 26px;
+}
 .modal__error {
   margin-top: 10px;
   font: 500 11px/1.4 var(--font-mono);
@@ -18103,15 +18107,8 @@ body.is-col-resizing {
   flex: 0 0 208px;
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border-subtle);
-  padding: 0 10px 12px;
+  padding: 10px 10px 12px;
   overflow-y: auto;
-}
-.settings-nav__group-label {
-  margin: 10px 8px 4px;
-  font: 600 10.5px/1 var(--font-sans);
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--text-subtle);
 }
 /* Section row: the disclosure gutter plus the label button. Every row has the
    gutter, group or not — a nav whose labels jog 24px left and right depending
@@ -19143,6 +19140,14 @@ body.is-col-resizing {
   opacity: 0.45;
   cursor: default;
 }
+.settings-slot__headline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  /* The "Installed" chip's height, so it arrives without growing the tile. */
+  min-height: 16px;
+}
 .settings-slot__version {
   font: 600 12px/1.2 var(--font-mono);
   color: var(--text-primary);
@@ -19159,11 +19164,6 @@ body.is-col-resizing {
   font: 400 11px/1.35 var(--font-sans);
   color: var(--text-subtle);
 }
-.settings-slot__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
 .settings-slot__chip {
   display: inline-flex;
   align-items: center;
@@ -19176,11 +19176,6 @@ body.is-col-resizing {
   font: 600 9px/1 var(--font-sans);
   letter-spacing: 0.08em;
   text-transform: uppercase;
-}
-.settings-slot__chip.is-selected {
-  border-color: transparent;
-  background: var(--accent-soft);
-  color: var(--accent-bright);
 }
 .settings-slot__chip.is-installed {
   border-color: transparent;
@@ -19427,14 +19422,12 @@ body.is-col-resizing {
   gap: 8px;
   padding: 10px 0 2px;
 }
-.about-identity-state p,
-.about-feedback {
+.about-identity-state p {
   margin: 0;
   color: var(--text-muted);
   font: 500 11.5px/1.45 var(--font-sans);
 }
-.about-identity-state [role="alert"],
-.about-feedback--error {
+.about-identity-state [role="alert"] {
   color: var(--danger-text);
 }
 .about-resource-actions {
@@ -19459,9 +19452,6 @@ body.is-col-resizing {
   overflow-wrap: anywhere;
   color: var(--text-subtle);
   font: 500 10.5px/1.4 var(--font-mono);
-}
-.about-feedback {
-  padding: 0 2px 4px;
 }
 
 /* Settings > Local Agents — Session → role → effective permission graph. */
@@ -19557,9 +19547,6 @@ body.is-col-resizing {
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-.agent-auth-column > header b {
-  color: var(--text-muted);
-}
 .agent-auth-column > div {
   display: flex;
   flex-direction: column;
@@ -19619,9 +19606,8 @@ button.agent-auth-node {
 .agent-auth-node__pick span,
 .agent-auth-node__title i {
   color: var(--text-subtle);
-  font: 550 9.5px/1 var(--font-sans);
+  font: 500 11px/1 var(--font-sans);
   font-style: normal;
-  text-transform: uppercase;
 }
 .agent-auth-node__title {
   display: flex;
@@ -19695,8 +19681,7 @@ button.agent-auth-node:focus-visible,
 }
 .agent-auth-scope span {
   color: var(--text-subtle);
-  font: 600 9.5px/1 var(--font-sans);
-  text-transform: uppercase;
+  font: 500 11px/1 var(--font-sans);
 }
 .agent-auth-scope b {
   color: var(--accent-bright);
@@ -19740,9 +19725,8 @@ button.agent-auth-node:focus-visible,
 }
 .agent-auth-permission > i {
   color: var(--text-subtle);
-  font: 550 8.5px/1 var(--font-sans);
+  font: 500 11px/1 var(--font-sans);
   font-style: normal;
-  text-transform: uppercase;
 }
 .agent-auth-permission.is-denied {
   opacity: 0.55;
@@ -20030,18 +20014,10 @@ button.agent-auth-node:focus-visible,
 .modal--delete-profile {
   width: min(480px, 94vw);
 }
-.delete-profile__copy,
-.delete-profile__kept {
+.delete-profile__copy {
   margin: 0 0 12px;
   color: var(--text-secondary);
   font: 500 12.5px/1.5 var(--font-sans);
-}
-.delete-profile__kept {
-  padding: 10px 12px;
-  border: 1px solid var(--danger-border);
-  border-radius: var(--radius-md);
-  background: var(--danger-soft);
-  color: var(--danger-text);
 }
 .delete-profile__confirm {
   margin: 16px 0 0;
@@ -22498,8 +22474,9 @@ button.consolidate__choice {
 }
 .agent-consent-window ul { padding-left: 22px; }
 
-.agent-connect-recipe { display: grid; gap: 12px; margin-bottom: 20px; }
-.agent-connect-recipe pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--font-mono); }
+.agent-connect-recipe { display: grid; gap: 6px; margin-bottom: 14px; }
+.agent-connect-recipe > b { font: 600 12.5px/1.4 var(--font-sans); }
+.agent-connect-recipe pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--font-mono); }
 .agent-connect-recipe button { justify-self: start; }
 
 /* Tag chip — the one prominent local tag at a commit, sitting on the same meta
@@ -22605,8 +22582,8 @@ button.consolidate__choice {
 }
 .onboarding-wizard {
   position: relative;
-  width: min(980px, 96vw);
-  max-height: 92vh;
+  width: min(860px, 96vw);
+  height: min(600px, 92vh);
   display: flex;
   flex-direction: column;
   background: var(--bg-app);
@@ -22638,35 +22615,49 @@ button.consolidate__choice {
 .onboarding-wizard__rail {
   display: flex;
   gap: 6px;
-  padding: 12px 18px 0;
+  padding: 4px 18px 0;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-panel);
 }
 .onboarding-wizard__rail-step {
-  flex: 1;
-  padding: 6px 10px 12px;
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px 11px;
   position: relative;
   min-width: 0;
 }
 .onboarding-wizard__rail-num {
-  display: flex;
+  flex: none;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font: 600 10px/1 var(--font-mono);
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  font: 600 10.5px/1 var(--font-sans);
   color: var(--text-muted);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 .onboarding-wizard__rail-label {
-  font: 600 13px/1.2 var(--font-sans, sans-serif);
-  color: var(--text-secondary);
-  margin-top: 6px;
+  font: 600 12.5px/1.2 var(--font-sans);
+  color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .onboarding-wizard__rail-step.is-current .onboarding-wizard__rail-num {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-on);
+}
+.onboarding-wizard__rail-step.is-done .onboarding-wizard__rail-num {
+  border-color: var(--accent-border);
   color: var(--accent);
+}
+.onboarding-wizard__rail-step.is-done .onboarding-wizard__rail-label {
+  color: var(--text-secondary);
 }
 .onboarding-wizard__rail-step.is-current .onboarding-wizard__rail-label {
   color: var(--text-primary);
@@ -22703,9 +22694,6 @@ button.consolidate__choice {
   margin: 0 0 8px;
   letter-spacing: -0.005em;
 }
-.onboarding-wizard__title--center {
-  text-align: center;
-}
 .onboarding-wizard__sub {
   font: 400 12.5px/1.65 var(--font-sans, sans-serif);
   color: var(--text-muted);
@@ -22717,17 +22705,11 @@ button.consolidate__choice {
   text-align: center;
   margin: 0 auto;
 }
-.onboarding-wizard__sub b,
-.onboarding-wizard__rules b {
-  color: var(--text-secondary);
-  font-weight: 600;
-}
 /* --accent on flat surfaces, --accent-bright only on the accent tint: the two
    rungs are contrast-floored against different backgrounds, and swapping them
    reads as a second, duller orange rather than as emphasis. */
 .onboarding-wizard__sub code,
 .onboarding-wizard__hint code,
-.onboarding-wizard__rules code,
 .onboarding-wizard__field-sub code {
   font: 500 92% var(--font-mono);
   color: var(--accent);
@@ -22737,21 +22719,22 @@ button.consolidate__choice {
   color: var(--accent-bright);
 }
 .onboarding-wizard__welcome {
-  padding: 20px 0 8px;
-}
-.onboarding-wizard__brand {
-  font: 700 15px/1 var(--font-sans, sans-serif);
-  color: var(--text-primary);
-  letter-spacing: -0.01em;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   text-align: center;
-  margin-bottom: 14px;
 }
-.onboarding-wizard__brand span {
+.onboarding-wizard__welcome .onboarding-wizard__title span {
   color: var(--accent);
 }
+.onboarding-wizard__welcome .onboarding-wizard__sub {
+  max-width: 46ch;
+}
 .onboarding-wizard__hint {
-  font: 400 11px/1.6 var(--font-sans, sans-serif);
-  color: var(--text-subtle);
+  font: 400 12px/1.6 var(--font-sans, sans-serif);
+  color: var(--text-muted);
   margin: 14px 0 0;
 }
 
@@ -22785,40 +22768,6 @@ button.consolidate__choice {
 }
 .onboarding-wizard__notice--warn .onboarding-wizard__notice-icon {
   color: var(--status-warning);
-}
-
-.onboarding-wizard__rules {
-  list-style: none;
-  counter-reset: ow-rule;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-  max-width: 76ch;
-}
-.onboarding-wizard__rules li {
-  counter-increment: ow-rule;
-  position: relative;
-  padding-left: 30px;
-  font: 400 11.5px/1.65 var(--font-sans, sans-serif);
-  color: var(--text-secondary);
-}
-.onboarding-wizard__rules li::before {
-  content: counter(ow-rule);
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 20px;
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 6px;
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
-  color: var(--accent-bright);
-  font: 600 10px/1 var(--font-mono);
 }
 
 .onboarding-wizard__field-row {
@@ -22931,11 +22880,6 @@ button.consolidate__choice {
   font: 600 10.5px/1 var(--font-sans, sans-serif);
   cursor: pointer;
 }
-.onboarding-wizard__well-copy.is-copied {
-  border-color: var(--success-soft);
-  background: var(--success-soft);
-  color: var(--success-text);
-}
 .onboarding-wizard__forge-foot {
   display: flex;
   flex-wrap: wrap;
@@ -23043,19 +22987,12 @@ button.consolidate__choice {
   margin-top: auto;
   padding-top: 10px;
 }
-.onboarding-wizard__forge-hint {
-  margin-left: auto;
-}
 .onboarding-wizard__forge-relaunch {
   display: flex;
   gap: 8px;
   margin: 9px 0 0;
   font: 400 11px/1.55 var(--font-sans, sans-serif);
   color: var(--text-secondary);
-}
-.onboarding-wizard__forge-relaunch b {
-  color: var(--text-primary);
-  font-weight: 600;
 }
 .onboarding-wizard__forge-relaunch code {
   font: 500 92% var(--font-mono);
@@ -23120,30 +23057,6 @@ button.consolidate__choice {
   text-align: center;
 }
 
-.onboarding-wizard__lens-key ul {
-  list-style: none;
-  margin: 8px 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  max-width: 76ch;
-}
-.onboarding-wizard__lens-key li {
-  font: 400 11.5px/1.6 var(--font-sans, sans-serif);
-  color: var(--text-secondary);
-}
-.onboarding-wizard__lens-key b {
-  color: var(--text-primary);
-  font-weight: 600;
-}
-.onboarding-wizard__choice-eyebrow {
-  font: 600 10px/1 var(--font-mono);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--text-muted);
-}
-
 .onboarding-wizard__footer {
   display: flex;
   align-items: center;
@@ -23168,6 +23081,13 @@ button.consolidate__choice {
   background: var(--bg-panel-elevated);
   color: var(--text-secondary);
   cursor: pointer;
+}
+/* Holds "Add 12 folders", so the button keeps its place from step to step. */
+.onboarding-wizard__next {
+  min-width: 124px;
+}
+.onboarding-wizard__add-folders {
+  margin-bottom: 12px;
 }
 .onboarding-wizard__btn--primary {
   background: var(--accent);
@@ -24057,9 +23977,6 @@ button.consolidate__choice {
 .git-identity-card__origin {
   display: block;
   color: var(--text-muted);
-  font-size: 11px;
-}
-.git-identity-card__origin code {
   font: 500 10.5px/1.4 var(--font-mono);
 }
 .git-identity-card__warn {
@@ -24120,15 +24037,9 @@ button.consolidate__choice {
 .git-identity-setup__preview p {
   margin: 0;
 }
-.git-identity-setup__preview code,
-.git-identity-setup__preview pre {
+.git-identity-setup__preview code {
   font: 500 11px/1.45 var(--font-mono);
   overflow-wrap: anywhere;
-}
-.git-identity-setup__preview pre {
-  margin: 0;
-  white-space: pre-wrap;
-  color: var(--text-primary);
 }
 .git-identity-setup__preview table {
   border-collapse: collapse;
@@ -24138,9 +24049,6 @@ button.consolidate__choice {
   vertical-align: top;
 }
 .git-identity-setup__from {
-  color: var(--text-muted);
-}
-.git-identity-setup__same {
   color: var(--text-muted);
 }
 .rebase-note--identity {
@@ -24771,11 +24679,40 @@ button.consolidate__choice {
 }
 .find-repos {
   width: min(680px, 94vw);
-  max-height: 86vh;
+  height: min(560px, 86vh);
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+.find-repos__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px 12px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.find-repos__head h2 {
+  margin: 0;
+  font: 650 14px/1.3 var(--font-sans);
+  color: var(--text-primary);
+}
+.find-repos__body {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  padding: 16px 18px;
 }
 .find-repos .onboarding-wizard__title {
-  font-size: 17px;
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+.find-repos .start-screen__actions {
+  flex: none;
+  margin: 0;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 /* Step 3's three answers (3a): native radios, drawn as cards. */
@@ -24816,15 +24753,6 @@ button.consolidate__choice {
   margin: 0;
   pointer-events: none;
 }
-.repo-choice__eyebrow {
-  font: 600 9.5px/1 var(--font-mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-}
-.repo-choice__card.is-selected .repo-choice__eyebrow {
-  color: var(--accent-bright);
-}
 .repo-choice__title {
   font: 600 13.5px/1.3 var(--font-sans);
   color: var(--text-primary);
@@ -24833,25 +24761,6 @@ button.consolidate__choice {
   font: 400 11.5px/1.55 var(--font-sans);
   color: var(--text-muted);
 }
-.onboarding-wizard__inline-link {
-  padding: 0;
-  border: none;
-  background: none;
-  font: inherit;
-  color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  cursor: pointer;
-}
-.onboarding-wizard__inline-link:hover {
-  text-decoration-thickness: 2px;
-}
-.onboarding-wizard__inline-link:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-  border-radius: 2px;
-}
-
 /* A folder that may not exist yet (3b, 5a). */
 .new-root {
   display: flex;

@@ -10,6 +10,7 @@ import {
   type Page
 } from "@playwright/test";
 import { cleanEnv } from "./fixtures/electron-app";
+import { expectHoldsStill } from "./fixtures/holds-still";
 import { buildHarness } from "./harness/build";
 
 /**
@@ -29,11 +30,15 @@ let distHtml: string;
 let app: ElectronApplication;
 let page: Page;
 
-async function openHarness(query: string, width = 1180, height = 860) {
+async function openPage(query: string, width = 1180, height = 860) {
   await page.setViewportSize({ width, height });
   await page.clock.setFixedTime(new Date("2026-10-11T16:00:00Z"));
   const url = `${pathToFileURL(distHtml).href}${query ? `?${query}` : ""}`;
   await page.goto(url);
+}
+
+async function openHarness(query: string, width = 1180, height = 860) {
+  await openPage(query, width, height);
   await page.getByText(/^Synced /).waitFor();
   // Pin timezone to America/New_York before asserting the formatted sync time
   // so this spec is independent of the host/CI runner timezone.
@@ -366,4 +371,53 @@ test("captures contrived hover shot when PWRGIT_HARNESS_SHOTS is set", async () 
     clip: { x: 0, y: 0, width: 1180, height: 560 },
     path: join(dir!, `${prefix}-90d-lines-hover.png`)
   });
+});
+
+test("a first sync fills the page in without moving anything", async () => {
+  const dir = process.env["PWRGIT_HARNESS_SHOTS"];
+  if (dir) mkdirSync(dir, { recursive: true });
+  await openPage("late&light");
+  await expect(page.getByText("Collecting…").first()).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  if (dir) await page.screenshot({ path: join(dir, "contributions-collecting.png") });
+  await expectHoldsStill(
+    page,
+    [
+      ".activity-controls",
+      ".activity-refresh",
+      ".usage-overview",
+      ".usage-overview__chart",
+      ".usage-overview__stats",
+      ".activity-flow",
+      "#contributions-breakdown"
+    ],
+    async () => {
+      await page.evaluate(() => (window as unknown as { __arrive: () => void }).__arrive());
+      await page.getByText(/^Synced /).waitFor();
+    }
+  );
+  if (dir) await page.screenshot({ path: join(dir, "contributions-synced.png") });
+});
+
+test("the Share image dialog keeps one size and its footer whatever is chosen", async () => {
+  const dir = process.env["PWRGIT_HARNESS_SHOTS"];
+  await openHarness("light");
+  if (dir) await page.screenshot({ path: join(dir, "contributions-page.png") });
+  await page.locator(".activity-section__actions").getByRole("button", { name: "Share", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Share image…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Share image" });
+  await expect(dialog).toBeVisible();
+  if (dir) await dialog.screenshot({ path: join(dir, "share-image.png") });
+  for (const choice of ["Total only", "Repository", "Organization", "Dark"]) {
+    await expectHoldsStill(
+      page,
+      [
+        ".contributions-share",
+        ".contributions-share__footer button",
+        ".contributions-share__controls [aria-label='Break down by']",
+        ".contributions-share__controls [aria-label='Background']"
+      ],
+      () => dialog.getByRole("radio", { name: choice, exact: true }).check({ force: true })
+    );
+  }
 });

@@ -410,7 +410,7 @@ describe("auto updater", () => {
       await expect(updater.checkForAppUpdatesNow("manual")).rejects.toThrow("offline");
       expect(savedState().failures).toBe(2);
       updater = await restart();
-      await expect(updater.checkForAppUpdatesNow("manual")).rejects.toThrow("backing off");
+      await expect(updater.checkForAppUpdatesNow("manual")).rejects.toThrow("The last update check failed");
       expect(fetchMock).toHaveBeenCalledTimes(2);
       vi.setSystemTime(Date.now() + 120_001);
       mockGitHubReleases();
@@ -597,7 +597,7 @@ describe("auto updater", () => {
     expect(autoUpdaterMock.autoInstallOnAppQuit).toBe(false);
     await expect(updater.installDownloadedAppUpdate()).resolves.toEqual({
       status: "error",
-      message: "The downloaded update is not for the selected channel."
+      message: "The downloaded update is for another channel."
     });
     expect(autoUpdaterMock.quitAndInstall).not.toHaveBeenCalled();
 
@@ -723,7 +723,7 @@ describe("auto updater", () => {
     expect(manualResult).toEqual({
       status: "skipped",
       reason: "This Linux build requires a manual update.",
-      manualUpdate: { description: expect.stringContaining("replace the extracted directory") }
+      manualUpdate: { description: expect.stringContaining("replace its folder") }
     });
   });
 
@@ -917,8 +917,7 @@ describe("auto updater", () => {
 
       expect(await updater.installDownloadedAppUpdate()).toEqual({
         status: "error",
-        message:
-          "Dev preview (v420.0.0): Restart only works in production builds."
+        message: "Development builds can’t install v420.0.0."
       });
       expect(autoUpdaterMock.quitAndInstall).not.toHaveBeenCalled();
     });
@@ -1337,10 +1336,10 @@ describe("auto updater", () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(versions.stable.latest.unavailableReason).toBe(
-      "Release versions are not fetched in development builds."
+      "Not checked in development builds."
     );
     expect(versions.beta.prerelease.unavailableReason).toBe(
-      "Release versions are not fetched in development builds."
+      "Not checked in development builds."
     );
   });
 

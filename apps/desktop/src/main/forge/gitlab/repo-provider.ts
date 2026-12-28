@@ -478,7 +478,7 @@ export class GitLabRepoProvider implements ForgeRepoProvider {
       latest = await this.project(nameWithOwner, signal);
     }
     throw new Error(
-      `GitLab is still copying ${nameWithOwner}. It will appear on GitLab shortly — clone it once the copy finishes.`
+      `GitLab is still copying ${nameWithOwner}. Clone it once the copy finishes.`
     );
   }
 }

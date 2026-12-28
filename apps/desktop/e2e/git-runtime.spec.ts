@@ -48,7 +48,7 @@ test("Settings › Git runs bundled Git and LFS by default and lists the Gits it
       await expect(chip).toHaveText("Couldn’t check");
       await expect(managed).toContainText("Couldn’t check for newer builds");
       await expect(managed).toContainText("None yet");
-      await expect(managed.getByRole("button", { name: "Download and verify" })).toHaveCount(0);
+      await expect(managed.getByRole("button", { name: "Download", exact: true })).toHaveCount(0);
     }
 
     // Screenshot uses entirely contrived paths and versions; assertions above

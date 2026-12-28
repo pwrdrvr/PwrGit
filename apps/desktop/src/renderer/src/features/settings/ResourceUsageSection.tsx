@@ -28,20 +28,17 @@ export function ResourceUsageSection(props: {
   return (
     <SettingsSection
       sectionId="resource-usage"
-      title="Resource Usage Recording"
-      description={`Record ${RECORDING_HOURS} hours of CPU and Git workload samples to investigate energy use. Starts live and turns itself off ${RECORDING_HOURS} hours after it starts, including across restarts. Off by default.`}
-      chip={props.enabled ? "Recording" : "Off"}
-      chipKind={props.enabled ? "ok" : "default"}
+      title="Resource usage"
     >
       <div className="settings-fields">
         <SettingsField
           label={`Record resource usage for ${RECORDING_HOURS} hours`}
           sub={
             stopsAt !== null
-              ? `Recording one sample per minute. Stops automatically ${stopsAt}.`
-              : `One sample per minute for ${RECORDING_HOURS} hours, written to the diagnostics folder's resources subfolder.`
+              ? `Stops ${stopsAt}.`
+              : `Stops after ${RECORDING_HOURS} hours, even if you restart.`
           }
-          help={`Saved locally; nothing is uploaded. Records process CPU and Git workload counts without repository paths, command arguments or output. Samples stay on disk after recording stops; files older than ${RECORDING_HOURS} hours are pruned the next time a recording writes. Turning it off early stops it now.`}
+          help="Records CPU use and Git activity counts, not paths, commands or output. Nothing is uploaded."
           control={
             <SettingsSwitch
               checked={props.enabled}

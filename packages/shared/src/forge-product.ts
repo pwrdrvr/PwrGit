@@ -122,12 +122,10 @@ export type ForgeProduct = {
    * the credential; these are the words and facts the sign-in door needs.
    */
   readonly signIn: {
-    /** The line under the hosted service's hostname: "GitHub’s hosted service". */
-    readonly saasSub: string;
     /** What the self-hosted kind is called, as a row label. */
     readonly selfHostedLabel: string;
-    /** The line under it. */
-    readonly selfHostedSub: string;
+    /** What the label covers, where the label alone does not say. */
+    readonly selfHostedSub?: string;
     /**
      * The signed-in row's second door: "Sign in another account" where the
      * CLI keeps several per host (`accountChoice`), "Sign in as someone else"
@@ -241,7 +239,7 @@ export const FORGE_PRODUCTS: Readonly<Record<ForgeKind, ForgeProduct>> = freeze(
     cli: "cafe",
     install: {
       // An older cafe probes as missing, so say the same command updates it.
-      note: "`cafe` 0.5.0 or newer runs on Bun, so Bun comes first if you do not have it. The second command also updates an older `cafe`.",
+      note: "Needs Bun and `cafe` 0.5.0 or newer. The second command also updates `cafe`.",
       platforms: {
         darwin: {
           steps: ["curl -fsSL https://bun.com/install | bash", "bun i -g @gitcafe/cli"],
@@ -272,9 +270,7 @@ export const FORGE_PRODUCTS: Readonly<Record<ForgeKind, ForgeProduct>> = freeze(
     hostAllowlistEnv: "PWRGIT_GITCAFE_HOSTS",
     addHost: { field: "GitCafe hostname", placeholder: "git.example.com" },
     signIn: {
-      saasSub: "GitCafe’s hosted service",
       selfHostedLabel: "Another GitCafe host",
-      selfHostedSub: "A GitCafe server other than git.cafe",
       anotherAccount: "Sign in as someone else",
       browserSelfHosted: true
     },
@@ -329,11 +325,10 @@ export const FORGE_PRODUCTS: Readonly<Record<ForgeKind, ForgeProduct>> = freeze(
       placeholder: "github.acme-inc.com"
     },
     signIn: {
-      saasSub: "GitHub’s hosted service",
       // Server and Cloud with data residency (a `name.ghe.com` tenant) both
       // sign in here: gh's device flow and token login work on either.
       selfHostedLabel: "GitHub Enterprise",
-      selfHostedSub: "Enterprise Server, or a GHE.com tenant",
+      selfHostedSub: "Enterprise Server or GHE.com",
       anotherAccount: "Sign in another account",
       browserSelfHosted: true,
       // `gh auth login --help`: "The minimum required scopes for the token
@@ -399,9 +394,7 @@ export const FORGE_PRODUCTS: Readonly<Record<ForgeKind, ForgeProduct>> = freeze(
       placeholder: "gitlab.example.com"
     },
     signIn: {
-      saasSub: "GitLab’s hosted service",
       selfHostedLabel: "Self-managed GitLab",
-      selfHostedSub: "Your organization’s own GitLab",
       anotherAccount: "Sign in as someone else",
       browserSelfHosted: false,
       // glab's documented minimum. `/-/user_settings/personal_access_tokens`

@@ -191,26 +191,24 @@ export function folderDetail(folder: ProposedFolder, home: string): string {
   switch (folder.note?.kind) {
     case "worktrees-of":
       return folder.note.repositoryFolders.length === 0
-        ? "linked worktrees of repositories found elsewhere"
-        : `of repositories in ${folder.note.repositoryFolders.map(tilde).join(", ")}, which already brings them in`;
+        ? "worktrees of repositories elsewhere"
+        : `already included with ${folder.note.repositoryFolders.map(tilde).join(", ")}`;
     case "home-repository":
       return "part of the repository in your home folder";
     case "bare":
-      return "worktrees of a bare repository, which PwrGit cannot show yet";
+      return "of a bare repository, not supported";
     case "added":
-      return "already one of this profile’s folders";
+      return "already added";
     case "other-profile":
-      return `overlaps ${tilde(folder.note.otherRoot)}, a folder of “${folder.note.profileName}”`;
+      return `overlaps ${tilde(folder.note.otherRoot)}, in the profile “${folder.note.profileName}”`;
     default:
       break;
   }
-  if (folder.isRepository) return "this folder is the repository";
+  if (folder.isRepository) return "";
   const names = folder.repositories.map((r) =>
     folder.ownerFolders > 0 ? under(folder.path, r.checkouts[0] ?? r.name) : r.name
   );
-  return folder.ownerFolders >= 2
-    ? `in ${folder.ownerFolders} owner folders: ${sample(names)}`
-    : sample(names);
+  return sample(names);
 }
 
 export function RepoSearchView(props: {
@@ -228,14 +226,14 @@ export function RepoSearchView(props: {
   if (state.status === "running") {
     return (
       <div className="repo-search" aria-busy="true">
-        <h1 className="onboarding-wizard__title">Looking in your home folder…</h1>
+        <h1 className="onboarding-wizard__title">Searching your home folder…</h1>
         <p className="onboarding-wizard__sub" role="status" aria-live="polite">
           {plural(state.foldersOpened, "folder", "folders")} opened,{" "}
           {plural(state.repositoriesFound, "repository", "repositories")} so far.
         </p>
         <div className="repo-search__actions">
           <button type="button" className="onboarding-wizard__btn" onClick={search.stop}>
-            Stop and show what was found
+            Stop
           </button>
         </div>
       </div>
@@ -245,14 +243,14 @@ export function RepoSearchView(props: {
   if (state.status === "error") {
     return (
       <div className="repo-search">
-        <h1 className="onboarding-wizard__title">The search could not run.</h1>
+        <h1 className="onboarding-wizard__title">Couldn’t search your home folder</h1>
         <p className="onboarding-wizard__sub">{state.message}</p>
         <div className="repo-search__actions">
           <button type="button" className="onboarding-wizard__btn" onClick={() => search.start(false)}>
             Try again
           </button>
           <button type="button" className="onboarding-wizard__btn" onClick={onChooseMyself}>
-            <FolderGlyph size={13} /> Choose folders myself…
+            <FolderGlyph size={13} /> Choose folders…
           </button>
         </div>
       </div>
@@ -270,26 +268,22 @@ export function RepoSearchView(props: {
       {nothing ? (
         <>
           <h1 className="onboarding-wizard__title">
-            {result.stoppedEarly === null
-              ? "No repositories within three folders of home."
-              : "No repositories found before the search stopped."}
+            No repositories found
           </h1>
           <p className="onboarding-wizard__sub">
-            {canAskProtected ? `${protectedNames} were not searched. ` : ""}
-            If your code is somewhere else, choose the folder.
+            The search looks three folders deep.
+            {canAskProtected ? ` ${protectedNames} were not searched.` : ""}
           </p>
         </>
       ) : (
         <>
           <h1 className="onboarding-wizard__title">
             {headline.folders === 0
-              ? `Found ${plural(result.folders.length, "folder", "folders")}, none of them to add.`
-              : `Found ${plural(headline.repositories, "repository", "repositories")} in ${plural(headline.folders, "folder", "folders")}.`}
+              ? "No new folders found"
+              : `Found ${plural(headline.repositories, "repository", "repositories")} in ${plural(headline.folders, "folder", "folders")}`}
           </h1>
           <p className="onboarding-wizard__sub">
-            Nothing is added until you say so. Each folder you add becomes a
-            heading in the sidebar, and PwrGit keeps looking in it for new
-            repositories.
+            Each folder you add becomes a group in the sidebar.
           </p>
           <ul className="repo-search__list" aria-label="Folders that hold repositories">
             {result.folders.map((folder) => {
@@ -326,15 +320,15 @@ export function RepoSearchView(props: {
             className={`onboarding-wizard__btn${nothing ? " onboarding-wizard__btn--primary" : ""}`}
             onClick={() => search.start(true)}
           >
-            <SearchGlyph size={13} /> {nothing ? "Look in" : "Also look in"} {protectedNames}
+            <SearchGlyph size={13} /> {nothing ? "Search" : "Also search"} {protectedNames}
           </button>
         )}
         <button type="button" className="onboarding-wizard__btn" onClick={onChooseMyself}>
-          <FolderGlyph size={13} /> Choose folders myself…
+          <FolderGlyph size={13} /> Choose folders…
         </button>
         {nothing && onNoneYet !== undefined && (
           <button type="button" className="onboarding-wizard__btn" onClick={onNoneYet}>
-            I do not have any yet
+            Start with a new folder
           </button>
         )}
       </div>
@@ -350,49 +344,35 @@ function SearchNotes(props: { result: RepoSearchResult; canAskProtected: boolean
   if (props.canAskProtected) {
     lines.push(
       <span key="ask">
-        macOS asks before PwrGit may open Documents, Desktop or Downloads, once
-        for each. That is why they were not searched yet.
+        macOS will ask you to allow each one.
       </span>
     );
   }
-  if (result.stoppedEarly === "folders") {
+  if (result.stoppedEarly !== null) {
     lines.push(
       <span key="stop">
-        The search stopped after {result.foldersOpened.toLocaleString()} folders,
-        so there may be more.
+        Stopped after {result.foldersOpened.toLocaleString()} folders. There may be more.
       </span>
     );
-  } else if (result.stoppedEarly === "time") {
-    lines.push(
-      <span key="stop">
-        The search stopped after {result.foldersOpened.toLocaleString()} folders
-        because it was taking too long, so there may be more.
-      </span>
-    );
-  } else if (result.stoppedEarly === "stopped") {
-    lines.push(<span key="stop">You stopped the search, so there may be more.</span>);
   }
   if (result.refused.length > 0) {
     lines.push(
       <span key="refused">
-        macOS did not allow{" "}
+        macOS blocked{" "}
         {result.refused.map((p, i) => (
           <span key={p}>
             {i > 0 ? ", " : ""}
             <code>{leaf(p)}</code>
           </span>
         ))}
-        ; allow PwrGit under Privacy &amp; Security, Files and Folders, to search{" "}
-        {result.refused.length === 1 ? "it" : "them"}.
+        . Allow PwrGit in System Settings › Privacy &amp; Security › Files and Folders.
       </span>
     );
   }
   if (result.cloudSkipped.length > 0) {
     lines.push(
       <span key="cloud">
-        Cloud folders were not searched (
-        {result.cloudSkipped.map(leaf).join(", ")}); choose one yourself if your
-        code is there.
+        Cloud folders not searched: {result.cloudSkipped.map(leaf).join(", ")}.
       </span>
     );
   }

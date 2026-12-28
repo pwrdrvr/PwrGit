@@ -55,7 +55,7 @@ function machineRow(machine: OutsideGitIdentity): FolderRowView {
   if (machine.kind === "guessed") {
     return { tone: "warn", text: `Git is guessing ${machine.author.email}` };
   }
-  return { tone: "warn", text: "No identity — commits fail or use a guessed address" };
+  return { tone: "warn", text: "No identity. Commits fail or use a guessed address." };
 }
 
 /**
@@ -76,7 +76,7 @@ export function folderRowView(
   const list = profile.repos;
   if (list.length === 0) return machineRow(machine);
   if (list.every((repo) => repo.source === "none")) {
-    return { tone: "warn", text: "No identity here — commits fail or use a guessed address" };
+    return { tone: "warn", text: "No identity here. Commits fail or use a guessed address." };
   }
   const differ = list.filter((repo) => !repo.matches);
   if (differ.length === 0) {
@@ -166,11 +166,11 @@ export function sourceLabel(repo: FolderRepoIdentity): string {
 /** The tally line under a profile in Settings. */
 export function folderTally(profile: FolderProfileIdentity): FolderRowView {
   if (profile.email.trim() === "") {
-    return { tone: "neutral", text: "No commit email · follows Git’s own identity, gets no include" };
+    return { tone: "neutral", text: "Follows Git’s own identity" };
   }
-  if (profile.roots.length === 0) return { tone: "neutral", text: "No repo folders · gets no include" };
+  if (profile.roots.length === 0) return { tone: "neutral", text: "No repo folders" };
   const list = profile.repos;
-  if (list.length === 0) return { tone: "neutral", text: "No repositories indexed under these folders yet" };
+  if (list.length === 0) return { tone: "neutral", text: "No repositories in these folders" };
   const differ = list.filter((repo) => !repo.matches);
   const from = (sample: FolderRepoIdentity | undefined): string =>
     sample !== undefined && sample.source !== "pwrgit" && list.every((repo) => repo.source === sample.source && repo.origin === sample.origin)

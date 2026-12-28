@@ -60,7 +60,7 @@ test("walks a first run from welcome to a populated sidebar", async () => {
 
   await expect(wizard(handle)).toBeVisible();
   await expect(title(handle)).toHaveText(
-    "Point PwrGit at your code, and it does the finding."
+    "Welcome to PwrGit"
   );
 
   // Welcome → Identity.
@@ -72,38 +72,36 @@ test("walks a first run from welcome to a populated sidebar", async () => {
   await expect(field(handle, "Author e-mail")).toHaveValue("test@pwrgit.com");
   await nextButton(handle).click();
 
-  // Forges → step 3's choice → the folder picker. "I will choose the
-  // folders", not the default search: Find my repositories would walk this
-  // runner's real home folder.
+  // Forges → step 3's choice → the folder picker. "Choose folders", not the
+  // default search, which would walk this runner's real home folder.
   await expect(title(handle)).toHaveText(
-    "Where PwrGit reads pull and merge requests from."
+    "Sign in to your forges"
   );
   await nextButton(handle).click();
   await expect(title(handle)).toHaveText("Where are your repositories?");
-  await window.getByText("I will choose the folders").click();
-  await expect(window.getByRole("radio", { name: /I will choose the folders/ })).toBeChecked();
-  // The button opens the picker as it promises, so stub it first.
+  const choose = window.getByRole("radio", { name: /^Choose folders/ });
+  await window.locator(".repo-choice").getByText("Choose folders").click();
+  await expect(choose).toBeChecked();
+  // Continue opens the picker, so stub it first.
   await handle.setPickDirectories([sandbox.reposDir]);
-  await expect(nextButton(handle)).toHaveText("Choose folders… →");
+  await expect(nextButton(handle)).toHaveText("Continue");
   await nextButton(handle).click();
   await expect(window.locator(".onboarding-wizard__root-path")).toHaveText(
     sandbox.reposDir
   );
 
-  // The button counts what was actually added, not what was offered.
-  await expect(nextButton(handle)).toHaveText("Scan 1 folder →");
+  await expect(nextButton(handle)).toHaveText("Continue");
   await nextButton(handle).click();
 
-  await expect(title(handle)).toHaveText("Found 2 repositories.", {
+  await expect(title(handle)).toHaveText("Found 2 repositories", {
     timeout: SCAN_MS
   });
   await nextButton(handle).click();
 
   // Done counts only what a scan knows: repos, worktrees, folders. No lens
   // counts, no ahead/behind — none of that is read until a repo is opened.
-  await expect(title(handle)).toHaveText(
-    "2 repositories, 2 worktrees, 1 folder."
-  );
+  await expect(title(handle)).toHaveText("Setup complete");
+  await expect(wizard(handle)).toContainText("2 repositories and 2 worktrees in 1 folder.");
   expect(await onboardingCompleted(handle)).toBe(false);
 
   await nextButton(handle).click();
@@ -111,8 +109,7 @@ test("walks a first run from welcome to a populated sidebar", async () => {
 
   // Assert under All, the way every other spec does. The default lens is
   // Focused, whose ladder depends on per-worktree git state the scan has not
-  // read yet — which is the very thing the Done screen warns about, and not
-  // what this spec is here to pin down.
+  // read yet — which is not what this spec is here to pin down.
   await lensChip(window, "All").click();
   await expect(repoGroup(window, "atlas-forge")).toBeVisible({
     timeout: SCAN_MS
@@ -161,7 +158,7 @@ test("Forges hands a missing CLI its install commands, then notices the install"
   await nextButton(handle).click();
   await nextButton(handle).click();
   await expect(title(handle)).toHaveText(
-    "Where PwrGit reads pull and merge requests from."
+    "Sign in to your forges"
   );
 
   // The app and this runner share a machine, so the commands the step chose
@@ -198,7 +195,7 @@ test("Forges hands a missing CLI its install commands, then notices the install"
   await expect(
     window.getByRole("tabpanel").getByRole("button", { name: "Sign in to gitlab.com" })
   ).toBeVisible();
-  await expect(window.getByRole("tabpanel")).toContainText("or run glab auth login");
+  await expect(window.getByRole("tabpanel")).toContainText("Or run glab auth login");
   await expect(chipState("github")).toHaveText("Not installed");
 
   // And without leaving the step: signed in from the terminal, then Re-check.
@@ -208,6 +205,6 @@ test("Forges hands a missing CLI its install commands, then notices the install"
   await expect(chipState("gitlab")).toHaveText("Connected");
   await expect(chip("gitlab")).toHaveAttribute("aria-selected", "true");
   await expect(window.getByRole("tabpanel")).toContainText(
-    "glab is installed and signed in."
+    "Signed in."
   );
 });

@@ -460,12 +460,12 @@ export function formatProgressBanner(progress: ContributionProgress): string {
       : "Reading PR histories…";
   if (stage === "lines")
     return limit
-      ? `Adding line counts to saved PRs (${count} of ${limit}). PR totals are already up to date.`
-      : "Adding line counts to saved PRs. PR totals are already up to date.";
+      ? `Adding line counts (${count} of ${limit})…`
+      : "Adding line counts…";
   if (stage === "commits")
     return limit
-      ? `Reading commits pushed straight to default branches (${count} of ${limit} repositories). PR totals are already up to date.`
-      : "Finding repositories with commits pushed straight to default branches. PR totals are already up to date.";
+      ? `Reading direct commits (${count} of ${limit} repositories)…`
+      : "Finding direct commits…";
   return limit
     ? `Scanning repositories (${count} of ${limit})…`
     : "Scanning repositories…";

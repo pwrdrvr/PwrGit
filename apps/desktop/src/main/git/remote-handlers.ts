@@ -215,7 +215,7 @@ function safePullError(
     return {
       ...base,
       message:
-        "The current branch has no usable upstream. Configure an upstream branch, then retry Pull.",
+        "This branch has no upstream to pull from. Set one, then pull again.",
       detail:
         error.detail !== undefined
           ? sanitizeGitOutput(error.detail)
@@ -241,25 +241,25 @@ function safePullError(
     case "authentication_required":
       return {
         ...base,
-        message: `Pull needs authentication during ${pullPhaseDescription(phase)} after ${elapsed}. Configure a credential manager, authenticated remote, or SSH key, then retry. PwrGit does not open terminal credential prompts. See Logs for details.`,
+        message: `Pull needs authentication during ${pullPhaseDescription(phase)} after ${elapsed}. Set up a credential manager or SSH key, then retry.`,
         detail
       };
     case "stash_reapply_failed":
       return {
         ...base,
-        message: `Pull stopped during ${pullPhaseDescription(phase)} after ${elapsed}. PwrGit could not reapply the saved local changes; the stash was kept. See Logs for details.`,
+        message: `Pull stopped during ${pullPhaseDescription(phase)} after ${elapsed}. Your local changes could not be reapplied and are kept in the stash.`,
         detail
       };
     case "pull_rollback_failed":
       return {
         ...base,
-        message: `Pull stopped during ${pullPhaseDescription(phase)} after ${elapsed}, and PwrGit could not fully restore the original checkout. Inspect the worktree and stash before retrying. See Logs for details.`,
+        message: `Pull stopped during ${pullPhaseDescription(phase)} after ${elapsed}, and the checkout could not be fully restored. Check the worktree and stash before retrying.`,
         detail
       };
     default:
       return {
         ...base,
-        message: `Pull failed during ${pullPhaseDescription(phase)} after ${elapsed}. See Logs for Git details, then retry.`,
+        message: `Pull failed during ${pullPhaseDescription(phase)} after ${elapsed}. See Logs, then retry.`,
         detail
       };
   }
@@ -1872,7 +1872,7 @@ export function registerRemoteHandlers(
         return err({
           kind: "remote",
           code: "pull_failed",
-          message: `Pull failed during ${pullPhaseDescription(currentPhase)} after ${formatPullDuration(Date.now() - startedAt)}. See Logs for details, then retry.`,
+          message: `Pull failed during ${pullPhaseDescription(currentPhase)} after ${formatPullDuration(Date.now() - startedAt)}. See Logs, then retry.`,
           detail: activity.recentOutput()
         });
       }

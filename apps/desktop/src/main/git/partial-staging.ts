@@ -283,7 +283,7 @@ export function partialDiffCapability(
       available: false,
       reason: "new_file",
       message:
-        "A new file has no index entry yet to apply part of a patch against, so PwrGit moves it whole."
+        "New files are staged whole."
     };
   }
   if (statuses.includes("D") || parsed.newHeader === "/dev/null") {
@@ -291,7 +291,7 @@ export function partialDiffCapability(
       available: false,
       reason: "deleted_file",
       message:
-        "A deletion is one change to the whole path, so PwrGit moves it whole."
+        "Deletions are staged whole."
     };
   }
   if (parsed.binary) {
@@ -299,7 +299,7 @@ export function partialDiffCapability(
       available: false,
       reason: "binary",
       message:
-        "Binary content has no lines to split, so it moves as a whole file."
+        "Binary files are staged whole."
     };
   }
   if (parsed.gitlink) {
@@ -307,7 +307,7 @@ export function partialDiffCapability(
       available: false,
       reason: "gitlink",
       message:
-        "A submodule pointer is a single value, so it moves as a whole entry."
+        "Submodule changes are staged whole."
     };
   }
   if (!utf8Valid) {
@@ -315,14 +315,14 @@ export function partialDiffCapability(
       available: false,
       reason: "non_utf8",
       message:
-        "This file is not UTF-8, so it moves as a whole file to keep its exact bytes."
+        "Files that are not UTF-8 are staged whole."
     };
   }
   if (parsed.unsupported) {
     return {
       available: false,
       reason: "unsupported_patch",
-      message: "Git produced a patch shape that is not safe to split."
+      message: "This patch can’t be split."
     };
   }
   if (parsed.hunks.length === 0) {
@@ -331,19 +331,19 @@ export function partialDiffCapability(
           available: false,
           reason: "mode_only",
           message:
-            "A mode change carries no content, so it moves as a whole file."
+            "Mode changes are staged whole."
         }
       : {
           available: false,
           reason: "no_changes",
-          message: "There are no textual hunks to select."
+          message: "No text changes to select."
         };
   }
   if (parsed.oldHeader === null || parsed.newHeader === null) {
     return {
       available: false,
       reason: "unsupported_patch",
-      message: "Git produced a patch shape that is not safe to split."
+      message: "This patch can’t be split."
     };
   }
   return { available: true };

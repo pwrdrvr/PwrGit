@@ -150,11 +150,9 @@ describe("env-token hosts", () => {
           }}
           blocked={false}
           loading={false}
-          copied={undefined}
           names={new Map()}
           rowError={undefined}
           onWrite={() => {}}
-          onCopy={() => {}}
           listed={["gitlab.com"]}
           onAdd={async () => null}
           onSignedIn={() => {}}
@@ -198,11 +196,9 @@ describe("another account on a signed-in host", () => {
           status={status(kind, row.host)}
           blocked={false}
           loading={false}
-          copied={undefined}
           names={new Map()}
           rowError={undefined}
           onWrite={() => {}}
-          onCopy={() => {}}
           listed={[row.host]}
           onAdd={async () => null}
           onSignedIn={() => {}}
@@ -213,7 +209,7 @@ describe("another account on a signed-in host", () => {
   it("starts gh's login in add-account mode, with the browser caveat said first", async () => {
     await mount("github", signedInRow("github", "github.com"));
     await act(async () => button("Sign in another account").click());
-    expect(container.textContent).toContain("Approve it in a browser signed in to github.com as the other account.");
+    expect(container.textContent).toContain("Approve it signed in to github.com as the other account");
     await act(async () => button("Sign in with browser").click());
     expect(bridge.calls.find((call) => call.name === "forge:signInStart")?.req).toEqual({
       kind: "github",
@@ -245,7 +241,7 @@ describe("another account on a signed-in host", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       await addAs(signedInRow("github", "github.com"), "octo-bot");
-      expect(container.textContent).toContain("gh made it the active account, so PwrGit now reads github.com as octo-bot.");
+      expect(container.textContent).toContain("It’s now the active gh account, so PwrGit reads github.com as octo-bot.");
       // The plain success line goes after 8s; this one carries an action.
       await act(async () => vi.advanceTimersByTime(60_000));
       expect(button("Keep reading as octo-dev")).toBeDefined();
@@ -259,7 +255,7 @@ describe("another account on a signed-in host", () => {
   it("does not call a re-approval of the same account an added one", async () => {
     await addAs(signedInRow("github", "github.com"), "octo-dev");
     const line = container.querySelector(".forge-door__added");
-    expect(line?.textContent).toContain("github.com is still signed in as octo-dev");
+    expect(line?.textContent).toContain("Still signed in to github.com as octo-dev");
     expect(line?.textContent).toContain("private window");
     expect(line?.textContent).not.toContain("Signed in octo-dev");
     expect(line?.classList.contains("forge-door__added--same")).toBe(true);

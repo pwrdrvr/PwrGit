@@ -163,8 +163,8 @@ export class PullWatchdog {
       code,
       message:
         code === "pull_stalled"
-          ? `PwrGit stopped the Git process during ${phase} after ${elapsed} because it produced no output for ${idle}. Check the network, credentials, and Git LFS, then retry. See Logs for details.`
-          : `PwrGit stopped the Git process during ${phase} after ${elapsed} because ${this.options.operationName ?? "Pull"} exceeded the ${formatPullDuration(this.operationTimeoutMs)} operation limit. Check the network and Git LFS, then retry. See Logs for details.`,
+          ? `Stopped during ${phase} after ${elapsed}: no output from Git for ${idle}. Check the network, credentials and Git LFS, then retry.`
+          : `Stopped during ${phase} after ${elapsed}: ${this.options.operationName ?? "Pull"} passed its ${formatPullDuration(this.operationTimeoutMs)} limit. Check the network and Git LFS, then retry.`,
       cause: snapshot
     };
     this.stopped = true;

@@ -109,7 +109,7 @@ describe("bulk sync termination property", () => {
       expect(settled).toBe(true);
       const summary = await operation;
       expect(summary.results[0]?.remotes[0]).toMatchObject({
-        outcome: "failed", reason: "fetch_failed", message: expect.stringContaining("operation limit")
+        outcome: "failed", reason: "fetch_failed", message: expect.stringContaining("passed its")
       });
     } finally {
       clearInterval(tick);

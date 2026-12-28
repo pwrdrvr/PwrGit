@@ -30,7 +30,7 @@ export function linuxManualUpdateInstructions(tag?: string): AppManualUpdateInst
   if (process.platform !== "linux") return undefined;
   const format = linuxPackageFormat();
   if (!format) return {
-    description: "This portable or unsupported Linux build cannot update itself. Open https://github.com/pwrdrvr/PwrGit/releases, download a tar.gz for your architecture, close PwrGit, and replace the extracted directory. DEB, RPM, and pacman installations support in-app updates."
+    description: "This Linux build can’t update itself. Quit PwrGit and replace its folder with the tar.gz from https://github.com/pwrdrvr/PwrGit/releases, or install the DEB, RPM or pacman package."
   };
   // Accept only our release-tag shape before placing it in a shell command.
   const selectedTag = tag && /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag) ? tag : undefined;

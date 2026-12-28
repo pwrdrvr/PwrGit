@@ -33,7 +33,7 @@ async function checkGraphPermissions(approved: McpAgentCapability[], current: Mc
     await act(async () => { root.render(<LocalAgentsSettings />); });
     const labels = [...container.querySelectorAll(".agent-auth-permission.is-allowed b")].map(element => element.textContent);
     expect(labels).toEqual(policy.authorize(issued.token).capabilities.map(capability => MCP_AGENT_CAPABILITY_DETAILS[capability].label));
-    expect(container.textContent).toContain("Native consent ceiling");
+    expect(container.textContent).toContain("You approved");
   } finally {
     await act(async () => root.unmount()); container.remove();
     rmSync(directory, { recursive: true, force: true });
