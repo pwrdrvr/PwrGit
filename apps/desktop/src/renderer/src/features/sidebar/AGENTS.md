@@ -88,7 +88,8 @@ before changing how the Maintenance dialog tracks a run.
 ## Maintenance keeps one frame, and each footer ends with its primary
 
 `.modal.maintenance` is `height: min(720px, 82vh)` on every screen; never size
-it to content. The last footer button is the screen's primary.
+it to content. The last footer button is the screen's primary; a finished
+screen has none.
 Read [Repository maintenance
 dialog](../../../../../../../docs/guides/renderer-sidebar/maintenance.md#maintenance-keeps-one-frame-and-each-footer-ends-with-its-primary)
 before changing Maintenance layout or footers.

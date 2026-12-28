@@ -642,6 +642,21 @@ describe("BulkSyncDialog", () => {
     );
   });
 
+  it("keeps focus in the dialog when the run ends and Cancel goes", async () => {
+    const bulk = deferred<{ ok: true; value: BulkSyncSummary }>();
+    dispatch.mockImplementation((command: string) =>
+      command === "remote:bulkSync" ? bulk.promise : Promise.resolve({ ok: true, value: { cancelled: true } })
+    );
+    await act(async () => {
+      root.render(
+        <BulkSyncDialog profileId="profile-1" repos={repos} mode="soft-pull" platform="darwin" onClose={vi.fn()} />
+      );
+    });
+    expect(document.activeElement?.textContent).toContain("Cancel");
+    await act(async () => bulk.resolve({ ok: true, value: summary([safeResult, partialResult]) }));
+    expect(document.activeElement).toBe(container.querySelector('[role="dialog"]'));
+  });
+
   it("offers an estimate once three repositories and five seconds are in", async () => {
     vi.useFakeTimers({
       toFake: ["Date", "setInterval", "clearInterval"],

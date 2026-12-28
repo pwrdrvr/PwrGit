@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ghDefaultMismatch, ghDefaultNotice, type GhDefaultRepository, type IgnoreDestination, type RepositorySetup, type SetupIgnoreTest } from "@pwrgit/shared";
 import { readMovedOnAnswer, readMovedOnRemote } from "../graph/pull-choice";
 import { BusyLabel } from "../../lib/BusyLabel";
@@ -6,6 +6,7 @@ import { CloseButton } from "../../lib/CloseButton";
 import { copyText } from "../../lib/copyText";
 import { dispatch } from "../../lib/pwrgit";
 import { useModal } from "../../lib/useModal";
+import { useMounted } from "../../lib/useMounted";
 import { showErrorToast } from "../../lib/toast";
 import { currentPlatform, thisMachineNoun } from "../../lib/platform";
 
@@ -119,6 +120,12 @@ export function RepositorySetupSheet({ repo, initialPage = "hooks", onClose, pla
     return setup?.ignore.find((layer) => layer.path === testResult.source || layer.displayPath === testResult.source || (layer.destination === "gitignore" && testResult.source === ".gitignore"))?.destination ?? null;
   }, [testResult, setup]);
 
+  const mounted = useMounted();
+  /** Closing the sheet doesn't stop a write, so a late failure goes to a toast. */
+  const fail = (title: string, message: string): void => {
+    setError(message);
+    if (!mounted.current) showErrorToast({ title, message, subject: { repoId: repo.id } });
+  };
   const [ghBusy, setGhBusy] = useState(false);
   /** The fork's remote, when the user said the fork moved on from its original. */
   const movedOnRemote = readMovedOnAnswer(repo.id) === "tracked" ? readMovedOnRemote(repo.id) : null;
@@ -126,7 +133,7 @@ export function RepositorySetupSheet({ repo, initialPage = "hooks", onClose, pla
     setGhBusy(true);
     const result = await dispatch("repo:setGhDefault", { repoId: repo.id, remote });
     setGhBusy(false);
-    if (!result.ok) { setError(result.error.message); return; }
+    if (!result.ok) { fail("Set gh default failed", result.error.message); return; }
     setSetup((current) => current === null ? current : { ...current, ghDefault: result.value });
     setError(null);
   };
@@ -135,19 +142,31 @@ export function RepositorySetupSheet({ repo, initialPage = "hooks", onClose, pla
     if (exclude === undefined || saving) return;
     setSaving(true);
     const result = await dispatch("repo:saveExclude", { repoId: repo.id, previous: exclude.content, content: excludeDraft });
-    setSaving(false);
-    if (!result.ok) { setError(result.error.message); return; }
+    if (!result.ok) { setSaving(false); fail("Save ignore rules failed", result.error.message); return; }
+    // Still saving until the new rules are read: an edit made before then would be lost.
     const refreshed = await dispatch("repo:setup", { repoId: repo.id });
     if (refreshed.ok) setSetup(refreshed.value);
+    setSaving(false);
     setEditing(false);
-    setError(null);
+    setError(refreshed.ok ? null : `Rules saved, but not re-read: ${refreshed.error.message}`);
   };
 
+  /** Only the newest test may land; typing retires the one in flight. */
+  const testRun = useRef(0);
+  const changeTestPath = (path: string): void => {
+    testRun.current += 1;
+    setTestPath(path);
+    setTestBusy(false);
+    setTestResult(null);
+    setTestError(null);
+  };
   const test = async (): Promise<void> => {
     if (testPath.trim() === "") return;
+    const run = ++testRun.current;
     setTestBusy(true);
     setTestError(null);
     const result = await dispatch("repo:testIgnorePath", { repoId: repo.id, path: testPath.trim() });
+    if (run !== testRun.current) return;
     setTestBusy(false);
     if (result.ok) setTestResult(result.value);
     else { setTestResult(null); setTestError(result.error.message); }
@@ -188,10 +207,10 @@ export function RepositorySetupSheet({ repo, initialPage = "hooks", onClose, pla
             {setup !== null && page === "ignore" && <>
               <div className="repository-setup__heading"><h3>Ignore rules</h3></div>
               <p className="repository-setup__intro">Highest precedence first.</p>
-              <div className="repository-setup__tester"><label htmlFor="repository-setup-test">Test a path</label><form onSubmit={(event) => { event.preventDefault(); void test(); }}><input id="repository-setup-test" value={testPath} onChange={(event) => { setTestPath(event.target.value); setTestResult(null); }} placeholder="build/debug.log" spellCheck={false}/><button type="submit" className="modal__cancel" disabled={testBusy || testPath.trim() === ""}><BusyLabel busy={testBusy} idle="Test" working="Testing…" /></button></form>{testError !== null ? <p role="alert">{testError}</p> : <p role="status">{testResult !== null && <>{testResult.ignored ? "Ignored" : "Not ignored"}{testResult.pattern !== null && <> · <code>{testResult.source}:{testResult.line}</code> · <code>{testResult.pattern}</code></>}</>}</p>}</div>
+              <div className="repository-setup__tester"><label htmlFor="repository-setup-test">Test a path</label><form onSubmit={(event) => { event.preventDefault(); void test(); }}><input id="repository-setup-test" value={testPath} onChange={(event) => changeTestPath(event.target.value)} placeholder="build/debug.log" spellCheck={false}/><button type="submit" className="modal__cancel" disabled={testBusy || testPath.trim() === ""}><BusyLabel busy={testBusy} idle="Test" working="Testing…" /></button></form>{testError !== null ? <p role="alert">{testError}</p> : <p role="status">{testResult !== null && <>{testResult.ignored ? "Ignored" : "Not ignored"}{testResult.pattern !== null && <> · <code>{testResult.source}:{testResult.line}</code> · <code>{testResult.pattern}</code></>}</>}</p>}</div>
               {setup.ignore.map((layer, index) => <section key={layer.destination} className={`repository-setup__layer${winner === layer.destination ? " is-winning" : ""}`}>
-                <header><span className="repository-setup__ordinal">{index + 1}</span><div><strong>{layerTitle(layer.destination, platform)}</strong><code title={layer.path}>{layer.displayPath}</code></div><span className={`discovery-scope discovery-scope--${layer.destination}`}>{layer.scope}</span>{layer.destination === "exclude" ? <button type="button" onClick={() => { setEditing(!editing); setExcludeDraft(layer.content); }}>{editing ? "Cancel" : "Edit"}</button> : <button type="button" onClick={() => void openPath(layer.path)}>Open file</button>}</header>
-                {layer.destination === "exclude" && editing ? <div className="repository-setup__editor"><textarea aria-label="Edit .git/info/exclude" value={excludeDraft} onChange={(event) => setExcludeDraft(event.target.value)} spellCheck={false}/><button type="button" className="modal__create" onClick={() => void saveExclude()} disabled={saving || excludeDraft === layer.content}><BusyLabel busy={saving} idle="Save rules" working="Saving…" /></button></div> : <div className="repository-setup__lines">{layer.lines.length === 0 ? <span>No rules yet</span> : layer.lines.map((line) => <div key={line.number} className={winner === layer.destination && testResult?.line === line.number ? "is-winning" : ""}><span>{line.number}</span><code>{line.text}</code></div>)}</div>}
+                <header><span className="repository-setup__ordinal">{index + 1}</span><div><strong>{layerTitle(layer.destination, platform)}</strong><code title={layer.path}>{layer.displayPath}</code></div><span className={`discovery-scope discovery-scope--${layer.destination}`}>{layer.scope}</span>{layer.destination === "exclude" ? <button type="button" disabled={saving} onClick={() => { setEditing(!editing); setExcludeDraft(layer.content); }}>{editing ? "Cancel" : "Edit"}</button> : <button type="button" onClick={() => void openPath(layer.path)}>Open file</button>}</header>
+                {layer.destination === "exclude" && editing ? <div className="repository-setup__editor"><textarea aria-label="Edit .git/info/exclude" value={excludeDraft} readOnly={saving} onChange={(event) => setExcludeDraft(event.target.value)} spellCheck={false}/><button type="button" className="modal__create" onClick={() => void saveExclude()} disabled={saving || excludeDraft === layer.content}><BusyLabel busy={saving} idle="Save rules" working="Saving…" /></button></div> : <div className="repository-setup__lines">{layer.lines.length === 0 ? <span>No rules yet</span> : layer.lines.map((line) => <div key={line.number} className={winner === layer.destination && testResult?.line === line.number ? "is-winning" : ""}><span>{line.number}</span><code>{line.text}</code></div>)}</div>}
               </section>)}
             </>}
           </main>

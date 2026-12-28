@@ -5,6 +5,7 @@ import { dispatch } from "../../lib/pwrgit";
 import { showErrorToast, showInfoToast } from "../../lib/toast";
 import { branchNameProblem } from "../graph/branch-from-commit";
 import { useModal } from "../../lib/useModal";
+import { useMounted } from "../../lib/useMounted";
 
 export function BranchRenameDialog({
   repoId,
@@ -23,6 +24,7 @@ export function BranchRenameDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const trimmed = name.trim();
+  const mounted = useMounted();
   const problem = useMemo(
     () =>
       branchNameProblem(
@@ -61,7 +63,7 @@ export function BranchRenameDialog({
       });
       if (result.error.code === "stale_branch") {
         await onRenamed();
-        onClose();
+        if (mounted.current) onClose();
       }
       return;
     }
@@ -71,7 +73,7 @@ export function BranchRenameDialog({
       subject: { repoId }
     });
     await onRenamed();
-    onClose();
+    if (mounted.current) onClose();
   };
 
   const modalRef = useModal<HTMLDivElement>({ onClose });

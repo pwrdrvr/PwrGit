@@ -24,7 +24,8 @@ import {
   type TagStatusFilter,
   type TagStatusRow,
   type TagSummary,
-  type Worktree
+  type Worktree,
+  type StackSnapshot
 } from "@pwrgit/shared";
 import { shortWhen } from "../graph/graph-view";
 import { switchWorktreeToBranch } from "../shell/branchSwitch";
@@ -163,11 +164,19 @@ function localBranchText(branch: LocalBranchSummary): string {
   return `${branch.name} ${branch.upstream ?? ""} ${branch.subject ?? ""}`;
 }
 
+const branchesByName = new WeakMap<readonly LocalBranchSummary[], Map<string, LocalBranchSummary>>();
+
+/** Every remote row asks, so the names are indexed once per snapshot. */
 export function localBranchForRemote(
   refs: RepoRefs,
-  branch: RemoteBranchSummary
+  branch: { name: string }
 ): LocalBranchSummary | undefined {
-  return refs.branches.find((candidate) => candidate.name === branch.name);
+  let byName = branchesByName.get(refs.branches);
+  if (byName === undefined) {
+    byName = new Map(refs.branches.map((candidate) => [candidate.name, candidate]));
+    branchesByName.set(refs.branches, byName);
+  }
+  return byName.get(branch.name);
 }
 
 type BrowserBranch =
@@ -778,7 +787,7 @@ function RemoteBranchList({
                       onSelect: () => onFetchDiscovered?.(branch, "watch")
                     },
                     ...(focusedWorktree === null ||
-                    refs.branches.some((candidate) => candidate.name === branch.name)
+                    localBranchForRemote(refs, branch) !== undefined
                       ? []
                       : [
                           {
@@ -1143,8 +1152,17 @@ export function RepoRefsModal({
 }) {
   const stackNavigation = useStackNavigation();
   const { snapshot: stackSnapshot } = useStackSnapshot(stackNavigation ? repo.id : undefined, repo.profileId);
-  const trackedStacks = stackSnapshot?.readOnly === false && !stackSnapshot.busy
-    ? stackSnapshot.stacks.filter(stack => !stack.closed && stack.source === "tracked") : [];
+  const stackByBranch = useMemo(() => {
+    const byBranch = new Map<string, StackSnapshot["stacks"][number]>();
+    if (stackSnapshot?.readOnly !== false || stackSnapshot.busy) return byBranch;
+    for (const stack of stackSnapshot.stacks) {
+      if (stack.closed || stack.source !== "tracked") continue;
+      for (const layer of stack.layers) {
+        if (!byBranch.has(layer.branch)) byBranch.set(layer.branch, stack);
+      }
+    }
+    return byBranch;
+  }, [stackSnapshot]);
   const tip = useViewportTooltip();
   const [tab, setTab] = useState<RefsTab>(initialTab);
   const [status, setStatus] = useState<BranchStatusFilter>(initialStatus);
@@ -1497,6 +1515,7 @@ export function RepoRefsModal({
       ...(trackingRef === undefined ? {} : { trackingRef }),
       onRevealWorktree
     });
+    if (!mounted.current) return;
     setSwitching(null);
     if (outcome === "revealed") {
       onClose();
@@ -2020,7 +2039,9 @@ export function RepoRefsModal({
     } else {
       await onRefresh();
     }
+    // A second click may have set it since; that one settles its own.
     setPinOverride((current) => {
+      if (current[branch.name] !== next) return current;
       const { [branch.name]: _settled, ...rest } = current;
       return rest;
     });
@@ -2335,7 +2356,7 @@ export function RepoRefsModal({
                   );
                 }
                 const branch = item.branch;
-                const stack = trackedStacks.find(candidate => candidate.layers.some(layer => layer.branch === branch.name));
+                const stack = stackByBranch.get(branch.name);
                 const holderId = holderIdOf(branch);
                 const checkedOut = holderId !== null;
                 const holder =
@@ -2621,7 +2642,7 @@ export function RepoRefsModal({
                                 onSelect: () => void fetchDiscoveredBranch(branch, "watch")
                               },
                               ...(focusedWorktree === null ||
-                              refs.branches.some((candidate) => candidate.name === branch.name)
+                              localBranchForRemote(refs, branch) !== undefined
                                 ? []
                                 : [
                                     {

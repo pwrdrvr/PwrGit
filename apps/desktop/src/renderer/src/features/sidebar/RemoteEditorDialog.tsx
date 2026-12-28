@@ -2,7 +2,9 @@ import { useState } from "react";
 import type { RemoteSummary, Repo } from "@pwrgit/shared";
 import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
+import { showErrorToast } from "../../lib/toast";
 import { useModal } from "../../lib/useModal";
+import { useMounted } from "../../lib/useMounted";
 
 export function RemoteEditorDialog({
   repo,
@@ -23,6 +25,7 @@ export function RemoteEditorDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const editing = remote !== undefined;
+  const mounted = useMounted();
 
   const save = async (): Promise<void> => {
     setBusy(true);
@@ -43,11 +46,20 @@ export function RemoteEditorDialog({
         });
     setBusy(false);
     if (!result.ok) {
-      setError(result.error.message.split("\n")[0]);
+      const message = result.error.message.split("\n")[0];
+      setError(message);
+      if (!mounted.current) {
+        showErrorToast({
+          title: editing ? "Edit remote failed" : "Add remote failed",
+          message,
+          detail: result.error.message,
+          subject: { repoId: repo.id }
+        });
+      }
       return;
     }
     onSaved();
-    onClose();
+    if (mounted.current) onClose();
   };
 
   const modalRef = useModal<HTMLDivElement>({ onClose });

@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type {
   RemoteSummary,
   RemoteTagAction,
@@ -15,6 +15,7 @@ import {
   type ToastSubject
 } from "../../lib/toast";
 import { CopyTarget } from "../shell/CopyTarget";
+import { useFocusKept } from "../../lib/useFocusKept";
 import { useModal } from "../../lib/useModal";
 import { DialogHead } from "../../lib/DialogHead";
 
@@ -53,7 +54,12 @@ export function TagRemoteDialog({
   const [busy, setBusy] = useState<"review" | "apply" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  /** Only the newest review may land; a changed pick retires the one in flight. */
+  const reviewRun = useRef(0);
+
   const edit = (): void => {
+    reviewRun.current += 1;
+    setBusy(null);
     setPlan(null);
     setResult(null);
     setError(null);
@@ -61,6 +67,7 @@ export function TagRemoteDialog({
 
   const review = async (): Promise<void> => {
     if (remote === "" || busy !== null) return;
+    const run = ++reviewRun.current;
     setBusy("review");
     setError(null);
     const reviewed = await dispatch("tag:planRemote", {
@@ -69,6 +76,7 @@ export function TagRemoteDialog({
       remote,
       action
     });
+    if (run !== reviewRun.current) return;
     setBusy(null);
     if (!reviewed.ok) {
       setError(reviewed.error.message.split("\n")[0]);
@@ -118,6 +126,7 @@ export function TagRemoteDialog({
   const actionable = plan !== null && plan.status !== "equal";
   const titleId = useId();
   const modalRef = useModal<HTMLDivElement>({ onClose });
+  useFocusKept(modalRef, result !== null ? "done" : plan !== null ? "plan" : "pick");
 
   return (
     <div className="overlay-backdrop refs-push-backdrop" onClick={onClose}>
@@ -225,7 +234,7 @@ export function TagRemoteDialog({
           )}
           {plan !== null && result === null && (
             <>
-              <button className="modal__cancel" onClick={edit}>
+              <button className="modal__cancel" disabled={busy !== null} onClick={edit}>
                 Edit
               </button>
               <button

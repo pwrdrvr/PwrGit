@@ -770,7 +770,8 @@ export function MaintenanceDialog({
       (!running && !results.has(repo.id)) ||
       (branchScan ? weight(repo.id) > 0 : weight(repo.id) >= GC_QUIET_BYTES)).sort((a, b) =>
         weight(b.id) - weight(a.id)) : repos;
-    const quietRepos = branchScan || collecting || sharing ? repos.filter((repo) => !proposingRepos.some((shown) => shown.id === repo.id) && results.has(repo.id)) : [];
+    const proposed = new Set(proposingRepos.map((repo) => repo.id));
+    const quietRepos = branchScan || collecting || sharing ? repos.filter((repo) => !proposed.has(repo.id) && results.has(repo.id)) : [];
     const quietWithKept = quietRepos.filter((repo) => (results.get(repo.id)?.kept?.length ?? 0) > 0).length;
     const deletedCount = branchReceipt?.results.flatMap((row) => row.branches ?? []).filter((branch) => branch.deleted).length ?? 0;
     const collectedBefore = gcReceipt?.results.reduce((sum, row) => sum + (row.beforeBytes ?? 0), 0) ?? 0;

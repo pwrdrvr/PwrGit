@@ -283,7 +283,8 @@ export function PruneWorktreesPanel({
     // A failed sweep still ends in review, so the rail must leave "scanning".
     if (stage.kind === "review") onCandidateCount?.(candidates.length);
   }, [stage.kind, candidates.length, onCandidateCount]);
-  const protectedCandidates = remaining.filter((candidate) => !candidates.includes(candidate));
+  const offered = new Set(candidates);
+  const protectedCandidates = remaining.filter((candidate) => !offered.has(candidate));
   const protectedCount = protectedCandidates.length;
   const unreadableCount = protectedCandidates.filter((candidate) => candidate.activityComplete !== true ||
     !Number.isFinite(Date.parse(candidate.lastTouchedAt ?? "")) ||

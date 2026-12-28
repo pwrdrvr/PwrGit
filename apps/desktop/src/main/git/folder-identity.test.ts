@@ -250,7 +250,7 @@ describe("identity by folder, pure rules", () => {
     expect(findRootOverlaps(["/Users/rowan/Workshop"], others, false)).toEqual([]);
     const [inside] = findRootOverlaps(["/Users/rowan/Work/oss"], others, false);
     expect(rootOverlapMessage(inside!)).toBe(
-      "/Users/rowan/Work/oss is inside /Users/rowan/Work, a folder of “Work”. A repository can belong to one profile, and its Git identity to one email."
+      "/Users/rowan/Work/oss is inside /Users/rowan/Work, a folder of “Work”. A folder can belong to one profile."
     );
   });
 });

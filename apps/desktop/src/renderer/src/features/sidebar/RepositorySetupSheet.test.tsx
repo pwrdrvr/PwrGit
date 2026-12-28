@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ok, type RepositorySetup } from "@pwrgit/shared";
+import { err, ok, type RepositorySetup } from "@pwrgit/shared";
 const mocks = vi.hoisted(() => ({ dispatch: vi.fn() }));
 vi.mock("../../lib/pwrgit", () => mocks);
 import { RepositorySetupSheet } from "./RepositorySetupSheet";
@@ -53,6 +53,23 @@ describe("RepositorySetupSheet ignore layers", () => {
   ])("titles the global excludes layer for %s as %s", async (platform, title) => {
     await act(async () => root.render(<RepositorySetupSheet repo={{ id: "r1", name: "repo", path: "/repo" }} initialPage="ignore" onClose={vi.fn()} platform={platform} />));
     expect(layerTitles()).toEqual(["Team rules", "This clone", title]);
+  });
+
+  it("says so when saved rules can't be read back", async () => {
+    await act(async () => root.render(<RepositorySetupSheet repo={{ id: "r1", name: "repo", path: "/repo" }} initialPage="ignore" onClose={vi.fn()} />));
+    const click = (label: string) => act(async () =>
+      [...container.querySelectorAll("button")].find((button) => button.textContent?.startsWith(label))!.click());
+    await click("Edit");
+    const editor = container.querySelector("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor, "*.log");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    mocks.dispatch.mockImplementation(async (name: string) => name === "repo:setup"
+      ? err({ kind: "git", code: "failed", message: "Repository is busy" } as never)
+      : ok(null));
+    await click("Save rules");
+    expect(container.textContent).toContain("Rules saved, but not re-read: Repository is busy");
   });
 });
 

@@ -1305,3 +1305,31 @@ describe("remote branch discovery and per-remote fetch", () => {
     expect(container.textContent).toContain("Checked origin · no unfetched branches");
   });
 });
+
+describe("pinning from the browser", () => {
+  it("shows the second of two quick clicks while the first is still saving", async () => {
+    const branch = {
+      name: "topic", fullName: "refs/heads/topic", head: "a".repeat(40), checkedOutWorktreeIds: [], pinned: false
+    } as unknown as RepoRefs["branches"][number];
+    const saves: (() => void)[] = [];
+    const answer = dispatchMock.getMockImplementation()!;
+    dispatchMock.mockImplementation((channel: string, request?: { name?: string }) =>
+      channel === "branch:setPin"
+        ? new Promise((resolve) => saves.push(() => resolve(ok(null))))
+        : answer(channel, request));
+    await open(repo, { ...refs, branches: [branch] });
+    const star = (): HTMLButtonElement => dialog().querySelector<HTMLButtonElement>("button.pin")!;
+    const label = (): string | null => star().getAttribute("aria-label");
+    const unpinned = label();
+    await act(async () => star().click());
+    const pinned = label();
+    expect(pinned).not.toBe(unpinned);
+    await act(async () => star().click());
+    expect(label()).toBe(unpinned);
+    // The snapshot now says pinned; the newer click still stands.
+    await act(async () => saves[0]!());
+    await open(repo, { ...refs, branches: [{ ...branch, pinned: true }] });
+    expect(label()).toBe(unpinned);
+    await act(async () => saves[1]!());
+  });
+});

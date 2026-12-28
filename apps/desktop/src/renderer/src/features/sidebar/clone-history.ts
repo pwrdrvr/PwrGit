@@ -99,7 +99,7 @@ export function cloneHistoryChoice(
   } else if (!source.local && source.protocol === "cli") {
     const product = forgeProductFor(source.host);
     if (product !== null && !product.cliCloneTakesGitOptions) {
-      unavailable = `Needs SSH or HTTPS.`;
+      unavailable = "Needs SSH or HTTPS.";
     }
   }
   const local = source.local ? ` ${CLONE_HISTORY_LOCAL_NOTE}` : "";

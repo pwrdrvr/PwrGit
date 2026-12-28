@@ -274,9 +274,17 @@ export function SparseCheckoutDialog({
     };
   }, [canonical.cones, goal, status?.sparseIndexSupported, useSparseIndex]);
 
+  // A changed pick retires the review in flight: it answers the old picks.
+  const planRun = useRef(0);
+  useEffect(() => {
+    planRun.current += 1;
+    setBusy((current) => (current === "plan" ? null : current));
+  }, [currentAction]);
+
   const runPlan = useCallback(async () => {
     if (busy !== null) return;
     const session = sessionRef.current;
+    const run = ++planRun.current;
     setBusy("plan");
     setError(null);
     setErrorCode(null);
@@ -284,7 +292,7 @@ export function SparseCheckoutDialog({
       worktreeId: worktree.id,
       action: currentAction()
     });
-    if (!mounted.current || sessionRef.current !== session) return;
+    if (!mounted.current || sessionRef.current !== session || planRun.current !== run) return;
     setBusy(null);
     if (!res.ok) {
       setError(res.error.message);
@@ -765,7 +773,7 @@ export function SparseCheckoutDialog({
                     onChange={(e) => setConfirmIgnored(e.target.checked)}
                   />
                   <span>
-                    Delete these ignored files
+                    Delete ignored files in the removed folders
                   </span>
                 </label>
               )}

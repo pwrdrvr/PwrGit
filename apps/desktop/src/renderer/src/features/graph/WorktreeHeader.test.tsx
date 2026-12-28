@@ -3579,7 +3579,7 @@ describe("WorktreeHeader offers a fork when this account cannot push", () => {
       (button) => button.getAttribute("aria-label") === "Push"
     )!;
     await act(async () => push.click());
-    const dialog = document.querySelector(".fork-checkout-dialog");
+    const dialog = document.querySelector(".fork-tracking-dialog");
     expect(dialog).not.toBeNull();
     expect(dialog?.textContent).toContain("Permission to desktop/dugite.git denied");
   });
@@ -3603,7 +3603,7 @@ describe("WorktreeHeader offers a fork when this account cannot push", () => {
       (button) => button.getAttribute("aria-label") === "Push"
     )!;
     await act(async () => push.click());
-    expect(document.querySelector(".fork-checkout-dialog")).toBeNull();
+    expect(document.querySelector(".fork-checkout-dialog, .fork-tracking-dialog")).toBeNull();
   });
 
   it("keeps fork checkout available after denied Push on someone else's read-only fork", async () => {

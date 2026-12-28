@@ -1,9 +1,10 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import type {
   PushRefPlan,
   PushRefResult,
   Repo,
-  RepoRefs
+  RepoRefs,
+  Result
 } from "@pwrgit/shared";
 import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
@@ -12,7 +13,10 @@ import {
   type BranchPickerOption
 } from "../shell/BranchRefPicker";
 import { CopyTarget } from "../shell/CopyTarget";
+import { showErrorToast } from "../../lib/toast";
+import { useFocusKept } from "../../lib/useFocusKept";
 import { useModal } from "../../lib/useModal";
+import { useMounted } from "../../lib/useMounted";
 import { DialogHead } from "../../lib/DialogHead";
 import { RemoteActivityCard } from "../remote/RemoteActivityCard";
 import { liveActivityView } from "../remote/remote-activity";
@@ -107,13 +111,20 @@ export function PushRefsDialog({
   );
   const now = useSecondsClock(activity !== null);
 
+  const mounted = useMounted();
+  /** Only the newest review may land; a changed pick retires the one in flight. */
+  const reviewRun = useRef(0);
+
   const resetReview = (): void => {
+    reviewRun.current += 1;
+    setBusy(null);
     setPlans(null);
     setResults(null);
     setError(null);
   };
 
   const review = async (): Promise<void> => {
+    const run = ++reviewRun.current;
     setBusy("plan");
     setError(null);
     setResults(null);
@@ -125,9 +136,25 @@ export function PushRefsDialog({
         branch: destinationBranch.trim()
       }))
     });
+    if (run !== reviewRun.current) return;
     setBusy(null);
     if (result.ok) setPlans(result.value);
     else setError(result.error.message.split("\n")[0]);
+  };
+
+  /** Closing the dialog doesn't stop the push, so its failure goes to a toast. */
+  const reportFailure = (result: Result<PushRefResult[]>): void => {
+    const failed = result.ok ? result.value.filter((entry) => entry.outcome === "failed") : [];
+    if (result.ok && failed.length === 0) return;
+    const detail = result.ok
+      ? failed.map((entry) => `${entry.destinationRemote}/${entry.destinationBranch}: ${entry.message ?? "failed"}`).join("\n")
+      : result.error.message;
+    showErrorToast({
+      title: "Push failed",
+      message: detail.split("\n")[0],
+      detail,
+      subject: { repoId: repo.id }
+    });
   };
 
   const push = async (): Promise<void> => {
@@ -141,6 +168,7 @@ export function PushRefsDialog({
       plans: actionablePlans
     });
     setBusy(null);
+    if (!mounted.current) reportFailure(result);
     if (!result.ok) {
       setError(result.error.message.split("\n")[0]);
       return;
@@ -156,6 +184,7 @@ export function PushRefsDialog({
 
   const titleId = useId();
   const modalRef = useModal<HTMLDivElement>({ onClose });
+  useFocusKept(modalRef, results !== null ? "done" : plans !== null ? "plan" : "pick");
 
   return (
     <div className="overlay-backdrop refs-push-backdrop" onClick={onClose}>

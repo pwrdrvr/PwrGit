@@ -24,6 +24,7 @@ import { CloseButton } from "../../lib/CloseButton";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { readMovedOnAnswer, readPullChoice } from "../graph/pull-choice";
 import { displayPath } from "../../lib/platform";
+import { useFocusKept } from "../../lib/useFocusKept";
 import { useModal } from "../../lib/useModal";
 import {
   hoverTooltip,
@@ -826,6 +827,7 @@ export function BulkSyncDialog({
         canMinimize ? () => switchView("toast") : running ? undefined : onClose
       }
       after={tip.tooltipNode}
+      step={running}
     >
           <div className="bulk-sync__head">
             <h2>{title}</h2>
@@ -998,6 +1000,7 @@ function ModalSurface({
   onEscape,
   onBackdrop,
   after,
+  step,
   children
 }: {
   label: string;
@@ -1006,9 +1009,12 @@ function ModalSurface({
   onEscape: () => void;
   onBackdrop: (() => void) | undefined;
   after: ReactNode;
+  /** Changes when a button that may hold focus goes. */
+  step: unknown;
   children: ReactNode;
 }) {
   const modalRef = useModal<HTMLElement>({ onClose: onEscape });
+  useFocusKept(modalRef, step);
   return (
     <div className="overlay-backdrop bulk-sync-backdrop" onClick={onBackdrop}>
       <section

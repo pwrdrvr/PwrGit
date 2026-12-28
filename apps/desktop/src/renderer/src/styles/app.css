@@ -7111,7 +7111,7 @@ button.clone-from__card:hover:not(:disabled),
   min-height: 0;
   overflow-y: auto;
 }
-.maintenance > .modal__actions { flex: 0 0 auto; }
+.maintenance > .modal__actions { flex: 0 0 auto; align-items: center; }
 .maintenance__tabs {
   flex: 0 0 auto;
   display: flex;
@@ -14788,13 +14788,15 @@ body.is-col-resizing {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
   scroll-margin: 4px;
-}.commit-align__head {
+}
+.commit-align__head {
   display: block;
   color: var(--text-muted);
   font: 600 9.5px/1.2 var(--font-sans);
   letter-spacing: 0.04em;
   text-transform: uppercase;
-}.pull-divergence__signal,
+}
+.pull-divergence__signal,
 .pull-divergence__warning {
   margin-top: 12px;
   padding: 9px 10px;
@@ -14979,7 +14981,7 @@ body.is-col-resizing {
   scroll-margin: 4px;
 }
 @media (max-width: 560px) {
-    .pull-divergence__options section {
+  .pull-divergence__options section {
     align-items: flex-start;
     flex-direction: column;
   }
@@ -23272,6 +23274,7 @@ button.consolidate__choice {
   padding: 4px;
 }
 .prune__protection p { margin: 8px 0 0; line-height: 1.45; }
+.prune__protection p + .prune__protection-controls { margin-top: 10px; }
 
 .prune__panel {
   flex: 1;

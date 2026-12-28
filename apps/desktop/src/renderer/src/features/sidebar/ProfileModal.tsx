@@ -18,7 +18,9 @@ import { currentPlatform } from "../../lib/platform";
 import { SettingsSegmented } from "../settings/SettingsLayout";
 import { PlusGlyph } from "../../lib/PlusGlyph";
 import { dispatch } from "../../lib/pwrgit";
+import { showErrorToast } from "../../lib/toast";
 import { useModal } from "../../lib/useModal";
+import { useMounted } from "../../lib/useMounted";
 import { DialogHead } from "../../lib/DialogHead";
 import {
   hoverTooltip,
@@ -91,6 +93,19 @@ export function ProfileModal({
   const [avatar, setAvatar] = useState<ProfileAvatar | undefined>(profile?.avatar);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const mounted = useMounted();
+  /** Closing the dialog doesn't stop a save, so a late failure goes to a toast. */
+  const fail = (message: string): void => {
+    setBusy(false);
+    setError(message);
+    if (!mounted.current) {
+      showErrorToast({ title: mode === "create" ? "Create profile failed" : "Save profile failed", message });
+    }
+  };
+  const finish = (): void => {
+    setBusy(false);
+    if (mounted.current) onClose();
+  };
 
   const addFolders = async (): Promise<void> => {
     const picked = await pickDirectories();
@@ -196,9 +211,8 @@ export function ProfileModal({
       if (forgeScope === "selected") req.forgeHosts = selectedForgeHosts;
       if (avatar !== undefined) req.avatar = avatar;
       const msg = await onCreate(req);
-      setBusy(false);
-      if (msg === null) onClose();
-      else setError(msg);
+      if (msg === null) finish();
+      else fail(msg);
       return;
     }
 
@@ -218,17 +232,12 @@ export function ProfileModal({
       avatar: avatar ?? null
     });
     if (msg !== null) {
-      setBusy(false);
-      setError(msg);
+      fail(msg);
       return;
     }
     const rootsError = rootsChanged ? await onSetRoots(id, roots) : null;
-    setBusy(false);
-    if (rootsError !== null) {
-      setError(rootsError);
-      return;
-    }
-    onClose();
+    if (rootsError !== null) fail(rootsError);
+    else finish();
   };
 
   const titleId = useId();

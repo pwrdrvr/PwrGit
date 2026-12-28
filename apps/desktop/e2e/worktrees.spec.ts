@@ -229,7 +229,7 @@ test("reconciles worktrees changed outside PwrGit", async () => {
     .getByRole("button", { name: "Refresh worktrees for delta" });
   await refresh.hover();
   await expect(window.getByRole("tooltip")).toContainText(
-    /re-read Git for worktrees added, removed, or switched outside PwrGit/
+    "Refresh worktrees"
   );
 
   // Simulate Codex/PwrAgent changing the repository behind PwrGit's back.

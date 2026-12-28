@@ -124,7 +124,10 @@ describe("TagRemoteDialog", () => {
     const push = Array.from(container.querySelectorAll("button")).find(
       (button) => button.textContent === "Push tag"
     )!;
+    push.focus();
     await act(async () => push.click());
+    // Push goes with the footer; focus must not fall behind the dialog.
+    expect(document.activeElement).toBe(container.querySelector('[role="dialog"]'));
     expect(dispatchMock).toHaveBeenNthCalledWith(2, "tag:applyRemote", {
       repoId: "repo-1",
       plan: pushPlan

@@ -4,6 +4,7 @@ import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
 import { showErrorToast, showInfoToast } from "../../lib/toast";
 import { useModal } from "../../lib/useModal";
+import { useMounted } from "../../lib/useMounted";
 
 /** Long enough that resolution doesn't fire on every keystroke of a pasted id. */
 const RESOLVE_DEBOUNCE_MS = 250;
@@ -34,15 +35,7 @@ export function CreateTagDialog({
   /** Only the newest resolution may write state; typing outruns git. */
   const generation = useRef(0);
   /** In-flight resolutions outlive a dismissal; they must not write state. */
-  const mounted = useRef(true);
-  /** Latest close, so the one-shot key listener never calls a stale closure. */
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const mounted = useMounted();
 
   const target = targetCommit.trim();
 
@@ -81,7 +74,7 @@ export function CreateTagDialog({
       );
     }, RESOLVE_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [repoId, target]);
+  }, [mounted, repoId, target]);
 
   const valid =
     name.trim() !== "" &&
@@ -117,7 +110,7 @@ export function CreateTagDialog({
       subject: { repoId }
     });
     onCreated(result.value);
-    onClose();
+    if (mounted.current) onClose();
   };
 
   const modalRef = useModal<HTMLDivElement>({ onClose });
