@@ -45,7 +45,7 @@ function PullConflictCheck({ worktreeId, onRefresh }: {
       const count = review.paths.length;
       const choice = await chooseDialog({
         title: "Saved changes already in history",
-        message: `Pull hit conflicts restoring saved changes already in commit ${review.includedCommit.slice(0, 8)}. These files still match Git’s conflict output.`,
+        message: `Commit ${review.includedCommit.slice(0, 8)} already contains the saved changes. Reapplying the pull stash reproduces these conflicts exactly.`,
         facts: review.paths,
         choices: [{
           id: "restore",
