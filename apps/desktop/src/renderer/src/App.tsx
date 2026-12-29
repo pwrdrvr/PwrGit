@@ -63,7 +63,6 @@ import { unansweredSteps, type WizardStep } from "./features/onboarding/steps";
 import { forgeProductState } from "./features/settings/ForgeProductSection";
 import { useForgeStatuses } from "./features/settings/useForgeStatuses";
 import { CloneRepoDialog } from "./features/sidebar/CloneRepoDialog";
-import { ForkRepoDialog } from "./features/sidebar/ForkRepoDialog";
 import { forkPrepareRequest, prepareForkDialog } from "./features/sidebar/fork-prepare";
 import { ForkCheckoutDialog } from "./features/sidebar/ForkCheckoutDialog";
 import { routeBranch } from "./features/sidebar/fork-checkout-dialog";
@@ -171,6 +170,7 @@ export function App() {
       seed: CloneRepository | null;
       checkout: Repo | null;
       prepared: ForkDialogPrepared | undefined;
+      Dialog: typeof import("./features/sidebar/ForkRepoDialog").ForkRepoDialog;
     } | null
   >(null);
   /** Fork… was pressed and its first frame is on its way: the repository it
@@ -216,15 +216,27 @@ export function App() {
     const stopWatching = subscribeModals(() => {
       if (isModalOpen() && forkPressRef.current === press) cancelForkOpen();
     });
-    const prepared = await prepareForkDialog(
-      forkPrepareRequest(activeProfile.id, seed, checkout)
-    );
-    window.clearTimeout(grace);
-    window.removeEventListener("keydown", onKey);
-    stopWatching();
-    if (forkPressRef.current !== press) return;
-    setForkPreparing(null);
-    setForkOpen({ seed, checkout, prepared });
+    try {
+      // Keep the cancellation guards active during both the forge request and
+      // the first load of the dialog's chunk.
+      const [prepared, { ForkRepoDialog: Dialog }] = await Promise.all([
+        prepareForkDialog(forkPrepareRequest(activeProfile.id, seed, checkout)),
+        import("./features/sidebar/ForkRepoDialog")
+      ]);
+      if (forkPressRef.current !== press) return;
+      setForkOpen({ seed, checkout, prepared, Dialog });
+    } catch (error) {
+      if (forkPressRef.current !== press) return;
+      showErrorToast({
+        title: "Couldn’t open Fork",
+        message: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      window.clearTimeout(grace);
+      window.removeEventListener("keydown", onKey);
+      stopWatching();
+      if (forkPressRef.current === press) setForkPreparing(null);
+    }
   };
   /** The repository whose checkout is being re-pointed at a fork, raised from
    *  the sidebar's read-only mark. Held here rather than in the row so the
@@ -1744,7 +1756,7 @@ export function App() {
       )}
 
       {forkOpen !== null && activeProfile !== null && (
-        <ForkRepoDialog
+        <forkOpen.Dialog
           profile={activeProfile}
           {...(forkOpen.seed === null ? {} : { initialSource: forkOpen.seed })}
           {...inPlaceFor(forkOpen.checkout)}
