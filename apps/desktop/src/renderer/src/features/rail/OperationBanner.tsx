@@ -1,9 +1,10 @@
 import { useState } from "react";
 import type { GitOperation, OperationState } from "@pwrgit/shared";
 import { BusyLabel } from "../../lib/BusyLabel";
+import { useMounted } from "../../lib/useMounted";
 import { dispatch } from "../../lib/pwrgit";
 import { showErrorToast, showInfoToast } from "../../lib/toast";
-import { confirmDialog } from "../shell/dialogs";
+import { chooseDialog, confirmDialog } from "../shell/dialogs";
 import {
   hoverTooltip,
   useViewportTooltip
@@ -22,6 +23,57 @@ function noun(operation: GitOperation): string {
 
 function conflictsLabel(count: number): string {
   return `${count} conflicted path${count === 1 ? "" : "s"}`;
+}
+
+function PullConflictCheck({ worktreeId, onRefresh }: {
+  worktreeId: string;
+  onRefresh: () => void;
+}) {
+  const [busy, setBusy] = useState<"check" | "restore" | null>(null);
+  const active = useMounted();
+
+  const check = async () => {
+    setBusy("check");
+    try {
+      const result = await dispatch("operation:checkPullStash", { worktreeId });
+      if (!active.current) return;
+      if (!result.ok) {
+        showErrorToast({ title: "Couldn’t verify pull conflicts", message: result.error.message, subject: { worktreeId } });
+        return;
+      }
+      const review = result.value;
+      const count = review.paths.length;
+      const choice = await chooseDialog({
+        title: "Saved changes already in history",
+        message: `Pull hit conflicts restoring saved changes already in commit ${review.includedCommit.slice(0, 8)}. These files still match Git’s conflict output.`,
+        facts: review.paths,
+        choices: [{
+          id: "restore",
+          label: `Restore ${count} ${count === 1 ? "file" : "files"} from HEAD`,
+          detail: `Use the versions at ${review.head.slice(0, 8)} and keep stash ${review.stash.slice(0, 8)}.`
+        }]
+      });
+      if (!active.current || choice !== "restore") return;
+      setBusy("restore");
+      const restored = await dispatch("operation:restorePullStashConflicts", { worktreeId, review });
+      if (active.current) onRefresh();
+      if (!restored.ok) {
+        showErrorToast({ title: "Couldn’t restore files", message: restored.error.message, subject: { worktreeId } });
+      } else {
+        showInfoToast({ title: "Pull conflicts resolved", message: "Recovery copy kept in Stashes.", subject: { worktreeId } });
+      }
+    } finally {
+      if (active.current) setBusy(null);
+    }
+  };
+
+  return (
+    <div className="op-banner__actions">
+      <button className="op-banner__continue" disabled={busy !== null} onClick={() => void check()}>
+        <BusyLabel busy={busy !== null} idle="Check pull stash…" working={busy === "restore" ? "Restoring…" : "Checking…"} />
+      </button>
+    </div>
+  );
 }
 
 export function OperationBanner({
@@ -138,13 +190,15 @@ export function OperationBanner({
 
       <p className="op-banner__hint">
         {operation === null
-          ? "No operation is in progress. Resolve each file, then stage it."
+          ? "Resolve and stage each file, or check whether Pull reapplied changes already in history."
           : blocked
             ? "Resolve each file, then stage it."
             : "Everything is staged."}
       </p>
 
-      {operation !== null && (
+      {operation === null ? (
+        <PullConflictCheck key={worktreeId} worktreeId={worktreeId} onRefresh={onRefresh} />
+      ) : (
         <div className="op-banner__actions">
           <button
             className="op-banner__abort"

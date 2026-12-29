@@ -2632,7 +2632,7 @@ describe("remote handlers", () => {
         const error = {
           kind: "remote" as const,
           code: "unmerged_index",
-          message: "Resolve the conflicts in Changes and stage the files before pulling again."
+          message: "Resolve the conflicts in Changes and stage the files. If Pull left them, choose Check pull stash."
         };
         vi.mocked(pullFastForward).mockResolvedValueOnce(err(error));
         const bus = new CommandBus();

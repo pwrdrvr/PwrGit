@@ -3882,7 +3882,7 @@ export async function pullFastForward(
     return err({
       kind: "remote",
       code: "unmerged_index",
-      message: "Resolve the conflicts in Changes and stage the files before pulling again."
+      message: "Resolve the conflicts in Changes and stage the files. If Pull left them, choose Check pull stash."
     });
   }
   const dirty = status.value.stdout.trim() !== "";
