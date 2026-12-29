@@ -155,6 +155,7 @@ const MIRROR_REFUSALS: Record<MirrorRefusal, (remote: string) => string> = {
 export const PULL_REFRESH_WAIT_LIMIT_MS = 2 * 60_000;
 
 const APP_AUTHORED_PULL_CODES = new Set([
+  "unmerged_index",
   "fork_sync_stale",
   "pull_stale",
   "fork_source_missing",
