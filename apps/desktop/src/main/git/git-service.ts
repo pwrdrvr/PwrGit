@@ -3885,7 +3885,8 @@ export async function pullFastForward(
       message: "Resolve the conflicts in Changes and stage the files. If Pull left them, choose Check pull stash."
     });
   }
-  const dirty = status.value.stdout.trim() !== "";
+  // Porcelain v2 can report metadata such as "# stash 1" on a clean tree.
+  const dirty = /(?:^|\n)[12?] /.test(status.value.stdout);
 
   let stashed = false;
   let stashSha: string | undefined;

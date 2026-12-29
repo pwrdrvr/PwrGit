@@ -71,6 +71,22 @@ async function fixture(conflict = false) {
 }
 
 describe("Pull owns its recovery stash across linked worktrees", () => {
+  it("ignores stash headers when a nested worktree is the only untracked path", async () => {
+    const { local } = await fixture();
+    await git(local, "stash", "push", "-u", "-m", "unrelated");
+    await git(local, "config", "status.showStash", "true");
+    await git(local, "worktree", "add", "--detach", "nested");
+    const before = await git(local, "stash", "list", "--format=%H");
+    const commands: string[][] = [];
+    const result = await pullFastForward((args, cwd, options) => {
+      if (args[0] === "stash") commands.push(args);
+      return systemGit(args, cwd, options);
+    }, local);
+    expect(commands).toEqual([]);
+    expect(result).toMatchObject({ ok: true, value: { stashed: false, fastForwarded: true } });
+    expect(await git(local, "stash", "list", "--format=%H")).toBe(before);
+  });
+
   it.each(["upstream", "ref"] as const)("stops the %s retry before auto-stash while Git reports unmerged entries", async (kind) => {
     const { local } = await fixture(true);
     const target: FastForwardTarget = kind === "upstream" ? { kind } : {
