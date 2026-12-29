@@ -390,6 +390,25 @@ describe("OnboardingWizard", () => {
     expect(text()).toContain("1 repository and 2 worktrees in 1 folder.");
   });
 
+  it("Done reports a scan still running, not zero repositories", async () => {
+    let saved!: (error: string | null) => void;
+    await mount({
+      pickDirectories: vi.fn(async () => ["/code"]),
+      onSetRoots: vi.fn(() => new Promise<string | null>((resolve) => (saved = resolve)))
+    });
+    await toStep3();
+    const radios = [...container.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+    await act(async () => radios[1]!.click());
+    await click("Continue");
+    await click("Continue");
+    await click("Continue");
+    expect(text()).toContain("Setup complete");
+    expect(text()).toContain("Scanning 1 folder…");
+    expect(text()).not.toContain("0 repositories");
+    await act(async () => saved(null));
+    expect(text()).toContain("/code is ready");
+  });
+
   it("does not count ~/code2 in ~/code", async () => {
     const repo = { id: "r1", path: "/Users/dana/code2/api", worktrees: [] } as unknown as Repo;
     await mount({

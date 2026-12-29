@@ -378,7 +378,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
                     })}
               />
             ) : (
-              <DoneStep roots={roots} repos={repos} />
+              <DoneStep roots={roots} repos={repos} scanning={scanning} />
             ))}
           {step === "done" && <StepError message={finishError} />}
         </div>
@@ -769,15 +769,18 @@ function NoRepositoriesDone(props: {
   );
 }
 
-function DoneStep(props: { roots: string[]; repos: Repo[] }) {
-  const { roots, repos } = props;
+function DoneStep(props: { roots: string[]; repos: Repo[]; scanning: boolean }) {
+  const { roots, repos, scanning } = props;
+  const folders = `${roots.length} ${roots.length === 1 ? "folder" : "folders"}`;
   const worktrees = repos.reduce((n, r) => n + r.worktrees.length, 0);
   return (
     <div>
       <div className="onboarding-wizard__head">
         <h1 className="onboarding-wizard__title">Setup complete</h1>
         <p className="onboarding-wizard__sub">
-          {`${repos.length} ${repos.length === 1 ? "repository" : "repositories"} and ${worktrees} ${worktrees === 1 ? "worktree" : "worktrees"} in ${roots.length} ${roots.length === 1 ? "folder" : "folders"}.`}
+          {scanning
+            ? `Scanning ${folders}…`
+            : `${repos.length} ${repos.length === 1 ? "repository" : "repositories"} and ${worktrees} ${worktrees === 1 ? "worktree" : "worktrees"} in ${folders}.`}
         </p>
       </div>
     </div>
