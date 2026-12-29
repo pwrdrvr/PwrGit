@@ -66,7 +66,7 @@ export function ProfileChip({
         <span className="profile-chip__text">
           <span className="profile-chip__name">{activeProfile.name}</span>
           <span className="profile-chip__email">
-            {activeProfile.email !== "" ? activeProfile.email : "no commit email set"}
+            {activeProfile.email !== "" ? activeProfile.email : "No commit email"}
           </span>
         </span>
         <span
@@ -107,7 +107,7 @@ export function ProfileChip({
                 <span className="profile-chip__text">
                   <span className="profile-menu__name">{p.name}</span>
                   <span className="profile-chip__email">
-                    {p.email !== "" ? p.email : "—"}
+                    {p.email !== "" ? p.email : "No commit email"}
                   </span>
                 </span>
                 {isActive && (
@@ -169,10 +169,6 @@ export function ProfileChip({
             </span>
             New profile…
           </button>
-          <div className="profile-menu__sep" role="separator" />
-          <div className="profile-menu__hint">
-            Same GitHub identity · theme, commit email &amp; org per profile
-          </div>
         </div>
       )}
     </div>

@@ -68,7 +68,7 @@ export function NewWorktreeModal({
           autoFocus
           value={branch}
           onChange={(e) => setBranch(e.target.value)}
-          placeholder="branch name"
+          placeholder="Branch name"
           onKeyDown={(e) => {
             // Escape is the dialog's, via useModal.
             if (e.key === "Enter") void submit();
@@ -86,7 +86,9 @@ export function NewWorktreeModal({
         {startPoint !== undefined && (
           <div className="modal__hint">Starting from {startPoint}</div>
         )}
-        {error !== null && <div className="modal__error">{error}</div>}
+        <div className="modal__error modal__error--line" role="alert">
+          {error}
+        </div>
         <div className="modal__actions">
           <button className="modal__cancel" onClick={onClose}>
             Cancel
@@ -96,7 +98,7 @@ export function NewWorktreeModal({
             disabled={busy || branch.trim() === ""}
             onClick={() => void submit()}
           >
-            <BusyLabel busy={busy} idle="Create" working="Creating…" />
+            <BusyLabel busy={busy} idle="Create worktree" working="Creating…" />
           </button>
         </div>
       </div>

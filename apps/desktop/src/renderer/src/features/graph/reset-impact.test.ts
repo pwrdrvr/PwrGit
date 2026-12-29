@@ -196,7 +196,7 @@ describe("targetNote", () => {
   });
 
   it("does not describe an identical branch as a divergence", () => {
-    expect(targetNote(0, 0)).toBe("Already identical to this branch.");
+    expect(targetNote(0, 0)).toBe("Same as this branch.");
   });
 });
 
@@ -289,7 +289,7 @@ describe("fork-aware ranking and fetch coverage", () => {
 
   it("keeps the one-remote sentence and the bare fetch when there is no fork", () => {
     expect(fetchCoverage(targets({}), NOW)).toEqual({
-      text: "Last fetched moments ago — the reset uses that snapshot, not the live remote.",
+      text: "Last fetched moments ago.",
       stale: false,
       fetchLabel: "Fetch now",
       remotes: undefined
@@ -319,7 +319,7 @@ describe("fork-aware ranking and fetch coverage", () => {
         NOW
       )
     ).toEqual({
-      text: "Last fetched 4m ago from origin and upstream — the reset uses that snapshot, not the live remotes.",
+      text: "Last fetched 4m ago from origin and upstream.",
       stale: false,
       fetchLabel: "Fetch now",
       remotes: ["origin", "upstream"]
@@ -350,11 +350,9 @@ describe("fork-aware ranking and fetch coverage", () => {
     const source = fork(0, 10, { pushBack });
     expect(forkPushPlan(source, "refs/remotes/origin/main")).toBeNull();
     expect(forkPushPlan(source, source.ref)).toBe(pushBack);
-    expect(pushNote(pushBack, source, "main")).toBe(
-      "After the reset, push main to origin/main: the same 10 commits, no force needed."
-    );
-    expect(pushNote({ ...pushBack, overwrites: 1 }, source, "main")).toBe(
-      "origin/main has 1 commit that upstream/main doesn't, and pushing removes it from origin. The lease refuses the push if origin/main has moved off 999999999999."
+    expect(pushNote(pushBack, source)).toBe("Adds 10 commits.");
+    expect(pushNote({ ...pushBack, overwrites: 1 }, source)).toBe(
+      "Removes 1 commit that upstream/main doesn’t have."
     );
   });
 });

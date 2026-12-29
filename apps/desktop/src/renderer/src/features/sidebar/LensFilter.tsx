@@ -67,7 +67,7 @@ const ICONS: Record<Lens, ReactNode> = {
 /** What each lens answers, for the tooltip — an icon needs its noun spelled out. */
 const DESCRIPTION: Record<Lens, string> = {
   Focused: "Current, pinned, viewed, changed, or committed in the last 30 days",
-  Pinned: "Pinned repos — drag to arrange",
+  Pinned: "Pinned repos",
   Behind: "Repos with a worktree behind its upstream",
   Stale: "Repos with worktrees safe to prune",
   All: "Every indexed repo"
@@ -191,7 +191,8 @@ export function LensFilter({
           and this count is already in the active tab's own accessible name
           ("Pinned (14)"), so exposing it a second time would both break the
           role structure and read the same number twice. */}
-      {activeCount > 0 && (
+      {/* Always here and always three digits wide: a count that comes, goes or
+          grows must not move the chips. */}
         <span
           className="lens-filter__count"
           aria-hidden="true"
@@ -202,9 +203,8 @@ export function LensFilter({
               : `${activeCount}`
           )}
         >
-          {formatLensCount(activeCount)}
+          {activeCount > 0 && formatLensCount(activeCount)}
         </span>
-      )}
       {tip.tooltipNode}
     </div>
   );

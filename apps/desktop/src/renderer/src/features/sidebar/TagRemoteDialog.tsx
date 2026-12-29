@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import type {
   RemoteSummary,
   RemoteTagAction,
@@ -15,7 +15,9 @@ import {
   type ToastSubject
 } from "../../lib/toast";
 import { CopyTarget } from "../shell/CopyTarget";
+import { useFocusKept } from "../../lib/useFocusKept";
 import { useModal } from "../../lib/useModal";
+import { DialogHead } from "../../lib/DialogHead";
 
 const shortObject = (value: string | undefined): string =>
   value === undefined ? "absent" : value.slice(0, 12);
@@ -52,7 +54,12 @@ export function TagRemoteDialog({
   const [busy, setBusy] = useState<"review" | "apply" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  /** Only the newest review may land; a changed pick retires the one in flight. */
+  const reviewRun = useRef(0);
+
   const edit = (): void => {
+    reviewRun.current += 1;
+    setBusy(null);
     setPlan(null);
     setResult(null);
     setError(null);
@@ -60,6 +67,7 @@ export function TagRemoteDialog({
 
   const review = async (): Promise<void> => {
     if (remote === "" || busy !== null) return;
+    const run = ++reviewRun.current;
     setBusy("review");
     setError(null);
     const reviewed = await dispatch("tag:planRemote", {
@@ -68,6 +76,7 @@ export function TagRemoteDialog({
       remote,
       action
     });
+    if (run !== reviewRun.current) return;
     setBusy(null);
     if (!reviewed.ok) {
       setError(reviewed.error.message.split("\n")[0]);
@@ -115,7 +124,9 @@ export function TagRemoteDialog({
   };
 
   const actionable = plan !== null && plan.status !== "equal";
+  const titleId = useId();
   const modalRef = useModal<HTMLDivElement>({ onClose });
+  useFocusKept(modalRef, result !== null ? "done" : plan !== null ? "plan" : "pick");
 
   return (
     <div className="overlay-backdrop refs-push-backdrop" onClick={onClose}>
@@ -123,12 +134,15 @@ export function TagRemoteDialog({
         ref={modalRef}
         aria-modal="true"
         tabIndex={-1}
-        className="modal refs-tag-dialog"
+        className="modal modal--framed refs-tag-dialog refs-tag-remote"
         role="dialog"
-        aria-label={`Manage remote tag ${tag.name}`}
+        aria-labelledby={titleId}
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="modal__title">Remote tag · {tag.name}</div>
+        <DialogHead titleId={titleId} onClose={onClose}>
+          Push or delete {tag.name}
+        </DialogHead>
+        <div className="modal__body">
         {plan === null && result === null && (
           <>
             <label className="refs-field">
@@ -162,10 +176,6 @@ export function TagRemoteDialog({
                 ))}
               </select>
             </label>
-            <div className="modal__hint">
-              Review fetches this exact tag from the selected remote. PwrGit never
-              overwrites a remote tag; deletion is a separate leased action.
-            </div>
           </>
         )}
 
@@ -192,13 +202,6 @@ export function TagRemoteDialog({
                   a tooltip would only repeat the line under the pointer. */}
               <small>Push endpoint {plan.pushUrl}</small>
             </div>
-            <div className="refs-plan__hint">
-              {plan.status === "create"
-                ? "The remote tag was absent at review. Creation uses a lease that requires it to remain absent."
-                : plan.status === "equal"
-                  ? "The remote already stores this exact tag object. Nothing will be pushed."
-                  : "Deletion uses a lease requiring the remote tag to remain exactly the object shown above."}
-            </div>
           </div>
         )}
 
@@ -213,10 +216,12 @@ export function TagRemoteDialog({
           </div>
         )}
 
-        {error !== null && <div className="modal__error">{error}</div>}
+        </div>
+        {error !== null && <div className="modal__error" role="alert">{error}</div>}
+        {result === null && (
         <div className="modal__actions">
           <button className="modal__cancel" onClick={onClose}>
-            {result === null ? "Cancel" : "Close"}
+            Cancel
           </button>
           {plan === null && result === null && (
             <button
@@ -224,12 +229,12 @@ export function TagRemoteDialog({
               disabled={remote === "" || busy !== null}
               onClick={() => void review()}
             >
-              <BusyLabel busy={busy === "review"} idle="Review action" working="Reading remote…" />
+              <BusyLabel busy={busy === "review"} idle="Review" working="Reading remote…" />
             </button>
           )}
           {plan !== null && result === null && (
             <>
-              <button className="modal__cancel" onClick={edit}>
+              <button className="modal__cancel" disabled={busy !== null} onClick={edit}>
                 Edit
               </button>
               <button
@@ -237,17 +242,22 @@ export function TagRemoteDialog({
                 disabled={!actionable || busy !== null}
                 onClick={() => void apply()}
               >
-                {busy === "apply"
-                  ? "Applying…"
-                  : plan.status === "equal"
-                    ? "Already pushed"
-                    : plan.action === "delete"
-                      ? "Delete remote tag"
-                      : "Push tag"}
+                <BusyLabel
+                  busy={busy === "apply"}
+                  idle={
+                    plan.status === "equal"
+                      ? "Already pushed"
+                      : plan.action === "delete"
+                        ? "Delete remote tag"
+                        : "Push tag"
+                  }
+                  working={plan.action === "delete" ? "Deleting…" : "Pushing…"}
+                />
               </button>
             </>
           )}
         </div>
+        )}
       </div>
     </div>
   );

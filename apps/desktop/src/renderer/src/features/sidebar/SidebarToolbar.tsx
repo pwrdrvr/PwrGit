@@ -121,13 +121,13 @@ export function syncFace(input: {
   const where = recent ? repositories(count) : "every repository";
   const lines = [
     input.verb === "pull"
-      ? `Fetch ${where}, then fast-forward only clean, safely tracked branches.`
+      ? `Fetch ${where}, then fast-forward clean branches.`
       : recent
         ? `Fetch watched and active branches in ${where}.`
-        : `Fetch and prune stale remote-tracking references in ${where}. Local branches are kept.`
+        : `Fetch and prune ${where}.`
   ];
   if (recent) {
-    lines.push(`Includes repositories with watched branches, the current repository and any you opened or committed to in the last ${RECENT_DAYS} days.`);
+    lines.push(`Recent: watched, current, or used in the last ${RECENT_DAYS} days.`);
   }
   const every = fetchIntervalPhrase(input.interval);
   if (every !== null) {
@@ -135,7 +135,7 @@ export function syncFace(input: {
       `${input.verb === "pull" ? "Pulling" : "Fetching"} automatically ${every}.`
     );
   }
-  if (input.busy) lines.push("Running now — click to open.");
+  if (input.busy) lines.push("Running now.");
   else if (input.lastAuto !== undefined) lines.push(input.lastAuto);
   const word = recent ? "recent" : "all";
   const face =
@@ -360,7 +360,7 @@ export function SidebarToolbar({
         toggles.push({
           type: "item",
           label: "Check tags after sync",
-          hint: "At most hourly. Never changes a tag.",
+          hint: "At most hourly",
           checked: tagCheckAfterSync,
           keepOpen: true,
           onSelect: () => onToggleTagCheck?.(!tagCheckAfterSync)
@@ -415,7 +415,7 @@ export function SidebarToolbar({
   });
   const maintenanceTooltip = hoverTooltip(
     tip,
-    "Repository maintenance… — collect Git garbage, prune finished worktrees, and review leftover local branches"
+    "Repository maintenance"
   );
 
   return (
@@ -487,7 +487,7 @@ export function SidebarToolbar({
           disabled={syncDisabled}
           {...hoverTooltip(
             tip,
-            "Fetch or pull, all or recent — and run it automatically"
+            "Sync options"
           )}
           onClick={(event) => {
             const rect = (
@@ -601,8 +601,7 @@ export function SyncRunCard({
   }`;
   const footer = [
     auto ? `Automatic${every === null ? "" : ` · ${every}`}` : "Started by you",
-    remaining === null ? null : formatRemaining(remaining),
-    "Click to open"
+    remaining === null ? null : formatRemaining(remaining)
   ].filter((part) => part !== null);
   return (
     <span className="sync-run-card">

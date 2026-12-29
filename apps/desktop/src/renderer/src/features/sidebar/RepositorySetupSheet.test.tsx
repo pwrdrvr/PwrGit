@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ok, type RepositorySetup } from "@pwrgit/shared";
+import { err, ok, type RepositorySetup } from "@pwrgit/shared";
 const mocks = vi.hoisted(() => ({ dispatch: vi.fn() }));
 vi.mock("../../lib/pwrgit", () => mocks);
 import { RepositorySetupSheet } from "./RepositorySetupSheet";
@@ -54,6 +54,23 @@ describe("RepositorySetupSheet ignore layers", () => {
     await act(async () => root.render(<RepositorySetupSheet repo={{ id: "r1", name: "repo", path: "/repo" }} initialPage="ignore" onClose={vi.fn()} platform={platform} />));
     expect(layerTitles()).toEqual(["Team rules", "This clone", title]);
   });
+
+  it("says so when saved rules can't be read back", async () => {
+    await act(async () => root.render(<RepositorySetupSheet repo={{ id: "r1", name: "repo", path: "/repo" }} initialPage="ignore" onClose={vi.fn()} />));
+    const click = (label: string) => act(async () =>
+      [...container.querySelectorAll("button")].find((button) => button.textContent?.startsWith(label))!.click());
+    await click("Edit");
+    const editor = container.querySelector("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor, "*.log");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    mocks.dispatch.mockImplementation(async (name: string) => name === "repo:setup"
+      ? err({ kind: "git", code: "failed", message: "Repository is busy" } as never)
+      : ok(null));
+    await click("Save rules");
+    expect(container.textContent).toContain("Rules saved, but not re-read: Repository is busy");
+  });
 });
 
 describe("RepositorySetupSheet GitHub CLI page", () => {
@@ -96,7 +113,7 @@ describe("RepositorySetupSheet GitHub CLI actions", () => {
     window.localStorage.setItem("pwrgit.forkMovedOn.r1", "tracked");
     mocks.dispatch.mockImplementation(async (name: string) => name === "repo:setup" ? ok(setToOriginal) : ok(null));
     await act(async () => root.render(<RepositorySetupSheet repo={{ id: "r1", name: "disktree", path: "/repo" }} initialPage="gh" onClose={vi.fn()} />));
-    expect(container.querySelector(".repository-setup__warning strong")?.textContent).toBe("gh still targets the repository this fork moved on from");
+    expect(container.querySelector(".repository-setup__warning strong")?.textContent).toBe("gh still targets the original repository");
     expect(container.querySelector(".repository-setup__fix code")?.textContent).toBe("gh repo set-default pwrdrvr/PwrDisk");
   });
 });

@@ -54,11 +54,10 @@ test("Try pull all fast-forwards safe repos and leaves dirty work untouched", as
   await expect(window.getByRole("menu", { name: "Sync options" })).toHaveCount(0);
 
   const dialog = window.getByRole("dialog", {
-    name: "Try to pull all safely"
+    name: "Pull all repositories"
   });
-  await expect(dialog).toContainText("PwrGit never stashes");
   await expect(dialog).toContainText("1 worktree updated", { timeout: 20_000 });
-  await expect(dialog).toContainText("1 safely skipped");
+  await expect(dialog).toContainText("1 skipped");
   await expect(dialog).toContainText("dirty");
   await expect(dialog).toContainText("uncommitted changes");
   await expect(dialog.getByRole("button", { name: "Close" })).toBeVisible();

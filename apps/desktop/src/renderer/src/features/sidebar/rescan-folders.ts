@@ -25,7 +25,7 @@ export function rescanFoldersToast(
     return {
       ...base,
       title: "No new repositories",
-      message: `Looked through ${folders(rootCount)}. Everything there is already listed.`
+      message: `Checked ${folders(rootCount)}.`
     };
   }
   if (added.length === 1) {

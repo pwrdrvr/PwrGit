@@ -56,7 +56,7 @@ test.beforeAll(async () => {
   page = await app.firstWindow();
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.waitForFunction(() => "toolbarFit" in window);
-  await page.evaluate(() => window.toolbarFit.ready);
+  await page.evaluate(() => window.toolbarFit.loadFonts());
 });
 
 test.afterAll(async () => {

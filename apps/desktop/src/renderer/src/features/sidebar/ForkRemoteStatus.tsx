@@ -61,18 +61,18 @@ export function ForkRemoteStatus({ repo, refs, focusedWorktree, onRefresh }: {
         if (outcome?.status === "resolved") {
           setIdentity(outcome.identity);
           setMessage(outcome.identity?.parent === undefined
-            ? "The forge reports that origin is not a fork."
+            ? "Origin is not a fork."
             : "Fork relationship refreshed.");
         } else {
           setMessage(outcome?.status === "signed_out"
-            ? "Sign in in Settings → Forges, then re-check origin."
+            ? "Sign in under Settings → Forges, then check again."
             : outcome?.status === "host_disabled"
-              ? `${outcome.hostname} is switched off in Settings → Forges.`
-              : "Could not determine the fork relationship. Check Settings → Forges or Logs, then re-check origin.");
+              ? `${outcome.hostname} is off in Settings → Forges.`
+              : "Couldn’t check whether origin is a fork.");
         }
       }
     } catch {
-      setMessage("Could not re-check origin. See Logs.");
+      setMessage("Couldn’t check origin.");
     } finally {
       pending.current = false;
       setBusy(false);
@@ -83,10 +83,8 @@ export function ForkRemoteStatus({ repo, refs, focusedWorktree, onRefresh }: {
     <div>
       <strong>{currentIdentity?.parent === undefined ? "Fork relationship" : `Fork of ${currentIdentity.parent.nameWithOwner}`}</strong>
       {offer !== null
-        ? <p>{offer.branch} pulls from and pushes to the original instead of your fork, {currentIdentity?.nameWithOwner ?? "origin"}.</p>
-        : <p>{currentIdentity?.parent === undefined
-          ? "Re-check origin to recognize an existing fork, including one set up outside PwrGit."
-          : route?.lead ?? `${currentIdentity.nameWithOwner} is recognized as a fork.`}</p>}
+        ? <p>{offer.branch} pulls from and pushes to the original, not your fork.</p>
+        : currentIdentity?.parent !== undefined && route !== null && <p>{route.lead}</p>}
       {message !== null && <p role="status">{message}</p>}
     </div>
     <div className="refs-remote-card__actions">
@@ -100,7 +98,7 @@ export function ForkRemoteStatus({ repo, refs, focusedWorktree, onRefresh }: {
       onRepaired={(done) => {
         setReviewing(false);
         if (offer !== null) setRepaired(`${offer.branch}:${offer.upstream}`);
-        setMessage(`${done.branch} now pulls from and pushes to ${done.target.nameWithOwner}. Its commits and files are unchanged.`);
+        setMessage(`${done.branch} now pulls from and pushes to ${done.target.nameWithOwner}.`);
         void onRefresh();
       }} />}
   </section>;
@@ -149,7 +147,7 @@ export function remotesRoute(
   };
   if (followsOriginal) {
     return {
-      lead: `${branch.name} pulls from and pushes to the original instead of your fork, ${forkSlug}.`,
+      lead: `${branch.name} pulls from and pushes to the original, not your fork.`,
       strip: {
         branch: branch.name,
         label: `${branch.name} pulls from and pushes to ${parentSlug}. ${forkSlug} is not used.`,
@@ -169,7 +167,7 @@ export function remotesRoute(
     originalRemote.previewBranches.some((row) => row.name === branch.name));
   const toOriginal: RouteArrow[] = syncs ? [{ verb: "sync", tone: "ghost" }] : [];
   return {
-    lead: `${branch.name} pulls from and pushes to your fork.${syncs ? " Sync in the Pull menu brings in the original's new work." : ""}`,
+    lead: `${branch.name} pulls from and pushes to your fork.`,
     strip: {
       branch: branch.name,
       label: `${branch.name} pulls from and pushes to ${forkSlug}.${syncs ? ` Sync in the Pull menu brings in ${parentSlug}.` : ""}`,

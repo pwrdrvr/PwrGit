@@ -230,26 +230,18 @@ describe("reset to remote — choosing a target", () => {
 
     expect(cards()).toEqual([{ name: "Another fetched branch…", checked: true }]);
     expect(container.querySelector(".branch-picker")).not.toBeNull();
-    expect(text()).toContain("has not fetched in this session");
+    expect(text()).toContain("Not fetched in this session");
   });
 });
 
 describe("reset to remote — reset modes", () => {
-  it("states soft, hard, untracked, and commit-reachability effects precisely", async () => {
+  it("states what soft and hard do to tracked and untracked files", async () => {
     await open();
     const markup = container.innerHTML;
 
-    expect(markup).toContain("without changing the index or working tree");
-    expect(markup).toContain("discards tracked staged and unstaged changes");
-    expect(markup).toContain(
-      "Untracked and ignored files are normally left alone"
-    );
-    expect(markup).toContain("obstructs a tracked path");
-    expect(markup).toContain("This does not run git clean");
-    expect(markup).toContain(
-      "Any local commits that are not reachable from that target"
-    );
-    expect(markup).toContain("reflog may retain them temporarily");
+    expect(markup).toContain("Your files and staged changes stay");
+    expect(markup).toContain("overwrites tracked files, losing uncommitted changes");
+    expect(markup).toContain("Untracked files stay unless one is in the way");
   });
 
   it("carries the destructive choice through to the button", async () => {
@@ -357,7 +349,7 @@ describe("reset to remote — reviewing the loss", () => {
       container.querySelector<HTMLButtonElement>(".modal__create")?.disabled
     ).toBe(false);
     expect(text()).toContain(
-      "already on the target under a different object name"
+      "on the target under new hashes"
     );
   });
 
@@ -379,7 +371,7 @@ describe("reset to remote — reviewing the loss", () => {
     );
     await review("hard");
 
-    expect(ledger().at(-1)).toContain("working-tree changes discarded");
+    expect(ledger().at(-1)).toContain("uncommitted changes lost");
     const confirm =
       container.querySelector<HTMLButtonElement>(".modal__create");
     expect(confirm?.disabled).toBe(true);
@@ -410,10 +402,10 @@ describe("reset to remote — reviewing the loss", () => {
 
     expect(container.querySelector(".reset-remote__ack")).toBeNull();
     expect(text()).toContain(
-      "The 1 commit leaving the branch keeps its changes in your working tree"
+      "changes from the 1 commit leaving the branch stay in your working tree"
     );
     // The working-tree cell is a hard-reset fact; soft leaves the tree alone.
-    expect(ledger().some((cell) => cell.includes("working-tree"))).toBe(false);
+    expect(ledger().some((cell) => cell.includes("uncommitted"))).toBe(false);
   });
 });
 
@@ -549,7 +541,7 @@ describe("reset to remote — a fork and its source", () => {
     // Still choosable, but drawn as the no-op it is — and never called
     // "Upstream" beside a remote that is literally named upstream.
     expect(same?.className).toContain("is-identical");
-    expect(same?.textContent).toContain("already identical to main");
+    expect(same?.textContent).toContain("same as main");
     expect(same?.textContent).toContain("Tracking");
     expect(text()).not.toContain("Upstream");
   });
@@ -593,7 +585,7 @@ describe("reset to remote — a fork and its source", () => {
 
     expect(pushBox()?.checked).toBe(false);
     expect(text()).toContain("Force-push origin/main to match");
-    expect(text()).toContain("origin/main has 2 commits that upstream/main doesn't");
+    expect(text()).toContain("Removes 2 commits that upstream/main doesn’t have");
     expect(button()?.textContent).toBe("Review soft reset");
 
     await click(pushBox());
@@ -679,7 +671,7 @@ describe("reset to remote — a fork and its source", () => {
 
     expect(showErrorToast).toHaveBeenCalledWith(
       expect.objectContaining({
-        title: "Soft reset complete — push refused",
+        title: "Soft reset complete, push refused",
         message: expect.stringContaining("origin/main is unchanged")
       })
     );
@@ -747,18 +739,18 @@ describe("reset to remote — a fork and its source", () => {
     expect(showErrorToast).not.toHaveBeenCalled();
     expect(showInfoToast).toHaveBeenCalledWith(
       expect.objectContaining({
-        title: "Soft reset complete — push needs SSH",
+        title: "Soft reset complete, push needs SSH",
         message: expect.stringContaining("origin/main was not pushed yet.")
       })
     );
-    expect(text()).toContain("Try this remote with SSH?");
+    expect(text()).toContain("Use SSH for origin?");
     expect(text()).toContain(recovery.sshUrl);
 
     // Dismissing SSH recovery closes the reset dialog.
-    const notNow = [...container.querySelectorAll("button")].find(
-      (b) => b.textContent === "Not now"
+    const cancel = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "Cancel"
     );
-    await click(notNow);
+    await click(cancel);
     expect(onClose).toHaveBeenCalledOnce();
   });
 
@@ -807,7 +799,7 @@ describe("reset to remote — a fork and its source", () => {
 
     expect(showErrorToast).toHaveBeenCalledWith(
       expect.objectContaining({
-        title: "Soft reset complete — push failed",
+        title: "Soft reset complete, push failed",
         message: expect.stringContaining(
           "terminal prompts disabled. origin/main is unchanged."
         )
@@ -858,16 +850,16 @@ describe("reset to remote — a fork and its source", () => {
       operation: "fetch",
       remotes: ["origin", "upstream"]
     });
-    expect(text()).toContain("Try this remote with SSH?");
+    expect(text()).toContain("Use SSH for origin?");
     expect(onClose).not.toHaveBeenCalled();
 
     // Closing SSH recovery returns to the reset dialog rather than closing it.
-    const notNow = [...container.querySelectorAll("button")].find(
-      (b) => b.textContent === "Not now"
+    const cancel = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "Cancel"
     );
-    await click(notNow);
+    await click(cancel);
     expect(onClose).not.toHaveBeenCalled();
-    expect(text()).toContain("Reset main to a fetched remote branch");
+    expect(text()).toContain("Reset main");
   });
 
   // A soft reset keeps a leaving commit's changes locally, but the forced

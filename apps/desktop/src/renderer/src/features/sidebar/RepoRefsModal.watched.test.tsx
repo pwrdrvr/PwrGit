@@ -286,7 +286,7 @@ describe("Watch on local rows", () => {
   it("uses the source head on both sides of a renamed fetch mapping", async () => {
     await show("branches");
     const items = await openMenu("Actions for mapped");
-    expect(items).toContain("Watch origin/release/tipIts upstream stays as it is");
+    expect(items).toContain("Watch origin/release/tip");
     await choose("Watch origin/release/tip");
     expect(trackingCalls()).toEqual([
       { repoId: "repo-1", remote: "origin", branch: "release/tip", tracked: true }
@@ -297,7 +297,7 @@ describe("Watch on local rows", () => {
   it("watches a local branch's upstream from its menu and leaves the upstream alone", async () => {
     await show("branches");
     const items = await openMenu("Actions for main");
-    expect(items).toContain("Watch origin/mainIts upstream stays as it is");
+    expect(items).toContain("Watch origin/main");
     await choose("Watch origin/main");
     expect(trackingCalls()).toEqual([
       { repoId: "repo-1", remote: "origin", branch: "main", tracked: true }
@@ -387,7 +387,7 @@ describe("Watched tab", () => {
     await act(async () => resolve(ok({ changed: true })));
     await settle();
     expect(hasDocs()).toBe(false);
-    expect(dialog().textContent).toContain("3 watched · fetched with every sync");
+    expect(dialog().textContent).toContain("3 watched");
   });
 
   it("says how to watch one when the list is empty, and Browse goes to Branches", async () => {

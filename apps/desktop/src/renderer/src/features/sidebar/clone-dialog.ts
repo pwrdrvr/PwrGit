@@ -379,7 +379,7 @@ export function unverifiedCloneRepository(
     name: exact.nameWithOwner.slice(slash + 1),
     owner: exact.nameWithOwner.slice(0, slash),
     nameWithOwner: exact.nameWithOwner,
-    description: "Not verified — clone with SSH or HTTPS",
+    description: "Not verified. Clone with SSH or HTTPS.",
     visibility: "unknown",
     host: exact.host,
     hostname: exact.hostname,

@@ -285,7 +285,7 @@ describe("SparseCheckoutDialog", () => {
     await flush();
 
     // Large checkout callout appears with cheap evidence.
-    expect(container.textContent).toContain("Large checkout detected");
+    expect(container.textContent).toContain("Large checkout");
     expect(container.textContent).toContain("805,290 indexed entries");
 
     // Add a deep cone path manually.
@@ -424,9 +424,9 @@ describe("SparseCheckoutDialog", () => {
     });
     await flush();
 
-    expect(container.textContent).toContain("Legacy non-cone rules active");
+    expect(container.textContent).toContain("Selecting folders replaces them");
     expect(container.textContent).toContain("!docs/private/*");
-    expect(container.textContent).toContain("Restore full checkout");
+    expect(container.textContent).toContain("Full checkout");
 
     const reviewBtn = [...container.querySelectorAll("button")].find(
       (b) => b.textContent === "Review change"
@@ -532,7 +532,7 @@ describe("SparseCheckoutDialog", () => {
       reviewBtn.click();
     });
     await flush();
-    expect(container.textContent).toContain("What to expect");
+    expect(container.textContent).toContain("Full checkout → Selected folders");
 
     // Switch dialog to wt-2 without unmounting.
     const wt2 = { ...baseWorktree, id: "wt-2", branch: "feature/two", path: "/repos/second-wt" };
@@ -560,6 +560,6 @@ describe("SparseCheckoutDialog", () => {
 
     expect(container.textContent).toContain("wt2-folder");
     expect(container.textContent).not.toContain("stale-wt1-folder");
-    expect(container.textContent).not.toContain("What to expect");
+    expect(container.textContent).not.toContain("Full checkout → Selected folders");
   });
 });

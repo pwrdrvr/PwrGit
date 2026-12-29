@@ -41,8 +41,9 @@ jumped between tabs). A screen's content goes in a scrolling body
 (`.maintenance__body`, `.prune__setup`, `.prune__rows`).
 
 The last footer button is the screen's primary (`modal__create`), and no
-secondary follows it. When the job is done that is **Close**; running it again
-is secondary. `e2e/maintenance-steady.spec.ts` checks both on every screen.
+secondary follows it. When the job is done there is no primary left, and
+running it again is secondary. The header's `CloseButton` is the only close.
+`e2e/maintenance-steady.spec.ts` checks all of it on every screen.
 Design: `design/Maintenance Steady Height - UX Review.dc.html`.
 
 ## Clones is Combined's step 4, and the offer runs it alone

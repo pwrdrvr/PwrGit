@@ -75,7 +75,7 @@ test("renderer affordances follow the real OS platform", async () => {
   const linked = branchRow(window, "feature/one");
   await linked.locator(".wt-row__handle").hover();
   await expect(window.getByRole("tooltip")).toHaveText(
-    `Drag to reorder — or ${reorder} from the keyboard`
+    `Reorder (${reorder})`
   );
 
   // The Windows chord is Control+Shift+Down. Keep the action behind the copy:
@@ -103,7 +103,7 @@ test("renderer affordances follow the real OS platform", async () => {
   await expect(window.getByRole("tooltip")).toHaveCount(0);
   await repoGroup(window, "alpha").locator(".repo-row__handle").hover();
   await expect(window.getByRole("tooltip")).toHaveText(
-    `Drag to reorder — or ${reorder} from the keyboard`
+    `Reorder (${reorder})`
   );
 
   await window.keyboard.press(primaryShortcut("F"));

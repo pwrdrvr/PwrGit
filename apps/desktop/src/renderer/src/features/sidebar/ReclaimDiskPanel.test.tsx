@@ -229,15 +229,15 @@ describe("ReclaimDiskPanel", () => {
 
   it("warns when the user clears every guard", async () => {
     await render();
-    expect(container.querySelector(".prune__excludes-foot")?.textContent).toContain(
-      "patterns spared"
+    expect(container.querySelector(".prune__excludes-foot")?.textContent).not.toContain(
+      "will be deleted too"
     );
     await act(async () => typeInto(field(), ""));
     // The dangerous fact stays visible even though the edit is also unapplied:
     // "not applied yet" must never displace "nothing spared".
     const foot = container.querySelector(".prune__excludes-foot")?.textContent;
-    expect(foot).toContain("Nothing spared");
-    expect(foot).toContain("Not applied yet");
+    expect(foot).toContain("Local config and databases will be deleted too.");
+    expect(foot).toContain("Update the preview");
   });
 
   it("refuses to delete while the spare list has unapplied edits", async () => {
@@ -314,13 +314,10 @@ describe("ReclaimDiskPanel", () => {
       })
     );
     expect(confirmDialog.mock.calls[0]?.[0].message).toContain(
-      "cannot be undone"
+      "can’t be undone"
     );
     // The figure is the size of the files, not a promise about free space.
-    expect(confirmDialog.mock.calls[0]?.[0].message).toContain(
-      "may not shrink by this much"
-    );
-    expect(confirmDialog.mock.calls[0]?.[0].message).toContain("Time Machine");
+    expect(confirmDialog.mock.calls[0]?.[0].message).toContain("Free space can lag behind");
     expect(confirmDialog.mock.calls[0]?.[0].message).not.toContain("freeing");
   });
 

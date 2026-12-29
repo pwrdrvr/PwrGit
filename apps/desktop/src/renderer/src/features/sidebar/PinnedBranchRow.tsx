@@ -101,7 +101,7 @@ export function PinnedBranchRow({
       aria-setsize={setsize}
       aria-label={`${branch}, pinned branch, no worktree${
         summary === undefined ? "" : `, ${trackingSpoken(summary)}`
-      }. Enter opens a worktree for it.`}
+      }`}
       tabIndex={focusable ? 0 : -1}
       onClick={onOpen}
       onKeyDown={onKeyDown}

@@ -182,11 +182,11 @@ describe("fork parent remote offer", () => {
   it("offers a custom name or moving an occupied upstream", async () => {
     const occupied = { ...origin, name: "upstream", fetchUrl: "git@github.com:other/widget.git" };
     await open(fork, { ...refs, remotes: [origin, occupied] }, "remotes");
-    const configure = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Set up parent remote"));
+    const configure = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Add parent remote…"));
     expect(configure).toBeDefined();
     await act(async () => configure?.click());
-    expect(container.textContent).toContain("Use another name");
-    expect(container.textContent).toContain("Move current upstream");
+    expect(container.textContent).toContain("Add the parent under another name");
+    expect(container.textContent).toContain("Rename the current upstream");
     const name = [...container.querySelectorAll("label")].find((label) =>
       label.textContent?.includes("Parent remote name")
     )?.querySelector("input");
@@ -206,9 +206,9 @@ describe("fork parent remote offer", () => {
   it("moves an occupied upstream only after the user chooses that option", async () => {
     const occupied = { ...origin, name: "upstream", fetchUrl: "git@github.com:other/widget.git" };
     await open(fork, { ...refs, remotes: [origin, occupied] }, "remotes");
-    const configure = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Set up parent remote"));
+    const configure = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Add parent remote…"));
     await act(async () => configure?.click());
-    const move = [...container.querySelectorAll("label")].find((label) => label.textContent?.includes("Move current upstream"));
+    const move = [...container.querySelectorAll("label")].find((label) => label.textContent?.includes("Rename the current upstream"));
     await act(async () => move?.querySelector("input")?.click());
     const add = [...container.querySelectorAll("button")].find((button) => button.textContent === "Add parent remote");
     await act(async () => add?.click());
@@ -265,7 +265,7 @@ describe("fork parent remote offer", () => {
     );
     const occupied = { ...origin, name: "upstream", fetchUrl: "git@github.com:other/widget.git" };
     await open(fork, { ...refs, remotes: [origin, occupied] }, "remotes");
-    const configure = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Set up parent remote"))!;
+    const configure = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Add parent remote…"))!;
     await act(async () => configure.click());
     const add = [...container.querySelectorAll("button")].find((button) => button.textContent === "Add parent remote")!;
     add.focus();
@@ -519,7 +519,7 @@ describe("the row menu says what each entry acts on", () => {
     await choose("Delete");
     expect(confirmDialogMock).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        message: expect.stringContaining("\n\nIt's also removed from Pinned in the sidebar.")
+        message: expect.stringContaining("\n\nIt also leaves Pinned.")
       })
     );
     await openMenu("Actions for dev");
@@ -1303,5 +1303,33 @@ describe("remote branch discovery and per-remote fetch", () => {
     mode = "empty";
     await act(async () => checkBtn()!.click());
     expect(container.textContent).toContain("Checked origin · no unfetched branches");
+  });
+});
+
+describe("pinning from the browser", () => {
+  it("shows the second of two quick clicks while the first is still saving", async () => {
+    const branch = {
+      name: "topic", fullName: "refs/heads/topic", head: "a".repeat(40), checkedOutWorktreeIds: [], pinned: false
+    } as unknown as RepoRefs["branches"][number];
+    const saves: (() => void)[] = [];
+    const answer = dispatchMock.getMockImplementation()!;
+    dispatchMock.mockImplementation((channel: string, request?: { name?: string }) =>
+      channel === "branch:setPin"
+        ? new Promise((resolve) => saves.push(() => resolve(ok(null))))
+        : answer(channel, request));
+    await open(repo, { ...refs, branches: [branch] });
+    const star = (): HTMLButtonElement => dialog().querySelector<HTMLButtonElement>("button.pin")!;
+    const label = (): string | null => star().getAttribute("aria-label");
+    const unpinned = label();
+    await act(async () => star().click());
+    const pinned = label();
+    expect(pinned).not.toBe(unpinned);
+    await act(async () => star().click());
+    expect(label()).toBe(unpinned);
+    // The snapshot now says pinned; the newer click still stands.
+    await act(async () => saves[0]!());
+    await open(repo, { ...refs, branches: [{ ...branch, pinned: true }] });
+    expect(label()).toBe(unpinned);
+    await act(async () => saves[1]!());
   });
 });

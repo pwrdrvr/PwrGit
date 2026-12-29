@@ -57,15 +57,15 @@ const review = (checkouts: RemovalCheckout[]): RepoRemovalReview => ({
 
 describe("remove-repo-view", () => {
   it("says what the review found, in one line", () => {
-    expect(checkoutFacts(checkout())).toBe("Clean. Matches origin/feat/x.");
+    expect(checkoutFacts(checkout())).toBe("Clean, matches origin/feat/x");
     expect(checkoutFacts(checkout({ upstream: null, unpushed: 2 }))).toBe("2 commits, never pushed");
     expect(checkoutFacts(checkout({ uncommitted: 1, untracked: 4 }))).toBe(
       "1 uncommitted file · 4 untracked files"
     );
     expect(checkoutFacts(checkout({ inProgress: "merge" }))).toBe(
-      "A merge is in progress. Finish or abort the merge first."
+      "A merge is in progress. Finish or abort it first."
     );
-    expect(checkoutFacts(checkout({ missing: true }))).toContain("not mounted");
+    expect(checkoutFacts(checkout({ missing: true }))).toContain("may not be mounted");
     expect(checkoutFacts(checkout({ missing: true, unpushed: 2 }))).toContain(
       "Its branch holds 2 commits on no remote."
     );
@@ -75,10 +75,10 @@ describe("remove-repo-view", () => {
     expect(pushOffReason(checkout({ unpushed: 2 }))).toBeNull();
     expect(pushOffReason(checkout({ unpushed: 2, missing: true, pushRemote: null }))).toBeNull();
     expect(pushOffReason(checkout({ unpushed: 1, branch: "" }))).toBe(
-      "Push first is off: a detached HEAD has no branch to push the 1 commit to."
+      "Can’t push: detached HEAD"
     );
     expect(pushOffReason(checkout({ unpushed: 1, pushRemote: null }))).toBe(
-      "Push first is off: this repository has no remote to push the 1 commit to."
+      "Can’t push: no remote"
     );
   });
 

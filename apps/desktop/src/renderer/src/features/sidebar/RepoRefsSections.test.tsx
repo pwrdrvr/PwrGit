@@ -207,7 +207,7 @@ describe("RepoRefsSections fetch toasts", () => {
       operation: "fetch",
       remote: "upstream"
     });
-    expect(container.textContent).toContain("Try this remote with SSH?");
+    expect(container.textContent).toContain("Use SSH for upstream?");
     expect(toastMocks.showErrorToast).not.toHaveBeenCalled();
   });
 });

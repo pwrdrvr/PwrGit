@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import type { RemoteDivergence } from "@pwrgit/shared";
 import { BusyLabel } from "../../lib/BusyLabel";
 import { useModal } from "../../lib/useModal";
+import { DialogHead } from "../../lib/DialogHead";
 import {
   CommitAlignment,
   commitCountLabel as countLabel,
-  otherOnlyCommitCount,
   rewrittenCommitCount,
   strandedCommitCount
 } from "./CommitAlignment";
@@ -45,18 +45,13 @@ export function PullDivergenceDialog({
   fork?: { pushTo: { label: string; head: string } | null };
 }) {
   const [confirmingReset, setConfirmingReset] = useState(false);
-  const closeRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    closeRef.current?.focus();
-  }, [confirmingReset]);
+  const backRef = useRef<HTMLButtonElement>(null);
 
   const canRecover = divergence.workingTreeClean && busy === null;
   const pushTo = fork?.pushTo ?? null;
   const localCount = divergence.localCommits.length;
   const pairedCount = rewrittenCommitCount(divergence.alignedCommits);
   const localUnpairedCount = strandedCommitCount(divergence.alignedCommits);
-  const upstreamUnpairedCount = otherOnlyCommitCount(divergence.alignedCommits);
 
   // Escape steps back out of the reset confirmation before it closes the
   // dialog, and is refused while an operation runs.
@@ -68,6 +63,30 @@ export function PullDivergenceDialog({
     }
   });
 
+  // Each step's buttons go when it does, so focus moves with the step: into
+  // the confirmation, and back to the button that opened it.
+  const resetRef = useRef<HTMLButtonElement>(null);
+  const stepRef = useRef(confirmingReset);
+  useEffect(() => {
+    if (stepRef.current === confirmingReset) return;
+    stepRef.current = confirmingReset;
+    (confirmingReset ? backRef : resetRef).current?.focus();
+  }, [confirmingReset]);
+
+  // Both steps show it: the reset asks about these commits.
+  const histories = (
+    <CommitAlignment
+      rows={divergence.alignedCommits}
+      localHeading="Only on this branch"
+      otherHeading={`Only on ${divergence.upstream}`}
+      localCount={divergence.localCommits.length}
+      otherCount={divergence.upstreamCommits.length}
+      ariaLabel="Aligned diverged commit histories"
+      otherAbsentLabel="Not upstream"
+      otherOnlyLabel="Only on the upstream branch"
+    />
+  );
+
   return (
     <div
       className="overlay-backdrop pull-divergence-backdrop"
@@ -76,27 +95,34 @@ export function PullDivergenceDialog({
       <div
         ref={modalRef}
         tabIndex={-1}
-        className="modal pull-divergence"
+        className="modal modal--framed pull-divergence"
         role="dialog"
         aria-modal="true"
         aria-labelledby="pull-divergence-title"
         onClick={(event) => event.stopPropagation()}
       >
+        <DialogHead
+          titleId="pull-divergence-title"
+          onClose={onClose}
+          locked={busy !== null}
+          escape={!confirmingReset}
+        >
+          {confirmingReset
+            ? `Reset ${divergence.branch} to ${divergence.upstream}?`
+            : `${divergence.branch} and ${divergence.upstream} have diverged`}
+        </DialogHead>
         {confirmingReset ? (
           <>
-            <div className="modal__title" id="pull-divergence-title">
-              Reset local branch to remote?
+            <div className="modal__body">
+              <p className="pull-divergence__intro">
+                This drops {countLabel(localCount)} from <code>{divergence.branch}</code>.
+                Only Git’s reflog will still have {localCount === 1 ? "it" : "them"}.
+              </p>
+              {histories}
             </div>
-            <p className="pull-divergence__intro">
-              This moves <code>{divergence.branch}</code> to{" "}
-              <code>{divergence.upstream}</code> and removes {countLabel(localCount)}
-              {" "}from the local branch. Your working tree is clean. The commits may
-              still be recoverable through Git&apos;s reflog, but treat this as a
-              destructive change.
-            </p>
             <div className="modal__actions">
               <button
-                ref={closeRef}
+                ref={backRef}
                 className="modal__cancel"
                 disabled={busy !== null}
                 onClick={() => setConfirmingReset(false)}
@@ -114,81 +140,36 @@ export function PullDivergenceDialog({
           </>
         ) : (
           <>
-            <div className="modal__title" id="pull-divergence-title">
-              Branch histories diverged
-            </div>
-            <p className="pull-divergence__intro">
-              <code>{divergence.branch}</code> and <code>{divergence.upstream}</code>
-              {" "}each contain commits the other does not. PwrGit stopped before
-              changing either history.
-            </p>
-
-            <div className="pull-divergence__facts">
-              <div>
-                <span>Local only</span>
-                <strong>{countLabel(divergence.localCommits.length)}</strong>
-              </div>
-              <div>
-                <span>Remote only</span>
-                <strong>{countLabel(divergence.upstreamCommits.length)}</strong>
-              </div>
-              <div>
-                <span>Working tree</span>
-                <strong
-                  className={
-                    divergence.workingTreeClean ? "is-clean" : "is-dirty"
-                  }
-                >
-                  {divergence.workingTreeClean ? "Clean" : "Has changes"}
-                </strong>
-              </div>
-            </div>
+            <div className="modal__body">
 
             {pairedCount > 0 && (
               <div className="pull-divergence__signal">
-                Git lined up {countLabel(pairedCount)} across both histories. Compare
-                the titles and +/− totals; matching rows commonly come from a rebase
-                or force-push.
-                {(localUnpairedCount > 0 || upstreamUnpairedCount > 0) && (
-                  <span>
-                    {" "}
-                    {countLabel(localUnpairedCount)} appear only locally and{" "}
-                    {countLabel(upstreamUnpairedCount)} only upstream.
-                  </span>
+                {countLabel(pairedCount)} {pairedCount === 1 ? "is" : "are"} on both sides,
+                as after a rebase or force-push.
+                {localUnpairedCount > 0 && (
+                  <span> {countLabel(localUnpairedCount)} exist{localUnpairedCount === 1 ? "s" : ""} only locally.</span>
                 )}
               </div>
             )}
 
-            <CommitAlignment
-              rows={divergence.alignedCommits}
-              localHeading="Only on this branch"
-              otherHeading={`Only on ${divergence.upstream}`}
-              localCount={divergence.localCommits.length}
-              otherCount={divergence.upstreamCommits.length}
-              ariaLabel="Aligned diverged commit histories"
-              otherAbsentLabel="Not present upstream"
-              otherOnlyLabel="Only on the upstream branch"
-            />
+            {histories}
 
             {!divergence.workingTreeClean && (
               <div className="pull-divergence__warning">
-                Commit, stash, or discard the uncommitted changes before choosing a
-                recovery action.
+                Commit, stash or discard your changes first.
               </div>
             )}
 
             <div className="pull-divergence__options">
               <section>
                 <div>
-                  <strong>Rebase local commits</strong>
+                  <strong>Rebase onto {divergence.upstream}</strong>
                   <p>
-                    Replay the local-only commits on <code>{divergence.upstream}</code>.
-                    This keeps their changes when possible, but may stop for conflicts.
+                    Keeps your commits. May stop for conflicts.
                     {pushTo !== null && (
                       <>
-                        {" "}Then push the result to <code>{pushTo.label}</code>,
-                        replacing what it holds — only if it is still at{" "}
-                        <code>{pushTo.head.slice(0, 7)}</code>.
+                        {" "}Then force-pushes <code>{pushTo.label}</code> if it is still
+                        at <code>{pushTo.head.slice(0, 7)}</code>.
                       </>
                     )}
                   </p>
@@ -198,24 +179,22 @@ export function PullDivergenceDialog({
                   disabled={!canRecover}
                   onClick={onRebase}
                 >
-                  {busy === "rebase"
-                    ? "Rebasing…"
-                    : pushTo !== null
-                      ? "Rebase and push"
-                      : "Rebase local commits"}
+                  <BusyLabel
+                    busy={busy === "rebase"}
+                    idle={pushTo !== null ? "Rebase and push" : "Rebase local commits"}
+                    working="Rebasing…"
+                  />
                 </button>
               </section>
               <section className="pull-divergence__option--danger">
                 <div>
-                  <strong>Reset local branch to remote</strong>
+                  <strong>Reset to {divergence.upstream}</strong>
                   <p>
-                    Make this checkout match <code>{divergence.upstream}</code> and
-                    discard the local-only commits.
-                    {fork !== undefined &&
-                      " The review shows what leaves, and can bring the fork's branch along."}
+                    Drops your {countLabel(localCount)}.
                   </p>
                 </div>
                 <button
+                  ref={resetRef}
                   className="pull-divergence__action pull-divergence__action--danger"
                   disabled={!canRecover}
                   onClick={() =>
@@ -226,6 +205,7 @@ export function PullDivergenceDialog({
                 </button>
               </section>
             </div>
+            </div>
 
             <div className="modal__actions">
               <button
@@ -234,14 +214,6 @@ export function PullDivergenceDialog({
                 onClick={onResetElsewhere}
               >
                 Reset to a different branch…
-              </button>
-              <button
-                ref={closeRef}
-                className="modal__cancel"
-                disabled={busy !== null}
-                onClick={onClose}
-              >
-                Not now
               </button>
             </div>
           </>

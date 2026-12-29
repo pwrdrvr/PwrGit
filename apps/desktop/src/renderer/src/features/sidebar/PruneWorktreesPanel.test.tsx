@@ -135,7 +135,7 @@ async function render(
           autoStart
           profileId="profile-1"
           onRemove={onRemove}
-          onClose={vi.fn()}
+         
         />
       </StrictMode>
     );
@@ -219,9 +219,8 @@ describe("PruneWorktreesPanel", () => {
         repoName: "alpha"
       } satisfies PruneScanProgress);
     });
-    expect(container.querySelector(".prune__count")?.textContent).toBe("1 / 4");
-    expect(container.querySelector(".prune__activity")?.textContent).toContain(
-      "Reading alpha"
+    expect(container.querySelector(".prune__activity")?.textContent).toBe(
+      "Reading alpha1 of 4 repositories"
     );
 
     await act(async () => {
@@ -235,7 +234,7 @@ describe("PruneWorktreesPanel", () => {
       } satisfies PruneScanProgress);
     });
     expect(container.querySelector(".prune__activity")?.textContent).toContain(
-      "1 of 2 candidates measured"
+      "1 of 2 worktrees"
     );
 
     await act(async () => {
@@ -252,7 +251,7 @@ describe("PruneWorktreesPanel", () => {
     expect(rows()).toHaveLength(2);
     expect(rows()[0]?.textContent).toContain("b");
     expect(container.querySelector(".prune__summary")?.textContent).toContain(
-      "9 worktrees considered"
+      "9 checked in"
     );
   });
 
@@ -343,7 +342,7 @@ describe("PruneWorktreesPanel", () => {
 
   it("reports what it removed once the last row leaves", async () => {
     // Removing everything offered leaves the same empty list as a sweep that
-    // found nothing, and "Nothing is safe to remove" then reads as a report
+    // found nothing, and "Nothing to remove." then reads as a report
     // that nothing happened — directly after the directories were deleted.
     dispatch.mockResolvedValue({
       ok: true,
@@ -353,7 +352,7 @@ describe("PruneWorktreesPanel", () => {
       ])
     });
     await render();
-    expect(container.querySelector(".prune__count")?.textContent).toBe("2 found");
+    expect(container.querySelector(".prune__summary strong")?.textContent).toContain("2 finished worktrees");
 
     await act(async () => {
       handlers.get("worktree:removed")?.({ worktreeId: "a" });
@@ -363,14 +362,10 @@ describe("PruneWorktreesPanel", () => {
     expect(rows()).toHaveLength(0);
     const empty = container.querySelector(".prune__empty");
     expect(empty?.textContent).toContain("Removed 2 worktrees");
-    expect(empty?.textContent).toContain("deleting 3 KB");
-    expect(empty?.textContent).not.toContain("Nothing is safe to remove");
+    expect(empty?.textContent).toContain("3 KB");
+    expect(empty?.textContent).not.toContain("Nothing to remove");
     // The receipt is the thing being looked for, so it is not muted.
     expect(empty?.className).toContain("is-done");
-    // And the counter agrees, rather than saying "0 found".
-    expect(container.querySelector(".prune__count")?.textContent).toBe(
-      "2 removed"
-    );
   });
 
   it("names each reason on its row", async () => {
@@ -405,14 +400,12 @@ describe("PruneWorktreesPanel", () => {
     dispatch.mockResolvedValue({ ok: true, value: summary([]) });
     await render();
     expect(container.querySelector(".prune__empty")?.textContent).toContain(
-      "Nothing is safe to remove"
+      "Nothing to remove."
     );
-    // Nothing to remove ends the job: no dead Remove button, and Close is
-    // the primary, last and in the CTA colour.
+    // Nothing to remove ends the job: no dead Remove button.
     expect(dangerButton()).toBeNull();
     const footer = [...container.querySelectorAll<HTMLButtonElement>(".modal__actions button")];
-    expect(footer.map((button) => button.textContent?.trim())).toEqual(["Re-read all", "Close"]);
-    expect(footer.at(-1)?.classList.contains("modal__create")).toBe(true);
+    expect(footer.map((button) => button.textContent?.trim())).toEqual(["Check again"]);
   });
 
   it("surfaces a failed sweep and the repos it could not read", async () => {
@@ -447,7 +440,7 @@ describe("PruneWorktreesPanel", () => {
     });
     await render();
     expect(scanRequests()[0]).toMatchObject({ force: false });
-    await act(async () => buttonNamed("Re-read all").click());
+    await act(async () => buttonNamed("Check again").click());
     expect(scanRequests()).toHaveLength(2);
     expect(scanRequests()[1]).toMatchObject({ force: true });
   });

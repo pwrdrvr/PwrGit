@@ -75,12 +75,7 @@ export function ForkRemotePlan({
   if (branch == null) {
     return (
       <section className="clone-section">
-        <div className="clone-label">
-          Afterwards
-          <span className="clone-label__hint">
-            nothing moves on disk; your branches and changes stay put
-          </span>
-        </div>
+        <div className="clone-label">Remotes after</div>
         {list}
       </section>
     );
@@ -88,34 +83,11 @@ export function ForkRemotePlan({
   const { now, after } = forkPlanRoutes({ preflight, branch, target, upstream });
   return (
     <section className="clone-section fork-remote-plan-route">
-      <div className="clone-label">
-        Where pushes go
-        <span className="clone-label__hint">
-          nothing moves on disk; your branches and changes stay put
-        </span>
-      </div>
+      <div className="clone-label">Where pushes go</div>
       <RouteStrip phase="now" branch={branch} {...now} />
       <RouteStrip phase="after" branch={branch} {...after} />
       <details className="fork-tracking-terms">
-        <summary>In Git terms</summary>
-        <p>
-          Points <code>origin</code> at {target}
-          {upstream === null ? (
-            ". No remote is kept for the original."
-          ) : preflight.upstreamRemote.existing ? (
-            <>
-              ; <code>{preflight.upstreamRemote.name}</code> already points at{" "}
-              {upstream}.
-            </>
-          ) : (
-            <>
-              {" "}and adds <code>{preflight.upstreamRemote.name}</code> for{" "}
-              {upstream}.
-            </>
-          )}{" "}
-          No branch settings change: a branch that tracks <code>origin</code>{" "}
-          follows it to the fork.
-        </p>
+        <summary>Remotes</summary>
         {list}
       </details>
     </section>

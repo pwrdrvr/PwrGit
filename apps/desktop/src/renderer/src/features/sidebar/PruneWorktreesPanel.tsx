@@ -63,7 +63,6 @@ type Stage =
 export function PruneWorktreesPanel({
   profileId,
   onRemove,
-  onClose,
   onBusyChange,
   onCandidateCount,
   autoStart = false,
@@ -89,7 +88,6 @@ export function PruneWorktreesPanel({
     worktreeIds: string[],
     options?: { force?: boolean }
   ) => Promise<RemoveWorktreesOutcome>;
-  onClose: () => void;
   onBusyChange?: (busy: boolean) => void;
   onCandidateCount?: (count: number) => void;
   /** Only the combined workflow sets this, after an explicit Analyze. */
@@ -285,7 +283,8 @@ export function PruneWorktreesPanel({
     // A failed sweep still ends in review, so the rail must leave "scanning".
     if (stage.kind === "review") onCandidateCount?.(candidates.length);
   }, [stage.kind, candidates.length, onCandidateCount]);
-  const protectedCandidates = remaining.filter((candidate) => !candidates.includes(candidate));
+  const offered = new Set(candidates);
+  const protectedCandidates = remaining.filter((candidate) => !offered.has(candidate));
   const protectedCount = protectedCandidates.length;
   const unreadableCount = protectedCandidates.filter((candidate) => candidate.activityComplete !== true ||
     !Number.isFinite(Date.parse(candidate.lastTouchedAt ?? "")) ||
@@ -409,7 +408,6 @@ export function PruneWorktreesPanel({
 
   return (
     <div className="prune__panel">
-        <span className="prune__count" aria-live="polite">{stage.kind === "sweeping" ? `${sweep.completedRepos} / ${sweep.totalRepos}` : removedTotals.count > 0 ? `${removedTotals.count} removed` : `${candidates.length} found`}</span>
         {stage.kind === "reclaiming" ? (
           <ReclaimDiskPanel
             candidates={selectedCandidates}
@@ -433,15 +431,9 @@ export function PruneWorktreesPanel({
         ) : (
           <>
             {!step && stage.kind === "idle" && <div className="prune__setup">
-              <div className="prune__head">
-                <div>
-                  <p>Every repository in this window’s profile.</p>
-                </div>
-              </div>
-
               <fieldset className="prune__protection">
                 <legend>Finished worktrees</legend>
-                <div className="prune__fixed"><span className="prune__fixed-mark" aria-hidden="true" /><strong>Finished means merged</strong><p>A merged pull request, or a branch merged into the default branch. Worktrees that share no history with the default branch count after {STALE_AGE_DAYS} days without commits.</p></div>
+                <p>A merged pull request, a merged branch, or no history shared with the default branch and no commits for {STALE_AGE_DAYS} days.</p>
                 <div className="prune__protection-controls">
                   <label>
                     <input type="checkbox" checked={protectRecent} disabled={busy}
@@ -463,17 +455,17 @@ export function PruneWorktreesPanel({
                     </select>
                 </div>
                 <div className="prune__protection-controls is-indented">
-                  <span>Count a branch merged into the default branch as finished</span>
+                  <span>Count a merged branch as finished</span>
                   <FinishedAfterSelect label="Finished after" value={finishedAfterDays} disabled={busy}
                     onChange={(days) => {
                       setFinishedAfterDays(days);
                       setSelected(new Set());
                     }} />
                 </div>
-                <p>Touched is the newest commit or file change, ignored files included.{onFinishedAfterDays === undefined ? "" : " Both rules are saved, and the merged rule also decides the sidebar’s Stale lens."}</p>
+                {onFinishedAfterDays !== undefined && <p>The merged rule also sets the sidebar’s Stale filter.</p>}
               </fieldset>
-              <div className="maintenance__never prune__never"><em>Never offered</em><span>Worktrees with uncommitted or untracked changes</span><span>The repository’s main checkout, and worktrees on the default branch</span><span>Worktrees whose activity could not be fully read</span></div>
-              <p className="prune__intro-note">Removing a worktree deletes its folder. Its branch is kept, and so are the commits.</p>
+              <div className="maintenance__never prune__never"><em>Never removed</em><span>Worktrees with uncommitted or untracked changes</span><span>Main checkouts, and worktrees on the default branch</span></div>
+              <p className="prune__intro-note">Deletes each worktree’s folder. Branches and commits are kept.</p>
             </div>}
 
             {stage.kind === "sweeping" && (
@@ -489,15 +481,15 @@ export function PruneWorktreesPanel({
                     {cancelling
                       ? "Stopping after the current repository…"
                       : sweep.sizing !== null
-                        ? "Measuring what each one holds…"
+                        ? "Measuring worktrees…"
                         : sweep.repoName === null
-                          ? "Reading Git state across every repository…"
+                          ? "Reading repositories…"
                           : `Reading ${sweep.repoName}`}
                   </strong>
                   <span>
                     {sweep.sizing !== null
-                      ? `${sweep.sizing.done} of ${sweep.sizing.total} candidates measured`
-                      : "Repositories already read this session are reused."}
+                      ? `${sweep.sizing.done} of ${sweep.sizing.total} worktrees`
+                      : `${sweep.completedRepos} of ${sweep.totalRepos} repositories`}
                   </span>
                 </div>
               </div>
@@ -507,13 +499,12 @@ export function PruneWorktreesPanel({
               <div className="prune__summary" role="status">
                 <StatusMark mark={summary.cancelled ? "cancelled" : "ok"} /><div>
                 <strong>
-                  {summary.cancelled ? "Stopped early" : "Sweep finished"}
+                  {summary.cancelled ? "Stopped early" : `${candidates.length} finished ${candidates.length === 1 ? "worktree" : "worktrees"} · ${formatBytes(proposedTotals.bytes)}`}
                 </strong>
                 <span>
-                  {summary.counts.repos.scanned} read ·{" "}
-                  {summary.counts.repos.cached} reused ·{" "}
-                  {summary.counts.worktreesConsidered} worktrees considered ·{" "}
-                  {candidates.length} finished · {formatBytes(proposedTotals.bytes)}
+                  {summary.counts.worktreesConsidered} checked in{" "}
+                  {summary.counts.repos.scanned + summary.counts.repos.cached}{" "}
+                  {summary.counts.repos.scanned + summary.counts.repos.cached === 1 ? "repository" : "repositories"}
                   {summary.counts.repos.failed > 0
                     ? ` · ${summary.counts.repos.failed} unreadable`
                     : ""}
@@ -529,7 +520,6 @@ export function PruneWorktreesPanel({
               <RemovalFailures
                 failures={failures}
                 removedCount={removedThisRun}
-                canContinue={onContinue !== undefined}
                 onRetry={(ids) => void runRemoval(ids, true)}
               />
             )}
@@ -568,7 +558,7 @@ export function PruneWorktreesPanel({
                     }`}
                   >
                     {protectedCount > 0
-                      ? `No worktrees are proposed. ${protectedCount} finished worktree${protectedCount === 1 ? " is" : "s are"} protected. Recent worktrees can be reviewed by changing the age guard; unreadable activity stays protected.`
+                      ? `Nothing to remove. ${protectedCount} finished worktree${protectedCount === 1 ? " was" : "s were"} touched recently or couldn’t be read.`
                       : emptyReviewCopy(removedTotals)}
                   </p>
                 )}
@@ -601,7 +591,6 @@ export function PruneWorktreesPanel({
               {stage.kind === "review" && <span className="maintenance__footer-lead">{totals.count === 0 ? "Nothing selected" : `${totals.count} selected · ${describeBytes(totals)}`}{step && " · then local branches"}</span>}
               {stage.kind === "idle" ? (
                 <>
-                  <button className="modal__cancel" onClick={onClose}>Close</button>
                   <button className="modal__create" disabled={!rulesLoaded} onClick={() => runSweep(false)}>Find finished worktrees</button>
                 </>
               ) : stage.kind === "sweeping" ? (
@@ -613,23 +602,16 @@ export function PruneWorktreesPanel({
                   <BusyLabel busy={cancelling} idle="Cancel" working="Stopping…" />
                 </button>
               ) : !step && stage.kind === "review" && candidates.length === 0 ? (
-                // Nothing left to remove: the job is done, so Close is the
-                // primary, last and in the CTA colour.
-                <>
-                  <button className="prune__ghost" onClick={() => runSweep(true)}>Re-read all</button>
-                  <button className="modal__create" onClick={onClose}>Close</button>
-                </>
+                // Nothing left to remove: the job is done.
+                <button className="modal__cancel" onClick={() => runSweep(true)}>Check again</button>
               ) : (
                 <>
-                  {!step && <button className="modal__cancel" disabled={busy} onClick={onClose}>
-                    Close
-                  </button>}
                   <button
                     className="prune__ghost"
                     disabled={stage.kind === "removing"}
                     onClick={() => runSweep(true)}
                   >
-                    Re-read all
+                    Check again
                   </button>
                   {onContinue === undefined ? (
                     <button
@@ -795,12 +777,10 @@ function ProblemRow({
 function RemovalFailures({
   failures,
   removedCount,
-  canContinue,
   onRetry
 }: {
   failures: RemovalFailure[];
   removedCount: number;
-  canContinue: boolean;
   onRetry: (ids: string[]) => void;
 }) {
   const count = failures.length;
@@ -809,8 +789,8 @@ function RemovalFailures({
   const retryable = (failure: RemovalFailure): boolean =>
     failure.code !== "not_a_worktree" && failure.code !== "locked";
   const sub = removedCount > 0
-    ? `${one ? "Its folder is" : "Their folders are"} still on disk. The other ${removedCount} ${removedCount === 1 ? "was" : "were"} removed${canContinue ? ", and you can continue" : ""}.`
-    : `Nothing was removed. You can retry${canContinue ? `, or continue without ${one ? "it" : "them"}` : ""}.`;
+    ? `The other ${removedCount} ${removedCount === 1 ? "was" : "were"} removed.`
+    : "Nothing was removed.";
   return (
     <ProblemCard
       headline={one ? "1 worktree wasn’t removed" : `${count} worktrees weren’t removed`}
@@ -835,7 +815,6 @@ function KeptForChanges({ kept }: { kept: PruneCandidate[] }) {
     <ProblemCard
       tone="note"
       headline={one ? "1 worktree kept: it has uncommitted changes" : `${kept.length} worktrees kept: they have uncommitted changes`}
-      sub={<>You chose to keep {one ? "it" : "them"} when asked. Nothing in {one ? "it was" : "them was"} deleted, and {one ? "it’s" : "they’re"} still in the sidebar.</>}
     >
       {kept.map((candidate) => (
         <li className="maintenance__problem-row" key={candidate.worktreeId}>

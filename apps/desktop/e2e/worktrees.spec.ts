@@ -165,8 +165,14 @@ test("keeps the primary and pinned worktrees visible when the remaining list is 
   await addRootAndExpand(window, handle, sandbox, "navigation");
 
   const favorite = branchRow(window, "feature/favorite");
-  await favorite.hover();
-  await favorite.getByRole("button", { name: "Pin worktree" }).click();
+  // The pin takes clicks only while its row is hovered. If the hover is lost
+  // before the click, waiting never brings it back, so hover again.
+  await expect(async () => {
+    await favorite.hover();
+    await favorite
+      .getByRole("button", { name: "Pin worktree" })
+      .click({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
   await expect(
     window.locator(".wt-section__elevated").filter({
       has: window.locator(".wt-row__branch", { hasText: "feature/favorite" })
@@ -229,7 +235,7 @@ test("reconciles worktrees changed outside PwrGit", async () => {
     .getByRole("button", { name: "Refresh worktrees for delta" });
   await refresh.hover();
   await expect(window.getByRole("tooltip")).toContainText(
-    /re-read Git for worktrees added, removed, or switched outside PwrGit/
+    "Refresh worktrees"
   );
 
   // Simulate Codex/PwrAgent changing the repository behind PwrGit's back.

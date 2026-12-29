@@ -7,6 +7,7 @@ import {
   type Repo
 } from "@pwrgit/shared";
 import { BusyLabel } from "../../lib/BusyLabel";
+import { DialogHead } from "../../lib/DialogHead";
 import { currentPlatform, displayPath, pathTail } from "../../lib/platform";
 import { dispatch } from "../../lib/pwrgit";
 import { useModal } from "../../lib/useModal";
@@ -70,6 +71,10 @@ export function ConsolidateDialog({
     }
   });
   const result = phase.kind === "result" ? phase.result : null;
+  // The footer goes with the run, and so would the keyboard's place in it.
+  useEffect(() => {
+    if (phase.kind === "result") modalRef.current?.focus();
+  }, [modalRef, phase.kind]);
   const close = (): void => {
     if (result !== null) onDone(result.keptRepoId);
     else onClose();
@@ -186,19 +191,16 @@ export function ConsolidateDialog({
         ref={modalRef}
         aria-modal="true"
         tabIndex={-1}
-        className="modal modal--consolidate"
+        className="modal modal--framed modal--consolidate"
         role="dialog"
         aria-labelledby={titleId}
         aria-busy={busy || phase.kind === "pairing" || phase.kind === "planning"}
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="modal__title" id={titleId}>
-          {result !== null
-            ? `${repo.name} is one checkout now`
-            : phase.kind === "choose_keeper"
-              ? "Which checkout stays?"
-              : `Consolidate ${repo.name} into one checkout`}
-        </div>
+        <DialogHead titleId={titleId} onClose={close} locked={busy}>
+          {result !== null ? `Consolidated ${repo.name}` : `Consolidate ${repo.name}`}
+        </DialogHead>
+        <div className="modal__body">
 
         {(phase.kind === "pairing" || phase.kind === "planning") && error === null && (
           <p className="consolidate__lede">Reading both checkouts…</p>
@@ -207,8 +209,7 @@ export function ConsolidateDialog({
         {phase.kind === "pick_other" && (
           <>
             <p className="consolidate__lede">
-              {repo.name} is checked out in {phase.checkouts.length + 1} places. Pick
-              the one to consolidate with {pathTail(repo.path, 2, platform)}.
+              Consolidate {pathTail(repo.path, 2, platform)} with:
             </p>
             <ul className="consolidate__choices">
               {phase.checkouts.map((checkout) => (
@@ -236,26 +237,22 @@ export function ConsolidateDialog({
         {phase.kind === "choose_keeper" && (
           <>
             <p className="consolidate__lede">
-              Their default branches have diverged
-              {phase.other.counts === undefined
-                ? ""
-                : `: ${pathTail(phase.other.path, 2, platform)} has ${
-                    phase.other.counts.there
-                  } commits ${pathTail(repo.path, 2, platform)} lacks, and ${pathTail(
-                    repo.path,
-                    2,
-                    platform
-                  )} has ${phase.other.counts.here} it lacks`}
-              . The default branch of the checkout that goes is kept under a new
-              name, so none of its commits are lost.
+              Their default branches have diverged. Pick the checkout to keep; the
+              other’s default branch moves over under a new name.
             </p>
             <div className="consolidate__choices" role="radiogroup" aria-label="Checkout to keep">
               {[
-                { id: repo.id, path: repo.path, worktrees: repo.worktrees.length },
+                {
+                  id: repo.id,
+                  path: repo.path,
+                  worktrees: repo.worktrees.length,
+                  ahead: phase.other.counts?.here
+                },
                 {
                   id: phase.other.repoId,
                   path: phase.other.path,
-                  worktrees: phase.other.worktrees
+                  worktrees: phase.other.worktrees,
+                  ahead: phase.other.counts?.there
                 }
               ].map((side) => (
                 <label key={side.id} className="consolidate__choice">
@@ -270,6 +267,9 @@ export function ConsolidateDialog({
                   </span>
                   <span className="consolidate__choice-meta">
                     {side.worktrees} {side.worktrees === 1 ? "worktree" : "worktrees"}
+                    {side.ahead === undefined
+                      ? ""
+                      : ` · ${side.ahead} ${side.ahead === 1 ? "commit" : "commits"} only here`}
                   </span>
                 </label>
               ))}
@@ -279,14 +279,9 @@ export function ConsolidateDialog({
 
         {shown !== null && (
           <>
-            <p className="consolidate__lede">
-              {result !== null
-                ? receiptLine(shown, result, platform)
-                : `Everything in ${displayPath(shown.outgoing.path, platform)} moves into ${displayPath(
-                    shown.kept.path,
-                    platform
-                  )}. Then ${pathTail(shown.outgoing.path, 2, platform)} goes to the Trash.`}
-            </p>
+            {result !== null && (
+              <p className="consolidate__lede">{receiptLine(shown, result, platform)}</p>
+            )}
             {result === null && (
               <div className="consolidate__ends">
                 <div className="consolidate__end consolidate__end--goes">
@@ -298,7 +293,9 @@ export function ConsolidateDialog({
                     {shown.outgoing.worktrees}{" "}
                     {shown.outgoing.worktrees === 1 ? "checkout" : "checkouts"}
                     {shown.counts !== null && shown.counts.outgoingAhead > 0
-                      ? ` · ${shown.counts.outgoingAhead} commits only here`
+                      ? ` · ${shown.counts.outgoingAhead} ${
+                          shown.counts.outgoingAhead === 1 ? "commit" : "commits"
+                        } only here`
                       : ""}
                   </div>
                 </div>
@@ -311,7 +308,9 @@ export function ConsolidateDialog({
                     {shown.kept.worktrees}{" "}
                     {shown.kept.worktrees === 1 ? "checkout" : "checkouts"}
                     {shown.counts !== null && shown.counts.keptAhead > 0
-                      ? ` · ${shown.counts.keptAhead} commits newer`
+                      ? ` · ${shown.counts.keptAhead} ${
+                          shown.counts.keptAhead === 1 ? "commit" : "commits"
+                        } only here`
                       : ""}
                   </div>
                 </div>
@@ -346,8 +345,7 @@ export function ConsolidateDialog({
                             disabled={busy}
                             onChange={(event) => setMirror(event.target.checked)}
                           />
-                          Then mirror origin to {shown.mirrorCandidate}: PwrGit pushes
-                          origin's default branch there when it moves, fast-forward only
+                          Mirror origin’s default branch to {shown.mirrorCandidate}
                         </label>
                       )}
                     </span>
@@ -356,11 +354,9 @@ export function ConsolidateDialog({
                 ))}
               </ol>
             )}
-            {result === null && (
-              <p className="consolidate__note">Nothing is pushed or deleted on any forge.</p>
-            )}
           </>
         )}
+        </div>
 
         {error !== null && (
           <div className="modal__error" role="alert">
@@ -368,13 +364,8 @@ export function ConsolidateDialog({
           </div>
         )}
 
-        <div className="modal__actions">
-          {result !== null ? (
-            <button type="button" className="modal__create" onClick={close}>
-              Done
-            </button>
-          ) : (
-            <>
+        {result === null && (
+          <div className="modal__actions">
               <button type="button" className="modal__cancel" disabled={busy} onClick={close}>
                 Cancel
               </button>
@@ -398,7 +389,7 @@ export function ConsolidateDialog({
                   type="button"
                   className="modal__create"
                   disabled={shown === null || blocked || busy}
-                  {...(blocked ? { "aria-label": "Consolidate, blocked: resolve the items above first" } : {})}
+                  {...(blocked ? { "aria-label": "Consolidate, unavailable: blocked" } : {})}
                   onClick={() => {
                     if (shown !== null && !blocked) run(shown);
                   }}
@@ -406,9 +397,8 @@ export function ConsolidateDialog({
                   <BusyLabel busy={busy} idle="Consolidate" working="Consolidating…" />
                 </button>
               )}
-            </>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );

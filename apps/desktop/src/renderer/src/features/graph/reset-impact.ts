@@ -107,7 +107,7 @@ export function isStaleFetch(iso: string | null, now: number = Date.now()): bool
  * is already identical.
  */
 export function targetNote(ahead: number, behind: number): string {
-  if (ahead === 0 && behind === 0) return "Already identical to this branch.";
+  if (ahead === 0 && behind === 0) return "Same as this branch.";
   if (ahead === 0) {
     return `Fast-forward: ${commits(behind)} ${verb(behind, "arrive")}, none of yours leave.`;
   }
@@ -194,7 +194,7 @@ export function fetchCoverage(
     targets === null || fork === null ? undefined : targetRemotes(targets);
   if (targets?.lastFetchedAt == null) {
     return {
-      text: "This repository has not fetched in this session — the refs below may be old.",
+      text: "Not fetched in this session. These refs may be old.",
       stale: true,
       fetchLabel: remotes === undefined ? "Fetch now" : `Fetch ${remotes.join(" + ")}`,
       remotes
@@ -204,7 +204,7 @@ export function fetchCoverage(
   const old = isStaleFetch(targets.lastFetchedAt, now);
   if (remotes === undefined || fork === null) {
     return {
-      text: `Last fetched ${age} — the reset uses that snapshot, not the live remote.`,
+      text: `Last fetched ${age}.`,
       stale: old,
       fetchLabel: "Fetch now",
       remotes
@@ -216,7 +216,7 @@ export function fetchCoverage(
   const missing = remotes.filter((remote) => !covered.includes(remote));
   if (missing.length === 0) {
     return {
-      text: `Last fetched ${age} from ${andList(remotes)} — the reset uses that snapshot, not the live remotes.`,
+      text: `Last fetched ${age} from ${andList(remotes)}.`,
       stale: old,
       fetchLabel: "Fetch now",
       remotes
@@ -260,12 +260,9 @@ export const pushForces = (plan: ForkPushBack): boolean => plan.overwrites > 0;
 /** One line under the push checkbox: what it adds, or what it removes. */
 export function pushNote(
   plan: ForkPushBack,
-  fork: ResetTargetSuggestion,
-  branch: string
+  fork: ResetTargetSuggestion
 ): string {
-  const tracked = `${plan.remote}/${plan.branch}`;
-  if (!pushForces(plan)) {
-    return `After the reset, push ${branch} to ${tracked}: the same ${commits(plan.adds)}, no force needed.`;
-  }
-  return `${tracked} has ${commits(plan.overwrites)} that ${fork.label} doesn't, and pushing removes ${plan.overwrites === 1 ? "it" : "them"} from ${plan.remote}. The lease refuses the push if ${tracked} has moved off ${plan.head.slice(0, 12)}.`;
+  return pushForces(plan)
+    ? `Removes ${commits(plan.overwrites)} that ${fork.label} doesn’t have.`
+    : `Adds ${commits(plan.adds)}.`;
 }

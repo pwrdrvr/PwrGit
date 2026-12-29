@@ -25,17 +25,7 @@ const root = "apps/desktop/src/renderer/src";
 export const MAX_LENGTH = 140;
 
 /** Folders and files not swept yet. Delete a line in the PR that cleans it. */
-const PENDING = [
-  // graph dialogs that the sidebar opens, swept with the sidebar
-  "features/graph/PullDivergenceDialog.tsx",
-  "features/graph/ResetToRemoteDialog.tsx",
-  "features/graph/SparseCheckoutDialog.tsx",
-  "features/graph/SshRemoteRecoveryDialog.tsx",
-  "features/graph/reset-impact.ts",
-
-  // sidebar
-  "features/sidebar/"
-];
+const PENDING = [];
 
 export const RULES = [
   {

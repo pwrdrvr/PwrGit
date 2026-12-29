@@ -140,11 +140,11 @@ test("the new-user journey's surfaces render and say what the board says", async
       await expect(page.getByText("~/projects is ready")).toBeVisible();
       await shootLocator(`wizard-3c-${theme}`, ".onboarding-wizard", 0);
 
-      // Clone with no folder: where should it go?
+      // Clone with no folder: pick a new one.
       await mount(page, "clone", theme);
       await page.locator("#clone-source").fill("acme/atlas");
       await page.locator(".clone-source-row").first().click();
-      await expect(page.getByText("Where should it go?")).toBeVisible();
+      await expect(page.getByText("Check out to a new repo folder")).toBeVisible();
       await shootLocator(`clone-no-folder-${theme}`, ".clone-dialog", 12);
     }
     expect(pageErrors).toEqual([]);

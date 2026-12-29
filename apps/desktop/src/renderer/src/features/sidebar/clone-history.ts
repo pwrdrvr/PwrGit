@@ -56,13 +56,13 @@ export type CloneHistoryChoice = {
 };
 
 export const CLONE_HISTORY_DETAIL =
-  "Download only recent history of each branch and tag instead of all of it. Faster and smaller for long-lived projects; you can fetch older history later.";
+  "Smaller and faster. You can fetch older history later.";
 
 const CLONE_HISTORY_COST =
-  "History and blame stop at the boundary, and a merge or rebase on an older base may need more history first. Fetch more any time from History.";
+  "A merge or rebase on an older base may need more.";
 
 export const CLONE_HISTORY_LOCAL_NOTE =
-  "From a local path this copies through Git’s file:// transport, so objects aren’t hard-linked.";
+  "Objects aren’t hard-linked.";
 
 /** What the chosen limit keeps, as the row says it. */
 export function historyLimitSentence(limit: CloneHistoryLimit): string {
@@ -95,11 +95,11 @@ export function cloneHistoryChoice(
 ): CloneHistoryChoice {
   let unavailable: string | null = null;
   if (source.forking) {
-    unavailable = "Not available when cloning your fork: it is cloned with full history.";
+    unavailable = "Your fork is cloned with full history.";
   } else if (!source.local && source.protocol === "cli") {
     const product = forgeProductFor(source.host);
     if (product !== null && !product.cliCloneTakesGitOptions) {
-      unavailable = `Not available with the ${product.label} CLI. Choose SSH or HTTPS.`;
+      unavailable = "Needs SSH or HTTPS.";
     }
   }
   const local = source.local ? ` ${CLONE_HISTORY_LOCAL_NOTE}` : "";

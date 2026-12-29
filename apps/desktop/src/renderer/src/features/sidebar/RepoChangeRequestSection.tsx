@@ -6,7 +6,6 @@ import {
   type ReactElement
 } from "react";
 import {
-  forgeLabel,
   openRepositoryStacks,
   type ChangeRequestEntry,
   type ChangeRequestList,
@@ -190,10 +189,10 @@ export function RepoChangeRequestSection({
 
   const refreshedHint = (): string => {
     if (failure !== undefined) {
-      return `Couldn't refresh (${since(failure.at)}): ${failure.message} — try again`;
+      return `Couldn’t refresh ${since(failure.at)}: ${failure.message}`;
     }
-    if (shown.fetchedAt === null) return `Ask the forge for open ${plural.toLowerCase()}`;
-    return `Refreshed ${since(shown.fetchedAt)} — ask again`;
+    if (shown.fetchedAt === null) return `Refresh ${plural.toLowerCase()}`;
+    return `Refreshed ${since(shown.fetchedAt)}`;
   };
 
   const act = async (entry: ChangeRequestEntry): Promise<void> => {
@@ -239,10 +238,10 @@ export function RepoChangeRequestSection({
       case "remote":
         return `New worktree on ${location.branch}, from ${location.fullName.replace(/^refs\/remotes\//, "")}`;
       case "unfetched":
-        return `New worktree from #${pr.number} — fetches ${location.remote}/${location.branch} first`;
+        return `New worktree from #${pr.number}, fetching ${location.remote}/${location.branch}`;
       case "fork":
         return location.fetchable
-          ? `New worktree from #${pr.number} — fetches it from ${location.headRepoPath} as ${location.localBranch}`
+          ? `New worktree from #${pr.number}, fetching ${location.headRepoPath} as ${location.localBranch}`
           : null;
       case "missing":
         return null;
@@ -369,7 +368,7 @@ export function RepoChangeRequestSection({
               className="ref-mini-action"
               aria-label={
                 hint === null
-                  ? `New worktree for #${pr.number} — unavailable`
+                  ? `New worktree for #${pr.number}, unavailable`
                   : `New worktree for #${pr.number}`
               }
               aria-busy={pending}
@@ -378,7 +377,7 @@ export function RepoChangeRequestSection({
                 hint ??
                   (location.kind === "missing"
                     ? "Unavailable: its branch no longer exists"
-                    : "Unavailable: this forge publishes no ref to fetch a fork's head by")
+                    : "Unavailable: this forge can’t fetch fork branches")
               )}
               disabled={hint === null}
               aria-disabled={fetching !== null}
@@ -502,8 +501,8 @@ export function RepoChangeRequestSection({
               {...hoverTooltip(
                 tip,
                 failingOnly
-                  ? `Showing failing checks and conflicts — show every open ${noun}`
-                  : "Failing checks or conflicts — show only these"
+                  ? `Show every open ${noun}`
+                  : "Show only failing checks and conflicts"
               )}
               onClick={(event) => {
                 event.stopPropagation();
@@ -544,7 +543,7 @@ export function RepoChangeRequestSection({
           {error !== null && <div className="ref-section__error">{error}</div>}
           {failure !== undefined && (
             <div className="ref-cr-stale" role="status">
-              Couldn't refresh: {failure.message}
+              Couldn’t refresh: {failure.message}
               {shown.fetchedAt === null
                 ? ""
                 : ` Showing the list from ${since(shown.fetchedAt)}.`}
@@ -619,8 +618,7 @@ export function RepoChangeRequestSection({
           </label>}
           {loading ? null : unlisted ? (
             <div className="ref-section__empty">
-              Not listed yet — <RefreshGlyph size={11} />
-              <span className="a11y-sr-only">Refresh</span> asks {forgeLabel(forge)}.
+              Not loaded yet.
             </div>
           ) : visible.length === 0 ? (
             <div className="ref-section__empty">No open {plural.toLowerCase()}.</div>

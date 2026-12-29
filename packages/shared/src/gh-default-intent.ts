@@ -48,9 +48,7 @@ export function ghDefaultNotice(
       const target = mismatch.current ?? "a repository it cannot read";
       return {
         text:
-          `PwrGit pulls from ${movedOnRemote} only, because this fork has moved on, ` +
-          `but gh still opens pull requests on ${target}. ` +
-          `Point gh at ${mismatch.intended.repository}.`,
+          `gh opens pull requests on ${target}, but this fork pulls from ${movedOnRemote} only.`,
         useRemote: movedOnRemote
       };
     }

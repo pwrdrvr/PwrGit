@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { RemoteActivityKind, SshRemoteRecovery } from "@pwrgit/shared";
-import { BusyLabel } from "../../lib/BusyLabel";
+import { BusyLabel, SteadyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
 import {
   showErrorToast,
@@ -13,30 +13,24 @@ type Busy = "test" | "apply" | null;
 
 /**
  * What the dialog says about the operation Git refused. The test and the
- * change are the same for all three; only the operation to try again, and
- * what the read-only test leaves undone, differ.
+ * change are the same for all three; only the operation to try again differs.
  */
 const OPERATION_COPY: Record<
   RemoteActivityKind,
-  { label: string; refused: string; untested: string }
+  { label: string; refused: string }
 > = {
   fetch: {
     label: "Fetch",
-    refused: "Fetch could not find a usable HTTPS credential.",
-    untested: "It does not fetch or update local refs."
+    refused: "Fetch found no HTTPS credential."
   },
   pull: {
     label: "Pull",
     // Checkout-time LFS smudge runs inside a pull and fails the same way.
-    refused:
-      "Pull—or Git LFS during checkout—could not find a usable HTTPS credential.",
-    untested:
-      "It does not pull, update local refs, or download Git LFS objects. LFS access is exercised when you choose Pull again."
+    refused: "Pull, or Git LFS during checkout, found no HTTPS credential."
   },
   push: {
     label: "Push",
-    refused: "Push could not find a usable HTTPS credential.",
-    untested: "It does not push or update local refs."
+    refused: "Push found no HTTPS credential."
   }
 };
 
@@ -128,7 +122,7 @@ export function SshRemoteRecoveryDialog({
     }
     showInfoToast({
       title: "Remote changed to SSH",
-      message: `${recovery.remote} now uses SSH. ${copy.label} again when you are ready.`,
+      message: `${recovery.remote} now uses SSH. ${copy.label} again.`,
       subject: remoteSubject(recovery.sshUrl)
     });
     onChanged();
@@ -157,16 +151,14 @@ export function SshRemoteRecoveryDialog({
         onClick={(event) => event.stopPropagation()}
       >
         <div className="modal__title" id="ssh-recovery-title">
-          Try this remote with SSH?
+          Use SSH for {recovery.remote}?
         </div>
         <p className="ssh-recovery__intro">
-          {copy.refused} Remote <code>{recovery.remote}</code> points to GitHub
-          over HTTPS. PwrGit can test the equivalent SSH address without
-          fetching or changing this repository.
+          {copy.refused}
         </p>
         <dl className="ssh-recovery__urls">
           <div>
-            <dt>Current</dt>
+            <dt>HTTPS</dt>
             <dd><code>{recovery.httpsUrl}</code></dd>
           </div>
           <div>
@@ -175,37 +167,26 @@ export function SshRemoteRecoveryDialog({
           </div>
         </dl>
         <p className="ssh-recovery__note">
-          The test checks Git read access only. {copy.untested}
+          {recovery.pushUrlWillAlsoChange
+            ? "Pushes will use SSH too."
+            : "The separate push URL stays as it is."}
         </p>
-        {recovery.pushUrlWillAlsoChange ? (
-          <p className="ssh-recovery__note">
-            Changing this remote to SSH will also change the address Git uses
-            for pushes. The read-only test does not verify push permission.
-          </p>
-        ) : (
-          <p className="ssh-recovery__note">
-            A separate push URL is configured and will remain unchanged.
-          </p>
-        )}
-        {tested && (
-          <p className="ssh-recovery__success" role="status">
-            SSH can read this repository. You can now change the fetch URL
-            {recovery.pushUrlWillAlsoChange && " and effective push URL"};
-            PwrGit will not retry {copy.label} automatically.
-          </p>
-        )}
-        {error !== null && <p className="ssh-recovery__error">{error}</p>}
+        {/* Always here, so a result moves nothing. */}
+        <p
+          className={`ssh-recovery__result${error !== null ? " is-error" : ""}`}
+          role={error !== null ? "alert" : "status"}
+        >
+          {error ??
+            (tested
+              ? `SSH can read this repository.${
+                  recovery.pushUrlWillAlsoChange ? " Push access wasn’t checked." : ""
+                }`
+              : null)}
+        </p>
         <div className="modal__actions ssh-recovery__actions">
-          <button
-            className="modal__cancel"
-            disabled={busy !== null}
-            onClick={onClose}
-          >
-            Not now
-          </button>
           {tested && (
             <button
-              className="modal__cancel"
+              className="modal__cancel ssh-recovery__again"
               disabled={busy !== null}
               onClick={() => void test()}
             >
@@ -213,18 +194,35 @@ export function SshRemoteRecoveryDialog({
             </button>
           )}
           <button
+            className="modal__cancel"
+            disabled={busy !== null}
+            onClick={onClose}
+          >
+            Cancel
+          </button>
+          <button
             ref={primaryRef}
             className="modal__create"
             disabled={busy !== null}
             onClick={() => void (tested ? apply() : test())}
           >
-            {busy === "test"
-              ? "Testing SSH…"
-              : busy === "apply"
-                ? "Changing remote…"
-                : tested
-                  ? `Change ${recovery.remote} to SSH`
-                  : "Test SSH connection"}
+            <SteadyLabel
+              text={
+                busy === "test" && !tested
+                  ? "Testing SSH…"
+                  : busy === "apply"
+                    ? "Changing remote…"
+                    : tested
+                      ? `Change ${recovery.remote} to SSH`
+                      : "Test SSH connection"
+              }
+              options={[
+                "Testing SSH…",
+                "Changing remote…",
+                `Change ${recovery.remote} to SSH`,
+                "Test SSH connection"
+              ]}
+            />
           </button>
         </div>
       </div>

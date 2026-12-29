@@ -4,6 +4,7 @@ import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
 import { showErrorToast, showInfoToast } from "../../lib/toast";
 import { useModal } from "../../lib/useModal";
+import { useMounted } from "../../lib/useMounted";
 
 /** Long enough that resolution doesn't fire on every keystroke of a pasted id. */
 const RESOLVE_DEBOUNCE_MS = 250;
@@ -34,15 +35,7 @@ export function CreateTagDialog({
   /** Only the newest resolution may write state; typing outruns git. */
   const generation = useRef(0);
   /** In-flight resolutions outlive a dismissal; they must not write state. */
-  const mounted = useRef(true);
-  /** Latest close, so the one-shot key listener never calls a stale closure. */
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const mounted = useMounted();
 
   const target = targetCommit.trim();
 
@@ -81,7 +74,7 @@ export function CreateTagDialog({
       );
     }, RESOLVE_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [repoId, target]);
+  }, [mounted, repoId, target]);
 
   const valid =
     name.trim() !== "" &&
@@ -117,7 +110,7 @@ export function CreateTagDialog({
       subject: { repoId }
     });
     onCreated(result.value);
-    onClose();
+    if (mounted.current) onClose();
   };
 
   const modalRef = useModal<HTMLDivElement>({ onClose });
@@ -156,7 +149,7 @@ export function CreateTagDialog({
               ? {}
               : { "aria-describedby": "create-tag-resolve-error" })}
             onChange={(event) => setTargetCommit(event.target.value)}
-            placeholder="HEAD, a branch, a tag, or a commit ID"
+            placeholder="HEAD"
           />
         </label>
         {/* The resolution, always on screen: the field accepts a name, the tag
@@ -176,7 +169,7 @@ export function CreateTagDialog({
           ) : resolved === null ? (
             <span className="refs-tag-resolved__pending">
               {target === ""
-                ? "Enter a commit, branch, or tag to mark."
+                ? "Enter a commit, branch or tag."
                 : "Resolving…"}
             </span>
           ) : (
@@ -212,27 +205,20 @@ export function CreateTagDialog({
             <option value="annotated">Annotated</option>
           </select>
         </label>
-        {kind === "annotated" && (
-          <label className="refs-field refs-field--message">
-            <span>Annotation</span>
-            <textarea
-              aria-label="Annotation"
-              value={message}
-              onChange={(event) => setMessage(event.target.value)}
-              placeholder="Release notes or tag message"
-            />
-          </label>
-        )}
-        <div className="modal__hint">
-          Tags are repository refs, not branches. Creating one never switches a
-          worktree. The tag is written at the commit shown above, not at the
-          name you typed — a branch that moves later leaves the tag behind.
+        {/* Always here, so picking a kind moves nothing. */}
+        <label className="refs-field refs-field--message">
+          <span>Annotation</span>
+          <textarea
+            aria-label="Annotation"
+            disabled={kind !== "annotated"}
+            value={kind === "annotated" ? message : ""}
+            onChange={(event) => setMessage(event.target.value)}
+            placeholder={kind === "annotated" ? "Release notes" : "Annotated tags only"}
+          />
+        </label>
+        <div className="modal__error modal__error--line" role="alert">
+          {error}
         </div>
-        {error !== null && (
-          <div className="modal__error" role="alert">
-            {error}
-          </div>
-        )}
         <div className="modal__actions">
           <button className="modal__cancel" onClick={onClose}>
             Cancel

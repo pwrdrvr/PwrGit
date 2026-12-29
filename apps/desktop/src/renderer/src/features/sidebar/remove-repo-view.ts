@@ -30,14 +30,14 @@ export function checkoutFacts(checkout: RemovalCheckout): string {
       checkout.unpushed > 0
         ? ` Its branch holds ${plural(checkout.unpushed, "commit")} on no remote.`
         : "";
-    return `Folder not found. It may be on a volume that is not mounted.${held}`;
+    return `Folder not found. Its volume may not be mounted.${held}`;
   }
   if (checkout.inspectError !== null) {
     return `Git could not inspect it: ${checkout.inspectError.split("\n")[0]}`;
   }
   if (checkout.locked) return "Locked with git worktree lock.";
   if (checkout.inProgress !== null) {
-    return `A ${checkout.inProgress} is in progress. Finish or abort the ${checkout.inProgress} first.`;
+    return `A ${checkout.inProgress} is in progress. Finish or abort it first.`;
   }
   const parts: string[] = [];
   if (checkout.uncommitted > 0) parts.push(plural(checkout.uncommitted, "uncommitted file"));
@@ -52,8 +52,8 @@ export function checkoutFacts(checkout: RemovalCheckout): string {
   }
   if (parts.length > 0) return parts.join(" · ");
   return checkout.upstream === null
-    ? "Clean. Every commit is on a remote."
-    : `Clean. Matches ${checkout.upstream}.`;
+    ? "Clean, all pushed"
+    : `Clean, matches ${checkout.upstream}`;
 }
 
 /** Why Push first is missing from an at-risk row that has commits to push. */
@@ -61,15 +61,14 @@ export function pushOffReason(checkout: RemovalCheckout): string | null {
   // A missing folder has nothing to push from; its facts say what it holds.
   if (checkout.missing || checkout.unpushed === 0 || canPushCheckout(checkout)) return null;
   if (checkoutVerdict(checkout) !== "at_risk") return null;
-  const commits = plural(checkout.unpushed, "commit");
   if (checkout.branch === "") {
-    return `Push first is off: a detached HEAD has no branch to push the ${commits} to.`;
+    return "Can’t push: detached HEAD";
   }
   if (checkout.pushRemote === null) {
-    return `Push first is off: this repository has no remote to push the ${commits} to.`;
+    return "Can’t push: no remote";
   }
   const files = checkout.uncommitted + checkout.untracked + checkout.conflicted;
-  return `Push first is off: it would save the ${commits} but not the ${plural(files, "uncommitted file")}.`;
+  return `Can’t push first: ${plural(files, "uncommitted file")}`;
 }
 
 /**
@@ -159,7 +158,7 @@ export function statusLine(status: RemovalStatus): string {
     parts.push(`${status.undecided} ${status.undecided === 1 ? "needs" : "need"} a choice`);
   }
   if (status.blocked > 0) parts.push(`${status.blocked} blocked`);
-  parts.push(`${status.safe} safe`);
+  if (status.safe > 0) parts.push(`${status.safe} safe`);
   return parts.join(" · ");
 }
 
@@ -180,9 +179,9 @@ export function removeButtonLabel(review: RepoRemovalReview, status: RemovalStat
 
 export function partialCallout(review: RepoRemovalReview, status: RemovalStatus): string {
   const n = status.removeWorktreeIds.length;
-  const doing =
-    n === 0 ? "Nothing is removed yet" : `This removes ${plural(n, "worktree")}`;
-  return `Keeping a worktree, a stash or a branch keeps the main checkout: they live in its .git. ${doing}; ${review.name} stays in PwrGit.`;
+  return `${review.name} stays: it holds work you’re keeping.${
+    n === 0 ? "" : ` ${plural(n, "worktree")} will go.`
+  }`;
 }
 
 export function stepLabel(step: RemovalStep): string {
@@ -210,7 +209,7 @@ export function resultHeadline(
     return {
       title: `Stopped: ${plural(failed, "folder")} could not be moved`,
       message:
-        "The main checkout was not touched. Retry, or reveal the folder to see what holds it."
+        "The main checkout is still in place."
     };
   }
   if (result.outcome === "partial") {
@@ -221,7 +220,7 @@ export function resultHeadline(
   }
   return {
     title: `Removed ${review.name}`,
-    message: `${plural(moved.length, "folder")}${size} ${where}. It is gone from this profile and will not come back in a scan. The remote still has every pushed branch.`
+    message: `${plural(moved.length, "folder")}${size} ${where}.`
   };
 }
 

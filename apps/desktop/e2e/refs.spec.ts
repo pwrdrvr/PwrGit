@@ -81,7 +81,7 @@ test("adds the first remote to a repository with no configured remotes", async (
   await addRootAndExpand(window, handle, box, "local-only");
 
   await window.getByRole("button", { name: /^Remotes/ }).click();
-  await expect(window.getByText("No remotes configured.")).toBeVisible();
+  await expect(window.getByText("No remotes.")).toBeVisible();
   await window
     .getByRole("button", { name: "Manage remotes and remote branches…" })
     .click();
@@ -360,7 +360,6 @@ test("browses local branches and nested remotes, then pushes to a test target", 
     .fill("playwright/main");
   await push.getByRole("button", { name: "Review push" }).click();
   await expect(push.getByText("Will create")).toBeVisible({ timeout: 20_000 });
-  await expect(push.getByText(/Push uses a lease/)).toBeVisible();
   await push
     .getByRole("button", { name: "Copy source branch main" })
     .click();
@@ -368,7 +367,7 @@ test("browses local branches and nested remotes, then pushes to a test target", 
     .poll(() => window.evaluate(() => navigator.clipboard.readText()))
     .toBe("main");
   await push.getByRole("button", { name: "Push to 1 remote" }).click();
-  await expect(push.getByText("1 destination updated.")).toBeVisible({
+  await expect(push.getByText("pushed", { exact: true })).toBeVisible({
     timeout: 20_000
   });
 
@@ -389,12 +388,12 @@ test("browses local branches and nested remotes, then pushes to a test target", 
   await equalPush.getByRole("textbox", { name: "Destination branch" })
     .fill("playwright/main");
   await equalPush.getByRole("button", { name: "Review push" }).click();
-  await expect(equalPush.getByText("Up to date")).toBeVisible({ timeout: 20_000 });
+  await expect(equalPush.getByText("Up to date", { exact: true })).toBeVisible({ timeout: 20_000 });
   await expect(
     equalPush.getByRole("button", { name: "Nothing to push" })
   ).toBeDisabled();
   await expect(
-    equalPush.getByText("All selected destinations already match the source.")
+    equalPush.getByText("Every destination is up to date.")
   ).toBeVisible();
   await equalPush.getByRole("button", { name: "Cancel" }).click();
 
@@ -662,7 +661,7 @@ test("force deletion requires a second confirmation and leaves the remote branch
   const forceDialog = window.getByRole("alertdialog", {
     name: "Force delete feature/unique?"
   });
-  await expect(forceDialog).toContainText("No remote branch is changed");
+  await expect(forceDialog).toContainText("any that exist only here will be hard to recover");
   await forceDialog.getByRole("button", { name: "Cancel" }).click();
   await expect(local).toBeVisible();
 

@@ -92,10 +92,10 @@ describe("the quantum-safety line", () => {
         if (algorithm === null && clientSupportsPostQuantum) { expect(line).toBeNull(); return; }
         expect(line).not.toBeNull();
         expect(line!.postQuantum).toBe(postQuantum);
-        expect(line!.text.startsWith("Post-quantum")).toBe(postQuantum);
+        expect(line!.text.startsWith("Post-quantum key exchange (")).toBe(postQuantum);
         expect(/host key/i.test(line!.text)).toBe(false);
         if (!postQuantum && algorithm !== null) {
-          expect(line!.text.includes("gitlab.com doesn’t offer")).toBe(clientSupportsPostQuantum);
+          expect(line!.text.includes("gitlab.com offers no post-quantum one")).toBe(clientSupportsPostQuantum);
         }
       }
     ), { numRuns: 100 });
@@ -186,8 +186,7 @@ it("shows a changed key's old fingerprint beside the new one and offers to repla
     : ok(null));
   await act(async () => root.render(<Harness attempt={1} onTrusted={vi.fn()} />));
   expect(container.textContent).toContain("git.cafe’s key has changed");
-  expect(container.textContent).toContain("so the server’s key was rotated");
-  expect(footer().textContent).toBe("Replace key & clone");
+    expect(footer().textContent).toBe("Replace key & clone");
   expect(footer().disabled).toBe(false);
   await act(async () => button("Show key")!.click());
   expect(container.querySelector(".ssh-trust__old")?.textContent).toContain("RSA SHA256:old-rsa");

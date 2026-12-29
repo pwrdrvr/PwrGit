@@ -26,7 +26,7 @@ function announcePause(pause: AutomaticSyncPause): void {
   showInfoToast({
     key: pauseToastKey(pause.repoId),
     title: "Scheduled sync paused",
-    message: `Git used significant CPU while syncing ${pause.repoName}, so PwrGit stopped fetching and pulling it on a schedule. ${PAUSE_MANUAL_SYNC_NOTE} Resume from the Paused badge on its row.`,
+    message: `Syncing ${pause.repoName} used too much CPU. ${PAUSE_MANUAL_SYNC_NOTE}`,
     facts: [
       { label: "CPU time", value: cpuSecondsLabel(pause.cpuMs) },
       { label: "Busiest", value: pauseCommandLabel(pause) },

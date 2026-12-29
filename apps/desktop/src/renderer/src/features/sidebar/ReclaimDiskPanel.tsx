@@ -237,14 +237,7 @@ export function ReclaimDiskPanel({
       <div className="prune__head">
         <div>
           <h2>Reclaim disk space</h2>
-          <p>
-            Deletes only what <code>.gitignore</code> covers — node_modules,
-            build output, caches. Tracked files, branches and commits stay, and
-            each worktree stays usable after a reinstall or rebuild. Ignored
-            files have no commit behind them, so this cannot be undone. Sizes
-            are the files' own, not space the disk gives back straight away —
-            shared clones and snapshots release it later.
-          </p>
+          <p>Permanently deletes files Git ignores: dependencies, build output and caches.</p>
         </div>
         <span className="prune__count" aria-live="polite">
           {stage.kind === "previewing"
@@ -257,9 +250,9 @@ export function ReclaimDiskPanel({
         <div className="prune__activity" role="status" aria-live="polite">
           <span className="prune__spinner" aria-hidden="true" />
           <div className="prune__activity-copy">
-            <strong>Asking Git what it would delete…</strong>
+            <strong>Finding ignored files…</strong>
             <span>
-              {stage.done} of {worktrees.length} worktrees previewed
+              {stage.done} of {worktrees.length} worktrees
             </span>
           </div>
         </div>
@@ -285,7 +278,7 @@ export function ReclaimDiskPanel({
       {(stage.kind === "previewing" || stage.kind === "review") && (
         <div className="prune__excludes">
           <label htmlFor="prune-excludes">
-            Spare these patterns (one per line)
+            Keep files matching (one pattern per line)
           </label>
           <textarea
             id="prune-excludes"
@@ -301,10 +294,10 @@ export function ReclaimDiskPanel({
                 whether git has been asked for it yet. */}
             <span>
               {pendingExcludes.length === 0
-                ? "Nothing spared — local config and databases will be deleted too."
-                : `${pendingExcludes.length} patterns spared.`}
+                ? "Local config and databases will be deleted too."
+                : ""}
               {excludesDiffer
-                ? " Not applied yet — update the preview to use them."
+                ? " Update the preview to apply your changes."
                 : ""}
             </span>
             <button
@@ -322,7 +315,7 @@ export function ReclaimDiskPanel({
       <div className="prune__rows" aria-label="What would be deleted">
         {plans.length === 0 && stage.kind !== "previewing" && (
           <p className="prune__empty">
-            Git reports nothing ignored to delete in these worktrees.
+            No ignored files in these worktrees.
           </p>
         )}
         {plans.map((plan) => {
@@ -393,7 +386,7 @@ export function ReclaimDiskPanel({
           </button>
         ) : stage.kind === "done" ? (
           <button className="modal__create" onClick={onBack} autoFocus>
-            Back to candidates
+            Back to worktrees
           </button>
         ) : (
           <>
@@ -418,13 +411,13 @@ export function ReclaimDiskPanel({
                  card. Chromium does still fire hover on a disabled control. */
               aria-label={
                 excludesDiffer
-                  ? "Delete ignored files… — unavailable, update the preview first because the spare list has unapplied edits"
+                  ? "Delete ignored files, unavailable: update the preview first"
                   : undefined
               }
               {...hoverTooltip(
                 tip,
                 excludesDiffer
-                  ? "Update the preview first — the spare list has unapplied edits."
+                  ? "Update the preview first."
                   : undefined
               )}
               onClick={() => void reclaim()}

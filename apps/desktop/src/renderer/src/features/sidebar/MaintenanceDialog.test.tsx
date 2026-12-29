@@ -80,6 +80,9 @@ function button(text: string): HTMLButtonElement {
   if (!found) throw new Error(`Missing button: ${text}`);
   return found;
 }
+function closeButton(): HTMLButtonElement {
+  return container.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
+}
 async function click(text: string): Promise<void> {
   await act(async () => button(text).click());
 }
@@ -144,17 +147,16 @@ describe("maintenance dialog", () => {
       vi.unstubAllGlobals();
     }
   });
-  it("ends a branch review that found nothing with Close, last and in the CTA colour", async () => {
+  it("ends a branch review that found nothing with focus on the dialog, not on running it again", async () => {
     dispatch.mockImplementation(async (name: string) => name === "maintenance:run"
       ? { ok: true, value: summary([{ repo, outcome: "success", message: "Reviewed", candidates: [] }]) }
       : { ok: true, value: null });
     await click("Local branches");
     await click("Review local branches");
-    expect(container.textContent).toContain("No finished branches found");
+    expect(container.textContent).toContain("No finished branches.");
     const footer = [...container.querySelectorAll<HTMLButtonElement>(".modal__actions button")];
-    expect(footer.map((node) => node.textContent)).toEqual(["Review again", "Close"]);
-    expect(footer.at(-1)?.classList.contains("modal__create")).toBe(true);
-    expect(document.activeElement).toBe(footer.at(-1));
+    expect(footer.map((node) => node.textContent)).toEqual(["Review again"]);
+    expect(document.activeElement).toBe(container.querySelector('[role="dialog"]'));
   });
   it("offers optional worktree repair before cleanup and can run repair alone", async () => {
     dispatch.mockImplementation(async (name: string) => name === "maintenance:run"
@@ -197,7 +199,7 @@ describe("maintenance dialog", () => {
     await click("Find finished worktrees");
     expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(1);
     expect(container.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Repository maintenance");
-    expect(container.textContent).toContain("Reading Git state across every repository");
+    expect(container.textContent).toContain("Reading repositories…");
     expect(button("Garbage collection").disabled).toBe(true);
     expect(button("Local branches").disabled).toBe(true);
     await act(async () => {
@@ -216,14 +218,14 @@ describe("maintenance dialog", () => {
     await click("Garbage collection");
     expect(container.querySelector(".prune__panel")).toBeNull();
     expect(button("Run garbage collection")).toBeTruthy();
-    await click("Close");
+    await act(async () => closeButton().click());
     expect(onClose).toHaveBeenCalledOnce();
   });
 
   it("explains the choices and waits for explicit start even in StrictMode", async () => {
     expect(runCalls()).toEqual([]);
     expect(container.textContent).toContain("Standard (recommended)");
-    expect(container.textContent).toContain("no guaranteed size reduction");
+    expect(container.textContent).toContain("Much slower, and may not save more.");
     dispatch.mockResolvedValue({ ok: true, value: summary([]) });
     await click("Run garbage collection");
     // Exactly one run, StrictMode's double effects included.
@@ -306,7 +308,7 @@ describe("maintenance dialog", () => {
       operationId: request.operationId
     });
     expect(container.textContent).toContain(
-      "Stopping after active repository operations"
+      "Stopping after the current repositories"
     );
     await act(async () =>
       finish({
@@ -329,7 +331,7 @@ describe("maintenance dialog", () => {
     expect(container.textContent).toContain("1 repository with less than 1 MiB to reclaim");
     await click("Show");
     expect(container.textContent).toContain("2.0 KiB → 1.0 KiB");
-    await click("Close");
+    await act(async () => closeButton().click());
     expect(onClose).toHaveBeenCalledOnce();
   });
 
@@ -382,7 +384,7 @@ describe("maintenance dialog", () => {
       ])
     });
     await click("Local branches");
-    expect(container.textContent).toContain("Never offered");
+    expect(container.textContent).toContain("Never deleted");
     expect(runCalls()).toEqual([]);
     await click("Review local branches");
     // Finished is checked by default: every row carries its proof, drawn
@@ -393,7 +395,7 @@ describe("maintenance dialog", () => {
     )!;
     expect(checkbox.checked).toBe(true);
     await act(async () => checkbox.click());
-    expect(button("Delete 0 selected local branches").disabled).toBe(true);
+    expect(button("Delete 0 branches").disabled).toBe(true);
     await act(async () => checkbox.click());
     dispatch.mockResolvedValue({
       ok: true,
@@ -413,7 +415,7 @@ describe("maintenance dialog", () => {
         }
       ])
     });
-    await click("Delete 1 selected local branch");
+    await click("Delete 1 branch");
     // The last run asked for; its answer is then acknowledged (`seen`).
     expect(runCalls().at(-1)).toEqual([
       "maintenance:run",
@@ -465,7 +467,7 @@ describe("maintenance dialog", () => {
         }
       ])
     });
-    await click("Delete 1 selected local branch");
+    await click("Delete 1 branch");
     expect(button("Restore").disabled).toBe(false);
   });
 
@@ -599,7 +601,7 @@ describe("maintenance dialog", () => {
     expect(
       button("Local branches").getAttribute("aria-pressed")
     ).toBe("true");
-    expect(button("Delete 2 selected local branches").disabled).toBe(false);
+    expect(button("Delete 2 branches").disabled).toBe(false);
   });
 });
 
@@ -633,7 +635,7 @@ describe("maintenance dialog opened from a repository's branch list", () => {
         options: { prProof: false, keepDays: null }
       }
     });
-    expect(container.textContent).toContain("Only example");
+    expect(container.textContent).toContain("example only");
     expect(container.textContent).not.toContain("Include all profiles");
   });
 
@@ -651,12 +653,15 @@ describe("maintenance dialog opened from a repository's branch list", () => {
     });
     await click("Local branches");
     await click("Review local branches");
+    expect(container.querySelector(".maintenance__branch")).not.toBeNull();
+    // The scope is one of the options, so changing it means leaving the review.
+    await click("Change");
+    expect(container.querySelector(".maintenance__branch")).toBeNull();
     await act(async () =>
       container
         .querySelector<HTMLInputElement>(".maintenance__scope input")!
         .click()
     );
-    expect(container.querySelector(".maintenance__branch")).toBeNull();
     await click("Review local branches");
     expect(runCalls().at(-1)).toEqual([
       "maintenance:run",
@@ -759,7 +764,6 @@ describe("combined maintenance workflow", () => {
     expect(guard.disabled).toBe(true);
     expect(finished.value).toBe("0");
     expect(finished.selectedOptions[0]?.textContent).toBe("right away");
-    expect(container.textContent).toContain("or whose branch is merged into the default branch.");
     await act(async () => {
       finished.value = "7";
       finished.dispatchEvent(new Event("change", { bubbles: true }));
@@ -767,11 +771,10 @@ describe("combined maintenance workflow", () => {
     expect(dispatch).toHaveBeenCalledWith("settings:update", {
       patch: { general: { worktreeFinishedAfterDays: 7 } }
     });
-    expect(container.textContent).toContain("has had no commits for 7 days.");
+    expect(finished.value).toBe("7");
     await click("Start");
     expect(dispatch.mock.calls.find(([name]) => name === "prune:scan")?.[1]).toMatchObject({ finishedAfterDays: 7 });
-    expect(container.textContent).toContain("Recent protection off");
-    expect(container.textContent).toContain("merged, no commits for 7 days");
+    expect(container.textContent).toContain("merged into the default branch with no commits for 7 days");
   });
   it("saves the Worktrees tab's rules and sweeps with them", async () => {
     await open("review", { worktreeCleanupKeepDays: null, worktreeFinishedAfterDays: 0 });
@@ -1257,7 +1260,7 @@ describe("maintenance dialog after a window reload", () => {
     });
     expect(pressedTab()).toBe("Local branches");
     expect(container.textContent).toContain("1 finished branch in 1 of 1 repository");
-    expect(button("Delete 1 selected local branch").disabled).toBe(false);
+    expect(button("Delete 1 branch").disabled).toBe(false);
     expect(dispatch).toHaveBeenCalledWith("maintenance:seen", { profileId: "one", operationId: "op-live" });
     expect(runCalls()).toEqual([]);
   });
@@ -1269,7 +1272,7 @@ describe("maintenance dialog after a window reload", () => {
       summary: { ...summary([{ repo, outcome: "success", message: "1 finished branch · 0 kept.", candidates: [candidate], kept: [] }]), operationId: "op-live" },
       seen: false
     });
-    expect(container.textContent).toContain("Only example, from its branch list.");
+    expect(container.textContent).toContain("example only");
     expect(container.textContent).not.toContain("Include all profiles");
     await click("Local branches");
     await click("Review local branches");
@@ -1357,7 +1360,7 @@ describe("Clones as a Combined step", () => {
   it("is checked by default and runs after branches, before garbage collection", async () => {
     await open();
     expect(checkbox("Share unchanged files with clones").checked).toBe(true);
-    expect(container.textContent).toContain("No pause");
+    expect(container.textContent).toContain("Update main checkouts first");
     await untick("Remove finished worktrees");
     await click("Start");
     expect(actions()).toEqual(["scan-branches", "reshare", "gc"]);
@@ -1386,7 +1389,7 @@ describe("Clones as a Combined step", () => {
     expect(box.checked).toBe(false);
     expect(box.disabled).toBe(true);
     expect(container.textContent).toContain("Needs PwrGit’s Git");
-    expect(container.textContent).toContain("(2.47.1)");
+    expect(container.textContent).toContain("You’re using 2.47.1.");
     await untick("Remove finished worktrees");
     await click("Start");
     expect(actions()).toEqual(["scan-branches", "gc"]);

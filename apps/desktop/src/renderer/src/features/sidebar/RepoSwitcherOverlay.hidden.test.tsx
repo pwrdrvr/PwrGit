@@ -133,7 +133,7 @@ describe("RepoSwitcherOverlay hidden rows", () => {
     await typeQuery("harbor-api");
     const row = container.querySelector<HTMLElement>(".overlay-result--hidden");
     expect(row?.textContent).toContain("harbor-api");
-    expect(row?.textContent).toContain("Return to unhide");
+    expect(row?.textContent).toContain("Unhide");
     const input = container.querySelector<HTMLInputElement>("input")!;
     await act(async () => {
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));

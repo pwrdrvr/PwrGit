@@ -39,17 +39,17 @@ export function ProfileIconPicker({
       : set === null || set.state === "checking"
         ? `Looking up ${domain}…`
         : set.state === "unreachable" && icons.length === 0
-          ? `Couldn’t reach ${domain}. PwrGit will try again later.`
+          ? `Couldn’t reach ${domain}.`
           : icons.length === 0
-            ? `${domain} has no icon to use.`
+            ? `${domain} has no icon.`
             : avatar === undefined
-              ? `Automatic: ${domain}’s icon.`
+              ? `From ${domain}`
               : null;
 
   return (
     <div className="field">
       <span className="field__label">
-        Icon <span className="field__hint">· from your commit email’s domain</span>
+        Icon
       </span>
       <div className="profile-icon-picker">
         <div className="profile-icon-picker__tiles" role="group" aria-label="Profile icon">
@@ -105,7 +105,6 @@ export function ProfileIconPicker({
               className="profile-icon-picker__link"
               disabled={disabled}
               onClick={refresh}
-              {...hoverTooltip(tip, `Ask ${domain} for its icons again`)}
             >
               Look again
             </button>

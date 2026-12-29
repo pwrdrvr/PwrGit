@@ -143,7 +143,7 @@ describe("SidebarToolbar", () => {
             maintenance.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
           });
           expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(
-            "Repository maintenance…"
+            "Repository maintenance"
           );
 
           await act(async () => maintenance.click());
@@ -357,8 +357,7 @@ describe("SidebarToolbar", () => {
       el.textContent?.startsWith("Check tags after sync")
     )!;
     expect(toggle.getAttribute("aria-checked")).toBe("true");
-    expect(toggle.textContent).toContain("Never changes a tag");
-    act(() => toggle.click());
+        act(() => toggle.click());
     expect(onToggleTagCheck).toHaveBeenCalledWith(false);
     expect(document.querySelector('[role="menu"]')).not.toBeNull();
   });
@@ -414,7 +413,7 @@ describe("syncFace", () => {
         lastAuto: "Last automatic fetch at 2:05 PM: all fetched."
       }).tooltip
     ).toBe(
-      "Fetch watched and active branches in 1 repository. Includes repositories with watched branches, the current repository and any you opened or committed to in the last 7 days. Fetching automatically every 15 minutes. Last automatic fetch at 2:05 PM: all fetched."
+      "Fetch watched and active branches in 1 repository. Recent: watched, current, or used in the last 7 days. Fetching automatically every 15 minutes. Last automatic fetch at 2:05 PM: all fetched."
     );
     expect(
       syncFace({ verb: "pull", scope: "all", repoCount: 4, recentCount: 1, interval: 5, busy: false })
@@ -520,8 +519,7 @@ describe("a live run on the sync button", () => {
     expect(card?.textContent).toContain("1 failed");
     expect(card?.textContent).toContain("~/pwrdrvr/PwrAgnt");
     expect(card?.textContent).toContain("Automatic · every 5 minutes");
-    expect(card?.textContent).toContain("Click to open");
-  });
+      });
 });
 
 describe("syncFace while live", () => {

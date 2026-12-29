@@ -285,11 +285,11 @@ describe("sourceEmptyMessage", () => {
     // search." on a machine with gh installed and signed in — the dialog
     // spends its first moment here, so it was the first thing users saw.
     expect(sourceEmptyMessage({ ...base, catalogLoaded: false })).toBe(
-      "Checking which forges are signed in…"
+      "Checking forges…"
     );
     expect(
       sourceEmptyMessage({ ...base, catalogLoaded: false, status: notInstalled })
-    ).toBe("Checking which forges are signed in…");
+    ).toBe("Checking forges…");
   });
 
   it("only blames the CLI once the catalog has actually answered", () => {
@@ -328,7 +328,7 @@ describe("sourceEmptyMessage", () => {
           hosts: [{ host: "gitlab.com", enabled: false, loggedIn: false }]
         }
       })
-    ).toBe("Turn this host on in Settings → Forges to search.");
+    ).toBe("This host is off in Settings → Forges.");
   });
 
   it("does not offer a gitlab.com search off a self-managed sign-in", () => {
@@ -377,7 +377,7 @@ describe("sourceEmptyMessage", () => {
     // never happened. Naming the owners also says what typing will reach.
     expect(
       sourceEmptyMessage({ ...base, catalogLoaded: true, query: "" })
-    ).toBe("Type to search pwrdrvr, huntharo, or paste any owner/name.");
+    ).toBe("Searches pwrdrvr, huntharo. Enter owner/name for any other.");
     expect(
       sourceEmptyMessage({
         ...base,
@@ -385,7 +385,7 @@ describe("sourceEmptyMessage", () => {
         query: "",
         owners: []
       })
-    ).toBe("Type a name to search, or paste owner/name.");
+    ).toBeNull();
   });
 
   it("says a search is running rather than leaving “no matches” standing", () => {

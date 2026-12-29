@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { RemoteSummary, RemoteTagMode } from "@pwrgit/shared";
 
 const MODES: { mode: RemoteTagMode; label: string }[] = [
@@ -33,52 +34,41 @@ export function RemoteTagsSetting({
       <div className="refs-remote-card__tags">
         <span className="refs-remote-card__tags-key">Tags</span>
         <p className="refs-remote-card__tags-note">
-          Published: the Tags tab compares every local tag with <code>{name}</code>&rsquo;s, so its tags always show.
+          Published, so always shown.
         </p>
       </div>
     );
   }
-  let note;
+  let note: ReactNode = null;
   if (name === publisher) {
     note = (
       <>
-        Published: its tags always show, so this setting does nothing.
+        Published, so always shown.
         {mode === "skip" && (
           <>
             {" "}
-            Its <code>tagOpt --no-tags</code> still stops a fetch bringing them.
+            Fetches skip them (<code>tagOpt --no-tags</code>).
           </>
-        )}{" "}
-        Pick Show to clear it.
+        )}
       </>
     );
   } else if (mode === "skip") {
     note = (
       <>
-        A fetch of <code>{name}</code> brings no tags (<code>tagOpt --no-tags</code>), in PwrGit or a terminal. Its tags
-        already here are hidden.
-        {setting?.tagOptSetByPwrGit === false && " The setting was already in this clone’s config, and PwrGit leaves it there."}
+        Fetches skip them (<code>tagOpt --no-tags</code>). The ones already here are hidden.
       </>
     );
   } else if (mode === "hide") {
     note = (
       <>
-        {setting?.auto === true && <>Hidden because you moved on from <code>{name}</code>. </>}
-        Its tags stay in the repository but leave the sidebar, the lineage and the Tags tab&rsquo;s All. A fetch of{" "}
-        <code>{name}</code> still brings new ones.
+        {setting?.auto === true && "Hidden because this fork moved on. "}
+        Fetches still bring new ones.
       </>
     );
   } else if (remote.tagOpt === "no-tags") {
     note = (
       <>
-        <code>tagOpt --no-tags</code> is set for <code>{name}</code> in this clone&rsquo;s config, so a fetch brings no
-        tags.
-      </>
-    );
-  } else {
-    note = (
-      <>
-        Every tag a fetch of <code>{name}</code> brings shows, as Git has it.
+        Fetches skip them (<code>tagOpt --no-tags</code>).
       </>
     );
   }
@@ -110,7 +100,7 @@ export function RemoteTagsSetting({
             </label>
           ))}
         </div>
-        <p className="refs-remote-card__tags-note">{note}</p>
+        {note !== null && <p className="refs-remote-card__tags-note">{note}</p>}
       </div>
     </div>
   );

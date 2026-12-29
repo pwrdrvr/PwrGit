@@ -91,7 +91,7 @@ async function render(support: GitReflinkStatus): Promise<void> {
     name === "git:reflinkSupport" ? { ok: true, value: support } : { ok: true, value: null }
   );
   await act(async () => {
-    root.render(<ClonesPanel profileId="one" platform="darwin" onClose={() => undefined} onBusyChange={() => undefined} />);
+    root.render(<ClonesPanel profileId="one" platform="darwin" onBusyChange={() => undefined} />);
   });
 }
 
@@ -117,7 +117,7 @@ describe("ClonesPanel", () => {
   it("names the fix when the Git in use cannot re-share", async () => {
     await render({ ...capable, version: "git version 2.56.0", support: { checkout: false, reshare: false } });
     expect(container.textContent).toContain("Refreshing clones needs PwrGit’s Git");
-    expect(container.textContent).toContain("The Git in use (2.56.0) has no git worktree reflink.");
+    expect(container.textContent).toContain("You’re using 2.56.0.");
     expect(button("Refresh clones").disabled).toBe(true);
     await act(async () => button("Open Git settings").click());
     expect(dispatch).toHaveBeenCalledWith("settings:open", { page: "git", sub: "runtime" });
@@ -125,7 +125,7 @@ describe("ClonesPanel", () => {
 
   it("says runtime .1 clones but cannot re-share", async () => {
     await render({ ...capable, version: "git version 2.56.0-dev-pwrgit.1", support: { checkout: true, reshare: false } });
-    expect(container.textContent).toContain("needs PwrGit’s Git 2.56.0-dev-pwrgit.2 or newer");
+    expect(container.textContent).toContain("needs a newer PwrGit Git");
   });
 
   it("runs every repository with the reshare action and shows the receipt", async () => {
@@ -150,7 +150,7 @@ describe("ClonesPanel", () => {
     expect(container.textContent).toContain("Refreshing clones in 1 repository");
     expect(container.textContent).toContain("Worktree 1 of 1 · feature");
     // Repositories without worktrees are their own line, not skips.
-    expect(container.textContent).toContain("1 repository has no linked worktrees, so nothing to share");
+    expect(container.textContent).toContain("1 repository has no linked worktrees");
     // No per-repository ETA: one repository can hold hundreds of worktrees.
     expect(container.textContent).not.toMatch(/left$|· about/);
     expect(button("Cancel")).toBeDefined();
@@ -178,11 +178,10 @@ describe("ClonesPanel", () => {
     ).toEqual(["b", "a"]);
     expect(container.textContent).toContain("9 files re-shared · 2 left as they are (2 changed).");
     expect(button("Run again").disabled).toBe(false);
-    // The run is over: Close is the primary, last, in the CTA colour, and focused.
+    // The run is over: the receipt takes focus, so Return never runs it again.
     const footer = [...container.querySelectorAll<HTMLButtonElement>(".modal__actions button")];
-    expect(footer.map((node) => node.textContent?.trim())).toEqual(["Run again", "Close"]);
-    expect(footer.at(-1)?.classList.contains("modal__create")).toBe(true);
-    expect(document.activeElement).toBe(footer.at(-1));
+    expect(footer.map((node) => node.textContent?.trim())).toEqual(["Run again"]);
+    expect(document.activeElement).toBe(container.querySelector(".maintenance__done-status"));
   });
 });
 
@@ -215,7 +214,7 @@ describe("ClonesPanel after a window reload", () => {
             : { ok: true, value: name === "maintenance:cancel" ? { cancelled: true } : null }
     );
     await act(async () => {
-      root.render(<ClonesPanel profileId="one" platform="darwin" onClose={() => undefined} onBusyChange={() => undefined} />);
+      root.render(<ClonesPanel profileId="one" platform="darwin" onBusyChange={() => undefined} />);
     });
   }
   const send = (event: Omit<MaintenanceProgress, "operationId" | "profileId">): void =>
@@ -297,7 +296,7 @@ describe("ClonesPanel after a window reload", () => {
     await renderWith({ state: "running", run: { ...run, ownWindow: false }, view: snapshot, cancelling: false });
     expect(container.textContent).toContain("Refreshing clones in 1 repository");
     expect(button("Cancel").disabled).toBe(true);
-    expect(container.textContent).toContain("Started in another window, which alone can cancel it.");
+    expect(container.textContent).toContain("Started in another window. Cancel it there.");
   });
 
   it("leaves another kind of run to the dialog", async () => {

@@ -36,7 +36,6 @@ const rules = [...css.matchAll(/([^@{};\s][^{};]*)\{([^{}]*)\}/g)].map((m) => ({
 
 /** Selector -> what mounts or matches it only while work is running. */
 const IN_FLIGHT_ONLY: Record<string, string> = {
-  ".clone-destination-progress__dot": "CloneRepoDialog, while destinationsLoading",
   ".clone-progress__track.is-indeterminate > span": "clone/fork progress with no percent yet",
   ".bulk-sync__spinner": "bulk sync / clones panel while running",
   ".bulk-sync__bar:not(.sidebar-toolbar__progress):not(.bulk-sync-toast__bar):not(.sync-run-card__bar) > .is-in-flight:not(.is-empty):not(.is-halted)::before": "expanded bulk sync dialog bar, repositories in flight",

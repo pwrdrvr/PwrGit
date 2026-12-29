@@ -165,7 +165,7 @@ it("forks the seeded checkout in place, and only while it is the source", async 
     // In place by default: the button says so, nothing asks how or where to
     // clone, and the remote layout it will write is on screen.
     expect(container.querySelector(".fork-in-place")?.textContent).toContain(
-      "Forking this checkout in place: diskhound"
+      "Forking in place: diskhound"
     );
     expect(submit().textContent).toBe("Fork in place");
     expect(container.querySelector("#fork-destination")).toBeNull();
@@ -230,9 +230,9 @@ it("forks the seeded checkout in place, and only while it is the source", async 
       />
     ));
     // Opting out restores today's dialog, with the way back offered.
-    await act(async () => buttonNamed2("Clone a separate copy instead")?.click());
+    await act(async () => buttonNamed2("Clone a copy instead")?.click());
     expect(container2.querySelector(".fork-in-place")?.textContent).toContain(
-      "Already checked out here, as diskhound"
+      "Already checked out as diskhound"
     );
     expect(container2.querySelector("#fork-destination")).not.toBeNull();
     expect(
@@ -386,7 +386,7 @@ it("updates the synthetic bare-slug row hostname and empty prompt once a self-ho
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    expect(container.querySelector(".clone-empty")?.textContent).toContain("Type a name to search");
+    expect(container.querySelector(".clone-empty")?.textContent).toBe("");
   } finally {
     await act(async () => root.unmount());
     container.remove();
@@ -443,14 +443,14 @@ it("drops stale out-of-order catalog replies and clears catalogError on a fresh 
         }]
       }));
     });
-    expect(container.querySelector(".clone-empty")?.textContent).toContain("Type a name to search");
+    expect(container.querySelector(".clone-empty")?.textContent).toBe("");
 
     // Late arrival of the older reload must not overwrite the newer success.
     await act(async () => {
       catalogReplies[1]!(err({ kind: "remote", code: "failed", message: "Stale error" }));
     });
     expect(container.querySelector(".clone-empty")?.textContent).not.toContain("Stale error");
-    expect(container.querySelector(".clone-empty")?.textContent).toContain("Type a name to search");
+    expect(container.querySelector(".clone-empty")?.textContent).toBe("");
   } finally {
     await act(async () => root.unmount());
     container.remove();

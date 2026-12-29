@@ -13,7 +13,6 @@ export function ForkBranchOption({ checked, disabled, onChange }: {
       />
       <span>
         <strong>Copy the default branch only</strong>
-        <small>Leave unchecked to copy all branches into the new fork.</small>
       </span>
     </label>
   );

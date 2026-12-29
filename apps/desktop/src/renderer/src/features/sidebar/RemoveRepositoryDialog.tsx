@@ -17,6 +17,7 @@ import {
 } from "@pwrgit/shared";
 import { dispatch, subscribe } from "../../lib/pwrgit";
 import { useModal } from "../../lib/useModal";
+import { DialogHead } from "../../lib/DialogHead";
 import { SettingsSegmented } from "../settings/SettingsLayout";
 import { confirmDialog } from "../shell/dialogs";
 import { revealLabel, revealPath } from "../shell/reveal";
@@ -94,6 +95,11 @@ export function RemoveRepositoryDialog({
     },
     initialFocusRef: cancelRef
   });
+
+  // The footer that had focus is gone or different once the run ends.
+  useEffect(() => {
+    if (phase.kind === "result") modalRef.current?.focus();
+  }, [modalRef, phase.kind]);
 
   const cancelReview = useCallback((): void => {
     const operationId = reviewOperationRef.current;
@@ -177,7 +183,7 @@ export function RemoveRepositoryDialog({
       if (!plan.ok) return `Push of ${branchName} failed: ${firstLine(plan.error.message)}`;
       const actionable = plan.value.filter((p) => p.relation !== "equal");
       if (actionable.some((p) => p.relation !== "create" && p.relation !== "fast_forward")) {
-        return `${branch.pushRemote}/${branchName} has commits ${branchName} does not. Push it yourself, then review again.`;
+        return `${branch.pushRemote}/${branchName} has commits ${branchName} doesn’t. Pull or push it, then review again.`;
       }
       if (actionable.length === 0) continue;
       const pushed = await dispatch("remote:pushRefs", { repoId: r.repoId, plans: actionable });
@@ -232,7 +238,7 @@ export function RemoveRepositoryDialog({
       current = fresh;
       const after = removalStatus(fresh, decisions);
       if (!after.ready || after.pushWorktreeIds.length > 0 || after.pushBranches.length > 0) {
-        setError("Pushed. Something else changed since the review: look it over again.");
+        setError("Pushed, but something else changed. Review it again.");
         return;
       }
     }
@@ -243,7 +249,7 @@ export function RemoveRepositoryDialog({
     if (review === null) return;
     const ok = await confirmDialog({
       title: `Delete ${step.label} permanently?`,
-      message: `${step.path} could not go to the Trash. Deleting it skips the Trash: it cannot be restored from there.`,
+      message: `${step.path} could not go to the Trash. This can’t be undone.`,
       confirmLabel: "Delete permanently",
       danger: true
     });
@@ -448,20 +454,18 @@ export function RemoveRepositoryDialog({
         ref={modalRef}
         aria-modal="true"
         tabIndex={-1}
-        className="modal modal--remove-repo"
+        className="modal modal--framed modal--remove-repo"
         role="dialog"
         aria-labelledby={titleId}
         aria-busy={busy || phase.kind === "loading"}
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="modal__title" id={titleId}>
+        <DialogHead titleId={titleId} onClose={onClose} locked={busy}>
           {headline?.title ?? `Remove ${repo.name} from disk`}
-        </div>
-
+        </DialogHead>
+        <div className="modal__body remove-repo__body">
         {phase.kind === "loading" && (
-          <p className="remove-repo__lede">
-            Checking {repo.worktrees.length} {repo.worktrees.length === 1 ? "checkout" : "checkouts"} for work that is not on a remote…
-          </p>
+          <p className="remove-repo__lede">Checking for unpushed work…</p>
         )}
 
         {headline !== null && <p className="remove-repo__lede">{headline.message}</p>}
@@ -475,12 +479,11 @@ export function RemoveRepositoryDialog({
                   {status.folderCount} {status.folderCount === 1 ? "folder" : "folders"} ·{" "}
                   {sizeLabel(status.bytes, review.checkouts.some((c) => c.bytesPartial))}
                 </div>
-                <div className="remove-repo__fate-note">Restorable from the Trash until it is emptied.</div>
               </div>
               <div className="remove-repo__fate">
                 <div className="remove-repo__fate-title">Not touched</div>
                 {review.remotes.length === 0 ? (
-                  <div>No remotes. Nothing of this repository exists anywhere else.</div>
+                  <div>No remotes. There is no other copy.</div>
                 ) : (
                   review.remotes.map((remote) => (
                     <div key={remote.name} className="remove-repo__remote">
@@ -488,9 +491,6 @@ export function RemoveRepositoryDialog({
                       <span className="remove-repo__remote-url">{remote.url}</span>
                     </div>
                   ))
-                )}
-                {review.remotes.length > 0 && (
-                  <div className="remove-repo__fate-note">The remote keeps every pushed branch.</div>
                 )}
               </div>
             </div>
@@ -523,16 +523,14 @@ export function RemoveRepositoryDialog({
               {linked.length > 0 && (
                 <section aria-label="Linked worktrees">
                   <div className="remove-repo__group">
-                    Linked worktrees <span className="remove-repo__count">{linked.length}</span> · removed first
+                    Linked worktrees <span className="remove-repo__count">{linked.length}</span>
                   </div>
                   <ul>{linked.map(renderCheckout)}</ul>
                 </section>
               )}
               {primary !== null && (
                 <section aria-label="Main checkout">
-                  <div className="remove-repo__group">
-                    Main checkout <span className="remove-repo__count">1</span> · removed last, holds .git
-                  </div>
+                  <div className="remove-repo__group">Main checkout</div>
                   <ul>
                     {renderCheckout(primary)}
                     {!status.partial && review.stashes.count > 0 && renderStashes(review)}
@@ -578,13 +576,9 @@ export function RemoveRepositoryDialog({
           </>
         )}
 
-        {phase.kind === "running" && (
-          <>
-            {renderSteps(phase.steps)}
-            <p className="remove-repo__fate-note">A step that fails stops the main checkout from being touched.</p>
-          </>
-        )}
+        {phase.kind === "running" && renderSteps(phase.steps)}
         {phase.kind === "result" && renderSteps(phase.result.steps)}
+        </div>
 
         {error !== null && (
           <div className="modal__error" role="alert">
@@ -592,6 +586,7 @@ export function RemoveRepositoryDialog({
           </div>
         )}
 
+        {(phase.kind !== "result" || phase.result.outcome === "stopped") && (
         <div className="modal__actions remove-repo__actions">
           {status !== null && phase.kind === "review" && (
             <span className="remove-repo__status" aria-live="polite">
@@ -604,16 +599,11 @@ export function RemoveRepositoryDialog({
             </span>
           )}
           {phase.kind === "result" ? (
-            <>
-              {phase.result.outcome === "stopped" && review !== null && (
-                <button type="button" className="modal__cancel" onClick={() => void execute(review)}>
-                  Retry
-                </button>
-              )}
-              <button ref={cancelRef} type="button" className="modal__create" onClick={onClose}>
-                Done
+            review !== null && (
+              <button type="button" className="modal__create" onClick={() => void execute(review)}>
+                Retry
               </button>
-            </>
+            )
           ) : (
             <>
               <button
@@ -625,24 +615,27 @@ export function RemoveRepositoryDialog({
               >
                 Cancel
               </button>
-              {review !== null && status !== null && (
-                <button
-                  className="modal__create modal__create--danger"
-                  type="button"
-                  disabled={
-                    busy ||
-                    phase.kind !== "review" ||
-                    !status.ready ||
-                    (status.needsName && !confirmNameMatches(name, review.name))
-                  }
-                  onClick={() => void start()}
-                >
-                  {removeButtonLabel(review, status)}
-                </button>
-              )}
+              <button
+                className="modal__create modal__create--danger"
+                type="button"
+                disabled={
+                  busy ||
+                  phase.kind !== "review" ||
+                  review === null ||
+                  status === null ||
+                  !status.ready ||
+                  (status.needsName && !confirmNameMatches(name, review.name))
+                }
+                onClick={() => void start()}
+              >
+                {review === null || status === null
+                  ? `Remove ${repo.name}`
+                  : removeButtonLabel(review, status)}
+              </button>
             </>
           )}
         </div>
+        )}
       </div>
     </div>
   );

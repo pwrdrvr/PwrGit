@@ -119,4 +119,4 @@ export function pauseCommandLabel(pause: AutomaticSyncPause): string {
 }
 
 export const PAUSE_MANUAL_SYNC_NOTE =
-  "Fetch and Pull still work when you run them yourself.";
+  "You can still fetch and pull it yourself.";

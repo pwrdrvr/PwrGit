@@ -49,7 +49,7 @@ it("retries only this repo, blocks duplicate clicks, and explains an unresolved 
     expect(button.getAttribute("aria-disabled")).toBe("false");
     expect(showErrorToast).toHaveBeenCalledWith({
       title: "Repository visibility",
-      message: "Visibility is still unknown. Check Settings → Forges or Logs.",
+      message: "Visibility is still unknown. Check Settings → Forges.",
       subject: { repoId: "repo-1" }
     });
   } finally {
@@ -109,7 +109,7 @@ it("names the switch, and does not raise an error, for a disabled host", async (
     expect(showErrorToast).not.toHaveBeenCalled();
     expect(showInfoToast).toHaveBeenCalledTimes(1);
     expect(vi.mocked(showInfoToast).mock.calls[0]?.[0]?.message).toContain(
-      "github.com is switched off in Settings → Forges"
+      "github.com is off in Settings → Forges"
     );
   } finally {
     await act(async () => root.unmount());
@@ -144,7 +144,7 @@ it("names the host main gated on, not the one in the stored row", async () => {
     ));
     await act(async () => container.querySelector("button")!.click());
     expect(vi.mocked(showInfoToast).mock.calls[0]?.[0]?.message).toContain(
-      "gitlab.corp.example is switched off"
+      "gitlab.corp.example is off"
     );
   } finally {
     await act(async () => root.unmount());

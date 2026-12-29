@@ -22,11 +22,7 @@ export function NoFolderDestination(props: {
 }): ReactElement {
   return (
     <div className="no-folder-destination">
-      <div className="no-folder-destination__title">Where should it go?</div>
-      <p className="no-folder-destination__sub">
-        You have no repository folder yet. Pick one, and PwrGit will create it
-        and keep watching it.
-      </p>
+      <div className="clone-label">Check out to a new repo folder</div>
       <NewRootPicker
         layout="rows"
         name={props.name}

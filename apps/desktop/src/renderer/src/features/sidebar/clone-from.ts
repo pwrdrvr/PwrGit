@@ -42,7 +42,7 @@ export function forkCardState(input: {
   if (input.targets !== null && input.targets.length === 0) {
     return {
       kind: "unavailable",
-      message: `Sign in with the ${input.cliLabel} to fork from here.`
+      message: `Sign in with the ${input.cliLabel} to fork.`
     };
   }
   const preflight = input.preflight;
@@ -160,33 +160,11 @@ export function forkCardPill(
   }
 }
 
-/** The sentence under the fork card's slug. */
-export function forkCardDetail(
-  card: ForkCardState,
-  host: CloneRepository["host"],
-  upstream: string | null
-): string {
-  const kept =
-    upstream === null ? "The original is kept" : `${upstream} is kept`;
-  switch (card.kind) {
-    case "checking":
-      return "Looking for a fork you already have…";
-    case "create":
-      return `Created on ${forgeProductOrAssumed(host).label} first. ${kept} as upstream.`;
-    case "exists":
-      return `Already yours. ${kept} as upstream.`;
-    case "checked_out":
-      return `Already checked out at ${card.path}`;
-    case "unavailable":
-      return card.message;
-  }
-}
-
-/** The sentence under the original's slug. */
-export function originalCardDetail(canPush: boolean | undefined): string {
-  if (canPush === false) return "You can read it. Pushes will be refused.";
-  if (canPush === true) return "You can push here.";
-  return "Clone it as it is.";
+/** What the fork card's pill leaves out: where a checkout is, or why there
+ *  is no fork to clone. */
+export function forkCardDetail(card: ForkCardState): string | null {
+  if (card.kind === "checked_out") return `Checked out at ${card.path}`;
+  return card.kind === "unavailable" ? card.message : null;
 }
 
 /**
@@ -236,7 +214,7 @@ export function cloneUpstreamChoices(
 
 /** What the radio row under each choice says about it. */
 export function cloneUpstreamChoiceDetail(index: number): string {
-  return index === 0 ? "the repository you forked" : "root of the fork network";
+  return index === 0 ? "forked from" : "root of the fork network";
 }
 
 /**

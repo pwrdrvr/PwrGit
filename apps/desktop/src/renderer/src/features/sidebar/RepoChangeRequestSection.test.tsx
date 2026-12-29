@@ -288,7 +288,7 @@ describe("RepoChangeRequestSection", () => {
     await render();
     expect(container.querySelector(".ref-cr-row .copyable")).toBeNull();
     expect(container.querySelector(".ref-cr-row__head")?.textContent).toBe("—");
-    expect(button("New worktree for #98 — unavailable")?.disabled).toBe(true);
+    expect(button("New worktree for #98, unavailable")?.disabled).toBe(true);
   });
 
   it("holds its place before the first answer when origin's identity names a forge", async () => {
@@ -349,7 +349,7 @@ describe("RepoChangeRequestSection", () => {
     window.localStorage.setItem("pwrgit.changeRequestsOpen.repo-1", "1");
     await render();
     expect(container.querySelector(".ref-cr-stale")?.textContent).toContain(
-      "Couldn't refresh: API rate limit exceeded"
+      "Couldn’t refresh: API rate limit exceeded"
     );
     const refresh = button("Refresh open pull requests for orbit, last refresh failed");
     expect(refresh?.classList.contains("is-warn")).toBe(true);

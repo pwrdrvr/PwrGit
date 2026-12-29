@@ -79,7 +79,7 @@ test("copy-on-write switch and Maintenance › Clones lay out without overflow",
     await expect(dialog).toContainText("Refreshing clones in 2 repositories");
     await expect(dialog).toContainText("3 of 14 repositories");
     await expect(dialog).toContainText("Worktree 2 of 3 · fix/retry-jitter");
-    await expect(dialog).toContainText("3 repositories have no linked worktrees, so nothing to share");
+    await expect(dialog).toContainText("3 repositories have no linked worktrees");
     await shoot("clones-running", ".modal");
     // The live card stays in view while the rows scroll under it.
     const body = dialog.locator(".maintenance__body");

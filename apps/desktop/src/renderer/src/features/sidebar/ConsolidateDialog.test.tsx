@@ -117,9 +117,9 @@ describe("ConsolidateDialog", () => {
     const steps = [...container.querySelectorAll(".consolidate__step-title")].map((s) => s.textContent);
     expect(steps).toEqual([
       "Add its remotes",
-      "Bring its branches",
-      "Bring its stashes",
-      "Re-home its worktrees",
+      "Move its branches",
+      "Move its stashes",
+      "Attach its worktrees",
       "Move gitlab/PwrGit to the Trash"
     ]);
     expect(container.textContent).toContain("fix/ci-cache → fix/ci-cache-from-gitlab");
@@ -179,9 +179,9 @@ describe("ConsolidateDialog", () => {
       token: "t2",
       mirror: true
     });
-    expect(container.querySelector(".modal__title")?.textContent).toBe("PwrGit is one checkout now");
+    expect(container.querySelector(".modal__title")?.textContent).toBe("Consolidated PwrGit");
     expect(container.textContent).toContain("gitlab/PwrGit is in the Trash.");
-    await act(async () => button("Done").click());
+    await act(async () => container.querySelector<HTMLButtonElement>(".modal__head button")!.click());
     expect(onDone).toHaveBeenCalledWith("repo-gh");
   });
 
@@ -220,7 +220,7 @@ describe("ConsolidateDialog", () => {
       );
       await settle();
     });
-    expect(container.querySelector(".modal__title")?.textContent).toBe("Which checkout stays?");
+    expect(container.querySelector(".modal__title")?.textContent).toBe("Consolidate PwrGit");
     expect(dispatch).not.toHaveBeenCalledWith("repo:planConsolidation", expect.anything());
     const next = button("Continue to plan");
     expect(next.disabled).toBe(true);

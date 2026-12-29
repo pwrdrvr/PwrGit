@@ -114,7 +114,7 @@ describe("ShallowHistoryNote", () => {
       operation: "fetch",
       remote: "origin"
     });
-    expect(container.textContent).toContain("Try this remote with SSH?");
+    expect(container.textContent).toContain("Use SSH for origin?");
     expect(toasts.error).not.toHaveBeenCalled();
   });
 

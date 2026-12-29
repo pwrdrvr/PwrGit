@@ -108,7 +108,7 @@ describe("TagRemoteDialog", () => {
   it("requires a review and applies the exact returned plan", async () => {
     await render();
     const review = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.textContent === "Review action"
+      (button) => button.textContent === "Review"
     )!;
     await act(async () => review.click());
 
@@ -119,12 +119,15 @@ describe("TagRemoteDialog", () => {
       action: "push"
     });
     expect(container.textContent).toContain(localObject.slice(0, 12));
-    expect(container.textContent).toContain("requires it to remain absent");
+    expect(container.textContent).toContain("remote object absent");
 
     const push = Array.from(container.querySelectorAll("button")).find(
       (button) => button.textContent === "Push tag"
     )!;
+    push.focus();
     await act(async () => push.click());
+    // Push goes with the footer; focus must not fall behind the dialog.
+    expect(document.activeElement).toBe(container.querySelector('[role="dialog"]'));
     expect(dispatchMock).toHaveBeenNthCalledWith(2, "tag:applyRemote", {
       repoId: "repo-1",
       plan: pushPlan
@@ -161,7 +164,7 @@ describe("TagRemoteDialog", () => {
     ).toBe(false);
 
     const review = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.textContent === "Review action"
+      (button) => button.textContent === "Review"
     )!;
     await act(async () => review.click());
     expect(dispatchMock).toHaveBeenCalledWith("tag:planRemote", {
@@ -171,6 +174,6 @@ describe("TagRemoteDialog", () => {
       action: "delete"
     });
     expect(container.textContent).toContain("Delete remote tag");
-    expect(container.textContent).toContain("requiring the remote tag to remain exactly");
+    expect(container.textContent).toContain("removing");
   });
 });

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { _electron as electron, expect, test as base, type CDPSession, type ElectronApplication, type Page } from "@playwright/test";
 import { cleanEnv } from "./fixtures/electron-app";
+import { expectHoldsStill } from "./fixtures/holds-still";
 import { buildHarness } from "./harness/build";
 import type { bulkSyncPaint } from "./harness/bulk-sync-paint/main";
 
@@ -230,6 +231,27 @@ async function hoverRunCard(page: Page) {
   await expect(card).toBeVisible();
   return { face, card };
 }
+
+manualTest("the pull dialog keeps its frame, header, status and list when the run ends", async ({ harness: { page } }) => {
+  await manualReady(page);
+  await startManual(page);
+  await page.locator(".bulk-sync-toast__body").click();
+  await expect(page.locator(".bulk-sync")).toBeVisible();
+  if (shots) {
+    // The dialog grows out of the toast.
+    await expect.poll(() => page.locator(".bulk-sync").evaluate((dialog) => dialog.getAnimations().length)).toBe(0);
+    await page.screenshot({ path: join(shots, "bulk-sync-running.png") });
+  }
+  await expectHoldsStill(page, [".bulk-sync", ".bulk-sync__head", ".bulk-sync__head button", ".bulk-sync__status", ".bulk-sync__repos"], async () => {
+    await page.evaluate(() => {
+      for (let i = 0; i < 30; i++) window.bulkSyncPaint.complete(i, false);
+      window.bulkSyncPaint.finish();
+    });
+    await expect(page.locator(".bulk-sync").getByRole("button", { name: "Close", exact: true })).toBeVisible();
+    await page.evaluate(() => window.bulkSyncPaint.afterPaint());
+    if (shots) await page.screenshot({ path: join(shots, "bulk-sync-done.png") });
+  });
+});
 
 manualTest("Pull Recent hover card keeps live outcomes and stationary stripes", async ({ harness: { page } }) => {
   await manualReady(page);

@@ -234,7 +234,7 @@ describe("clone dialog filtering", () => {
       name: "x-code-clone",
       owner: "huntharo",
       nameWithOwner: "huntharo/x-code-clone",
-      description: "Not verified — clone with SSH or HTTPS",
+      description: "Not verified. Clone with SSH or HTTPS.",
       // Not `public`: nothing confirmed this repository, and guessing the
       // permissive answer is exactly what the third state exists to prevent.
       visibility: "unknown",

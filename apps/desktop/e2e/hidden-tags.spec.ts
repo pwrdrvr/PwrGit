@@ -11,6 +11,7 @@ import {
   type Page
 } from "@playwright/test";
 import { cleanEnv } from "./fixtures/electron-app";
+import { expectHoldsStill } from "./fixtures/holds-still";
 import { buildHarness } from "./harness/build";
 import type { hiddenTagsHarness } from "./harness/hidden-tags/main";
 
@@ -101,13 +102,24 @@ test("leaves the original's tags out of the sidebar and says where they went", a
 
 test("lists hidden tags under their own chip, with a one-time offer", async () => {
   await mount("tags", "after");
-  await expect(page.locator(".refs-tag-hidden-offer")).toContainText("You moved on from upstream");
+  await expect(page.locator(".refs-tag-hidden-offer")).toContainText("upstream’s tags are hidden");
   await expect(page.locator(".refs-tag-table__row", { hasText: "v1.5.0" })).toHaveCount(0);
   await shot(browser(), "tags-after");
   await page.locator(".refs-tag-filter--hidden").click();
   await expect(page.locator(".refs-tag-table__row[data-tag-status] strong")).toHaveText(["v1.5.0", "v1.0.0"]);
   await expect(page.locator(".refs-tag-pill--hidden").first()).toHaveText("upstream's · hidden");
   await shot(browser(), "tags-hidden-after");
+});
+
+test("the browser keeps its frame and tabs from tab to tab", async () => {
+  await mount("tags", "after");
+  const parts = [".refs-browser", ".refs-browser .close-button", ".refs-tabs > button", ".refs-search"];
+  for (const name of ["Branches", "Remotes", "Watched", "Worktrees", "Tags"]) {
+    await expectHoldsStill(page, parts, async () => {
+      await page.locator(".refs-tabs").getByRole("button", { name: new RegExp(`^${name}`) }).click();
+      await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    });
+  }
 });
 
 test("gives every remote a Tags setting, and the publisher none to change", async () => {

@@ -75,7 +75,6 @@ test("a live run's progress on the sync button", async () => {
       const card = page.locator(".sync-run-card");
       await expect(card).toContainText("Pulling recent repositories");
       await expect(card).toContainText("12 of 27");
-      await expect(card).toContainText("Click to open");
       await shoot(`after-hover-${theme}`, ".viewport-tooltip");
 
       await page.mouse.move(0, 400);

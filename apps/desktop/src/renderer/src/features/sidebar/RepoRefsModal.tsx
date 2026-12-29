@@ -24,7 +24,8 @@ import {
   type TagStatusFilter,
   type TagStatusRow,
   type TagSummary,
-  type Worktree
+  type Worktree,
+  type StackSnapshot
 } from "@pwrgit/shared";
 import { shortWhen } from "../graph/graph-view";
 import { switchWorktreeToBranch } from "../shell/branchSwitch";
@@ -163,11 +164,19 @@ function localBranchText(branch: LocalBranchSummary): string {
   return `${branch.name} ${branch.upstream ?? ""} ${branch.subject ?? ""}`;
 }
 
+const branchesByName = new WeakMap<readonly LocalBranchSummary[], Map<string, LocalBranchSummary>>();
+
+/** Every remote row asks, so the names are indexed once per snapshot. */
 export function localBranchForRemote(
   refs: RepoRefs,
-  branch: RemoteBranchSummary
+  branch: { name: string }
 ): LocalBranchSummary | undefined {
-  return refs.branches.find((candidate) => candidate.name === branch.name);
+  let byName = branchesByName.get(refs.branches);
+  if (byName === undefined) {
+    byName = new Map(refs.branches.map((candidate) => [candidate.name, candidate]));
+    branchesByName.set(refs.branches, byName);
+  }
+  return byName.get(branch.name);
 }
 
 type BrowserBranch =
@@ -382,7 +391,7 @@ function SwitchHereButton({
   const blocked = inFlight !== null && !busy;
   const label =
     worktree === null
-      ? `Switch to ${branch} — unavailable, nothing in this repository is the working target`
+      ? `Switch to ${branch}, unavailable: no worktree selected`
       : `Switch ${lastSegment(worktree.path)} to ${branch}`;
   return (
     <button
@@ -480,13 +489,6 @@ function GoneBanner({
             ? `${merged} of these ${merged === 1 ? "has a" : "have a"} merged ${noun}.`
             : "Their remote branches were deleted."}
         </strong>
-        <small>
-          {merged > 0
-            ? "Their remote branches were deleted after merging. "
-            : ""}
-          Clean-up checks each branch and shows its evidence before anything
-          is deleted. Nothing on a remote is touched.
-        </small>
       </div>
       {onCleanUp !== undefined && (
         <button className="refs-action" onClick={onCleanUp}>
@@ -785,7 +787,7 @@ function RemoteBranchList({
                       onSelect: () => onFetchDiscovered?.(branch, "watch")
                     },
                     ...(focusedWorktree === null ||
-                    refs.branches.some((candidate) => candidate.name === branch.name)
+                    localBranchForRemote(refs, branch) !== undefined
                       ? []
                       : [
                           {
@@ -941,7 +943,6 @@ function WatchedTable({
       <div className="refs-browser__empty refs-watch-empty">
         <strong>{WATCH_COPY.emptyTitle}</strong>
         <span>{WATCH_COPY.emptyLead}</span>
-        <span>{WATCH_COPY.emptyBody}</span>
         <button className="refs-action" onClick={onBrowse}>
           {WATCH_COPY.emptyAction}
         </button>
@@ -1151,8 +1152,17 @@ export function RepoRefsModal({
 }) {
   const stackNavigation = useStackNavigation();
   const { snapshot: stackSnapshot } = useStackSnapshot(stackNavigation ? repo.id : undefined, repo.profileId);
-  const trackedStacks = stackSnapshot?.readOnly === false && !stackSnapshot.busy
-    ? stackSnapshot.stacks.filter(stack => !stack.closed && stack.source === "tracked") : [];
+  const stackByBranch = useMemo(() => {
+    const byBranch = new Map<string, StackSnapshot["stacks"][number]>();
+    if (stackSnapshot?.readOnly !== false || stackSnapshot.busy) return byBranch;
+    for (const stack of stackSnapshot.stacks) {
+      if (stack.closed || stack.source !== "tracked") continue;
+      for (const layer of stack.layers) {
+        if (!byBranch.has(layer.branch)) byBranch.set(layer.branch, stack);
+      }
+    }
+    return byBranch;
+  }, [stackSnapshot]);
   const tip = useViewportTooltip();
   const [tab, setTab] = useState<RefsTab>(initialTab);
   const [status, setStatus] = useState<BranchStatusFilter>(initialStatus);
@@ -1505,6 +1515,7 @@ export function RepoRefsModal({
       ...(trackingRef === undefined ? {} : { trackingRef }),
       onRevealWorktree
     });
+    if (!mounted.current) return;
     setSwitching(null);
     if (outcome === "revealed") {
       onClose();
@@ -1675,7 +1686,7 @@ export function RepoRefsModal({
     if (deletingTag !== null) return;
     const confirmed = await confirmDialog({
       title: `Delete local tag ${tag.name}?`,
-      message: `This deletes only local ${tag.fullName} at ${tag.objectId.slice(0, 12)}. Tags on remotes are unchanged.`,
+      message: `It is at ${tag.targetId.slice(0, 12)}. Tags on remotes stay.`,
       confirmLabel: "Delete local tag",
       danger: true
     });
@@ -1846,7 +1857,7 @@ export function RepoRefsModal({
           : `Fetched ${branch.qualifiedName}`,
       message:
         action === "watch"
-          ? "This branch will stay updated on future syncs."
+          ? "Every sync will fetch it."
           : "Only this branch was fetched.",
       subject: { repoId: repo.id, remote: { name: branch.remote } }
     });
@@ -1856,7 +1867,7 @@ export function RepoRefsModal({
     const confirmed = await confirmDialog({
       title: `Remove remote ${remote.name}?`,
       message:
-        "This removes the remote configuration and its fetched remote-tracking branches. The remote repository itself is not deleted.",
+        "Its fetched branches go too. The repository it points to is not deleted.",
       confirmLabel: "Remove remote",
       danger: true
     });
@@ -1947,10 +1958,10 @@ export function RepoRefsModal({
     const confirmed = await confirmDialog({
       title: `Delete local branch ${branch.name}?`,
       message:
-        "Git will delete this local branch only if its commits are merged into its upstream (or the current history when it has no upstream). No remote branch is changed." +
+        "Its remote branch stays." +
         // The ref listing prunes pins on branches Git no longer has, so the
         // sidebar row goes too; say so before it happens (Post-ship 3c).
-        (isPinned(branch) ? "\n\nIt's also removed from Pinned in the sidebar." : ""),
+        (isPinned(branch) ? "\n\nIt also leaves Pinned." : ""),
       confirmLabel: "Delete branch",
       danger: true
     });
@@ -1966,7 +1977,7 @@ export function RepoRefsModal({
     if (result.ok) {
       showInfoToast({
         title: "Branch deleted",
-        message: `${branch.name} was deleted locally. No remote branch was changed.`,
+        message: `${branch.name} was deleted locally.`,
         subject: { repoId: repo.id }
       });
       await onRefresh();
@@ -1980,7 +1991,7 @@ export function RepoRefsModal({
     const forced = await confirmDialog({
       title: `Force delete ${branch.name}?`,
       message:
-        "Git cannot confirm that this branch's commits are merged. Force deletion can make commits unique to this local branch difficult to recover.\n\nOnly the local branch is deleted. No remote branch is changed.",
+        "Its commits are not merged, and any that exist only here will be hard to recover.",
       confirmLabel: "Force delete branch",
       danger: true
     });
@@ -2000,7 +2011,7 @@ export function RepoRefsModal({
     }
     showInfoToast({
       title: "Branch force-deleted",
-      message: `${branch.name} was deleted locally. No remote branch was changed.`,
+      message: `${branch.name} was deleted locally.`,
       subject: { repoId: repo.id }
     });
     await onRefresh();
@@ -2028,7 +2039,9 @@ export function RepoRefsModal({
     } else {
       await onRefresh();
     }
+    // A second click may have set it since; that one settles its own.
     setPinOverride((current) => {
+      if (current[branch.name] !== next) return current;
       const { [branch.name]: _settled, ...rest } = current;
       return rest;
     });
@@ -2143,9 +2156,9 @@ export function RepoRefsModal({
               }}
               placeholder={
                 shownTab === "changeRequests" && forge !== null
-                  ? "Filter by number, title, branch, author…"
+                  ? "Number, title, branch…"
                   : shownTab === "worktrees"
-                    ? "Filter by branch, folder, PR…"
+                    ? "Branch, folder, PR…"
                     : shownTab === "watched"
                       ? WATCH_COPY.searchPlaceholder
                       : `Filter ${shownTab}…`
@@ -2245,7 +2258,6 @@ export function RepoRefsModal({
           <div className="refs-gone-banner refs-watch-banner">
             <div>
               <strong>{WATCH_COPY.bannerTitle}</strong>
-              <small>{WATCH_COPY.bannerBody}</small>
             </div>
           </div>
         )}
@@ -2344,7 +2356,7 @@ export function RepoRefsModal({
                   );
                 }
                 const branch = item.branch;
-                const stack = trackedStacks.find(candidate => candidate.layers.some(layer => layer.branch === branch.name));
+                const stack = stackByBranch.get(branch.name);
                 const holderId = holderIdOf(branch);
                 const checkedOut = holderId !== null;
                 const holder =
@@ -2485,7 +2497,6 @@ export function RepoRefsModal({
                                     label: upstreamWatched
                                       ? WATCH_COPY.unwatchLabel(watchedRefName(upstreamTarget))
                                       : WATCH_COPY.watchLabel(watchedRefName(upstreamTarget)),
-                                    hint: WATCH_COPY.localMenuHint,
                                     onSelect: () => watch.toggle(upstreamTarget)
                                   }
                                 ]
@@ -2631,7 +2642,7 @@ export function RepoRefsModal({
                                 onSelect: () => void fetchDiscoveredBranch(branch, "watch")
                               },
                               ...(focusedWorktree === null ||
-                              refs.branches.some((candidate) => candidate.name === branch.name)
+                              localBranchForRemote(refs, branch) !== undefined
                                 ? []
                                 : [
                                     {
@@ -2717,7 +2728,7 @@ export function RepoRefsModal({
                           ? discovery.result.total === 0
                             ? `Checked ${discovery.result.remotesChecked.join(", ") || "remotes"} · no unfetched branches${q === "" ? "" : ` matching "${query.trim()}"`}.`
                             : `Found ${discovery.result.total} unfetched ${discovery.result.total === 1 ? "branch" : "branches"} on ${discovery.result.remotesChecked.join(", ")}${discovery.result.rows.length < discovery.result.total ? ` (showing ${discovery.result.rows.length})` : ""}.`
-                          : "Newly pushed remote branches are not fetched automatically."}
+                          : "Look for branches that aren’t fetched yet."}
                   </span>
                   <button
                     type="button"
@@ -2827,7 +2838,6 @@ export function RepoRefsModal({
                   <TagHiddenOffer
                     key={entry.remote}
                     remote={entry.remote}
-                    movedOn={entry.auto}
                     busy={stoppingTags === entry.remote}
                     onStop={() => void stopFetchingTags(entry.remote)}
                     onDismiss={() => dismissHiddenOffer(entry.remote)}
@@ -2875,15 +2885,15 @@ export function RepoRefsModal({
               {tagSearch.rows.length === 0 && !tagSearch.loading && (
                 <div className="refs-browser__empty">
                   {tagFilter === "hidden" && q === ""
-                    ? "No tags are hidden. A remote's Tags setting is on the Remotes tab."
+                    ? "No hidden tags."
                     : tagFilter === "differs" && q === ""
-                    ? `Every local tag matches ${tagSearch.source?.primary ?? "the published remote"}, or was kept on purpose.`
+                    ? `No tags differ from ${tagSearch.source?.primary ?? "the published remote"}.`
                     : tagFilter === "remoteOnly" && q === ""
-                      ? `${tagSearch.source?.primary ?? "The published remote"} has no tags missing here.`
+                      ? `Every tag on ${tagSearch.source?.primary ?? "the published remote"} is here.`
                       : tagFilter === "localOnly" && q === ""
                         ? `Every local tag is also on ${tagSearch.source?.primary ?? "the published remote"}.`
                         : q === ""
-                          ? "No local tags yet. Create one here, or right-click a commit in the graph."
+                          ? "No tags yet."
                           : "No tags match this filter."}
                 </div>
               )}
@@ -2904,8 +2914,7 @@ export function RepoRefsModal({
                   <div>
                     <strong>Fork parent: {parentOffer.parent}</strong>
                     <p>
-                      This fork has no remote for its parent. Add one to check
-                      its commits now and on future fetches.
+                      This fork has no remote for its parent.
                     </p>
                   </div>
                   <button
@@ -2917,11 +2926,11 @@ export function RepoRefsModal({
                       else void addForkParent({ name: "upstream" });
                     }}
                   >
-                    {addingParent
-                      ? "Adding…"
-                      : parentOffer.upstreamOccupied
-                        ? "Set up parent remote…"
-                        : "Add upstream"}
+                    <BusyLabel
+                      busy={addingParent}
+                      idle={parentOffer.upstreamOccupied ? "Add parent remote…" : "Add upstream"}
+                      working="Adding…"
+                    />
                   </button>
                 </section>
               )}
@@ -2937,7 +2946,9 @@ export function RepoRefsModal({
                       )}
                     </div>
                     <div className="refs-remote-card__actions">
-                      <span>{remote.branchCount} branches</span>
+                      <span>
+                        {remote.branchCount} {remote.branchCount === 1 ? "branch" : "branches"}
+                      </span>
                       <button
                         type="button"
                         aria-label={`Fetch ${remote.name}`}
@@ -2993,8 +3004,7 @@ export function RepoRefsModal({
                       <span>
                         <strong>Keep updated on fork sync</strong>
                         <span>
-                          Sync in the Pull menu also fast-forwards{" "}
-                          <code>{remote.name}</code> to the original&apos;s new commits.
+                          Sync also fast-forwards <code>{remote.name}</code> to the original.
                         </span>
                       </span>
                     </label>
@@ -3018,9 +3028,8 @@ export function RepoRefsModal({
                       <span>
                         <strong>Mirror origin to {remote.name}</strong>
                         <span>
-                          Sync in the Pull menu also pushes origin&apos;s default branch to{" "}
-                          <code>{remote.name}</code>. Fast-forward only: a mirror with
-                          commits origin lacks is left alone.
+                          Sync also pushes origin&apos;s default branch to{" "}
+                          <code>{remote.name}</code>, fast-forward only.
                         </span>
                       </span>
                     </label>
@@ -3059,7 +3068,7 @@ export function RepoRefsModal({
                 </section>
               ))}
               {refs.remotes.length === 0 && (
-                <div className="refs-browser__empty">No remotes configured.</div>
+                <div className="refs-browser__empty">No remotes.</div>
               )}
             </div>
           )}

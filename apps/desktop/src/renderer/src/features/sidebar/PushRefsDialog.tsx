@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import type {
   PushRefPlan,
   PushRefResult,
   Repo,
-  RepoRefs
+  RepoRefs,
+  Result
 } from "@pwrgit/shared";
 import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
@@ -12,7 +13,11 @@ import {
   type BranchPickerOption
 } from "../shell/BranchRefPicker";
 import { CopyTarget } from "../shell/CopyTarget";
+import { showErrorToast } from "../../lib/toast";
+import { useFocusKept } from "../../lib/useFocusKept";
 import { useModal } from "../../lib/useModal";
+import { useMounted } from "../../lib/useMounted";
+import { DialogHead } from "../../lib/DialogHead";
 import { RemoteActivityCard } from "../remote/RemoteActivityCard";
 import { liveActivityView } from "../remote/remote-activity";
 import {
@@ -106,13 +111,20 @@ export function PushRefsDialog({
   );
   const now = useSecondsClock(activity !== null);
 
+  const mounted = useMounted();
+  /** Only the newest review may land; a changed pick retires the one in flight. */
+  const reviewRun = useRef(0);
+
   const resetReview = (): void => {
+    reviewRun.current += 1;
+    setBusy(null);
     setPlans(null);
     setResults(null);
     setError(null);
   };
 
   const review = async (): Promise<void> => {
+    const run = ++reviewRun.current;
     setBusy("plan");
     setError(null);
     setResults(null);
@@ -124,9 +136,25 @@ export function PushRefsDialog({
         branch: destinationBranch.trim()
       }))
     });
+    if (run !== reviewRun.current) return;
     setBusy(null);
     if (result.ok) setPlans(result.value);
     else setError(result.error.message.split("\n")[0]);
+  };
+
+  /** Closing the dialog doesn't stop the push, so its failure goes to a toast. */
+  const reportFailure = (result: Result<PushRefResult[]>): void => {
+    const failed = result.ok ? result.value.filter((entry) => entry.outcome === "failed") : [];
+    if (result.ok && failed.length === 0) return;
+    const detail = result.ok
+      ? failed.map((entry) => `${entry.destinationRemote}/${entry.destinationBranch}: ${entry.message ?? "failed"}`).join("\n")
+      : result.error.message;
+    showErrorToast({
+      title: "Push failed",
+      message: detail.split("\n")[0],
+      detail,
+      subject: { repoId: repo.id }
+    });
   };
 
   const push = async (): Promise<void> => {
@@ -140,6 +168,7 @@ export function PushRefsDialog({
       plans: actionablePlans
     });
     setBusy(null);
+    if (!mounted.current) reportFailure(result);
     if (!result.ok) {
       setError(result.error.message.split("\n")[0]);
       return;
@@ -152,9 +181,10 @@ export function PushRefsDialog({
   const actionableCount =
     plans?.filter((plan) => plan.relation !== "equal").length ?? 0;
   const equalCount = plans?.filter((plan) => plan.relation === "equal").length ?? 0;
-  const pushedCount = results?.filter((result) => result.outcome === "pushed").length;
 
+  const titleId = useId();
   const modalRef = useModal<HTMLDivElement>({ onClose });
+  useFocusKept(modalRef, results !== null ? "done" : plans !== null ? "plan" : "pick");
 
   return (
     <div className="overlay-backdrop refs-push-backdrop" onClick={onClose}>
@@ -162,12 +192,17 @@ export function PushRefsDialog({
         ref={modalRef}
         aria-modal="true"
         tabIndex={-1}
-        className="modal refs-push"
+        className="modal modal--framed refs-push"
         role="dialog"
-        aria-label={`Push ${repo.name} branch to remotes`}
+        aria-labelledby={titleId}
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="modal__title">Push branch to remotes · {repo.name}</div>
+        <DialogHead titleId={titleId} onClose={onClose}>
+          Push {repo.name} branch to remotes
+        </DialogHead>
+        <div className="modal__body">
+        {/* Hidden, not unmounted: Edit returns to the same picks. */}
+        <div hidden={plans !== null}>
         <BranchRefPicker
           repoId={repo.id}
           label="Source"
@@ -213,7 +248,9 @@ export function PushRefsDialog({
           ))}
         </div>
 
-        {plans !== null && (
+        </div>
+
+        {plans !== null && results === null && (
           <div className="refs-plan" aria-label="Push review">
             {plans[0] !== undefined && (
               <div className="refs-plan__notice">
@@ -227,10 +264,6 @@ export function PushRefsDialog({
                   {plans[0].sourceLabel}
                 </CopyTarget>
                 <code>{shortHead(plans[0].sourceHead)}</code>
-                <small>
-                  Fetched moments ago. Push uses a lease and stops if the source or
-                  destination changes after this review.
-                </small>
               </div>
             )}
             {plans.map((plan) => (
@@ -257,14 +290,13 @@ export function PushRefsDialog({
             {safe && equalCount > 0 && (
               <div className="refs-plan__hint">
                 {actionableCount === 0
-                  ? "All selected destinations already match the source."
+                  ? "Every destination is up to date."
                   : `${equalCount} up-to-date destination${equalCount === 1 ? "" : "s"} will be skipped.`}
               </div>
             )}
             {!safe && (
               <div className="modal__error">
-                Every destination must be a create, fast-forward, or already equal.
-                Uncheck unsafe destinations and review again.
+                Edit, then uncheck the destinations that can’t fast-forward.
               </div>
             )}
           </div>
@@ -284,9 +316,6 @@ export function PushRefsDialog({
                 {result.message !== undefined && <small>{result.message}</small>}
               </div>
             ))}
-            <div className="modal__hint">
-              {pushedCount ?? 0} destination{pushedCount === 1 ? "" : "s"} updated.
-            </div>
           </div>
         )}
 
@@ -301,17 +330,14 @@ export function PushRefsDialog({
           </div>
         )}
 
-        {error !== null && <div className="modal__error">{error}</div>}
+        </div>
+        {error !== null && <div className="modal__error" role="alert">{error}</div>}
+        {results === null && (
         <div className="modal__actions">
-          <button className="modal__cancel" onClick={onClose}>
-            {/* "Close" the moment there is anything to close over, because
-                the card above carries a Cancel of its own and that one stops
-                Git. Two buttons reading "Cancel" in one dialog, one aborting a
-                transfer and one dismissing the window, is a choice nobody
-                should have to make under a wedged push — and "Close" is the
-                truer word anyway: the operation is registered in main and goes
-                on running, with the elsewhere-toast to carry it. */}
-            {results === null && activity === null ? "Cancel" : "Close"}
+          {/* Off while Git runs: the card above has the Cancel that stops it,
+              and closing from the head leaves it running. */}
+          <button className="modal__cancel" disabled={busy !== null} onClick={onClose}>
+            Cancel
           </button>
           {results === null && plans === null && (
             <button
@@ -329,7 +355,7 @@ export function PushRefsDialog({
           )}
           {results === null && plans !== null && (
             <>
-              <button className="modal__cancel" onClick={resetReview}>
+              <button className="modal__cancel" disabled={busy !== null} onClick={resetReview}>
                 Edit
               </button>
               <button
@@ -337,15 +363,20 @@ export function PushRefsDialog({
                 disabled={busy !== null || !safe || actionableCount === 0}
                 onClick={() => void push()}
               >
-                {busy === "push"
-                  ? "Pushing…"
-                  : actionableCount === 0
-                    ? "Nothing to push"
-                    : `Push to ${actionableCount} remote${actionableCount === 1 ? "" : "s"}`}
+                <BusyLabel
+                  busy={busy === "push"}
+                  idle={
+                    actionableCount === 0
+                      ? "Nothing to push"
+                      : `Push to ${actionableCount} remote${actionableCount === 1 ? "" : "s"}`
+                  }
+                  working="Pushing…"
+                />
               </button>
             </>
           )}
         </div>
+        )}
       </div>
     </div>
   );

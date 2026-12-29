@@ -292,7 +292,7 @@ Object.assign(window, {
         case "repo:projectCard":
           return {
             ok: true,
-            value: mode === "dialog-diverged" ? { remotes: [], checkouts: [{ ...divergedCard.checkouts[0]!, repoId: going.id }] } : keptCard
+            value: mode === "dialog-diverged" ? { remotes: [], checkouts: [{ ...keptCard.checkouts[0]!, relation: "diverged", counts: { here: 2, there: 214 } }] } : keptCard
           };
         case "repo:planConsolidation":
           return {

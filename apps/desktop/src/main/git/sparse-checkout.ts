@@ -1017,12 +1017,12 @@ async function planSparseCheckoutWithStatus(
     if (isHugeCheckout) {
       markUnverifiedIgnoredRisk(
         "ignored_files_removed_large_checkout",
-        "This checkout is too large to scan for ignored files. Any in the hidden folders (.env, caches, build output) will be deleted, and Git can’t bring them back."
+        "This checkout is too large to scan for ignored files. Any in the removed folders (.env, caches, build output) will be deleted, and Git can’t bring them back."
       );
     } else if (ignoredScanFailed) {
       markUnverifiedIgnoredRisk(
         "ignored_files_scan_failed",
-        "Couldn’t scan for ignored files. Any in the hidden folders (.env, caches, build output) will be deleted, and Git can’t bring them back."
+        "Couldn’t scan for ignored files. Any in the removed folders (.env, caches, build output) will be deleted, and Git can’t bring them back."
       );
     } else {
       const outsideIgnored = ignoredEntries.filter((entry) =>
@@ -1041,7 +1041,7 @@ async function planSparseCheckoutWithStatus(
         if (uniqueAncestors.length > MAX_IGNORED_ANCESTOR_PROBES) {
           markUnverifiedIgnoredRisk(
             "ignored_files_probe_limit_exceeded",
-            "Too many ignored folders to check. Any ignored files in the hidden folders (.env, caches, build output) will be deleted, and Git can’t bring them back."
+            "Too many ignored folders to check. Any ignored files in the removed folders (.env, caches, build output) will be deleted, and Git can’t bring them back."
           );
         } else {
           const trackedAncestorsRes = await trackedDirectoriesInHead(
@@ -1053,7 +1053,7 @@ async function planSparseCheckoutWithStatus(
           if (!trackedAncestorsRes.ok) {
             markUnverifiedIgnoredRisk(
               "ignored_files_probe_failed",
-              "Couldn’t check the ignored folders. Any ignored files in the hidden folders (.env, caches, build output) will be deleted, and Git can’t bring them back."
+              "Couldn’t check the ignored folders. Any ignored files in the removed folders (.env, caches, build output) will be deleted, and Git can’t bring them back."
             );
           } else {
             const trackedAncestors = trackedAncestorsRes.value;
@@ -1087,7 +1087,7 @@ async function planSparseCheckoutWithStatus(
               warnings.push({
                 code: "ignored_files_will_be_deleted",
                 message:
-                  "These ignored files are in the hidden folders and will be deleted. Git can’t bring them back.",
+                  "These ignored files are in the removed folders and will be deleted. Git can’t bring them back.",
                 paths: ignoredRisk.samplePaths
               });
             }

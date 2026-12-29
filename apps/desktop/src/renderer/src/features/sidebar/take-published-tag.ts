@@ -43,10 +43,9 @@ export async function takePublishedTag(input: {
     const confirmed = await confirmDialog({
       title: `Replace local tag ${name} with ${remote}'s?`,
       message:
-        `Local ${name} points at ${local.targetId.slice(0, 12)} (${local.kind}). ` +
-        `${remote}'s points at ${published.targetId.slice(0, 12)} (${published.kind}). ` +
-        `PwrGit fetches only this tag from ${remote}. Your current tag is kept as ` +
-        `refs/pwrgit/replaced-tags/…/${name}, and Restore in the tag's details puts it back.`,
+        `Local: ${local.targetId.slice(0, 12)} (${local.kind}). ` +
+        `${remote}: ${published.targetId.slice(0, 12)} (${published.kind}). ` +
+        "You can restore the current one from the tag’s details.",
       confirmLabel: `Take ${remote}'s`
     });
     if (!confirmed) return "cancelled";
@@ -54,8 +53,7 @@ export async function takePublishedTag(input: {
     const confirmed = await confirmDialog({
       title: `Download ${remote}'s ${name}?`,
       message:
-        `Its commit ${published.targetId.slice(0, 12)} is not in this repository. Downloading fetches ` +
-        "this one tag and the history it points at — nothing else. That history may be large or unrelated to your branches.",
+        `Fetches commit ${published.targetId.slice(0, 12)} and its history, which may be large or unrelated to your branches.`,
       confirmLabel: "Download tag"
     });
     if (!confirmed) return "cancelled";

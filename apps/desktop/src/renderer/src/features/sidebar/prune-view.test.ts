@@ -159,11 +159,11 @@ describe("removalConfirmMessage", () => {
     );
     expect(message).toContain("2 worktrees across 2 repositories");
     // What the worktrees hold, not what the volume will hand back.
-    expect(message).toContain("holding 3 KB on disk");
+    expect(message).toContain("2 repositories, 3 KB.");
     expect(message).not.toContain("freeing");
-    expect(message).toContain("may not shrink by this much");
-    expect(message).toContain("alpha · feat/a — its pull request #7 is merged");
-    expect(message).toContain("beta · feat/b — every commit is already in main");
+    expect(message).toContain("Free space can lag behind");
+    expect(message).toContain("alpha · feat/a: its pull request #7 is merged");
+    expect(message).toContain("beta · feat/b: every commit is already in main");
     expect(message).toContain("Branches and commits are kept.");
   });
 
@@ -231,7 +231,7 @@ describe("reclaim totals and confirm", () => {
     expect(totals.partial).toBe(true);
     expect(describeReclaimBytes(totals)).toBe("at least 1 KB");
     expect(reclaimConfirmMessage(totals, [".env*"], "darwin")).toContain(
-      "totalling at least 1 KB"
+      "at least 1 KB."
     );
   });
 
@@ -253,29 +253,26 @@ describe("reclaim totals and confirm", () => {
     );
     expect(message).toContain("3 ignored paths across 1 worktree");
     // The size of what is deleted, never a promise about free space.
-    expect(message).toContain("totalling 1 KB");
+    expect(message).toContain("1 worktree, 1 KB.");
     expect(message).not.toContain("freeing");
-    expect(message).toContain("may not shrink by this much");
-    expect(message).toContain("Tracked files, branches and commits are untouched");
-    expect(message).toContain("cannot be undone");
-    expect(message).toContain("Spared by your exclude list: .env*, *.sqlite.");
+    expect(message).toContain("Free space can lag behind");
+    expect(message).toContain("can’t be undone");
+    expect(message).toContain("Kept: .env*, *.sqlite.");
   });
 
   it("says so when the user has cleared every guard", () => {
     const message = reclaimConfirmMessage(reclaimTotals([plan("a", 10, 1)]), [], "darwin");
-    expect(message).toContain("Nothing is being spared");
+    expect(message).toContain("Nothing is kept");
   });
 });
 
 describe("diskSpaceNote", () => {
-  it("names Time Machine and clones on macOS, and says the space still comes back", () => {
+  it("names clones and snapshots on macOS, and says the space comes back later", () => {
     const note = diskSpaceNote("darwin");
-    expect(note).toContain("APFS shares file contents between clones");
-    expect(note).toContain("Time Machine");
+    expect(note).toContain("clones and local snapshots");
     // The point is not to discourage the action: deleting unused files is
     // still what returns the space, just not on the same tick.
-    expect(note).toContain("still");
-    expect(note).toContain("arrives later");
+    expect(note).toContain("can lag behind");
   });
 
   it("talks about hard links, not snapshots, off macOS", () => {
@@ -287,7 +284,7 @@ describe("diskSpaceNote", () => {
 
   it("never promises the figure as freed space", () => {
     for (const platform of ["darwin", "linux", "win32"]) {
-      expect(diskSpaceNote(platform)).toContain("may not shrink by this much");
+      expect(diskSpaceNote(platform)).toContain("Free space can lag behind");
     }
   });
 });
@@ -298,10 +295,9 @@ describe("emptyReviewCopy", () => {
     candidate({ worktreeId: "b", repoId: "r2", repoName: "beta", sizeBytes: 1024 })
   ];
 
-  it("explains the never-offered rule when the sweep found nothing", () => {
+  it("says there is nothing to remove when the sweep found nothing", () => {
     const none = selectionTotals(picked, new Set());
-    expect(emptyReviewCopy(none)).toContain("Nothing is safe to remove");
-    expect(emptyReviewCopy(none)).toContain("uncommitted changes");
+    expect(emptyReviewCopy(none)).toBe("Nothing to remove.");
   });
 
   it("reports the removal instead, once one has happened", () => {
@@ -311,9 +307,9 @@ describe("emptyReviewCopy", () => {
     const all = selectionTotals(picked, new Set(["a", "b"]));
     const copy = emptyReviewCopy(all);
     expect(copy).toContain("Removed 2 worktrees across 2 repositories");
-    expect(copy).toContain("deleting 3 KB of working directories");
-    expect(copy).toContain("branches and commits are kept");
-    expect(copy).not.toContain("Nothing is safe to remove");
+    expect(copy).toContain("2 repositories, 3 KB.");
+    expect(copy).toContain("Branches and commits are kept.");
+    expect(copy).not.toContain("Nothing to remove");
     // Consistent with diskSpaceNote: deleted, never freed.
     expect(copy).not.toContain("freed");
     expect(copy).not.toContain("freeing");
@@ -329,7 +325,7 @@ describe("emptyReviewCopy", () => {
       [candidate({ worktreeId: "a", sizeBytes: 2048, sizePartial: true })],
       new Set(["a"])
     );
-    expect(emptyReviewCopy(floored)).toContain("deleting at least 2 KB");
+    expect(emptyReviewCopy(floored)).toContain("at least 2 KB");
   });
 });
 

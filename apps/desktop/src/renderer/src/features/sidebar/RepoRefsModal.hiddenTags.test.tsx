@@ -171,19 +171,19 @@ describe("the Tags tab with a remote's tags hidden", () => {
   it("offers once to stop fetching a hidden remote's tags", async () => {
     await open("tags");
     const offer = container.querySelector(".refs-tag-hidden-offer");
-    expect(offer?.textContent).toContain("You moved on from upstream, so its tags are hidden.");
-    const stop = [...(offer?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Stop fetching its tags");
+    expect(offer?.textContent).toContain("upstream’s tags are hidden, but fetches still bring new ones.");
+    const stop = [...(offer?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Stop fetching them");
     await act(async () => stop?.click());
     expect(dispatchMock).toHaveBeenCalledWith("remote:setTagVisibility", { repoId: "repo-1", remote: "upstream", mode: "skip" });
 
-    // Not now: remembered, so the offer stays gone on the next visit.
+    // Dismissed: remembered, so the offer stays gone on the next visit.
     await act(async () => root.unmount());
     root = createRoot(container);
     await open("tags");
-    const notNow = [...container.querySelectorAll<HTMLButtonElement>(".refs-tag-hidden-offer button")].find(
-      (b) => b.textContent === "Not now"
+    const dismiss = [...container.querySelectorAll<HTMLButtonElement>(".refs-tag-hidden-offer button")].find(
+      (b) => b.textContent === "Dismiss"
     );
-    await act(async () => notNow?.click());
+    await act(async () => dismiss?.click());
     expect(container.querySelector(".refs-tag-hidden-offer")).toBeNull();
     await act(async () => root.unmount());
     root = createRoot(container);
@@ -219,7 +219,7 @@ describe("a remote's Tags setting", () => {
     const checked = upstream.querySelector<HTMLInputElement>('input[type="radio"]:checked');
     expect(checked?.value).toBe("hide");
     expect(upstream.querySelector(".refs-remote-card__tags-note")?.textContent).toContain(
-      "Hidden because you moved on from upstream."
+      "Hidden because this fork moved on."
     );
   });
 
@@ -236,7 +236,7 @@ describe("a remote's Tags setting", () => {
       "skip"
     ]);
     expect(origin.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.value).toBe("skip");
-    expect(origin.querySelector(".refs-remote-card__tags-note")?.textContent).toContain("Published: its tags always show");
+    expect(origin.querySelector(".refs-remote-card__tags-note")?.textContent).toContain("Published, so always shown.");
     await act(async () => origin.querySelector<HTMLInputElement>('input[value="show"]')?.click());
     expect(dispatchMock).toHaveBeenCalledWith("remote:setTagVisibility", { repoId: "repo-1", remote: "origin", mode: "show" });
   });
@@ -257,7 +257,7 @@ describe("a remote's Tags setting", () => {
     });
     expect(card("upstream").querySelector<HTMLInputElement>('input[type="radio"]:checked')?.value).toBe("show");
     expect(card("upstream").querySelector(".refs-remote-card__tags-note")?.textContent).toContain(
-      "tagOpt --no-tags is set for upstream in this clone’s config"
+      "Fetches skip them (tagOpt --no-tags)."
     );
   });
 });

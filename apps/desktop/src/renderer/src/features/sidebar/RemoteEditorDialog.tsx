@@ -1,7 +1,10 @@
 import { useState } from "react";
 import type { RemoteSummary, Repo } from "@pwrgit/shared";
+import { BusyLabel } from "../../lib/BusyLabel";
 import { dispatch } from "../../lib/pwrgit";
+import { showErrorToast } from "../../lib/toast";
 import { useModal } from "../../lib/useModal";
+import { useMounted } from "../../lib/useMounted";
 
 export function RemoteEditorDialog({
   repo,
@@ -22,6 +25,7 @@ export function RemoteEditorDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const editing = remote !== undefined;
+  const mounted = useMounted();
 
   const save = async (): Promise<void> => {
     setBusy(true);
@@ -42,11 +46,20 @@ export function RemoteEditorDialog({
         });
     setBusy(false);
     if (!result.ok) {
-      setError(result.error.message.split("\n")[0]);
+      const message = result.error.message.split("\n")[0];
+      setError(message);
+      if (!mounted.current) {
+        showErrorToast({
+          title: editing ? "Edit remote failed" : "Add remote failed",
+          message,
+          detail: result.error.message,
+          subject: { repoId: repo.id }
+        });
+      }
       return;
     }
     onSaved();
-    onClose();
+    if (mounted.current) onClose();
   };
 
   const modalRef = useModal<HTMLDivElement>({ onClose });
@@ -71,7 +84,7 @@ export function RemoteEditorDialog({
             autoFocus
             value={name}
             onChange={(event) => setName(event.target.value)}
-            placeholder="origin, upstream, mac-tests…"
+            placeholder="upstream"
           />
         </label>
         <label className="refs-field">
@@ -90,10 +103,9 @@ export function RemoteEditorDialog({
             placeholder="Same as fetch URL"
           />
         </label>
-        <div className="modal__hint">
-          Leave Push URL empty to use the Fetch URL for both directions.
+        <div className="modal__error modal__error--line" role="alert">
+          {error}
         </div>
-        {error !== null && <div className="modal__error">{error}</div>}
         <div className="modal__actions">
           <button className="modal__cancel" onClick={onClose}>
             Cancel
@@ -103,7 +115,7 @@ export function RemoteEditorDialog({
             disabled={busy || name.trim() === "" || fetchUrl.trim() === ""}
             onClick={() => void save()}
           >
-            {busy ? "Saving…" : editing ? "Save remote" : "Add remote"}
+            <BusyLabel busy={busy} idle={editing ? "Save remote" : "Add remote"} working="Saving…" />
           </button>
         </div>
       </div>

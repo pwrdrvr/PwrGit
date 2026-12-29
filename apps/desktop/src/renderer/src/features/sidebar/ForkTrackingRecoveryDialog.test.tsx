@@ -65,7 +65,7 @@ it("draws Now and After for a single fork, and names the forge that refused", as
     "After: main pulls from and pushes to riverbend/sparkline. Sync in the Pull menu still brings in octo-labs/sparkline."
   ]);
   expect(afterFork()).toBe("riverbend/sparkline");
-  expect(dialog().querySelector(".fork-tracking-terms")?.textContent).toContain("git branch --set-upstream-to=origin/main main");
+  expect([...dialog().querySelectorAll(".fork-tracking-dialog__quiet")].map((node) => node.textContent).join(" ")).toContain("git branch --set-upstream-to=origin/main main");
 });
 
 it("lets you choose among forks you can push to, and the After route follows the pick", async () => {
@@ -80,7 +80,7 @@ it("lets you choose among forks you can push to, and the After route follows the
   await act(async () => radios[1]!.click());
   expect(afterFork()).toBe("lumen-co/sparkline");
   expect(dialog().querySelector(".fork-route--after .fork-route__node--chosen .fork-route__role")?.textContent).toBe("lumen-co's fork");
-  expect(dialog().querySelector(".fork-tracking-terms")?.textContent).toContain("git branch --set-upstream-to=lumen/main main");
+  expect([...dialog().querySelectorAll(".fork-tracking-dialog__quiet")].map((node) => node.textContent).join(" ")).toContain("git branch --set-upstream-to=lumen/main main");
   await act(async () => button("Use lumen-co/sparkline")!.click());
   expect(dispatchMock).toHaveBeenCalledWith("remote:repairForkTracking", {
     worktreeId: "wt-a", branch: "main", upstream: "upstream/main",

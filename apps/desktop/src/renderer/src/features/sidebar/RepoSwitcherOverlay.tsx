@@ -745,23 +745,32 @@ export function RepoSwitcherOverlay({
   // Toggle the hit's pin optimistically; the sidebar picks up the change via
   // the handler's repo:changed event, and our copy keeps results stable (no
   // re-query, so rows don't jump while the overlay is open).
+  const pinWrites = useRef(new Map<string, { latest: number; saved: boolean }>());
   const togglePin = (hit: RepoSearchHit) => {
     if (!canPin(hit)) return;
     const pinned = !hit.pinned;
-    setResults((prev) =>
-      prev.map((h) => (hitKey(h) === hitKey(hit) ? { ...h, pinned } : h))
-    );
-    if (hit.kind === "worktree" && hit.worktreeId !== undefined) {
-      void dispatch("worktree:setPin", { worktreeId: hit.worktreeId, pinned });
-    } else if (hit.kind === "local_branch") {
-      void dispatch("branch:setPin", {
-        repoId: hit.repoId,
-        branch: hit.name,
-        pinned
-      });
-    } else {
-      void dispatch("repo:setPin", { repoId: hit.repoId, pinned });
-    }
+    const key = hitKey(hit);
+    const show = (value: boolean): void =>
+      setResults((prev) =>
+        prev.map((h) => (hitKey(h) === key ? { ...h, pinned: value } : h))
+      );
+    show(pinned);
+    const writes = pinWrites.current.get(key) ?? { latest: 0, saved: hit.pinned };
+    pinWrites.current.set(key, writes);
+    const write = ++writes.latest;
+    const saving =
+      hit.kind === "worktree" && hit.worktreeId !== undefined
+        ? dispatch("worktree:setPin", { worktreeId: hit.worktreeId, pinned })
+        : hit.kind === "local_branch"
+          ? dispatch("branch:setPin", { repoId: hit.repoId, branch: hit.name, pinned })
+          : dispatch("repo:setPin", { repoId: hit.repoId, pinned });
+    void saving.then((result) => {
+      if (result.ok) writes.saved = pinned;
+      if (!result.ok) setBranchError(result.error.message);
+      if (write !== writes.latest) return;
+      pinWrites.current.delete(key);
+      show(writes.saved);
+    });
   };
 
   useEffect(() => {
@@ -991,8 +1000,9 @@ export function RepoSwitcherOverlay({
     item: Extract<PaletteItem, { kind: "remote-advertised" }>,
     watch: boolean
   ): Promise<void> => {
-    if (fetchingAdvertised !== null) return;
     const key = paletteItemKey(item);
+    if (!watch && (fetchingAdvertised === null || fetchingAdvertised.key === key)) latestPick.current = key;
+    if (fetchingAdvertised !== null) return;
     setBranchError(null);
     setFetchingAdvertised({ key, watch });
     const result = await dispatch("remote:fetchBranch", {
@@ -1026,6 +1036,7 @@ export function RepoSwitcherOverlay({
       });
       return;
     }
+    if (latestPick.current !== key) return;
     onPick({
       kind: "remote_branch",
       repoId: item.repoId,
@@ -1041,12 +1052,19 @@ export function RepoSwitcherOverlay({
     });
   };
 
+  /**
+   * A pick may wait on Git while the reader picks again; only the last opens.
+   * Each pick claims this as it starts, so one that is refused, because another
+   * fetch is running, leaves the running one to open.
+   */
+  const latestPick = useRef<string | null>(null);
   const pickItem = (item: PaletteItem | undefined): void => {
     if (item?.kind === "remote-advertised") {
       void fetchAdvertisedBranch(item, false);
       return;
     }
     if (item?.kind === "hidden") {
+      latestPick.current = null;
       void pickHidden(item.entry);
       return;
     }
@@ -1074,8 +1092,10 @@ export function RepoSwitcherOverlay({
   // backend cache before offering to create a checkout.
   const pickLocalBranch = (hit: RepoSearchHit): void => {
     setBranchError(null);
+    const key = hitKey(hit);
+    latestPick.current = key;
     void resolveBranch(hit).then((result) => {
-      if (!mounted.current) return;
+      if (!mounted.current || latestPick.current !== key) return;
       if (result.ok) onPick(result.value ?? hit);
       else setBranchError(result.error.message);
     });
@@ -1089,9 +1109,12 @@ export function RepoSwitcherOverlay({
   const [fetchingPr, setFetchingPr] = useState<string | null>(null);
   const pickChangeRequest = async (hit: RepoSearchHit): Promise<void> => {
     const pr = hit.pr;
-    if (pr === undefined || fetchingPr !== null) return;
+    if (pr === undefined) return;
+    const key = hitKey(hit);
+    if (fetchingPr === null || fetchingPr === key) latestPick.current = key;
+    if (fetchingPr !== null) return;
     setBranchError(null);
-    setFetchingPr(hitKey(hit));
+    setFetchingPr(key);
     // The listing repository says whose #N this is when a checkout lists
     // more than one (a fork and its original).
     const result = await dispatch("pr:fetchHead", {
@@ -1103,6 +1126,7 @@ export function RepoSwitcherOverlay({
     });
     if (!mounted.current) return;
     setFetchingPr(null);
+    if (latestPick.current !== key) return;
     if (!result.ok) {
       setBranchError(result.error.message);
       return;
@@ -1334,10 +1358,7 @@ export function RepoSwitcherOverlay({
           <CloseButton onClose={onClose} />
         </div>
 
-        {branchError !== null && (
-          <div className="modal__error" role="alert">{branchError}</div>
-        )}
-        {showSetupCommand && <button ref={setupCommandRef} type="button" className="repository-setup__command" onClick={onOpenSetup}>Repository setup… <span>Hooks and ignore rules for this repository</span></button>}
+        {showSetupCommand && <button ref={setupCommandRef} type="button" className="repository-setup__command" onClick={onOpenSetup}>Repository setup… <span>Hooks and ignore rules</span></button>}
         <div
           className="overlay-results"
           id={resultsId}
@@ -1386,10 +1407,7 @@ export function RepoSwitcherOverlay({
             }
             if (item.kind === "file") {
               const file = item.hit;
-              const rowTip = hoverTooltip(
-                tip,
-                `${file.path} — open its history and blame`
-              );
+              const rowTip = hoverTooltip(tip, file.path);
               return (
                 <div
                   key={`file:${file.path}`}
@@ -1505,7 +1523,7 @@ export function RepoSwitcherOverlay({
                   </span>
                   <span style={{ flex: 1 }} />
                   {hiddenItem && (
-                    <span className="overlay-result__meta">Return to unhide</span>
+                    <span className="overlay-result__meta">Unhide</span>
                   )}
                 </div>
               );
@@ -1584,7 +1602,7 @@ export function RepoSwitcherOverlay({
                         className="overlay-result__folder"
                         {...hoverTooltip(
                           tip,
-                          `${r.name}\nWorktree folder — ${r.path}`
+                          `${r.name}\n${r.path}`
                         )}
                       >
                         <svg
@@ -1680,12 +1698,15 @@ export function RepoSwitcherOverlay({
           {items.length === 0 && !showSetupCommand && (
             <div className="overlay-empty">
               {query.trim() === ""
-                ? "No repos indexed yet"
+                ? "No repositories yet"
                 : `Nothing matches "${query}"`}
             </div>
           )}
         </div>
 
+        {branchError !== null && (
+          <div className="modal__error repo-switcher__error" role="alert">{branchError}</div>
+        )}
         {showRemoteCheck && commitContext !== null && (
           <div className="overlay-remote-check">
             <button
@@ -1707,19 +1728,16 @@ export function RepoSwitcherOverlay({
                     : `Check remotes in ${commitContext.repoName}`}
               </span>
               <span className="overlay-remote-check__meta">
-                {discoveringRemotes
-                  ? "names only"
-                  : activeAdvertised?.checkedLive && activeAdvertised.rows.length === 0
-                    ? `Checked ${activeAdvertised.remotesChecked.join(", ") || "remotes"} · none unfetched`
-                    : "names only · fetch on select"}
+                {!discoveringRemotes &&
+                  activeAdvertised?.checkedLive &&
+                  activeAdvertised.rows.length === 0 &&
+                  "No unfetched branches"}
               </span>
             </button>
           </div>
         )}
 
         <div className="overlay-foot">
-          {items[sel]?.kind === "remote-advertised" && <span>Fetches this branch first</span>}
-          <span style={{ flex: 1 }} />
           <span>
             {items.length + (showSetupCommand ? 1 : 0)} {items.length + (showSetupCommand ? 1 : 0) === 1 ? "result" : "results"}
           </span>

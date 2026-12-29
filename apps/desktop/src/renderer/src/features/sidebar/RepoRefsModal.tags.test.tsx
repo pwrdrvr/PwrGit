@@ -155,7 +155,7 @@ describe("RepoRefsModal Tags tab — published tags", () => {
   it("names the publisher and its age, and badges only the rows that differ from it", async () => {
     await open();
     expect(container.querySelector(".refs-tag-source")?.textContent).toContain("Published tags from");
-    expect(container.querySelector(".refs-tag-source")?.textContent).toContain("checked 4 min ago");
+    expect(container.querySelector(".refs-tag-source")?.textContent).toContain("4 min ago");
     expect(rowOf("v2.0.0").querySelector(".refs-tag-pill")).toBeNull();
     expect(rowOf("v1.2.3").querySelector(".refs-tag-pill")?.textContent).toBe("differs from origin");
     expect(rowOf("nightly").querySelector(".refs-tag-pill")?.textContent).toBe("kept local");
@@ -200,7 +200,7 @@ describe("RepoRefsModal Tags tab — published tags", () => {
 
     await publish(event);
     expect(rowOf("legacy/import").textContent).toContain(id("2").slice(0, 12));
-    expect(container.querySelector(".refs-tag-source")?.textContent).not.toContain("checked 4 min ago");
+    expect(container.querySelector(".refs-tag-source")?.textContent).not.toContain("4 min ago");
     answer = { ...answer, source: { ...answer.source!, error: "Timed out" } };
     await publish({ ...event, refreshPreview: false });
     expect(container.querySelector(".refs-tag-source")?.textContent).toContain("Couldn’t reach origin");

@@ -131,7 +131,7 @@ test("repository setup shows hook provenance, shadowed LFS and editable ignore l
   await expect(sheet).toContainText("pre-push");
   await expect(sheet).toContainText("LFS files may not upload");
   await window.screenshot({ path: testInfo.outputPath("3c-after-hooks-setup.png"), animations: "disabled" });
-  await sheet.getByRole("button", { name: "Hook map…" }).click();
+  await sheet.getByRole("button", { name: "Hook map" }).click();
   await expect(sheet.locator(".repository-setup__lane button.is-shadowed")).toContainText("pre-push");
   await sheet.locator(".repository-setup__lane button", { hasText: "pre-push" }).click();
   await expect(sheet.locator(".repository-setup__map-detail")).toContainText("shadowed, not run");
@@ -143,13 +143,13 @@ test("repository setup shows hook provenance, shadowed LFS and editable ignore l
   await sheet.getByRole("button", { name: "Test", exact: true }).click();
   await expect(sheet.locator(".repository-setup__tester")).toContainText("Ignored");
   await expect(sheet.locator(".repository-setup__layer.is-winning")).toContainText("notes.md");
-  await sheet.getByRole("button", { name: "Edit inline" }).click();
+  await sheet.getByRole("button", { name: "Edit", exact: true }).click();
   await sheet.getByLabel("Edit .git/info/exclude").fill("notes.md\nscratch/\n");
   await sheet.getByRole("button", { name: "Save rules" }).click();
-  await expect(sheet.getByRole("button", { name: "Edit inline" })).toBeVisible();
+  await expect(sheet.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
   await expect(sheet.locator(".repository-setup__layer", { hasText: "This clone" })).toContainText("scratch/");
   await window.screenshot({ path: testInfo.outputPath("4d-after-ignore-setup.png"), animations: "disabled" });
-  await sheet.getByRole("button", { name: "Done" }).click();
+  await sheet.getByRole("button", { name: "Close" }).click();
   await window.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
   await window.locator(".overlay-search input").fill("repository setup");
   const command = window.getByRole("button", { name: /Repository setup… Hooks and ignore rules/ });

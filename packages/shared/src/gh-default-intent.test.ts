@@ -21,7 +21,7 @@ function gh(partial: Partial<GhDefaultRepository>): GhDefaultRepository {
 describe("gh default against a fork that moved on", () => {
   it("flags the unset default: gh still ranks upstream first", () => {
     const notice = ghDefaultNotice(gh({}), "origin");
-    expect(notice?.text).toContain("gh still opens pull requests on tobi/disktree");
+    expect(notice?.text).toContain("gh opens pull requests on tobi/disktree");
     expect(notice?.useRemote).toBe("origin");
   });
 

@@ -10,6 +10,7 @@ import {
   type Page
 } from "@playwright/test";
 import { cleanEnv } from "./fixtures/electron-app";
+import { expectHoldsStill } from "./fixtures/holds-still";
 import { buildHarness } from "./harness/build";
 import type { sparseHarness } from "./harness/sparse-checkout/main";
 
@@ -128,7 +129,7 @@ test("SparseCheckoutDialog configure and review steps render without overflow or
   await page.evaluate(() =>
     window.sparseHarness.render({ headerWidth: 760, headerMode: "large", dialogScene: "configure" })
   );
-  await expect(page.getByText("Large checkout detected")).toBeVisible();
+  await expect(page.getByText("Large checkout")).toBeVisible();
 
   // Expand manifests -> manifests/p and select manifests/p/AcmeCorp + packages/cli
   await page.getByLabel("Expand manifests").click();
@@ -136,7 +137,7 @@ test("SparseCheckoutDialog configure and review steps render without overflow or
   await page.getByText("AcmeCorp", { exact: true }).click();
   await page.getByLabel("Expand packages").click();
   await page.getByText("cli", { exact: true }).click();
-  await expect(page.getByText("Selected cones (2)")).toBeVisible();
+  await expect(page.getByText("Selected folders (2)")).toBeVisible();
 
   const configureGeo = await page.evaluate(() => window.sparseHarness.dialogGeometry());
   expect(configureGeo?.horizontalOverflowPx).toBeLessThanOrEqual(1);
@@ -151,8 +152,10 @@ test("SparseCheckoutDialog configure and review steps render without overflow or
   }
 
   // Advance to Review step
-  await page.getByRole("button", { name: "Review change" }).click();
-  await expect(page.getByText("Full checkout → Cone mode")).toBeVisible();
+  await expectHoldsStill(page, [".sparse-dialog", ".sparse-dialog .close-button", ".sparse-dialog .modal__actions"], async () => {
+    await page.getByRole("button", { name: "Review change" }).click();
+    await expect(page.getByText("Full checkout → Selected folders")).toBeVisible();
+  });
   await expect(page.getByText("packages/core/.env")).toBeVisible();
 
   const reviewGeo = await page.evaluate(() => window.sparseHarness.dialogGeometry());

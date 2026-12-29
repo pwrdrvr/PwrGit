@@ -112,7 +112,7 @@ export function remoteChanges(input: {
       remote: "origin",
       nameWithOwner: input.target,
       url: url(input.target),
-      note: "your fork — where pushes go",
+      note: "your fork",
       unchanged: false
     }
   ];
@@ -122,8 +122,8 @@ export function remoteChanges(input: {
       nameWithOwner: input.upstream,
       url: url(input.upstream),
       note: preflight.upstreamRemote.existing
-        ? "already points there — left alone"
-        : "the original — fetch and rebase on it",
+        ? "unchanged"
+        : "the original",
       unchanged: preflight.upstreamRemote.existing
     });
   }
@@ -251,8 +251,8 @@ export function upstreamAnswerIsCurrent(
  *  because that is the fact a user checks before agreeing. */
 export function forkCheckoutLead(preflight: ForkCheckoutPreflight): string {
   return preflight.fork.source.viewerCanPush === false
-    ? `You can't push to ${preflight.origin.nameWithOwner}. Fork it and this checkout keeps working — against your own copy.`
-    : `Fork ${preflight.origin.nameWithOwner} and point this checkout at your own copy.`;
+    ? `You can't push to ${preflight.origin.nameWithOwner}.`
+    : `Points origin at your fork of ${preflight.origin.nameWithOwner}.`;
 }
 
 /**

@@ -14,7 +14,7 @@ export function checkedAgo(iso: string, now: number): string {
 
 /**
  * Which remote's tags count as published, how old PwrGit's view of them is,
- * and a way to look again. Every state says what PwrGit will and won't do.
+ * and a way to look again.
  * Design: design/Published Tags - UX Review.dc.html, 2a and 2b.
  */
 export function TagSourceStrip({
@@ -35,7 +35,7 @@ export function TagSourceStrip({
     return (
       <div className="refs-tag-source" role="status">
         <span className="refs-tag-source__meta">
-          This repository has no remotes, so every tag here is local.
+          No remotes
         </span>
       </div>
     );
@@ -65,10 +65,6 @@ export function TagSourceStrip({
           Which remote publishes this repository&rsquo;s tags?
         </span>
         {chooser}
-        <span className="refs-tag-source__grow" />
-        <span className="refs-tag-source__meta">
-          Tags below are local only until you choose.
-        </span>
       </div>
     );
   }
@@ -85,14 +81,13 @@ export function TagSourceStrip({
   } else if (source.error !== null) {
     meta = (
       <span className="refs-tag-source__meta refs-tag-source__meta--error">
-        Couldn&rsquo;t reach {primary}.{" "}
-        {age === null ? "Its tags have not been checked." : `Showing the check from ${age}.`}
+        Couldn&rsquo;t reach {primary}.{age === null ? "" : ` Last checked ${age}.`}
       </span>
     );
   } else if (optedOut) {
     meta = (
       <span className="refs-tag-source__meta">
-        {primary} is set to skip tags (<b>tagOpt --no-tags</b>), so PwrGit never checks it on its own.
+        {primary} is set to skip tags (<b>tagOpt --no-tags</b>).
         {age === null ? "" : ` Last checked ${age}.`}
       </span>
     );
@@ -103,7 +98,7 @@ export function TagSourceStrip({
           "Not checked yet"
         ) : (
           <>
-            checked <b>{age}</b> &middot; {source.publishedCount.toLocaleString()} on {primary}
+            Checked <b>{age}</b> &middot; {source.publishedCount.toLocaleString()} on {primary}
           </>
         )}
       </span>
@@ -122,7 +117,7 @@ export function TagSourceStrip({
       <button
         className="refs-row-action refs-row-action--quiet refs-tag-source__refresh"
         aria-disabled={checking}
-        aria-label={checking ? `${label} — unavailable, already checking ${primary}` : `${label} ${primary}'s tags`}
+        aria-label={checking ? `${label}, unavailable: already checking ${primary}` : `${label} ${primary}'s tags`}
         onClick={() => {
           if (!checking) onRefresh();
         }}
@@ -192,14 +187,11 @@ export function TagStatusFilters({
  */
 export function TagHiddenOffer({
   remote,
-  movedOn,
   busy,
   onStop,
   onDismiss
 }: {
   remote: string;
-  /** Hidden by the fork's moved-on answer, not picked on the remote. */
-  movedOn: boolean;
   busy: boolean;
   onStop: () => void;
   onDismiss: () => void;
@@ -207,16 +199,7 @@ export function TagHiddenOffer({
   return (
     <div className="refs-tag-hidden-offer" role="group" aria-label={`Tags from ${remote}`}>
       <span className="refs-tag-hidden-offer__text">
-        {movedOn ? (
-          <>
-            You moved on from <b>{remote}</b>, so its tags are hidden.
-          </>
-        ) : (
-          <>
-            <b>{remote}</b>&rsquo;s tags are hidden.
-          </>
-        )}{" "}
-        Fetching <code>{remote}</code> still brings new ones in.
+        <b>{remote}</b>&rsquo;s tags are hidden, but fetches still bring new ones.
       </span>
       <span className="refs-tag-source__grow" />
       <button
@@ -227,10 +210,10 @@ export function TagHiddenOffer({
           if (!busy) onStop();
         }}
       >
-        Stop fetching its tags
+        Stop fetching them
       </button>
       <button className="refs-row-action refs-row-action--quiet" onClick={onDismiss}>
-        Not now
+        Dismiss
       </button>
     </div>
   );

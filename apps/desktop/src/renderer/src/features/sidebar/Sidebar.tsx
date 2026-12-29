@@ -1584,9 +1584,6 @@ export function Sidebar({
 
       {showFocusNote && (
         <div className="sidebar__focus-note" aria-live="polite">
-          <span className="sidebar__focus-rules">
-            Current · pinned · viewed · changed · 30-day commits
-          </span>
           <div className="sidebar__focus-actions">
             <span className="sidebar__focus-count">
               {hiddenFocused > 0
@@ -1710,7 +1707,7 @@ export function Sidebar({
                   {repoLoadState.status === "loading"
                     ? "Scanning…"
                     : repoLoadState.status === "error"
-                      ? "The last repository list is still shown above, if one was available."
+                      ? "No repositories loaded."
                       : repos.length === 0
                         ? // The profile has none at all, whatever the lens: the
                           // main pane's start screen carries the ways to get

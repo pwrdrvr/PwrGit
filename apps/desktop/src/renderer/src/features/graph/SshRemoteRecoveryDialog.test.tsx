@@ -56,17 +56,14 @@ afterEach(async () => {
 describe("SshRemoteRecoveryDialog", () => {
   it("explains that checkout-time Git LFS authentication can use SSH", () => {
     expect(container.textContent).toContain("Git LFS during checkout");
-    expect(container.textContent).toContain(
-      "LFS access is exercised when you choose Pull again"
-    );
   });
 
   it.each([
-    ["fetch", "Fetch", "It does not fetch or update local refs."],
-    ["push", "Push", "It does not push or update local refs."]
+    ["fetch", "Fetch"],
+    ["push", "Push"]
   ] as const)(
     "names the %s Git refused, and promises nothing about LFS for it",
-    async (operation, label, untested) => {
+    async (operation, label) => {
       const onChanged = vi.fn();
       await act(async () => {
         root.render(
@@ -81,9 +78,8 @@ describe("SshRemoteRecoveryDialog", () => {
       });
 
       expect(container.textContent).toContain(
-        `${label} could not find a usable HTTPS credential.`
+        `${label} found no HTTPS credential.`
       );
-      expect(container.textContent).toContain(untested);
       expect(container.textContent).not.toContain("Pull");
       expect(container.textContent).not.toContain("LFS");
 
@@ -93,16 +89,13 @@ describe("SshRemoteRecoveryDialog", () => {
         primary()?.click();
         await Promise.resolve();
       });
-      expect(container.textContent).toContain(
-        `PwrGit will not retry ${label} automatically.`
-      );
       await act(async () => {
         primary()?.click();
         await Promise.resolve();
       });
       expect(mocks.showInfoToast).toHaveBeenCalledWith({
         title: "Remote changed to SSH",
-        message: `origin now uses SSH. ${label} again when you are ready.`,
+        message: `origin now uses SSH. ${label} again.`,
         // The chip's URL is the one the remote has now — the SSH one.
         subject: {
           worktreeId: "worktree-1",
@@ -145,7 +138,7 @@ describe("SshRemoteRecoveryDialog", () => {
       { worktreeId: "worktree-1", recovery }
     );
     expect(container.textContent).toContain("SSH can read this repository");
-    expect(container.textContent).toContain("and effective push URL");
+    expect(container.textContent).toContain("Push access wasn’t checked.");
     const changeButton = [...container.querySelectorAll("button")].find(
       (button) => button.textContent === "Change origin to SSH"
     );
@@ -164,7 +157,7 @@ describe("SshRemoteRecoveryDialog", () => {
     ).toBe(false);
     expect(mocks.showInfoToast).toHaveBeenCalledWith({
       title: "Remote changed to SSH",
-      message: "origin now uses SSH. Pull again when you are ready.",
+      message: "origin now uses SSH. Pull again.",
       subject: {
         worktreeId: "worktree-1",
         remote: { name: "origin", url: recovery.sshUrl }
@@ -174,12 +167,7 @@ describe("SshRemoteRecoveryDialog", () => {
   });
 
   it("warns when changing the fetch URL also changes the effective push URL", () => {
-    expect(container.textContent).toContain(
-      "Changing this remote to SSH will also change the address Git uses for pushes"
-    );
-    expect(container.textContent).toContain(
-      "The read-only test does not verify push permission"
-    );
+    expect(container.textContent).toContain("Pushes will use SSH too.");
   });
 
   it("explains when a separate push URL remains unchanged", async () => {
@@ -196,10 +184,10 @@ describe("SshRemoteRecoveryDialog", () => {
     });
 
     expect(container.textContent).toContain(
-      "A separate push URL is configured and will remain unchanged"
+      "The separate push URL stays as it is."
     );
     expect(container.textContent).not.toContain(
-      "also change the address Git uses for pushes"
+      "Pushes will use SSH too."
     );
   });
 });

@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { cleanEnv } from "./fixtures/electron-app";
+import { expectHoldsStill } from "./fixtures/holds-still";
 import { buildHarness } from "./harness/build";
 
 /**
@@ -192,6 +193,18 @@ test.describe("Remove repository dialog layout (harness)", () => {
       expect(frame.discardsList!.height, `${label} expanded list visible`).toBeGreaterThan(0);
       await expect(page.locator(".modal__create--danger")).toBeEnabled();
     }
+  });
+
+  test("answering every row moves neither the frame nor the footer", async () => {
+    await resize(app, page, 860);
+    await harness(page, (h, arg) => h.mount(arg as { branches: number }), { branches: 3 });
+    await page.locator(".remove-repo__list").waitFor();
+    await harness(page, (h) => h.finishAnimations());
+    const parts = [".modal--remove-repo", ".modal--remove-repo .close-button", ".modal--remove-repo .modal__actions"];
+    await expectHoldsStill(page, parts, async () => {
+      await discardEverything(page);
+      await expect(page.locator(".remove-repo__gate input")).toBeVisible();
+    });
   });
 
   test("minimum window (940x600) stays inside the viewport during entrance and once settled", async () => {

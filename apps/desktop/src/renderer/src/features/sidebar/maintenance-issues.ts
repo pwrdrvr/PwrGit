@@ -73,7 +73,7 @@ function worktreeIssue(repo: MaintenanceRepoResult["repo"], worktree: ReshareWor
     own !== "" && !looksLikeRawGit(own)
       ? { reason: own, lead: firstSentence(own) ?? own }
       : raw !== undefined && BROKEN_LINK.test(raw)
-        ? { reason: `${BROKEN_LINK_LEAD} Its .git link points to a folder that isn’t a repository. Repair links can re-point it; then run Clones again.`, lead: BROKEN_LINK_LEAD }
+        ? { reason: `${BROKEN_LINK_LEAD} Its repository moved. Run Repair links, then Clones again.`, lead: BROKEN_LINK_LEAD }
         : { reason: RESHARE_LEAD, lead: RESHARE_LEAD };
   return {
     kind: "worktree",
@@ -172,7 +172,7 @@ export function clonesCardCopy(issues: StepIssue[], worktrees = 0): CardCopy {
   if (issues.every((issue) => issue.kind === "run"))
     return { headline: "Clones couldn’t run", sub: "Maintenance stopped here.", listLabel: "Repositories not shared" };
   const repos = new Set(issues.map((issue) => issue.repoPath ?? issue.path ?? issue.repo)).size;
-  const sub = "Files Git did not share are left exactly as they were.";
+  const sub = "Files Git didn’t share are unchanged.";
   if (issues.every((issue) => issue.kind === "worktree")) {
     const others = worktrees - issues.length;
     return {

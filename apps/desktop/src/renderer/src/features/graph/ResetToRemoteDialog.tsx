@@ -19,6 +19,8 @@ import {
 } from "../shell/BranchRefPicker";
 import { CommitAlignment, commitCountLabel } from "./CommitAlignment";
 import { useModal } from "../../lib/useModal";
+import { BusyLabel } from "../../lib/BusyLabel";
+import { DialogHead } from "../../lib/DialogHead";
 import { SshRemoteRecoveryDialog } from "./SshRemoteRecoveryDialog";
 import {
   fetchCoverage,
@@ -139,7 +141,7 @@ function TargetCard({
             <span className="reset-target__name">{choice.label}</span>
             <span className="reset-target__inline">
               {choice.head === undefined ? "" : `${shortHead(choice.head)} · `}
-              already identical to {identicalTo}
+              same as {identicalTo}
             </span>
             <span className="reset-target__tag reset-target__tag--quiet">
               {tag}
@@ -478,7 +480,7 @@ export function ResetToRemoteDialog({
           if (!activeRef.current) return;
           if (recovery !== null) {
             showInfoToast({
-              title: `${done} — push needs SSH`,
+              title: `${done}, push needs SSH`,
               message: `${moved}. ${tracked} was not pushed yet.`,
               subject
             });
@@ -490,7 +492,7 @@ export function ResetToRemoteDialog({
         }
         const reason = asSentence(firstLine(pushed.error.message));
         showErrorToast({
-          title: `${done} — push ${
+          title: `${done}, push ${
             pushed.error.code === "push_lease_stale" ? "refused" : "failed"
           }`,
           message: `${moved}.${reason === "" ? "" : ` ${reason}`} ${tracked} is unchanged.`,
@@ -506,6 +508,12 @@ export function ResetToRemoteDialog({
   };
 
   const canClose = busy === null && sshRecovery === null;
+  // The frame stays; the step inside it starts from the top.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const reviewing = preview !== null;
+  useEffect(() => {
+    if (bodyRef.current !== null) bodyRef.current.scrollTop = 0;
+  }, [reviewing]);
   const targetLabel = selected?.label ?? "remote branch";
   const impact = preview === null ? null : resetImpact(preview, mode);
   const upstreamRef = targets?.upstream?.ref;
@@ -569,23 +577,29 @@ export function ResetToRemoteDialog({
       <div
         ref={modalRef}
         tabIndex={-1}
-        className={`modal reset-remote${preview === null ? "" : " is-reviewing"}`}
+        className="modal modal--framed reset-remote"
         role="dialog"
         aria-modal="true"
         aria-labelledby="reset-remote-title"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="modal__title" id="reset-remote-title">
-          Reset {worktree.branch} to a fetched remote branch
-        </div>
+        <DialogHead
+          titleId="reset-remote-title"
+          onClose={onClose}
+          locked={!canClose}
+          escape={preview === null}
+        >
+          Reset {worktree.branch}
+          {preview === null ? "" : ` to ${targetLabel}`}
+        </DialogHead>
 
-        {preview === null || impact === null ? (
+        <div className="modal__body" ref={bodyRef}>
+        {busy === "targets" && targets === null ? (
+          <p className="reset-remote__intro" role="status">
+            Reading fetched branches…
+          </p>
+        ) : preview === null || impact === null ? (
           <>
-            <p className="reset-remote__intro">
-              Pick the fetched tip this branch should point to. PwrGit re-reads
-              both tips before the final confirmation.
-            </p>
-
             <fieldset className="reset-remote__targets">
               <legend>Target</legend>
               {fork !== null && (
@@ -702,7 +716,7 @@ export function ResetToRemoteDialog({
                 disabled={busy !== null}
                 onClick={() => void fetchNow()}
               >
-                {busy === "fetch" ? "Fetching…" : coverage.fetchLabel}
+                <BusyLabel busy={busy === "fetch"} idle={coverage.fetchLabel} working="Fetching…" />
               </button>
             </div>
 
@@ -735,18 +749,9 @@ export function ResetToRemoteDialog({
                         </code>{" "}
                         to match
                       </span>
-                      <span
-                        className={`reset-target__tag ${
-                          forcePush
-                            ? "reset-target__tag--danger"
-                            : "reset-target__tag--ok"
-                        }`}
-                      >
-                        {forcePush ? "Force · lease" : "Fast-forward"}
-                      </span>
                     </span>
                     <span className="reset-target__note">
-                      {pushNote(pushPlan, fork, worktree.branch)}
+                      {pushNote(pushPlan, fork)}
                     </span>
                   </span>
                 </label>
@@ -766,10 +771,7 @@ export function ResetToRemoteDialog({
                 <span>
                   <strong>Soft</strong>
                   <small>
-                    Move the branch and HEAD to the selected commit without
-                    changing the index or working tree. File contents and existing
-                    staged/unstaged work stay in place; Git reports their differences
-                    against the new HEAD.
+                    Moves the branch. Your files and staged changes stay.
                   </small>
                 </span>
               </label>
@@ -786,39 +788,25 @@ export function ResetToRemoteDialog({
                   onChange={() => changeMode("hard")}
                 />
                 <span>
-                  <strong>Hard · destructive</strong>
+                  <strong>Hard</strong>
                   <small>
-                    Move the branch and HEAD, reset the index, and overwrite tracked
-                    files. This discards tracked staged and unstaged changes. Untracked
-                    and ignored files are normally left alone, but Git may delete an
-                    untracked file or directory that obstructs a tracked path in the
-                    target commit. This does not run git clean.
+                    Moves the branch and overwrites tracked files, losing uncommitted
+                    changes. Untracked files stay unless one is in the way.
                   </small>
                 </span>
               </label>
             </fieldset>
-
-            <p className="reset-remote__history-note">
-              Both modes move the local branch pointer to <code>{targetLabel}</code>.
-              Any local commits that are not reachable from that target leave the
-              branch. Git&apos;s reflog may retain them temporarily; do not rely on that
-              as a backup.
-            </p>
           </>
         ) : (
           <>
-            <p className="reset-remote__intro">
-              Review the exact refs and object IDs. The reset stops if either the
-              checkout or fetched remote-tracking ref changes.
-            </p>
             <dl className="reset-remote__review">
               <div>
-                <dt>Checked-out branch</dt>
+                <dt>From</dt>
                 <dd>{preview.snapshot.branch}</dd>
                 <dd className="reset-remote__sha">{preview.snapshot.head}</dd>
               </div>
               <div>
-                <dt>Fetched target</dt>
+                <dt>To</dt>
                 <dd>{targetLabel}</dd>
                 <dd className="reset-remote__sha">
                   {preview.snapshot.remoteHead}
@@ -834,21 +822,19 @@ export function ResetToRemoteDialog({
               >
                 <strong>{impact.stranded}</strong>
                 <span>
-                  {impact.stranded === 1 ? "commit exists" : "commits exist"} only
-                  on this branch
+                  {impact.stranded === 1 ? "commit" : "commits"} only on this branch
                 </span>
               </div>
               {impact.rewritten > 0 && (
                 <div className="reset-ledger__cell">
                   <strong>{impact.rewritten}</strong>
-                  <span>already on the target under new hashes</span>
+                  <span>on the target under new hashes</span>
                 </div>
               )}
               <div className="reset-ledger__cell">
                 <strong>{impact.arriving}</strong>
                 <span>
-                  {impact.arriving === 1 ? "commit arrives" : "commits arrive"} on
-                  the branch
+                  {impact.arriving === 1 ? "commit arrives" : "commits arrive"}
                 </span>
               </div>
               {mode === "hard" && (
@@ -858,7 +844,9 @@ export function ResetToRemoteDialog({
                   }`}
                 >
                   <strong>{impact.discarding}</strong>
-                  <span>working-tree changes discarded</span>
+                  <span>
+                    uncommitted {impact.discarding === 1 ? "change" : "changes"} lost
+                  </span>
                 </div>
               )}
             </div>
@@ -871,7 +859,7 @@ export function ResetToRemoteDialog({
                 localCount={impact.leaving}
                 otherCount={impact.arriving}
                 ariaLabel="Commits leaving the branch, aligned against the target"
-                otherAbsentLabel="Not present on the target"
+                otherAbsentLabel="Not on the target"
                 otherOnlyLabel="Only on the target branch"
               />
             )}
@@ -885,15 +873,6 @@ export function ResetToRemoteDialog({
                     Then {forcePush ? "force-push" : "push"} to{" "}
                     {fork?.parent === undefined ? push.remote : "your fork"}
                   </span>
-                  <span
-                    className={`reset-target__tag ${
-                      forcePush
-                        ? "reset-target__tag--danger"
-                        : "reset-target__tag--ok"
-                    }`}
-                  >
-                    {forcePush ? "Force · lease" : "Fast-forward"}
-                  </span>
                 </div>
                 <div className="reset-remote__then-refs">
                   <code>{preview.snapshot.branch}</code>
@@ -904,8 +883,8 @@ export function ResetToRemoteDialog({
                 </div>
                 <p>
                   {forcePush
-                    ? `Removes ${commitCountLabel(push.overwrites)} from ${push.remote}/${push.branch}. The lease refuses the push if ${push.remote}/${push.branch} is no longer at ${shortHead(push.head)}.`
-                    : `${push.remote}/${push.branch} moves from ${shortHead(push.head)} to ${shortHead(preview.snapshot.remoteHead)}. If it has moved since the fetch, the push stops and the reset stands.`}
+                    ? `Removes ${commitCountLabel(push.overwrites)} from ${push.remote}/${push.branch}, if it is still at ${shortHead(push.head)}.`
+                    : `Runs if ${push.remote}/${push.branch} is still at ${shortHead(push.head)}.`}
                 </p>
                 <code className="reset-remote__cmd">
                   {pushCommand(push, preview.snapshot.remoteHead)}
@@ -913,21 +892,20 @@ export function ResetToRemoteDialog({
               </div>
             )}
 
-            <div
-              className={`reset-remote__final-warning${
-                mode === "hard" ? " is-hard" : ""
-              }`}
-            >
-              {mode === "hard"
-                ? impact.stranded === 0
-                  ? "Hard reset will move the branch pointer to this target and reset the index and working tree to match it. Every commit leaving the branch is already on the target under a different object name."
-                  : `Hard reset will move the branch pointer to this target and discard tracked staged and unstaged changes. ${commitCountLabel(impact.stranded)} on this branch ${impact.stranded === 1 ? "has" : "have"} no counterpart on the target and will not survive anywhere but the reflog.`
-                : `Soft reset will move the branch pointer to this target and leave the index and working tree untouched.${
-                    impact.leaving === 0
-                      ? " No commits leave the branch."
-                      : ` The ${commitCountLabel(impact.leaving)} leaving the branch ${impact.leaving === 1 ? "keeps its changes" : "keep their changes"} in your working tree as differences against the new HEAD.`
-                  }`}
-            </div>
+            {/* A hard reset that strands work says so in the box to tick. */}
+            {(mode === "soft" || !impact.needsAcknowledgement) && (
+              <div
+                className={`reset-remote__final-warning${
+                  mode === "hard" ? " is-hard" : ""
+                }`}
+              >
+                {mode === "hard"
+                  ? "Hard reset: tracked files will match the target."
+                  : impact.leaving === 0
+                    ? "Soft reset: your files and staged changes stay."
+                    : `Soft reset: changes from the ${commitCountLabel(impact.leaving)} leaving the branch stay in your working tree.`}
+              </div>
+            )}
 
             {needsAcknowledgement && (
               <label className="reset-remote__ack">
@@ -944,8 +922,8 @@ export function ResetToRemoteDialog({
                       ? [
                           `${commitCountLabel(impact.stranded)} will leave ${preview.snapshot.branch} and ${
                             impact.discarding === 0
-                              ? "cannot be recovered outside the reflog"
-                              : `${impact.discarding} working-tree ${impact.discarding === 1 ? "change" : "changes"} will be discarded`
+                              ? "survive only in the reflog"
+                              : `${impact.discarding} uncommitted ${impact.discarding === 1 ? "change" : "changes"} will be lost`
                           }`
                         ]
                       : []),
@@ -962,7 +940,8 @@ export function ResetToRemoteDialog({
           </>
         )}
 
-        {error !== null && <div className="modal__error">{error}</div>}
+        </div>
+        {error !== null && <div className="modal__error" role="alert">{error}</div>}
         <div className="modal__actions">
           {preview !== null && (
             <button
@@ -982,9 +961,7 @@ export function ResetToRemoteDialog({
               disabled={busy !== null || selected === null}
               onClick={() => void inspect()}
             >
-              {busy === "review"
-                ? "Inspecting…"
-                : actionLabel(mode, push, "review")}
+              {busy === "review" ? "Reviewing…" : actionLabel(mode, push, "review")}
             </button>
           ) : (
             <button

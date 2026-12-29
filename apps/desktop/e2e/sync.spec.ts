@@ -118,14 +118,10 @@ test("a diverged pull aligns rewritten commits, scrolls both histories, and rese
   await window.getByRole("button", { name: /^Pull/ }).click();
 
   const dialog = window.locator(".pull-divergence");
-  await expect(dialog).toContainText("Branch histories diverged");
-  await expect(dialog).toContainText("Local only");
-  await expect(dialog).toContainText("Remote only");
-  await expect(dialog).toContainText("Working tree");
-  await expect(dialog).toContainText("Clean");
-  await expect(dialog).toContainText("Git lined up 10 commits");
+  await expect(dialog).toContainText("main and origin/main have diverged");
+  await expect(dialog).toContainText("10 commits are on both sides");
   await expect(dialog).toContainText(
-    "2 commits appear only locally and 3 commits only upstream"
+    "2 commits exist only locally."
   );
   await expect(dialog).toContainText("Only on this branch 12 commits");
   await expect(dialog).toContainText("Only on origin/main 13 commits");
@@ -172,7 +168,7 @@ test("a diverged pull aligns rewritten commits, scrolls both histories, and rese
   ).toBeEnabled();
 
   await dialog.getByRole("button", { name: "Reset to remote…" }).click();
-  await expect(dialog).toContainText("Reset local branch to remote?");
+  await expect(dialog).toContainText("This drops 12 commits from main.");
   await dialog.getByRole("button", { name: "Reset to remote" }).click();
   await expect(dialog).toHaveCount(0, { timeout: 20_000 });
   await expect.poll(() => box.git(repo.path, "rev-parse", "HEAD")).toBe(

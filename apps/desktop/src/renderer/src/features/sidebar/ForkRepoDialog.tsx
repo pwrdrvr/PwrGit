@@ -60,12 +60,12 @@ import { forkInPlaceAction, upstreamAnswerIsCurrent } from "./fork-checkout-dial
 import { autoPickSource } from "./fork-auto-pick";
 import { ForkRemotePlan } from "./ForkRemotePlan";
 import { GitForkIcon, RepoIdentityChips } from "./RepoIdentityMarks";
-import { SteadyLabel } from "../../lib/BusyLabel";
+import { BusyLabel, SteadyLabel } from "../../lib/BusyLabel";
 import { CloseButton } from "../../lib/CloseButton";
 
 function destinationMeta(destination: CloneDestination): string {
   if (destination.lastUsedAt !== undefined) return "recent";
-  if (destination.relativePath === "") return "registered root";
+  if (destination.relativePath === "") return "repo folder";
   return `${destination.repoCount} ${
     destination.repoCount === 1 ? "repo" : "repos"
   }`;
@@ -800,8 +800,8 @@ export function ForkRepoDialog({
     inventory.length === 0 &&
     profile.forgeHosts !== undefined
       ? profile.forgeHosts.length === 0
-        ? "No forges are enabled for this profile. Edit the profile to choose forges, or paste a repository URL."
-        : "Selected forges for this profile are unavailable. Edit the profile or check Settings → Forges."
+        ? "This profile has no forges turned on. Edit the profile, or paste a repository URL."
+        : "This profile’s forges are unavailable. Check Settings → Forges."
       : null;
   const sourceEmpty =
     profileForgeEmpty ??
@@ -829,7 +829,7 @@ export function ForkRepoDialog({
       <div
         ref={modalRef}
         tabIndex={-1}
-        className="overlay-panel clone-dialog"
+        className="overlay-panel clone-dialog clone-dialog--framed"
         role="dialog"
         aria-modal="true"
         aria-label="Fork a repository"
@@ -838,12 +838,7 @@ export function ForkRepoDialog({
           <span className="clone-dialog__icon">
             <GitForkIcon size={17} />
           </span>
-          <span>
-            <strong>Fork a repository</strong>
-            <small>
-              Create your own copy, then check it out in {profile.name}
-            </small>
-          </span>
+          <strong>Fork a repository</strong>
           <CloseButton disabled={busy} onClose={onClose} />
         </div>
 
@@ -878,7 +873,7 @@ export function ForkRepoDialog({
                 disabled={busy}
                 autoComplete="off"
                 spellCheck={false}
-                placeholder="Search repositories or enter owner/name…"
+                placeholder="Name or owner/name"
                 onChange={(event) => {
                   setSourceQuery(event.target.value);
                   setSelectedSource(null);
@@ -922,7 +917,7 @@ export function ForkRepoDialog({
               {checking && <span className="clone-input-status">checking…</span>}
             </div>
 
-            <div className="clone-source-results" role="listbox">
+            <div className="clone-source-results clone-source-results--fixed" role="listbox">
               {sourceResults.map((repository, index) => (
                 <button
                   type="button"
@@ -946,7 +941,7 @@ export function ForkRepoDialog({
                   <span className="clone-source-row__mark" />
                   <span className="clone-source-row__copy">
                     <strong>{repository.nameWithOwner}</strong>
-                    <small>{repository.description ?? "Repository"}</small>
+                    <small>{repository.description ?? "\u00a0"}</small>
                   </span>
                   <RepoIdentityChips repository={repository} />
                 </button>
@@ -960,17 +955,20 @@ export function ForkRepoDialog({
               {sourceResults.length === 0 && !checking && (
                 <div
                   className={`clone-empty clone-empty--slot${
-                    catalogError === null ? "" : " clone-empty--error"
+                    (catalogError ?? checkError) === null ? "" : " clone-empty--error"
                   }`}
-                  {...clampedTooltip(tip, sourceEmpty ?? "")}
+                  {...clampedTooltip(tip, checkError ?? sourceEmpty ?? "")}
                 >
-                  <span>{sourceEmpty}</span>
+                  <span>{checkError ?? sourceEmpty}</span>
+                </div>
+              )}
+              {/* Pinned to the box's foot, so it moves nothing below. */}
+              {sourceResults.length > 0 && checkError !== null && (
+                <div className="clone-skipped" role="status" {...clampedTooltip(tip, checkError)}>
+                  {checkError}
                 </div>
               )}
             </div>
-            {checkError !== null && (
-              <div className="clone-note clone-note--error">{checkError}</div>
-            )}
             {action.kind === "blocked" && (
               <div className="clone-submit-error">{action.message}</div>
             )}
@@ -981,11 +979,8 @@ export function ForkRepoDialog({
             {inPlace !== undefined && inPlaceMode && (
               <div className="fork-in-place">
                 <span>
-                  <strong>Forking this checkout in place: {inPlace.repoName}</strong>
-                  <small>
-                    Nothing new is cloned. Your branches and changes stay put;
-                    only the remotes change.
-                  </small>
+                  <strong>Forking in place: {inPlace.repoName}</strong>
+                  <small>Only the remotes change.</small>
                 </span>
                 <button
                   type="button"
@@ -996,19 +991,15 @@ export function ForkRepoDialog({
                     setSubmitError(null);
                   }}
                 >
-                  Clone a separate copy instead
+                  Clone a copy instead
                 </button>
               </div>
             )}
             {inPlace !== undefined && seedIsSource && !inPlaceMode && (
               <div className="fork-in-place">
                 <span>
-                  <strong>Already checked out here, as {inPlace.repoName}</strong>
-                  <small>
-                    You're cloning a second copy. Forking in place keeps this
-                    checkout instead: origin moves to your fork and the
-                    original stays as upstream.
-                  </small>
+                  <strong>Already checked out as {inPlace.repoName}</strong>
+                  <small>This clones a second copy.</small>
                 </span>
                 <button
                   type="button"
@@ -1023,22 +1014,17 @@ export function ForkRepoDialog({
                 </button>
               </div>
             )}
-            {preflight?.existing !== undefined &&
-              action.kind !== "blocked" && (
-                <div className="fork-existing">
-                  <GitForkIcon size={14} />
-                  <span>
-                    <strong>{preflight.existing.nameWithOwner}</strong>
-                    <small>
-                      {action.kind === "reveal_existing"
-                        ? `Your fork is already checked out at ${action.path}`
-                        : inPlaceMode
-                          ? "Your fork already exists — nothing new is created, this checkout is pointed at it."
-                          : "Your fork already exists — this will clone it."}
-                    </small>
-                  </span>
-                </div>
-              )}
+            {/* An existing fork that is not checked out says so beside its
+                name below, where the check already reports. */}
+            {preflight?.existing !== undefined && action.kind === "reveal_existing" && (
+              <div className="fork-existing">
+                <GitForkIcon size={14} />
+                <span>
+                  <strong>{preflight.existing.nameWithOwner}</strong>
+                  <small>Already checked out at {action.path}</small>
+                </span>
+              </div>
+            )}
           </section>
 
           {/* ── Fork into ──────────────────────────────────────── */}
@@ -1046,9 +1032,6 @@ export function ForkRepoDialog({
             <section className="clone-section">
               <label className="clone-label" htmlFor="fork-name">
                 Fork into
-                <span className="clone-label__hint">
-                  accounts you can create repositories in
-                </span>
               </label>
               <div className="clone-protocols">
                 {targets.map((owner) => (
@@ -1071,7 +1054,7 @@ export function ForkRepoDialog({
                   <div className="clone-empty fork-targets-empty">
                     {ownersLoading || catalog === null
                       ? "Loading accounts…"
-                      : `Sign in with the ${cliLabel.label} to choose a fork target.`}
+                      : `Sign in with the ${cliLabel.label} to choose an account.`}
                   </div>
                 )}
               </div>
@@ -1092,7 +1075,7 @@ export function ForkRepoDialog({
                 />
                 {nameProblem === null && forkName !== "" && (
                   <span className={`fork-name-ok${answering ? " is-checking" : ""}`}>
-                    {answering ? "checking…" : "name is free"}
+                    {answering ? "checking…" : action.kind === "adopt" ? "you have this fork" : "name is free"}
                   </span>
                 )}
               </div>
@@ -1128,19 +1111,11 @@ export function ForkRepoDialog({
                         </>
                       )}
                     </strong>
-                    <small>
-                      Fetch and rebase on the original without leaving PwrGit.{" "}
-                      <code>origin</code> stays your fork.
-                    </small>
                   </span>
                 </label>
 
                 {addUpstream && needsUpstreamChoice(preflight) && (
                   <div className="fork-upstream">
-                    <div className="fork-upstream__lead">
-                      {selectedSource?.nameWithOwner} is itself a fork — which
-                      repository should <code>upstream</code> point at?
-                    </div>
                     {preflight?.upstreamChoices.map((choice, index) => (
                       <label
                         key={choice.nameWithOwner}
@@ -1159,7 +1134,7 @@ export function ForkRepoDialog({
                           <strong>{choice.nameWithOwner}</strong>
                           <small>
                             {index === 0
-                              ? "root repository — the usual answer"
+                              ? "root of the fork network"
                               : index === preflight.upstreamChoices.length - 1
                                 ? "the repository you picked"
                                 : "intermediate parent"}
@@ -1228,13 +1203,13 @@ export function ForkRepoDialog({
                          card because it ellipsises. */
                       aria-label={
                         disabled
-                          ? `${cliLabel.label} — unavailable, ${cliLabel.label} must be installed and signed in`
+                          ? `${cliLabel.label}, unavailable: not installed or not signed in`
                           : undefined
                       }
                       {...hoverTooltip(
                         tip,
                         disabled
-                          ? `${cliLabel.label} must be installed and signed in`
+                          ? "Not installed or not signed in"
                           : detail
                       )}
                       onClick={() => setProtocol(candidate)}
@@ -1274,9 +1249,6 @@ export function ForkRepoDialog({
                 <>
               <label className="clone-label" htmlFor="fork-destination">
                 Check out to
-                <span className="clone-label__hint">
-                  inside a registered repo folder
-                </span>
               </label>
               <div className="clone-input-wrap">
                 <svg
@@ -1298,7 +1270,7 @@ export function ForkRepoDialog({
                   disabled={busy || selectedSource === null}
                   autoComplete="off"
                   spellCheck={false}
-                  placeholder="Type to find a root or nested prefix…"
+                  placeholder="Filter folders"
                   onChange={(event) => {
                     setDestinationQuery(event.target.value);
                     setSelectedDestination(null);
@@ -1354,7 +1326,7 @@ export function ForkRepoDialog({
                        across registered roots. That ambiguity was why the path
                        was sitting in a `title` — an attribute no screen reader
                        reads off a named button, and no keyboard user can open. */
-                    aria-label={`${destination.path} — ${destinationMeta(destination)}`}
+                    aria-label={`${destination.path}, ${destinationMeta(destination)}`}
                     {...destinationTip(destination)}
                     // See CloneRepoDialog: merged, not spread over, because a
                     // later `onMouseEnter` would silently win.
@@ -1441,11 +1413,7 @@ export function ForkRepoDialog({
             disabled={submitDisabled}
             onClick={() => void submit()}
           >
-            {busy && typeof progress?.percent === "number"
-              ? `${FORK_PROGRESS_LABELS[progress.phase]} ${progress.percent}%…`
-              : busy
-                ? `${FORK_PROGRESS_LABELS[progress?.phase ?? "starting"]}…`
-                : action.label}
+            <BusyLabel busy={busy} idle={action.label} working="Forking…" />
           </button>
         </div>
       </div>
