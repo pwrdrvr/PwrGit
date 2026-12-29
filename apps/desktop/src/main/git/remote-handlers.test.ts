@@ -1535,6 +1535,26 @@ describe("remote handlers", () => {
     );
   });
 
+  it("tells a Pull whose upstream was deleted why, not to retry", async () => {
+    const db = {
+      prepare: vi.fn(() => ({ get: vi.fn(() => ({ path: "/repos/project", repoId: "repo-1" })) }))
+    } as unknown as DB;
+    const refresher = {
+      refreshWorktree: vi.fn(),
+      refreshRepoWorktrees: vi.fn()
+    } satisfies WorktreeRefresher;
+    const gone = {
+      kind: "remote" as const,
+      code: "upstream_branch_gone",
+      message: "feature no longer exists on origin, so there is nothing to pull.",
+      detail: "fatal: couldn't find remote ref refs/heads/feature"
+    };
+    vi.mocked(pullFastForward).mockImplementationOnce(async () => err(gone));
+    const bus = new CommandBus();
+    registerRemoteHandlers(bus, db, refresher, new WorktreeOperationQueue());
+    await expect(bus.dispatch("remote:pull", { worktreeId: "worktree-1" })).resolves.toEqual(err(gone));
+  });
+
   describe("classifies credential failures the same way for fetch and push", () => {
     const mount = () => {
       const db = {

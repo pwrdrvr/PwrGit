@@ -159,7 +159,8 @@ const APP_AUTHORED_PULL_CODES = new Set([
   "pull_stale",
   "fork_source_missing",
   "detached_head",
-  "remote_missing"
+  "remote_missing",
+  "upstream_branch_gone"
 ]);
 
 function sanitizeRemoteError(error: PwrGitError): PwrGitError {

@@ -84,6 +84,8 @@ import {
   type DeleteTreeProgress
 } from "../util/delete-tree";
 import { delay } from "../util/timing";
+import { classifyAuthFailure } from "./auth-failure";
+import { isMissingRemoteRefError } from "./bulk-targeted-fetch";
 import { mappedTrackingRefs, readWatchMappings, watchMappings } from "./tracking-refspec";
 import { parseGitBoolean, readScopedConfigurationResult } from "./checkout-config-variance";
 import { NO_OPTIONAL_LOCKS, requireExit0, type GitExec } from "./dugite";
@@ -1488,12 +1490,13 @@ function isConcurrentRefUpdate(stderr: string): boolean {
 async function fetchWithRefRaceRetry(
   git: GitExec,
   cwd: string,
-  args: string[]
+  args: string[],
+  options?: Parameters<GitExec>[2]
 ): Promise<Result<void>> {
   // A linked worktree or another Git client can update the shared remote ref
   // after fetch reads its old value but before its ref transaction commits.
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const raw = await git(args, cwd);
+    const raw = await (options === undefined ? git(args, cwd) : git(args, cwd, options));
     if (!raw.ok) return raw;
     const checked = requireExit0(raw.value, args);
     if (checked.ok) return ok(undefined);
@@ -3655,6 +3658,22 @@ const noPullUpstream = () => err<PwrGitError>({
   message: "Pull needs one configured upstream branch and an unambiguous tracking ref."
 });
 
+/** The remote answered, and the branch this checkout tracks is not there.
+ * Retrying cannot help, unlike a fetch that failed, so it has its own code.
+ * Only for an absence Git confirmed: never infer it from a missing local ref. */
+export function pullUpstreamGone(
+  tracking: Pick<PullTracking, "remote" | "source">,
+  detail?: string
+): Result<never, PwrGitError> {
+  const branch = tracking.source.replace(/^refs\/heads\//, "");
+  return err({
+    kind: "remote",
+    code: "upstream_branch_gone",
+    message: `${branch} no longer exists on ${tracking.remote}, so there is nothing to pull. Switch to another branch to keep pulling.`,
+    ...(detail === undefined ? {} : { detail })
+  });
+}
+
 /** Read in this checkout, including worktree config and conditional includes.
  * Neither an unborn branch nor a never-fetched upstream has a ref to look up. */
 async function pullTracking(git: GitExec, cwd: string): Promise<Result<PullTracking>> {
@@ -3713,11 +3732,23 @@ async function fetchPullUpstream(
     if (symbolic.value.exitCode !== 1) return noPullUpstream();
     // An explicit source:destination plus an empty refmap confines writes
     // even with configured pruning, extra mappings or a custom tracking name.
-    const fetched = await fetchSelection?.(git, plan.value) ?? await fetchWithRefRaceRetry(git, cwd, [
-      "fetch", "--progress", "--no-prune", "--no-prune-tags", "--no-tags",
-      "--no-write-fetch-head", "--refmap=", "--", remote, `+${source}:${destination}`
-    ]);
-    if (!fetched.ok) return fetched;
+    const selected = await fetchSelection?.(git, plan.value);
+    if (selected) {
+      if (!selected.ok) return selected;
+    } else {
+      const fetched = await fetchWithRefRaceRetry(git, cwd, [
+        "fetch", "--progress", "--no-prune", "--no-prune-tags", "--no-tags",
+        "--no-write-fetch-head", "--refmap=", "--", remote, `+${source}:${destination}`
+      ], { env: { LC_ALL: "C" } });
+      if (!fetched.ok) {
+        // One refspec was asked for, so a missing ref can only be this one.
+        const output = fetched.error.detail ?? fetched.error.message;
+        return isMissingRemoteRefError(output) &&
+          classifyAuthFailure(fetched.error).code !== "authentication_required"
+          ? pullUpstreamGone(plan.value, output)
+          : fetched;
+      }
+    }
   }
 
   // Another client can switch branches or change tracking during the transfer.
@@ -5741,6 +5772,46 @@ export function parseSwitchOverwritePaths(stderr: string): string[] {
  * the files Git named in `paths`, so the caller can ask what to do about
  * exactly those.
  */
+/**
+ * The tracking ref to name when `git switch <branch>` would have to create the
+ * branch and cannot choose a remote: a fork cloned with `-b topic` beside its
+ * upstream. `undefined` leaves the choice to Git, wherever it can make one.
+ *
+ * It follows Git's own rule, so it never overrides an answer Git has: only
+ * remotes whose refspec maps the branch count, and `checkout.defaultRemote`
+ * decides between them. `origin` wins what is left.
+ */
+export async function ambiguousBranchTrackingRef(
+  git: GitExec,
+  cwd: string,
+  branch: string
+): Promise<string | undefined> {
+  const source = `refs/heads/${branch}`;
+  const local = await git(["rev-parse", "--verify", "--quiet", source], cwd);
+  if (!local.ok || local.value.exitCode === 0) return undefined;
+  const config = await readScopedConfigurationResult(git, cwd);
+  if (!config.ok || config.value === null) return undefined;
+  const { values } = config.value;
+  const mapped: Array<{ remote: string; ref: string }> = [];
+  for (const [key, specs] of values) {
+    const remote = /^remote\.(.+)\.fetch$/s.exec(key)?.[1];
+    if (remote === undefined) continue;
+    const ref = mappedTrackingRefs(source, specs.filter((spec) => spec !== null))[0];
+    if (ref !== undefined) mapped.push({ remote, ref });
+  }
+  if (mapped.length < 2) return undefined;
+  // One answer per input line, and no limit on how many remotes fit in argv.
+  const found = await git(["cat-file", "--batch-check"], cwd, {
+    input: `${mapped.map(({ ref }) => ref).join("\n")}\n`
+  });
+  if (!found.ok || found.value.exitCode !== 0) return undefined;
+  const answers = found.value.stdout.split("\n");
+  const copies = mapped.filter((_, index) => /^[0-9a-f]{40,64} /.test(answers[index] ?? ""));
+  const preferred = values.get("checkout.defaultremote")?.at(-1);
+  if (copies.length < 2 || copies.some(({ remote }) => remote === preferred)) return undefined;
+  return (copies.find(({ remote }) => remote === "origin") ?? copies[0]!).ref;
+}
+
 export async function switchBranch(
   git: GitExec,
   cwd: string,

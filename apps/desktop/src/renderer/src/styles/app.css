@@ -10419,6 +10419,80 @@ button.clone-from__card:hover:not(:disabled),
   border-bottom: 1px solid var(--border-subtle);
   container-type: inline-size;
 }
+/* The primary checkout is off the default branch (`checkout-notice.ts`). The
+   finished form is tinted because Pull cannot work there; the quiet form is an
+   ordinary state. The sentence wraps rather than hiding the way back. */
+.checkout-notice {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  font: 500 11.5px/1.45 var(--font-sans);
+  color: var(--text-muted);
+}
+.checkout-notice--finished {
+  background: var(--warn-soft);
+  color: var(--text-primary);
+}
+.checkout-notice__glyph {
+  flex: 0 0 auto;
+  display: inline-flex;
+  color: var(--status-warning);
+}
+.checkout-notice__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.checkout-notice__text code {
+  font-family: var(--font-mono);
+  font-size: 0.94em;
+  color: var(--text-primary);
+}
+.checkout-notice__switch {
+  flex: 0 0 auto;
+  min-height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel-elevated);
+  color: var(--text-primary);
+  font: 600 11px/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.checkout-notice--finished .checkout-notice__switch {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-bright);
+}
+.checkout-notice__switch[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.6;
+}
+.checkout-notice__hide {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.checkout-notice__hide:hover {
+  color: var(--text-primary);
+}
+.checkout-notice__switch:focus-visible,
+.checkout-notice__hide:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
 /* The header's degrade ladder is measured, not queried: `useFitLadder` adds
    the `fit-*` classes below one at a time, in HEADER_FIT_STEPS order, until
    the row's last control lands inside it. The fixed cuts this replaced (720px

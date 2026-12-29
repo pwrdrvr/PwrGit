@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -66,6 +67,15 @@ import {
   type MovedOnAnswer,
   type PullChoice
 } from "./pull-choice";
+import {
+  checkoutNotice,
+  hideAside,
+  readAsideHidden,
+  type CheckoutNotice
+} from "./checkout-notice";
+import { CheckoutNoticeStrip } from "./CheckoutNoticeStrip";
+import { switchWorktreeToBranch } from "../shell/branchSwitch";
+import { lastSegment } from "../sidebar/repo-view";
 import { openResetToRemote } from "./reset-to-remote";
 import { openSparseCheckout } from "./sparse-checkout";
 import { SparseCheckoutChip } from "./SparseCheckoutChip";
@@ -887,7 +897,8 @@ export function WorktreeHeader({
   worktree,
   state,
   onOpenSetup,
-  onShowRail
+  onShowRail,
+  onRevealWorktree
 }: {
   /** `profileId` and `identity` are here for the fork prompt: the first is
    *  what the fork command is scoped to, the second is what says this checkout
@@ -900,6 +911,9 @@ export function WorktreeHeader({
    *  last control in this row, where it takes its own width, rather than a
    *  floating button laid over Push and the kebab (Fork Sync 3c). */
   onShowRail?: () => void;
+  /** Go to a worktree: the one already holding the default branch, when
+   *  "Switch to main" finds it checked out there. */
+  onRevealWorktree?: (worktreeId: string) => void;
 }) {
   const [repositorySetup, setRepositorySetup] = useState<RepositorySetup | null>(null);
   useEffect(() => {
@@ -1148,8 +1162,53 @@ export function WorktreeHeader({
   // Its own effect rather than a line in the reset above, because that one is
   // declared before the hook that owns `dismiss`.
   useEffect(() => {
+    offeredFrom.current = null;
     status.dismiss();
   }, [status.dismiss, worktree.id]);
+
+  const notice = checkoutNotice(state, worktree);
+  /** Read while rendering, not in an effect: another repository's answer must
+   *  never paint, not even for a frame. */
+  const [hides, setHides] = useState(0);
+  const asideHidden = useMemo(() => readAsideHidden(repo.id), [repo.id, hides]);
+  /** Checkouts being switched. The header stays mounted while the selection
+   *  moves, so one can start while another is still running. */
+  const switching = useRef(new Set<string>()).current;
+  const [, redrawSwitching] = useState(0);
+  const latestNotice = useRef(notice);
+  latestNotice.current = notice;
+  /** The branch a standing Pull card offers to leave. The offer goes when it is
+   *  taken anywhere, or when something else moved the checkout. */
+  const offeredFrom = useRef<string | null>(null);
+  const retireOffer = (): void => {
+    if (offeredFrom.current === null) return;
+    offeredFrom.current = null;
+    status.dismiss();
+  };
+  useEffect(() => {
+    if (notice?.branch !== offeredFrom.current) retireOffer();
+  });
+  const switchToDefault = async (target: CheckoutNotice): Promise<void> => {
+    const worktreeId = worktree.id;
+    if (switching.has(worktreeId)) return;
+    switching.add(worktreeId);
+    retireOffer();
+    redrawSwitching((n) => n + 1);
+    try {
+      await switchWorktreeToBranch({
+        repoId: repo.id,
+        worktreeId,
+        worktreeLabel: lastSegment(worktree.path),
+        fromBranch: target.branch,
+        branch: target.defaultBranch,
+        resolveAmbiguous: true,
+        onRevealWorktree: (holder) => onRevealWorktree?.(holder)
+      });
+    } finally {
+      switching.delete(worktreeId);
+      redrawSwitching((n) => n + 1);
+    }
+  };
 
   const showFlash = (chip: Chip, ms: number): void => {
     if (flashTimeout.current !== null) clearTimeout(flashTimeout.current);
@@ -1199,7 +1258,7 @@ export function WorktreeHeader({
   const flashError = (
     kind: string,
     error: PwrGitError,
-    { onCard = true }: { onCard?: boolean } = {}
+    { onCard = true, prompt }: { onCard?: boolean; prompt?: ReactNode } = {}
   ): void => {
     if (error.code === "canceled") {
       showFlash({ text: `${kind.toLowerCase()} canceled`, tone: "muted" }, 2000);
@@ -1220,7 +1279,8 @@ export function WorktreeHeader({
         status: "error",
         summary: `${kind} failed: ${firstLine}`,
         detail,
-        ...(error.detail === undefined ? {} : { gitOutput: error.detail })
+        ...(error.detail === undefined ? {} : { gitOutput: error.detail }),
+        ...(prompt === undefined ? {} : { prompt })
       });
     if (carried) return;
     showErrorToast({
@@ -1254,6 +1314,8 @@ export function WorktreeHeader({
    */
   const beginOperation = (worktreeId: string): (() => boolean) => {
     const operation = ++remoteOperation.current;
+    // Its card replaces the one the offer stood on.
+    offeredFrom.current = null;
     return () =>
       activeWorktreeId.current === worktreeId &&
       remoteOperation.current === operation;
@@ -1410,7 +1472,28 @@ export function WorktreeHeader({
           return;
         }
         setBusy(null);
-        flashError("Pull", result.error);
+        // Retrying cannot help here, so the card offers what does. Pull is
+        // what found out: the header may still read "up to date" from a
+        // tracking ref nobody has pruned.
+        // Only for the branch that was pulled, and not while it is being left.
+        const now = latestNotice.current;
+        const offer =
+          result.error.code === "upstream_branch_gone" &&
+          now?.branch === notice?.branch && !switching.has(worktreeId) ? now : null;
+        offeredFrom.current = offer?.branch ?? null;
+        flashError("Pull", result.error, offer === null ? {} : {
+          prompt: (
+            <div className="remote-activity__actions">
+              <button
+                type="button"
+                className="remote-activity__button remote-activity__button--primary"
+                onClick={() => void switchToDefault(offer)}
+              >
+                Switch to {offer.defaultBranch}
+              </button>
+            </div>
+          )
+        });
         return;
       }
       const { stashed, reappliedWithConflicts, recoveryStash } = result.value;
@@ -2344,6 +2427,7 @@ export function WorktreeHeader({
         }, { now: movedOn, answer: movedOnAnswer });
 
   return (
+    <>
     <div className="wt-header" ref={headerRef}>
       {/* Repo › branch › path moved up into the window strip (features/chrome/
           TitleBar.tsx). What's left is live worktree state and the git actions
@@ -2860,5 +2944,22 @@ export function WorktreeHeader({
       )}
       {tip.tooltipNode}
     </div>
+    {notice !== null && !(notice.kind === "aside" && asideHidden) && (
+      <CheckoutNoticeStrip
+        notice={notice}
+        switching={switching.has(worktree.id)}
+        blocked={running !== null}
+        onSwitch={() => void switchToDefault(notice)}
+        hideTip={hoverTooltip(tip, "Don't show this for this repository")}
+        onHide={(byKeyboard) => {
+          tip.hide();
+          hideAside(repo.id);
+          setHides((n) => n + 1);
+          // The button goes with the strip; do not drop focus to <body>.
+          if (byKeyboard) pullButton.current?.focus();
+        }}
+      />
+    )}
+    </>
   );
 }

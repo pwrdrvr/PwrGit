@@ -36,7 +36,7 @@ import {
   parseGitBoolean,
   readScopedConfigurationResult
 } from "./checkout-config-variance";
-import { listRemoteEndpoints, type PullTracking } from "./git-service";
+import { listRemoteEndpoints, pullUpstreamGone, type PullTracking } from "./git-service";
 import {
   caseFoldingRefStore, foldRefName, followReviewedRemoteHead, includeUnresolvedTrackingRefs, parseRemoteBranchTips, parseTrackingRefs,
   remoteHeadMode, reviewedFetchBlock, planReviewedRemoteFetch,
@@ -2348,9 +2348,19 @@ export async function fetchButtonBranches(
     }
   }
   const reviewed = new Map<string, ReviewedRemoteFetch>();
+  let requiredAbsent = false;
   const results = await fetchConfiguredRemotes(git, repo, snapshot.remotes, signal, () => {},
-    snapshot, plans, reviewed, undefined);
+    snapshot, plans, reviewed, undefined, (remote, missing) => {
+      requiredAbsent ||= remote.name === required?.remote &&
+        missing.some(ref => ref.destination === required.destination);
+    });
   if (signal.aborted) return stopped();
+  // Set only after `ls-remote` answered without the branch, never by a failure.
+  // Before the failures: fetching the batch's other branches can still fail,
+  // as `topic/part` does beside the ref of a deleted `topic`.
+  if (required && (requiredAbsent || reviewed.get(required.remote)?.absentRefs?.has(required.destination))) {
+    return pullUpstreamGone(required);
+  }
   const failures = results.filter(row => row.outcome === "failed");
   const failedRow = required ? failures.find(row => row.remote === required.remote) : failures[0];
   const failure: PwrGitError | undefined = failedRow && {

@@ -131,6 +131,12 @@ export function App() {
   );
   const rail = useColumnResize("pwrgit.railWidth", 344, 280, 560, "right");
   const [railCollapsed, setRailCollapsed] = useState(false);
+  const revealWorktree = (worktreeId: string): void => {
+    const repo = repos.find((r) => r.worktrees.some((w) => w.id === worktreeId));
+    if (repo !== undefined) {
+      setPendingReveal({ repoId: repo.id, worktreeId, branch: null });
+    }
+  };
   const showRail = useCallback(() => setRailCollapsed(false), []);
   const [overlayOpen, setOverlayOpen] = useState(false);
   /** What had focus when the palette opened, while leaving it returns there. */
@@ -1405,6 +1411,7 @@ export function App() {
                 worktree={selectedWorktree}
                 state={worktreeState}
                 onOpenSetup={(page = "hooks") => { setSetupPage(page); setSetupRepo(selectedRepo); }}
+                onRevealWorktree={revealWorktree}
                 {...(railCollapsed ? { onShowRail: showRail } : {})}
               />
               {/* Keep the lineage graph mounted while a diff is shown — hidden,
@@ -1446,18 +1453,7 @@ export function App() {
                       )
                     )
                   }
-                  onRevealWorktree={(worktreeId) => {
-                    const repo = repos.find((r) =>
-                      r.worktrees.some((w) => w.id === worktreeId)
-                    );
-                    if (repo !== undefined) {
-                      setPendingReveal({
-                        repoId: repo.id,
-                        worktreeId,
-                        branch: null
-                      });
-                    }
-                  }}
+                  onRevealWorktree={revealWorktree}
                 />
                 {selectedCommits.size > 0 && (
                   <SelectionBar

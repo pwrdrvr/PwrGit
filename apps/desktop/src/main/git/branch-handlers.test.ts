@@ -5,6 +5,7 @@ import { emitEvent } from "../ipc";
 import type { DB } from "../persistence/db";
 import type { SettingsService } from "../settings/settings-service";
 import {
+  ambiguousBranchTrackingRef,
   checkoutNewBranchAt,
   createBranchAt,
   readCheckoutDirtyCount,
@@ -39,6 +40,7 @@ vi.mock("./git-service", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./git-service")>();
   return {
     ...actual,
+    ambiguousBranchTrackingRef: vi.fn(),
     switchBranch: vi.fn(),
     switchBranchCarryingChanges: vi.fn(),
     switchBranchLeavingChanges: vi.fn(),
@@ -401,6 +403,23 @@ describe("branch handlers", () => {
       "stash:changed",
       expect.anything()
     );
+  });
+
+  it.each([undefined, "leave", "merge"] as const)("names a remote for an ambiguous branch only when asked to (%s)", async (changes) => {
+    const { bus } = harness();
+    const ref = "refs/remotes/origin/main";
+    vi.mocked(ambiguousBranchTrackingRef).mockReset().mockResolvedValue(ref);
+    vi.mocked(switchBranch).mockReset().mockResolvedValue(ok(undefined));
+    vi.mocked(switchBranchLeavingChanges).mockReset().mockResolvedValue(ok({ left: true }));
+    vi.mocked(switchBranchCarryingChanges).mockReset().mockResolvedValue(ok({ carried: true }));
+    const run = { leave: switchBranchLeavingChanges, merge: switchBranchCarryingChanges, plain: switchBranch }[changes ?? "plain"];
+    const request = { worktreeId: "worktree-1", branch: "main", ...(changes === undefined ? {} : { changes }) };
+    await bus.dispatch("branch:switch", request);
+    // One remote's copy was named, so there is nothing to choose.
+    await bus.dispatch("branch:switch", { ...request, resolveAmbiguous: true, trackingRef: "refs/remotes/fork/main" });
+    expect(ambiguousBranchTrackingRef).not.toHaveBeenCalled();
+    await bus.dispatch("branch:switch", { ...request, resolveAmbiguous: true });
+    expect(vi.mocked(run).mock.calls.map((call) => call[3])).toEqual([undefined, "refs/remotes/fork/main", ref]);
   });
 
   it("passes a plain switch's refusal through with the files Git named", async () => {

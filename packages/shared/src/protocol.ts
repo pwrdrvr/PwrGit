@@ -1938,6 +1938,10 @@ export interface Commands {
       /** Explicit remote-tracking ref (e.g. `refs/remotes/upstream/feat`) to
        *  create and track unambiguously via `git switch -c <branch> --track <trackingRef>`. */
       trackingRef?: string;
+      /** When no local branch exists and Git could not choose between several
+       *  remotes that have it, take `origin`'s, else the first configured.
+       *  Only for a caller that names a branch, not one remote's copy of it. */
+      resolveAmbiguous?: boolean;
       changes?: "merge" | "leave";
     };
     res: { carried: boolean; left: boolean };

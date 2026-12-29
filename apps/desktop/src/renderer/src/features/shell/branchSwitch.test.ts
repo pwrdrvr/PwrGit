@@ -383,6 +383,17 @@ describe("guardedSwitchBranch", () => {
     ]);
   });
 
+  it("asks main to resolve an ambiguous branch on the second switch too", async () => {
+    dirtyTree();
+    answer("branch:switch", wouldOverwrite("src/a.ts"), switched({ carried: true }));
+    chooseDialog.mockResolvedValueOnce("bring").mockResolvedValueOnce("merge");
+    await guardedSwitchBranch({ ...args, resolveAmbiguous: true });
+    expect(callsTo("branch:switch")).toEqual([
+      { worktreeId: "wt-1", branch: "feature/x", resolveAmbiguous: true },
+      { worktreeId: "wt-1", branch: "feature/x", resolveAmbiguous: true, changes: "merge" }
+    ]);
+  });
+
   it("does nothing more when the refusal's question is cancelled", async () => {
     dirtyTree();
     answer("branch:switch", wouldOverwrite("src/a.ts"));

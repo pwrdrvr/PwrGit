@@ -106,6 +106,16 @@ Sidebar Pull recent uses `remote:bulkSync` in `soft-pull` mode for the
 selected repositories. It keeps the separate “Sync forks with upstream”
 setting and per-repository choices. Its scope is described below.
 
+### A deleted upstream is not a failed fetch
+
+Pull returns `upstream_branch_gone` when the remote answered and the tracked
+branch is not there. Report it only for an absence Git confirmed: `ls-remote`
+without the branch, or "couldn't find remote ref" for the one ref asked for.
+Never infer it from a missing local tracking ref, which an offline remote also
+leaves behind. A confirmed absence stands even when fetching the batch's
+other branches then fails. The message must not say to retry. On a primary checkout the
+renderer offers a switch to the default branch (`checkout-notice.ts`).
+
 ### Local fetch comparison
 
 Three runs per command, rotating order, each started from a fresh copy of
