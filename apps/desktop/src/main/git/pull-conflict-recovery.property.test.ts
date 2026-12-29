@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, open, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -18,7 +18,7 @@ afterEach(async () => {
 });
 
 const req = { worktreeId: "local" };
-async function fixture(count = 1, included = true) {
+async function fixture(count = 1, included = true, scenario?: "undo" | "diff3") {
   const cwd = await mkdtemp(join(tmpdir(), "pull-conflict-"));
   roots.push(cwd);
   async function run(...args: string[]) {
@@ -33,6 +33,12 @@ async function fixture(count = 1, included = true) {
   await run("config", "user.name", "Test");
   await run("config", "user.email", "test@example.invalid");
   await run("config", "core.autocrlf", "false");
+  if (scenario === "diff3") await run("config", "merge.conflictStyle", "diff3");
+  if (scenario === "undo") {
+    await edit("saved\n");
+    await run("add", ".");
+    await run("commit", "-m", "older version");
+  }
   await edit("base\n");
   await run("add", ".");
   await run("commit", "-m", "base");
@@ -53,20 +59,107 @@ async function fixture(count = 1, included = true) {
   const db = { prepare: () => ({ get: () => ({ path: cwd, repoId: "repo" }) }) } as unknown as DB;
   let duringReplay: (() => Promise<void>) | undefined;
   let duringVerification: (() => Promise<void>) | undefined;
+  let beforeRestore: (() => Promise<void>) | undefined;
+  let beforeStage: (() => Promise<void>) | undefined;
   const tracked = vi.fn<typeof git>(async (args, dir, options) => {
+    if (args.includes("restore") && beforeRestore) {
+      const save = beforeRestore;
+      beforeRestore = undefined;
+      await save();
+    }
+    if (args.includes("restore") && args.includes("--staged")) await beforeStage?.();
     const result = await git(args, dir, options);
     if (dir !== cwd && args.includes("apply")) await duringReplay?.();
     if (dir === cwd && args.includes("refs/stash")) await duringVerification?.();
     return result;
   });
-  registerOperationHandlers(bus, db, { refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn() }, new WorktreeOperationQueue(), tracked);
+  const queue = new WorktreeOperationQueue();
+  registerOperationHandlers(bus, db, { refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn() }, queue, tracked);
   const review = { head, stash, includedCommit, paths };
   const check = () => bus.dispatch("operation:checkPullStash", req);
   const restore = () => bus.dispatch("operation:restorePullStashConflicts", { ...req, review });
   const onReplay = (fn: () => Promise<void>) => { duringReplay = fn; };
   const onVerification = (fn: () => Promise<void>) => { duringVerification = fn; };
-  return { cwd, check, restore, run, review, edit, tracked, onReplay, onVerification };
+  const onRestore = (fn: () => Promise<void>) => { beforeRestore = fn; };
+  const onStage = (fn: () => Promise<void>) => { beforeStage = fn; };
+  return { cwd, check, restore, run, review, edit, tracked, onReplay, onVerification, onRestore, onStage, queue };
 }
+
+it("keeps an editor save immediately before the restore command", async () => {
+  const { check, restore, cwd, run, onRestore } = await fixture(2);
+  expect((await check()).ok).toBe(true);
+  const before = await run("ls-files", "--stage");
+  const file = join(cwd, "a [1].txt");
+  onRestore(() => writeFile(file, "new resolution\n"));
+  const result = await restore();
+  expect(await readFile(file, "utf8")).toBe("new resolution\n");
+  expect(result.ok).toBe(false);
+  expect(await run("ls-files", "--stage")).toBe(before);
+  expect(await readFile(join(cwd, "a [0].txt"), "utf8")).toContain("<<<<<<<");
+});
+
+it("keeps a write to the original open file recoverable after publishing HEAD", async () => {
+  const { cwd, restore, onStage } = await fixture();
+  const name = "a [0].txt";
+  const editor = await open(join(cwd, name), "r+");
+  onStage(async () => {
+    await editor.truncate(0);
+    await editor.writeFile("late save\n");
+  });
+  try {
+    const result = await restore();
+    expect(result).toMatchObject({ ok: false, error: { code: "pull_restore_incomplete" } });
+    const backup = (await readdir(join(cwd, ".git"))).find(file => file.startsWith("pwrgit-pull-"));
+    const originals = join(cwd, ".git", backup ?? "", "originals");
+    if (!result.ok) expect(result.error.message).toContain(backup);
+    expect(await readFile(join(originals, name), "utf8")).toBe("late save\n");
+  } finally {
+    await editor.close();
+  }
+});
+
+it("leaves an editor save to the replacement file unstaged", async () => {
+  const { cwd, restore, run, onStage } = await fixture();
+  const file = join(cwd, "a [0].txt");
+  onStage(() => writeFile(file, "new work\n"));
+  expect(await restore()).toEqual({ ok: true, value: null });
+  expect(await readFile(file, "utf8")).toBe("new work\n");
+  expect(await run("show", ":a [0].txt")).toBe("latest");
+});
+
+it("rejects an undo matching only an ancestor of the stash base", async () => {
+  const { check, run } = await fixture(1, false, "undo");
+  expect(await run("rev-parse", "stash^{tree}")).toBe(await run("rev-parse", "stash^1^1^{tree}"));
+  expect(await check()).toMatchObject({ ok: false, error: { code: "pull_stash_not_in_history" } });
+});
+
+it("replays the local diff3 style including the stash base", async () => {
+  const { check, restore, cwd, review } = await fixture(1, true, "diff3");
+  expect(await readFile(join(cwd, "a [0].txt"), "utf8")).toContain("|||||||");
+  expect(await check()).toEqual({ ok: true, value: review });
+  expect((await restore()).ok).toBe(true);
+});
+
+it("keeps repository stash drops queued through the last restore", async () => {
+  const { check, restore, queue, run, onVerification, tracked } = await fixture();
+  expect((await check()).ok).toBe(true);
+  let ready!: () => void;
+  let resume!: () => void;
+  const paused = new Promise<void>(resolve => { ready = resolve; });
+  const released = new Promise<void>(resolve => { resume = resolve; });
+  onVerification(() => { ready(); return released; });
+  const pending = restore();
+  await paused;
+  let restoresAtDrop = 0;
+  const drop = queue.runRepository("repo", async () => {
+    restoresAtDrop = tracked.mock.calls.filter(([args]) => args.includes("restore")).length;
+    await run("stash", "drop");
+  });
+  resume();
+  const [result] = await Promise.all([pending, drop]);
+  expect(restoresAtDrop).toBe(tracked.mock.calls.filter(([args]) => args.includes("restore")).length);
+  expect(result.ok).toBe(true);
+});
 
 it.each([1, 2, 4])("restores only %i unchanged conflicts already included in HEAD, keeping the stash", async count => {
   const { cwd, check, restore, run, review, tracked } = await fixture(count);

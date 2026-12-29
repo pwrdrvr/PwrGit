@@ -1,7 +1,7 @@
-import { lstat, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import type { BigIntStats } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { err, ok, type PullStashReview, type Result } from "@pwrgit/shared";
 import { NO_OPTIONAL_LOCKS, requireExit0, type GitExec } from "./dugite";
@@ -46,16 +46,18 @@ function pathInput(paths: string[]): string {
 // materialize the reviewed files. The temporary repository reads objects
 // through an alternate and owns its refs, index and any new objects.
 async function replay(
-  git: GitExec, cwd: string, review: PullStashReview, index: string
+  git: GitExec, cwd: string, review: PullStashReview, index: string, restore: boolean
 ): Promise<Result<PullStashReview>> {
   const objects = await query(git, cwd, "rev-parse", "--path-format=absolute", "--git-path", "objects");
   if (!objects.ok) return objects;
-  // A repository override can differ from Git for Windows' machine default.
-  const endings = await git(["config", "--get", "core.autocrlf"], cwd, NO_OPTIONAL_LOCKS);
-  if (!endings.ok) return endings;
   const config = ["-c", "core.hooksPath=/dev/null"];
-  if (endings.value.exitCode === 0) {
-    config.push("-c", `core.autocrlf=${endings.value.stdout.trim()}`);
+  // Both line endings and marker style affect the bytes being compared.
+  for (const key of ["core.autocrlf", "merge.conflictStyle"]) {
+    const setting = await git(["config", "--get", key], cwd, NO_OPTIONAL_LOCKS);
+    if (!setting.ok) return setting;
+    if (setting.value.exitCode === 1) continue;
+    if (setting.value.exitCode !== 0) return changed();
+    config.push("-c", `${key}=${setting.value.stdout.trim()}`);
   }
   const scratch = await mkdtemp(join(tmpdir(), "pwrgit-pull-check-"));
   const { head, stash, paths } = review;
@@ -91,33 +93,35 @@ async function replay(
           !(await readFile(current)).equals(await readFile(expected))) return changed();
       verified.set(current, a);
     }
+    const refs = await query(git, cwd, "rev-parse", "--absolute-git-dir", "HEAD", "refs/stash");
+    if (!refs.ok) return changed();
+    const [gitDir, liveHead, liveStash] = refs.value.trimEnd().split(/\r?\n/);
+    if (!gitDir || liveHead !== head || liveStash !== stash || detectOperation(gitDir)) return changed();
+    const currentIndex = await query(git, cwd, "ls-files", "-u", "-z");
+    if (!currentIndex.ok || currentIndex.value !== index) return changed();
+    for (const [file, before] of verified) {
+      const after = await lstat(file, { bigint: true });
+      if (after.dev !== before.dev || after.ino !== before.ino ||
+          after.mode !== before.mode || after.size !== before.size ||
+          after.ctimeNs !== before.ctimeNs || after.mtimeNs !== before.mtimeNs) return changed();
+    }
+    if (restore) {
+      const result = await replaceConflicts(git, live, gitDir, scratch, review, index);
+      if (!result.ok) return result;
+    }
+    return ok(review);
   } catch {
     return changed();
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
-  // The queue excludes other PwrGit writes, but a terminal can still move
-  // HEAD, pop the stash, or stage a file while the replay is running.
-  const refs = await query(git, cwd, "rev-parse", "--absolute-git-dir", "HEAD", "refs/stash");
-  if (!refs.ok) return changed();
-  const [gitDir, liveHead, liveStash] = refs.value.trimEnd().split(/\r?\n/);
-  if (!gitDir || liveHead !== head || liveStash !== stash || detectOperation(gitDir)) return changed();
-  const currentIndex = await query(git, cwd, "ls-files", "-u", "-z");
-  if (!currentIndex.ok || currentIndex.value !== index) return changed();
-  // Saving in an editor can leave all Git stages intact. Check for both
-  // in-place writes and file replacements since the byte comparison.
-  for (const [file, before] of verified) {
-    const after = await lstat(file, { bigint: true }).catch(() => null);
-    if (!after || after.dev !== before.dev || after.ino !== before.ino ||
-        after.mode !== before.mode || after.size !== before.size ||
-        after.ctimeNs !== before.ctimeNs || after.mtimeNs !== before.mtimeNs) return changed();
-  }
-  return ok(review);
 }
 
 /** Explicit review only. A matching patch or a stash label alone cannot prove
  * the saved work was already included in the checked-out history. */
-export async function checkPullStash(git: GitExec, cwd: string): Promise<Result<PullStashReview>> {
+async function verifyPullStash(
+  git: GitExec, cwd: string, approved: PullStashReview | null
+): Promise<Result<PullStashReview>> {
   const state = await readOperationState(git, cwd);
   if (!state.ok) return state;
   if (state.value.operation !== null || state.value.conflictCount === 0) return changed();
@@ -135,30 +139,111 @@ export async function checkPullStash(git: GitExec, cwd: string): Promise<Result<
   if (!head || !saved || !base || base !== staged || !untracked.ok || untracked.value !== "") {
     return err({ kind: "git", code: "pull_stash_extra_work", message: "Couldn’t rule out staged or untracked work in the stash. Review it in Stashes." });
   }
-  const history = await query(git, cwd, "log", "-1024", "--no-show-signature", "--format=%H %T", head);
+  // An undo can match an older tree without the pull having integrated it.
+  // Only count descendants of the pre-pull commit on the way to HEAD.
+  const history = await query(git, cwd, "log", "-1024", "--no-show-signature", "--format=%H %T",
+    "--ancestry-path", `${entry.baseHash}..${head}`);
   if (!history.ok) return history;
   const includedCommit = history.value.split(/\r?\n/).find(line => line.endsWith(" " + saved))?.split(" ")[0];
   if (!includedCommit) {
-    return err({ kind: "git", code: "pull_stash_not_in_history", message: "No exact match for the saved files in the last 1,024 commits. Review the stash and resolve conflicts manually." });
+    return err({ kind: "git", code: "pull_stash_not_in_history", message: "No exact match for the saved files in recent incoming commits. Review the stash and resolve conflicts manually." });
   }
   const index = await query(git, cwd, "ls-files", "-u", "-z");
   if (!index.ok) return index;
   const paths = conflictPaths(index.value);
   if (paths.length !== state.value.conflictCount) return changed();
-  return replay(git, cwd, { head, stash, includedCommit, paths }, index.value);
+  const review = { head, stash, includedCommit, paths };
+  if (approved !== null && !isDeepStrictEqual(approved, review)) return changed();
+  return replay(git, cwd, review, index.value, approved !== null);
+}
+
+export function checkPullStash(git: GitExec, cwd: string): Promise<Result<PullStashReview>> {
+  return verifyPullStash(git, cwd, null);
 }
 
 export async function restorePullStashConflicts(
   git: GitExec, cwd: string, review: PullStashReview
 ): Promise<Result<null>> {
-  const checked = await checkPullStash(git, cwd);
-  if (!checked.ok) return checked;
-  if (!isDeepStrictEqual(review, checked.value)) return changed();
-  const { head, paths } = checked.value;
-  const args = ["--literal-pathspecs", "restore", `--source=${head}`, "--staged", "--worktree",
+  if (!review) return changed();
+  const result = await verifyPullStash(git, cwd, review);
+  return result.ok ? ok(null) : result;
+}
+
+type CapturedFile = { live: string; original: string; incoming: string; replayed: string };
+
+async function stillMatches({ original, replayed }: CapturedFile): Promise<boolean> {
+  const [a, b] = await Promise.all([lstat(original), lstat(replayed)]);
+  return a.isFile() && a.mode === b.mode && a.size === b.size &&
+    (await readFile(original)).equals(await readFile(replayed));
+}
+
+// Never give Git permission to overwrite a working file. Render HEAD privately,
+// rename the actual originals out of the way and verify what we captured. A
+// concurrent editor creating a new file wins over link(), which cannot replace it.
+async function replaceConflicts(
+  git: GitExec, cwd: string, gitDir: string, scratch: string, review: PullStashReview, index: string
+): Promise<Result<null>> {
+  const root = await mkdtemp(join(gitDir, "pwrgit-pull-"));
+  const prepared = join(root, "incoming");
+  const backups = join(root, "originals");
+  const captured: CapturedFile[] = [];
+  let keep = false;
+  const input = pathInput(review.paths);
+  const args = ["--literal-pathspecs", "restore", `--source=${review.head}`,
     "--pathspec-from-file=-", "--pathspec-file-nul"];
-  const raw = await git(args, cwd, { input: pathInput(paths) });
-  if (!raw.ok) return raw;
-  const restored = requireExit0(raw.value, args);
-  return restored.ok ? ok(null) : restored;
+  try {
+    await mkdir(prepared);
+    const render = await git([`--work-tree=${prepared}`, ...args, "--worktree"], cwd, { input });
+    if (!render.ok) return render;
+    if (render.value.exitCode !== 0) return changed();
+    const current = await query(git, cwd, "ls-files", "-u", "-z");
+    if (!current.ok || current.value !== index || detectOperation(gitDir)) return changed();
+
+    const files: CapturedFile[] = [];
+    for (const path of review.paths) {
+      const live = insideWorktree(cwd, path);
+      const original = insideWorktree(backups, path);
+      const incoming = insideWorktree(prepared, path);
+      const replayed = insideWorktree(scratch, path);
+      if (!live || !original || !incoming || !replayed || await realpath(live) !== live ||
+          !(await lstat(live)).isFile() || !(await lstat(incoming)).isFile()) return changed();
+      await mkdir(dirname(original), { recursive: true });
+      files.push({ live, original, incoming, replayed });
+    }
+    // Confirm hard-link support before moving any originals (e.g. exFAT).
+    const first = files[0];
+    if (!first) return changed();
+    await link(first.incoming, join(root, "link-test"));
+    for (const file of files) {
+      await rename(file.live, file.original);
+      captured.push(file);
+      if (!await stillMatches(file)) throw new Error("Conflict edited");
+    }
+    for (const file of captured) await link(file.incoming, file.live);
+    // Only the index changes here. An edit to a newly published file remains
+    // unstaged, and an editor holding the old inode can still write the backup.
+    const stage = await git([...args, "--staged"], cwd, { input });
+    if (!stage.ok || stage.value.exitCode !== 0) throw new Error("Index update failed");
+    for (const file of captured) {
+      if (!await stillMatches(file)) throw new Error("Original changed during restore");
+    }
+    return ok(null);
+  } catch {
+    // Restore missing paths without overwriting anything published or saved
+    // in the meantime. Keep the originals if any path has another occupant.
+    for (const file of captured) {
+      try {
+        await link(file.original, file.live);
+      } catch {
+        keep = true;
+      }
+    }
+    return keep ? err({
+      kind: "git",
+      code: "pull_restore_incomplete",
+      message: `Review Changes before retrying. Original files are in ${backups}.`
+    }) : changed();
+  } finally {
+    if (!keep) await rm(root, { recursive: true, force: true });
+  }
 }

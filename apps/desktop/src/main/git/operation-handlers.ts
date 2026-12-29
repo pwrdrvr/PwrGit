@@ -56,7 +56,12 @@ export function registerOperationHandlers(
   );
 
   bus.register("operation:restorePullStashConflicts", async ({ worktreeId, review }) => {
-    const result = await operations.run(worktreeId, async () => {
+    const row = db.prepare("SELECT repo_id AS repoId FROM worktrees WHERE id = ?")
+      .get(worktreeId) as { repoId: string } | undefined;
+    if (!row) return err(notFound);
+    // Sibling worktrees share refs/stash. Keep stash mutations out until
+    // verification and replacement have both finished.
+    const result = await operations.runRepositoryWorktree(row.repoId, worktreeId, async () => {
       const live = pathOf(worktreeId);
       return live.ok ? restorePullStashConflicts(git, live.value, review) : live;
     });
