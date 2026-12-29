@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.86.0 - 2026-12-29
+
+- Pull - See which branch and remote lost the upstream. Switch back to the default branch from the checkout header or the failed Pull notice.
+- Dialogs - Keep keyboard shortcuts and Escape with the active dialog. Keep focus in the dialog as its contents change and prevent late results from replacing a newer selection.
+- Workspace - Shorter labels and steadier layouts across the sidebar, graph, diff, and Settings. Buttons keep their width while they work.
+- Setup and Contributions - Show when repository scanning is still running, keep charts steady during refresh, and keep automatic updates stopped after you choose Stop or Clear.
+- Desktop - Updated Electron to 44.13.3.
+
 ## v0.85.0 - 2026-12-26
 
 - CPU diagnostics - Limit memory use when a recording stalls and resume sampling when writes recover. Changing trigger rules keeps the next sample on schedule.
