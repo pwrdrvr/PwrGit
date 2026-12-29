@@ -65,6 +65,17 @@ test("every pane stays inside the window", async () => {
   }
 });
 
+test("collapsing a long pane moves nothing sideways when its scrollbar goes", async () => {
+  await mount("profiles");
+  const pane = page.locator(".settings-content");
+  const scrolls = () => pane.evaluate((el) => el.scrollHeight > el.clientHeight);
+  expect(await scrolls()).toBe(true);
+  await expectHoldsStill(page, [".settings-head h1", ".settings-head__action button"], async () => {
+    await page.getByRole("button", { name: "Collapse all" }).click();
+    await expect.poll(scrolls).toBe(false);
+  });
+});
+
 test("a finished download moves neither Check now nor anything above it", async () => {
   await mount("updates");
   await expect(page.locator(".settings-slot")).toHaveCount(4);

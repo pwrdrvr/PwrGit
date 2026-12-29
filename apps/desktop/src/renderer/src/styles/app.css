@@ -18232,6 +18232,7 @@ body.is-col-resizing {
 .settings-content {
   flex: 1;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 22px;
 }
 .settings-stack {
