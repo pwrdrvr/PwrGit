@@ -1,4 +1,5 @@
 import { lstat, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import type { BigIntStats } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -58,6 +59,7 @@ async function replay(
   }
   const scratch = await mkdtemp(join(tmpdir(), "pwrgit-pull-check-"));
   const { head, stash, paths } = review;
+  const verified = new Map<string, BigIntStats>();
   const run = async (args: string[], input?: string) => {
     const result = await git([...config, ...args], scratch,
       input === undefined ? {} : { input });
@@ -80,10 +82,14 @@ async function replay(
       const current = insideWorktree(live, path);
       const expected = insideWorktree(scratch, path);
       if (!current || !expected) return changed();
-      const [a, b] = await Promise.all([lstat(current), lstat(expected)]);
+      const [a, b] = await Promise.all([
+        lstat(current, { bigint: true }),
+        lstat(expected, { bigint: true })
+      ]);
       if (!a.isFile() || !b.isFile() || a.mode !== b.mode || a.size !== b.size ||
           a.size > 8 * 1024 * 1024 || await realpath(current) !== current ||
           !(await readFile(current)).equals(await readFile(expected))) return changed();
+      verified.set(current, a);
     }
   } catch {
     return changed();
@@ -97,7 +103,16 @@ async function replay(
   const [gitDir, liveHead, liveStash] = refs.value.trimEnd().split(/\r?\n/);
   if (!gitDir || liveHead !== head || liveStash !== stash || detectOperation(gitDir)) return changed();
   const currentIndex = await query(git, cwd, "ls-files", "-u", "-z");
-  return currentIndex.ok && currentIndex.value === index ? ok(review) : changed();
+  if (!currentIndex.ok || currentIndex.value !== index) return changed();
+  // Saving in an editor can leave all Git stages intact. Check for both
+  // in-place writes and file replacements since the byte comparison.
+  for (const [file, before] of verified) {
+    const after = await lstat(file, { bigint: true }).catch(() => null);
+    if (!after || after.dev !== before.dev || after.ino !== before.ino ||
+        after.mode !== before.mode || after.size !== before.size ||
+        after.ctimeNs !== before.ctimeNs || after.mtimeNs !== before.mtimeNs) return changed();
+  }
+  return ok(review);
 }
 
 /** Explicit review only. A matching patch or a stash label alone cannot prove

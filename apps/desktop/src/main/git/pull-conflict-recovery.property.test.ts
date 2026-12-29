@@ -52,9 +52,11 @@ async function fixture(count = 1, included = true) {
   const bus = new CommandBus();
   const db = { prepare: () => ({ get: () => ({ path: cwd, repoId: "repo" }) }) } as unknown as DB;
   let duringReplay: (() => Promise<void>) | undefined;
+  let duringVerification: (() => Promise<void>) | undefined;
   const tracked = vi.fn<typeof git>(async (args, dir, options) => {
     const result = await git(args, dir, options);
     if (dir !== cwd && args.includes("apply")) await duringReplay?.();
+    if (dir === cwd && args.includes("refs/stash")) await duringVerification?.();
     return result;
   });
   registerOperationHandlers(bus, db, { refreshWorktree: vi.fn(), refreshRepoWorktrees: vi.fn() }, new WorktreeOperationQueue(), tracked);
@@ -62,7 +64,8 @@ async function fixture(count = 1, included = true) {
   const check = () => bus.dispatch("operation:checkPullStash", req);
   const restore = () => bus.dispatch("operation:restorePullStashConflicts", { ...req, review });
   const onReplay = (fn: () => Promise<void>) => { duringReplay = fn; };
-  return { cwd, check, restore, run, review, edit, tracked, onReplay };
+  const onVerification = (fn: () => Promise<void>) => { duringVerification = fn; };
+  return { cwd, check, restore, run, review, edit, tracked, onReplay, onVerification };
 }
 
 it.each([1, 2, 4])("restores only %i unchanged conflicts already included in HEAD, keeping the stash", async count => {
@@ -72,6 +75,7 @@ it.each([1, 2, 4])("restores only %i unchanged conflicts already included in HEA
   expect(await run("ls-files", "--stage")).toBe(before);
   expect(tracked.mock.calls.length).toBeLessThanOrEqual(20);
   expect(await restore()).toEqual({ ok: true, value: null });
+  expect(tracked.mock.calls.length).toBeLessThanOrEqual(41);
   expect(await run("ls-files", "-u")).toBe("");
   expect(await run("status", "--porcelain")).toBe("A  unrelated");
   expect(await run("rev-parse", "stash")).toBe(review.stash);
@@ -92,6 +96,16 @@ it("leaves an external staging operation alone even during the final replay", as
   onReplay(async () => { await run("add", "-u"); });
   expect((await restore()).ok).toBe(false);
   expect(await run("show", ":a [0].txt")).toContain("<<<<<<<");
+});
+
+it("preserves a resolution saved during final Git verification", async () => {
+  const { check, restore, run, cwd, edit, onVerification } = await fixture(2);
+  expect((await check()).ok).toBe(true);
+  const before = await run("ls-files", "--stage");
+  onVerification(async () => { await edit("editor save\n"); });
+  expect(await restore()).toMatchObject({ ok: false, error: { code: "pull_conflicts_changed" } });
+  expect(await readFile(join(cwd, "a [0].txt"), "utf8")).toBe("editor save\n");
+  expect(await run("ls-files", "--stage")).toBe(before);
 });
 
 it.each(["edit", "stage", "drop", "operation", "paths"])("rechecks after review and refuses a changed %s", async change => {
