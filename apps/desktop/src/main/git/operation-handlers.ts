@@ -13,6 +13,7 @@ import {
 } from "./operation-service";
 import type { WorktreeRefresher } from "./worktree-handlers";
 import { WorktreeOperationQueue } from "./worktree-operation-queue";
+import { checkPullStash, restorePullStashConflicts } from "./pull-conflict-recovery";
 
 const notFound = {
   kind: "repo" as const,
@@ -22,8 +23,8 @@ const notFound = {
 
 /**
  * Command-bus boundary for in-progress Git operations. This layer reports
- * state and runs Git's own `--continue`/`--abort`; it never resolves a
- * conflict, and never writes to a working file.
+ * state and runs Git's own `--continue`/`--abort`. Pull stash recovery is
+ * separate and requires a reviewed set of unchanged conflicts.
  */
 export function registerOperationHandlers(
   bus: CommandBus,
@@ -45,6 +46,22 @@ export function registerOperationHandlers(
     if (!live.ok) return live;
     const path = live.value;
     return operations.run(req.worktreeId, () => readOperationState(git, path));
+  });
+
+  bus.register("operation:checkPullStash", async ({ worktreeId }) =>
+    operations.run(worktreeId, async () => {
+      const live = pathOf(worktreeId);
+      return live.ok ? checkPullStash(git, live.value) : live;
+    })
+  );
+
+  bus.register("operation:restorePullStashConflicts", async ({ worktreeId, review }) => {
+    const result = await operations.run(worktreeId, async () => {
+      const live = pathOf(worktreeId);
+      return live.ok ? restorePullStashConflicts(git, live.value, review) : live;
+    });
+    notifyChanged(worktreeId);
+    return result;
   });
 
   // Deliberately outside `operations.run`: this reads working files and never

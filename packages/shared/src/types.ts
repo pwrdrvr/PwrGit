@@ -2137,6 +2137,14 @@ export type OperationState = {
   conflictCount: number;
 };
 
+export type PullStashReview = {
+  head: string;
+  stash: string;
+  /** A commit reachable from HEAD with the exact saved worktree tree. */
+  includedCommit: string;
+  paths: string[];
+};
+
 /**
  * The result of `--continue`. Git exits non-zero both when an operation truly
  * fails and when it advances and stops on the *next* conflict, so the outcome

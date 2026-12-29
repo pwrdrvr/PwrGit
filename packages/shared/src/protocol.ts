@@ -75,6 +75,7 @@ import type {
   GitOperationKind,
   OperationContinueOutcome,
   OperationState,
+  PullStashReview,
   Commit,
   CommitFileChange,
   CommitStats,
@@ -2822,6 +2823,11 @@ export interface Commands {
   };
   /** What Git is mid-operation on, plus how many paths are still unmerged. */
   "operation:state": { req: { worktreeId: string }; res: OperationState };
+  "operation:checkPullStash": { req: { worktreeId: string }; res: PullStashReview };
+  "operation:restorePullStashConflicts": {
+    req: { worktreeId: string; review: PullStashReview };
+    res: null;
+  };
   /**
    * Continue only the exact operation the renderer last observed. Refuses
    * while any path is still unmerged, so Git is never asked to commit
