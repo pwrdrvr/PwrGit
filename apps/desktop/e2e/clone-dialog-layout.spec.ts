@@ -753,7 +753,10 @@ test.describe("Clone dialog layout", () => {
 
   test("never scrolls sideways, and only the user moves the frame", async () => {
     const runs = Number(process.env["MBT_RUNS"] ?? 4);
-    test.setTimeout(30_000 + runs * 15_000);
+    // Hidden frames arrive roughly once per second on hosted Windows. A
+    // generated resize waits for two frames before measuring two more.
+    const scenarioBudgetMs = process.platform === "win32" ? 30_000 : 15_000;
+    test.setTimeout(30_000 + runs * scenarioBudgetMs);
     await fc.assert(
       fc.asyncProperty(scenario, (s) => replay(app, page, s)),
       { numRuns: runs }
