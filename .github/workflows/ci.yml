@@ -266,7 +266,7 @@ jobs:
   linux-test:
     name: Linux Test
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     needs: [changes, install-deps]
     if: needs.changes.outputs.code_impacting == 'true'
     env:
@@ -293,6 +293,7 @@ jobs:
 
       - name: Test
         id: unit-tests
+        timeout-minutes: 17
         continue-on-error: true
         env:
           PWRGIT_TEST_PLAN: ${{ needs.changes.outputs.plan }}
@@ -310,6 +311,7 @@ jobs:
 
       - name: Retry failed unit tests
         id: unit-retry
+        timeout-minutes: 5
         if: steps.unit-tests.outcome == 'failure'
         env:
           PWRGIT_GIT_DIAGNOSTICS_DIR: ${{ runner.temp }}/git-tripwires
@@ -331,7 +333,7 @@ jobs:
         if: ${{ !cancelled() && (failure() || steps.unit-tests.outcome != 'success') }}
         uses: actions/upload-artifact@v7
         with:
-          name: unit-retry-linux-1
+          name: unit-retry-linux-1-attempt-${{ github.run_attempt }}
           path: .local/ci/retry/
           include-hidden-files: true
           if-no-files-found: ignore
@@ -641,7 +643,7 @@ jobs:
   windows-test:
     name: Windows Test (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     needs: [changes, windows-install-deps]
     if: fromJSON(needs.changes.outputs.plan).windowsUnit[0] == 1
     strategy:
@@ -680,6 +682,7 @@ jobs:
 
       - name: Test
         id: unit-tests
+        timeout-minutes: 17
         continue-on-error: true
         env:
           PWRGIT_TEST_PLAN: ${{ needs.changes.outputs.plan }}
@@ -697,6 +700,7 @@ jobs:
 
       - name: Retry failed unit tests
         id: unit-retry
+        timeout-minutes: 5
         if: steps.unit-tests.outcome == 'failure'
         env:
           PWRGIT_GIT_DIAGNOSTICS_DIR: ${{ runner.temp }}/git-tripwires
@@ -718,7 +722,7 @@ jobs:
         if: ${{ !cancelled() && (failure() || steps.unit-tests.outcome != 'success') }}
         uses: actions/upload-artifact@v7
         with:
-          name: unit-retry-windows-${{ matrix.shard }}
+          name: unit-retry-windows-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: .local/ci/retry/
           include-hidden-files: true
           if-no-files-found: ignore

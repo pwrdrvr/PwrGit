@@ -23,7 +23,7 @@ function relativeFile(file, workspace) {
     ? normalized.slice(root.length + 1) : normalized;
 }
 
-export function createSlice({ kind, platform, lane, sample = 1, workspace, first, retries, jobStatus, firstOutcome, retryOutcome }) {
+export function createSlice({ kind, platform, lane, sample = 1, workspace, first, retries, jobStatus, firstOutcome, retryOutcome, unitVerdict }) {
   const slice = { kind, platform, lane: Number(lane), sample: Number(sample) };
   const firstTests = kind === "unit"
     ? (first?.suites ?? []).flatMap((suite) => (suite.tests ?? []).map((test) => ({ ...test, project: suite.project, file: relativeFile(suite.file, workspace) })))
@@ -42,10 +42,11 @@ export function createSlice({ kind, platform, lane, sample = 1, workspace, first
         && (kind === "unit" || (candidates[0].status === "passed" && candidates[0].expectedStatus === "passed"))) retry = "recovered";
       else if (state === (kind === "unit" ? "failed" : "unexpected")) retry = "failed";
     }
-    return { id: test.id, name: test.name, ...(kind === "unit" ? { project: test.project, file: test.file } : {}), retry };
+    return { id: test.id, name: test.name, ...(kind === "unit" ? { project: test.project, file: test.file, failureKind: test.failureKind, message: test.message, propertySeed: test.propertySeed } : {}), retry };
   });
   return {
     ...slice, key: keyOf(slice), jobStatus, firstOutcome, retryOutcome,
+    ...(kind === "unit" ? { unitVerdict: unitVerdict ?? { outcome: "incomplete", reason: "No verified unit verdict" } } : {}),
     first: { available: !!first, complete: first?.complete === true, status: first?.reason ?? first?.status ?? null,
       tests: first ? firstTests.length : null, errors: first ? (kind === "unit" ? (first.unhandledErrors ?? 0) + (first.hookErrors ?? 0) + (first.suites ?? []).reduce((n, suite) => n + (suite.errors ?? 0), 0) : (first.errors ?? 0) + (first.hookErrors ?? 0)) : null,
       ...(kind === "unit" && first?.completion ? { completion: first.completion } : {}) },

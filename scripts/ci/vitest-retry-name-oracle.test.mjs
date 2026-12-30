@@ -11,15 +11,18 @@ const vitest = path.join(root, "node_modules/vitest/vitest.mjs");
 const config = path.join(root, "scripts/ci/fixtures/vitest-retry-name-oracle.config.mjs");
 const reporter = path.join(root, "scripts/ci/vitest-ci-reporter.mjs");
 
-function run(directory, phase) {
+function run(directory, phase, shutdown) {
   const reportPath = path.join(directory, `${phase}.json`);
-  const result = spawnSync(process.execPath, [vitest, "run", "--config", config, "--reporter", reporter], {
+  const args = [vitest, "run", "--config", config, "--reporter", reporter];
+  if (shutdown) args.push("--reporter", path.join(root, "scripts/ci/fixtures/vitest-shutdown-oracle-reporter.mjs"));
+  const result = spawnSync(process.execPath, args, {
     cwd: root,
     encoding: "utf8",
     env: {
       ...process.env,
       PWRGIT_CI_TEST_REPORT: reportPath,
       PWRGIT_RETRY_NAME_ORACLE_PHASE: phase,
+      PWRGIT_SHUTDOWN_ORACLE: shutdown ?? "",
     },
   });
   return { result, report: JSON.parse(readFileSync(reportPath, "utf8")) };
@@ -35,6 +38,7 @@ function expectVerifiedRetry(directory, selected) {
   });
   expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
   const retry = JSON.parse(readFileSync(retryPath, "utf8"));
+  expect(retry.shutdownComplete).toBe(true);
   expect(verifyUnitRetry({ tests: selected }, retry)).toBe(true);
 }
 
@@ -61,6 +65,26 @@ describe("Vitest retry oracle", () => {
     }
   }, 30_000);
 
+  it("only trusts shutdown after the subprocess drains without errors", () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "pwrgit-retry-shutdown-oracle-"));
+    try {
+      for (const shutdown of [undefined, "interrupt", "forced", "late-error"]) {
+        const { result, report } = run(directory, "first", shutdown);
+        expect(result.status, shutdown).toBe(1);
+        expect(report.shutdownComplete, shutdown).toBe(shutdown === undefined);
+        expect(report.complete, shutdown).toBe(shutdown !== "interrupt");
+        if (shutdown === "interrupt") {
+          expect(report.reason).toBe("running");
+          expect(report.completion).toMatchObject({ plannedModules: 1, finishedModules: 0 });
+          expect(report.completion.unfinishedModules).toHaveLength(1);
+        }
+        if (shutdown) expect(() => planUnitRetry(report, 20)).toThrow();
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   it("retries only the timed-out body and refuses hook and fixture setup timeouts", () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), "pwrgit-retry-timeout-oracle-"));
     try {
@@ -73,7 +97,7 @@ describe("Vitest retry oracle", () => {
         expect(fixture.result.status, phase).toBe(1);
         expect(fixture.report.complete, phase).toBe(true);
         expect(fixture.report.hookErrors, phase).toBe(0);
-        expect(() => planUnitRetry(fixture.report, 20), phase).toThrow(/infrastructure or unclassified/);
+        expect(() => planUnitRetry(fixture.report, 20), phase).toThrow(/infrastructure or unclassified/i);
       }
 
       for (const [phase, name] of [["timeout", "timeout batch 2"], ["fixture-body-timeout", "uses a fixture"]]) {
@@ -89,7 +113,7 @@ describe("Vitest retry oracle", () => {
       const unmarked = run(directory, "mixed-body-timeout");
       expect(unmarked.result.status).toBe(1);
       expect(unmarked.report.complete).toBe(true);
-      expect(() => planUnitRetry(unmarked.report, 20)).toThrow(/infrastructure or unclassified/);
+      expect(() => planUnitRetry(unmarked.report, 20)).toThrow(/infrastructure or unclassified/i);
 
       const marked = run(directory, "two-body-timeouts");
       expect(marked.result.status).toBe(1);

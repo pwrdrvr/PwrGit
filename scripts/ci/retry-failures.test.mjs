@@ -3,7 +3,7 @@ import { canRetryAfterShutdown, groupUnitRetries, isUnitRunComplete, planE2eRetr
 
 const test = (id, name, state = "failed") => ({ id, name, state, unsafeFailure: false });
 const report = (tests, overrides = {}) => ({
-  complete: true,
+  complete: true, shutdownComplete: true,
   reason: "failed",
   unhandledErrors: 0, hookErrors: 0,
   suites: [{ project: "desktop-main", file: "/repo/example.test.ts", errors: 0, tests }],
@@ -95,7 +95,7 @@ describe("unit retry selection", () => {
 
   it("accepts a retry only when every selected case passes and no other case runs", () => {
     const plan = planUnitRetry(report([test("a", "a"), test("b", "b")]), 20);
-    const pass = report([test("a", "a", "passed"), test("b", "b", "passed")]);
+    const pass = report([test("a", "a", "passed"), test("b", "b", "passed")], { reason: "passed" });
     expect(verifyUnitRetry(plan, pass)).toBe(true);
     expect(verifyUnitRetry(plan, report([test("a", "a", "passed")]))).toBe(false);
     expect(verifyUnitRetry(plan, report([test("a", "a", "passed"), test("b", "b", "skipped")]))).toBe(false);

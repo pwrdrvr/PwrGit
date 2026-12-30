@@ -18,7 +18,8 @@ if (isCliEntrypoint(import.meta.url) && process.argv[2] === "slice") {
   const slice = createSlice({ kind, platform: process.env.FLAKE_PLATFORM, lane: process.env.FLAKE_LANE,
     sample: process.env.FLAKE_SAMPLE, workspace: process.env.GITHUB_WORKSPACE, first,
     retries: retryFiles.map((file) => read(path.join(directory, file))), jobStatus: process.env.FLAKE_JOB_STATUS,
-    firstOutcome: process.env.FLAKE_FIRST_OUTCOME, retryOutcome: process.env.FLAKE_RETRY_OUTCOME });
+    firstOutcome: process.env.FLAKE_FIRST_OUTCOME, retryOutcome: process.env.FLAKE_RETRY_OUTCOME,
+    unitVerdict: kind === "unit" ? read(path.join(directory, "unit-verdict.json")) : null });
   write(".local/ci/flake-slice.json", slice);
 } else if (isCliEntrypoint(import.meta.url) && process.argv[2] === "aggregate") {
   const directory = ".local/ci/flake-slices";

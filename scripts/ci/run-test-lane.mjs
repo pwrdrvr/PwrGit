@@ -1,5 +1,6 @@
 // The workflow passes JSON through the environment. Paths travel as discrete
 // process arguments on every OS, including Windows.
+import { rmSync } from "node:fs";
 import { reporterContract, unitFilesForPlatform } from "./test-plan.mjs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -29,6 +30,7 @@ export function laneCommand(kind, plan, platform, lane) {
 if (isCliEntrypoint(import.meta.url)) {
   const kind = process.argv[2];
   const args = laneCommand(kind, JSON.parse(process.env.PWRGIT_TEST_PLAN), process.platform, Number(process.env.PWRGIT_TEST_LANE));
+  if (kind === "unit" && process.env.PWRGIT_CI_TEST_REPORT) rmSync(process.env.PWRGIT_CI_TEST_REPORT, { force: true });
   const result = spawnSync(process.execPath, [fileURLToPath(new URL("../resource-run.mjs", import.meta.url)), ...args], {
     stdio: "inherit", env: { ...process.env, PWRGIT_PLAN_REPORT: process.env.PWRGIT_CI_TEST_REPORT },
   });

@@ -1,8 +1,8 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { isUnitRunComplete, unsafeFailure } from "./retry-failures.mjs";
+import { failureDetails, isUnitRunComplete } from "./retry-failures.mjs";
 import { unitFilesForPlatform } from "./test-plan.mjs";
-import { retryTestBodyStarted } from "./vitest-test-body.ts";
+import { retryPropertySeedKey, retryTestBodyStarted } from "./vitest-test-body.ts";
 
 function matchName(test) {
   const parts = [test.name];
@@ -17,6 +17,17 @@ function ranTestBody(test) {
   return diagnostic?.retryCount === 0 && diagnostic.repeatCount === 0;
 }
 
+function writeReport(destination, report) {
+  mkdirSync(path.dirname(destination), { recursive: true });
+  const temporary = `${destination}.${process.pid}.tmp`;
+  writeFileSync(temporary, JSON.stringify(report));
+  try {
+    renameSync(temporary, destination);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
 // Keep this report separate from the JSON timings report and from console logs.
 export default class CiRetryReporter {
   planned = [];
@@ -25,6 +36,7 @@ export default class CiRetryReporter {
   startedTests = new Set();
   finishedTests = new Set();
   activeHooks = new Map();
+  lastSnapshot = 0;
 
   onInit(context) {
     this.context = context;
@@ -44,10 +56,35 @@ export default class CiRetryReporter {
       ? await new this.context.config.sequence.sequencer(this.context).shard([...specifications])
       : specifications;
     this.planned = selected.map((specification) => JSON.stringify([specification.project.name, specification.moduleId]));
+    this.snapshot();
   }
 
   onTestModuleEnd(module) {
     this.finished.push(JSON.stringify([module.project.name, module.moduleId]));
+    this.snapshot();
+  }
+
+  completion(reportedTests) {
+    const completedModules = new Set(this.finished);
+    return {
+      plannedModules: this.planned.length,
+      finishedModules: this.finished.length,
+      collectedTests: this.collected.reduce((sum, item) => sum + item.ids.length, 0),
+      reportedTests,
+      unfinishedModules: this.planned.filter((key) => !completedModules.has(key)).map((key) => JSON.parse(key)),
+    };
+  }
+
+  snapshot() {
+    const destination = process.env.PWRGIT_CI_TEST_REPORT;
+    if (!destination || Date.now() - this.lastSnapshot < 10_000) return;
+    this.lastSnapshot = Date.now();
+    try {
+      writeReport(destination, { reason: "running", complete: false, shutdownComplete: false,
+        completion: this.completion(this.finishedTests.size) });
+    } catch (error) {
+      console.warn("Could not write Vitest progress:", error.message);
+    }
   }
 
   onTestModuleCollected(module) {
@@ -89,28 +126,42 @@ export default class CiRetryReporter {
         name: test.fullName,
         matchName: matchName(test),
         state: test.result().state,
-        unsafeFailure: test.result().state === "failed"
-          ? unsafeFailure(test.result().errors, { allowVitestTimeout: ranTestBody(test) }) : false,
+        ...(test.result().state === "failed"
+          ? failureDetails(test.result().errors, { allowVitestTimeout: ranTestBody(test) }) : {}),
+        propertySeed: test.meta?.()[retryPropertySeedKey],
         mode: test.options.mode,
         started: this.startedTests.has(test.id),
         completed: this.finishedTests.has(test.id),
       })),
     }));
-    mkdirSync(path.dirname(destination), { recursive: true });
-    const completedModules = new Set(this.finished);
-    writeFileSync(destination, JSON.stringify({
+    const report = {
       complete: !this.missingFiles?.length && isUnitRunComplete({ reason, planned: this.planned, finished: this.finished, modules: suites, collected: this.collected }),
       reason,
-      completion: {
-        plannedModules: this.planned.length,
-        finishedModules: this.finished.length,
-        collectedTests: this.collected.reduce((sum, item) => sum + item.ids.length, 0),
-        reportedTests: suites.reduce((sum, suite) => sum + suite.tests.length, 0),
-        unfinishedModules: this.planned.filter((key) => !completedModules.has(key)).map((key) => JSON.parse(key)),
-      },
+      shutdownComplete: false,
+      completion: this.completion(suites.reduce((sum, suite) => sum + suite.tests.length, 0)),
       unhandledErrors: unhandledErrors.length,
       hookErrors: [...this.activeHooks.values()].reduce((sum, count) => sum + Math.abs(count), 0),
       suites,
-    }));
+    };
+    writeReport(destination, report);
+    this.observeShutdown(destination, report);
+  }
+
+  observeShutdown(destination, report) {
+    const expected = report.reason === "failed" ? 1 : 0;
+    if (!report.complete || (process.exitCode ?? 0) !== expected) return;
+    // Vitest uses 1 for test and teardown failures. Keep the test-failure code
+    // distinct until the event loop drains; forced exit does not emit beforeExit.
+    const sentinel = expected === 1 ? 2 : 0;
+    if (sentinel) process.exitCode = sentinel;
+    let drained = false;
+    process.once("beforeExit", () => { drained = true; });
+    process.once("exit", (code) => {
+      if (!drained || code !== sentinel) return;
+      if (sentinel) process.exitCode = expected;
+      // A late report-write failure must fail the process or leave the report
+      // explicitly incomplete for recovery.
+      writeReport(destination, { ...report, shutdownComplete: true });
+    });
   }
 }
