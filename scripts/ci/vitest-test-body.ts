@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { TestContext } from "vitest";
 
 export const retryTestBodyStarted = "pwrgitRetryTestBodyStarted";
@@ -10,12 +11,14 @@ export function markRetryableTestBody(task: TestContext["task"]): void {
 }
 
 // GitHub retains the run ID for local retries, fresh runners and rerun attempts.
-// Use a new seed for each CI run, and fast-check's own randomness locally.
+// Vitest keeps the same ID when retrying. Include it so batches within
+// a single property generate distinct sequences. Locally, keep fast-check's
+// own randomness.
 export function markRetryablePropertyBody(task: TestContext["task"]): { seed?: number } {
   markRetryableTestBody(task);
   const runId = process.env.GITHUB_RUN_ID;
-  if (!runId || !/^\d+$/.test(runId) || !Number.isSafeInteger(Number(runId))) return {};
-  const seed = Number(runId) | 0;
+  if (!runId || !/^\d+$/.test(runId)) return {};
+  const seed = createHash("sha256").update(`${runId}:${task.id}`).digest().readInt32BE(0);
   Object.assign(task.meta, { [retryPropertySeedKey]: seed });
   return { seed };
 }

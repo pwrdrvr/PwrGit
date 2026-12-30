@@ -132,12 +132,15 @@ describe("Vitest retry oracle", () => {
       expect(marked.report.complete).toBe(true);
       const plan = planUnitRetry(marked.report, 20);
       expect(plan.tests.map((test) => test.name).sort()).toEqual(["timeout batch 2", "timeout batch 3"]);
-      expect(plan.tests.map((test) => test.propertySeed)).toEqual(Array(2).fill(Number(seedRunId) | 0));
+      const seeds = Object.fromEntries(plan.tests.map((test) => [test.id, test.propertySeed]));
+      expect(Object.values(seeds).every(Number.isInteger)).toBe(true);
+      expect(new Set(Object.values(seeds)).size).toBe(2);
       const persistent = retrySelected(directory, plan.tests, "two-body-timeouts");
       expect(persistent.result.status).toBe(1);
       expect(persistent.retry.shutdownComplete).toBe(true);
       const verdict = decideUnitOutcome({ first: marked.report, retry: persistent.retry, retryStatus: persistent.result.status });
       expect(verdict.outcome).toBe("persistent");
+      expect(Object.fromEntries(verdict.tests.map(({ retry }) => [retry.id, retry.propertySeed]))).toEqual(seeds);
       expect(replayableTests(verdict).map((test) => test.id).sort()).toEqual(plan.tests.map((test) => test.id).sort());
       expectVerifiedRetry(directory, plan.tests);
     } finally {
