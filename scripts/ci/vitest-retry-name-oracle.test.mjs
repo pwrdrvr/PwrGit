@@ -84,6 +84,19 @@ describe("Vitest retry oracle", () => {
         expect(plan.tests.map((test) => test.name)).toEqual([name]);
         expectVerifiedRetry(directory, plan.tests);
       }
+
+      // The Windows incident had two body timeouts and one missing marker.
+      const unmarked = run(directory, "mixed-body-timeout");
+      expect(unmarked.result.status).toBe(1);
+      expect(unmarked.report.complete).toBe(true);
+      expect(() => planUnitRetry(unmarked.report, 20)).toThrow(/infrastructure or unclassified/);
+
+      const marked = run(directory, "two-body-timeouts");
+      expect(marked.result.status).toBe(1);
+      expect(marked.report.complete).toBe(true);
+      const plan = planUnitRetry(marked.report, 20);
+      expect(plan.tests.map((test) => test.name).sort()).toEqual(["timeout batch 2", "timeout batch 3"]);
+      expectVerifiedRetry(directory, plan.tests);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

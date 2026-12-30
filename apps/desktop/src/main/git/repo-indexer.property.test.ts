@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import fc from "fast-check";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { markRetryableTestBody } from "../../../../../scripts/ci/vitest-test-body.ts";
+import { markRetryableTestBody, retryPropertySeed } from "../../../../../scripts/ci/vitest-test-body.ts";
 import { openDatabase, type DB } from "../persistence/db";
 import { ProfileService } from "../profiles/profile-service";
 import { RepoIndexer } from "./repo-indexer";
@@ -84,6 +84,7 @@ afterAll(() => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
+// Git subprocesses in all eight cases share this deadline.
 it("reconciles a single ref mutation with writes bounded by the changed branch rows", async ({ task }) => {
   markRetryableTestBody(task);
   await fc.assert(fc.asyncProperty(
@@ -182,8 +183,8 @@ it("reconciles a single ref mutation with writes bounded by the changed branch r
           .map((name) => `delete ${remoteRef(name)}`));
       }
     }
-  ), { numRuns: 8 });
-});
+  ), { numRuns: 8, seed: retryPropertySeed(task) });
+}, process.platform === "win32" ? 30_000 : undefined);
 
 it("indexes a recreated ref when refreshes reconcile different Git listings", async () => {
   const keeper = "oracle-a-keeper";

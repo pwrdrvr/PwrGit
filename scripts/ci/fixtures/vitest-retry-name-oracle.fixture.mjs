@@ -17,8 +17,11 @@ it("top-level (case)", () => {
 });
 
 it.for([1, 2, 3])("timeout batch %i", (batch, { task }) => {
-  markRetryableTestBody(task);
-  if (phase === "timeout" && batch === 2) return new Promise(() => {});
+  if (phase !== "mixed-body-timeout" || batch !== 3) markRetryableTestBody(task);
+  if (phase === "timeout" && batch === 2
+    || (phase === "two-body-timeouts" || phase === "mixed-body-timeout") && batch >= 2) {
+    return new Promise(() => {});
+  }
 }, timeout);
 
 const withFixture = it.extend({
