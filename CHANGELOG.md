@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.86.1 - 2026-12-30
+
+- Pull and Sync Fork - Stop before auto-stashing unresolved conflicts and explain what to resolve before retrying.
+- Changes - Preview and confirm recovery when changes from a Pull stash are already committed. Restore only verified files from HEAD while keeping the recovery stash and any later edits.
+
 ## v0.86.0 - 2026-12-29
 
 - Pull - See which branch and remote lost the upstream. Switch back to the default branch from the checkout header or the failed Pull notice.
