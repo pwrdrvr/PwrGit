@@ -50,28 +50,35 @@ change.
    access, capacity or ownership; never silently fall back to the physical
    desktop. Existing GitHub Actions jobs and genuinely hidden harnesses keep
    their own execution paths.
-9. **Use PwrAgent CPU Reservations and parallelism caps for substantial local
-   workloads.** Read [docs/local-cpu-checkout.md](docs/local-cpu-checkout.md)
-   for full rules and flags:
-   - **4 CPUs** (`min(4, capacity)`) for focused work (single-file/package
-     tests, focused `lint:syntax`/`typecheck`, single-crate Rust checks/tests);
-     **`min(8, max(1, capacity - 2))` CPUs** (8 on an 18-core host) for heavy
-     workspace runs (`pnpm build`, `pnpm build:native`, full `pnpm test`, full
-     `pnpm lint`, cold Rust builds); full `sharing.capacity` only for exclusive
-     benchmarks; **4-CPU fallback** when checkout is unavailable.
-   - Outside CI, `scripts/resource-run.mjs` auto-caps unset thread-pool vars
-     (`CARGO_BUILD_JOBS`, `RUST_TEST_THREADS`, `RAYON_NUM_THREADS`,
-     `TOKIO_WORKER_THREADS`, `ROLLDOWN_WORKER_THREADS`, `GOMAXPROCS`,
-     `OXLINT_THREADS`, `UV_THREADPOOL_SIZE`), Vitest (`--maxWorkers`), and
-     Oxlint (`--threads`) from `PWRAGENT_CPU_BUDGET` or active grants in
-     `~/.pwragent/runtime/machine-cpu-budgets/*.json` (defaulting to 4 CPUs).
-     For direct `cargo`/tool runs outside `resource-run.mjs`, pass `--maxWorkers`,
-     `OXLINT_THREADS`, `GOMAXPROCS`, Rust thread vars, and
-     `RUSTC_WRAPPER=$(command -v sccache || true)` explicitly.
-   - Discover capacity with `resource_checkout_discover`, wait via
-     `resource_checkout_wait` if queued (never poll; in Code Mode use
-     `resource_checkout_acquire` + `finally`), and always release on exit,
-     including on failure. Run routine Dev launches and lightweight checks directly.
+9. **Reserve CPUs and cap parallelism for substantial local work.** Follow
+   [PwrAgent CPU checkout](docs/local-cpu-checkout.md) for direct tool flags
+   and budgets. Use `min(4, capacity)` for focused checks,
+   `min(8, max(1, capacity - 2))` for heavy runs and 4 CPUs as fallback.
+   Discover capacity, wait without polling and always release. In Code Mode
+   use `resource_checkout_acquire` with `finally`. Run routine Dev launches
+   and lightweight checks directly.
+
+## Branch workflow
+
+The operator can override these defaults, including model and delegation.
+Use `manage_thread_reactions` on the work thread when available.
+
+- 🔭 For UX or workflow changes, use the **Claude provider, Opus 5.6, 1M
+  context, high effort** when available. Design before coding and review
+  the implementation afterward. If the primary thread uses that configuration,
+  do both there. Otherwise use one Claude child in the **same worktree** for
+  both. If unavailable, do both in the primary thread and report the fallback.
+  Add 🔭 after review and fixes.
+- 👀 Add when starting all three audits on the committed branch before PR.
+  Use [model-based bug hunting](.agents/skills/model-based-bug-hunt/SKILL.md),
+  [scaling](.agents/skills/pwrgit-scaling-audit/SKILL.md) and the external
+  `ge-deterministic-simulation-testing` skill. If that skill is unavailable,
+  replay relevant races and faults with controlled time and completion order.
+- 🚀 Add after running branch review with auto-fix.
+
+After major changes, clear only affected milestones and restore them on
+rerun. Keep 🔭 for unrelated edits. CI fixes and conflict rebases alone
+require no reruns.
 
 ## Set up a checkout or worktree
 

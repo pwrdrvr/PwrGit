@@ -77,9 +77,10 @@ export function parseStashList(stdout: string): StashEntry[] {
 export async function listStashes(
   git: GitExec,
   cwd: string,
-  options?: { signal?: AbortSignal }
+  options?: { signal?: AbortSignal; newestOnly?: boolean }
 ): Promise<Result<StashEntry[]>> {
   const args = ["stash", "list", `--format=${STASH_FORMAT}`];
+  if (options?.newestOnly) args.push("-1");
   const raw = await git(
     args,
     cwd,

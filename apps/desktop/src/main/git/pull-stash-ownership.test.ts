@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { err, ok } from "@pwrgit/shared";
 import type { GitExec } from "./dugite";
-import { pullFastForward } from "./git-service";
+import { type FastForwardTarget, pullFastForward } from "./git-service";
 import { createSystemGit } from "./test-support/system-git";
 import { listStashes } from "./stash-service";
 
@@ -71,6 +71,67 @@ async function fixture(conflict = false) {
 }
 
 describe("Pull owns its recovery stash across linked worktrees", () => {
+  it("ignores stash headers when a nested worktree is the only untracked path", async () => {
+    const { local } = await fixture();
+    await git(local, "stash", "push", "-u", "-m", "unrelated");
+    await git(local, "config", "status.showStash", "true");
+    await git(local, "worktree", "add", "--detach", "nested");
+    const before = await git(local, "stash", "list", "--format=%H");
+    const commands: string[][] = [];
+    const result = await pullFastForward((args, cwd, options) => {
+      if (args[0] === "stash") commands.push(args);
+      return systemGit(args, cwd, options);
+    }, local);
+    expect(commands).toEqual([]);
+    expect(result).toMatchObject({ ok: true, value: { stashed: false, fastForwarded: true } });
+    expect(await git(local, "stash", "list", "--format=%H")).toBe(before);
+  });
+
+  it.each(["upstream", "ref"] as const)("stops the %s retry before auto-stash while Git reports unmerged entries", async (kind) => {
+    const { local } = await fixture(true);
+    const target: FastForwardTarget = kind === "upstream" ? { kind } : {
+      kind,
+      ref: "refs/remotes/origin/main",
+      label: "origin/main",
+      remotes: ["origin"],
+      branch: "main"
+    };
+    const first = await pullFastForward(systemGit, local, undefined, {}, target);
+    expect(first).toMatchObject({ ok: true, value: { reappliedWithConflicts: true } });
+    // A partially edited resolution is still unmerged until staged.
+    await writeFile(join(local, "own.txt"), "resolution in progress\n");
+    // An ordinary staged entry can precede the conflict in status.
+    await writeFile(join(local, "another.txt"), "other work\n");
+    await git(local, "add", "another.txt");
+    expect(await git(local, "ls-files", "--unmerged")).not.toBe("");
+    const snapshot = async () => ({
+      head: await git(local, "rev-parse", "HEAD"),
+      index: await git(local, "ls-files", "--stage"),
+      stashes: await git(local, "stash", "list", "--format=%H"),
+      work: await readFile(join(local, "own.txt"), "utf8")
+    });
+    const before = await snapshot();
+    const commands: string[] = [];
+    const phases: string[] = [];
+    const retry = await pullFastForward((args, cwd, options) => {
+      if (args[0] === "stash" || args[0] === "merge") commands.push(args.join(" "));
+      return systemGit(args, cwd, options);
+    }, local, (phase) => phases.push(phase), {}, target);
+    expect(retry).toMatchObject({
+      ok: false,
+      error: { code: "unmerged_index", message: expect.stringContaining("Resolve the conflicts") }
+    });
+    expect(commands).toEqual([]);
+    expect(phases).toEqual(["fetch", "prepare"]);
+    expect(await snapshot()).toEqual(before);
+
+    await git(local, "add", "own.txt");
+    expect(await git(local, "ls-files", "--unmerged")).toBe("");
+    const resumed = await pullFastForward(systemGit, local, undefined, {}, target);
+    expect(resumed).toMatchObject({ ok: true, value: { reappliedWithConflicts: false } });
+    expect(await git(local, "show", ":own.txt")).toBe("resolution in progress");
+  });
+
   it.each(["after push", "at fast_forward", "before restore"])("restores its own indexed work when a sibling pushes %s", async (when) => {
     const f = await fixture();
     let siblingPush: Promise<void> | undefined;

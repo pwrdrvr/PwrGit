@@ -3871,14 +3871,22 @@ export async function pullFastForward(
   onProgress("prepare");
   // A nested agent worktree alone must not make the pull stash: git skips it
   // ("Ignoring path") and would record an empty stash.
-  const statusRaw = await pullGit(
-    ["status", "--porcelain", ...(await nestedWorktreePathspec(cwd))],
-    cwd
-  );
+  const statusArgs = ["status", "--porcelain=v2", ...(await nestedWorktreePathspec(cwd))];
+  const statusRaw = await pullGit(statusArgs, cwd);
   if (!statusRaw.ok) return statusRaw;
-  const status = requireExit0(statusRaw.value, ["status", "--porcelain"]);
+  const status = requireExit0(statusRaw.value, statusArgs);
   if (!status.ok) return status;
-  const dirty = status.value.stdout.trim() !== "";
+  // Stash cannot save an unmerged index. Porcelain v2 marks every conflict
+  // with a "u" record, even after the user has edited out the markers.
+  if (/(?:^|\n)u /.test(status.value.stdout)) {
+    return err({
+      kind: "remote",
+      code: "unmerged_index",
+      message: "Resolve the conflicts in Changes and stage the files. If Pull left them, choose Check pull stash."
+    });
+  }
+  // Porcelain v2 can report metadata such as "# stash 1" on a clean tree.
+  const dirty = /(?:^|\n)[12?] /.test(status.value.stdout);
 
   let stashed = false;
   let stashSha: string | undefined;

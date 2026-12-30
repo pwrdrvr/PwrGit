@@ -2627,6 +2627,21 @@ describe("remote handlers", () => {
         });
       });
 
+      it("keeps the conflict resolution instructions when Sync Fork stops before auto-stash", async () => {
+        vi.mocked(resolveForkStatus).mockResolvedValueOnce(ok(behindSource()));
+        const error = {
+          kind: "remote" as const,
+          code: "unmerged_index",
+          message: "Resolve the conflicts in Changes and stage the files. If Pull left them, choose Check pull stash."
+        };
+        vi.mocked(pullFastForward).mockResolvedValueOnce(err(error));
+        const bus = new CommandBus();
+        registerRemoteHandlers(bus, db, refresher(), new WorktreeOperationQueue());
+
+        expect(await bus.dispatch("remote:syncFork", request)).toMatchObject(err(error));
+        expect(pushBranchWithLease).not.toHaveBeenCalled();
+      });
+
       it("hands back a branch with commits of its own as Pull's refusal", async () => {
         vi.mocked(resolveForkStatus).mockResolvedValueOnce(ok(behindSource()));
         vi.mocked(pullFastForward).mockResolvedValueOnce(

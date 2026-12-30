@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { err, ok, type OperationState } from "@pwrgit/shared";
 
 const mocks = vi.hoisted(() => ({
+  chooseDialog: vi.fn(),
   confirmDialog: vi.fn(),
   dispatch: vi.fn(),
   subscribe: vi.fn(),
@@ -17,7 +18,7 @@ vi.mock("../../lib/pwrgit", () => ({
   dispatch: mocks.dispatch,
   subscribe: mocks.subscribe
 }));
-vi.mock("../shell/dialogs", () => ({ confirmDialog: mocks.confirmDialog }));
+vi.mock("../shell/dialogs", () => ({ confirmDialog: mocks.confirmDialog, chooseDialog: mocks.chooseDialog }));
 vi.mock("../../lib/toast", () => ({
   showErrorToast: mocks.showErrorToast,
   showInfoToast: mocks.showInfoToast
@@ -48,11 +49,11 @@ describe("OperationBanner", () => {
   let root: Root;
   const onRefresh = vi.fn();
 
-  const render = async (state: OperationState): Promise<void> => {
+  const render = async (state: OperationState, worktreeId = "worktree-1"): Promise<void> => {
     await act(async () => {
       root.render(
         <OperationBanner
-          worktreeId="worktree-1"
+          worktreeId={worktreeId}
           state={state}
           onRefresh={onRefresh}
         />
@@ -223,13 +224,60 @@ describe("OperationBanner", () => {
   });
 
   /** A conflicted stash apply leaves unmerged stages with no operation. */
-  it("explains an unmerged index with no operation, and offers no way out", async () => {
+  it.each([null, "restore"])("reviews pull conflicts on demand and respects the choice %s", async choice => {
     await render({ operation: null, conflictCount: 2 });
 
     expect(container.textContent).toContain("Unmerged index");
     expect(container.textContent).toContain("2 conflicted paths");
-    expect(container.textContent).toContain("No operation is in progress");
-    expect(container.querySelectorAll("button")).toHaveLength(0);
+    expect(mocks.dispatch).not.toHaveBeenCalled();
+    const review = { paths: ["a", "b"], head: "123456789", stash: "567890123", includedCommit: "abc123456" };
+    mocks.dispatch.mockResolvedValueOnce(ok(review)).mockResolvedValue(ok(null));
+    mocks.chooseDialog.mockResolvedValueOnce(choice);
+    await act(async () => button("Check pull stash").click());
+    expect(mocks.dispatch).toHaveBeenCalledWith("operation:checkPullStash", { worktreeId: "worktree-1" });
+    expect(mocks.chooseDialog).toHaveBeenCalledWith(expect.objectContaining({
+      facts: review.paths, message: expect.stringContaining("abc1234")
+    }));
+    // A manual stash apply can produce exactly the same index as Pull.
+    expect(mocks.chooseDialog.mock.calls[0]?.[0].message).toContain("Reapplying the pull stash");
+    if (choice === null) expect(mocks.dispatch).toHaveBeenCalledTimes(1);
+    else {
+      expect(mocks.dispatch).toHaveBeenCalledWith("operation:restorePullStashConflicts", { worktreeId: "worktree-1", review });
+      expect(onRefresh).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("offers no restore when the saved files cannot be verified", async () => {
+    await render({ operation: null, conflictCount: 1 });
+    const message = "Review the edited file.";
+    mocks.dispatch.mockResolvedValueOnce(err({ kind: "git", code: "pull_conflicts_changed", message }));
+    await act(async () => button("Check pull stash").click());
+    expect(mocks.chooseDialog).not.toHaveBeenCalled();
+    expect(mocks.showErrorToast).toHaveBeenCalledWith(expect.objectContaining({ message }));
+    expect(mocks.dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["check", "confirmation"])("ignores a late %s after switching worktrees", async phase => {
+    const state = { operation: null, conflictCount: 1 };
+    const review = { head: "12345678", stash: "56789012", includedCommit: "abc12345", paths: ["a"] };
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    mocks.dispatch.mockImplementationOnce(async () => {
+      if (phase === "check") await gate;
+      return ok(review);
+    });
+    mocks.chooseDialog.mockImplementation(async () => {
+      await gate;
+      return "restore";
+    });
+    await render(state);
+    await act(async () => button("Check pull stash").click());
+    expect(button("Checking").disabled).toBe(true);
+    await render(state, "worktree-2");
+    await act(async () => release());
+    expect(mocks.chooseDialog).toHaveBeenCalledTimes(phase === "check" ? 0 : 1);
+    expect(mocks.dispatch).toHaveBeenCalledTimes(1);
+    expect(button("Check pull stash").disabled).toBe(false);
   });
 
   it("uses the cherry-pick spelling Git accepts on the command line", async () => {
