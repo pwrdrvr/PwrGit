@@ -39,13 +39,25 @@ if (isCliEntrypoint(import.meta.url) && process.argv[2] === "slice") {
     }
   }
   const plan = process.env.FLAKE_TEST_PLAN && JSON.parse(process.env.FLAKE_TEST_PLAN);
-  const report = aggregateSlices({ slices, plan, runId: process.env.GITHUB_RUN_ID,
+  const { FLAKE_WINDOWS_REPLAY_COUNT: count, FLAKE_WINDOWS_REPLAY_DIGEST: digest } = process.env;
+  let windowsReplay;
+  if (Number(count) > 0) {
+    const verdict = read(".local/ci/flake-replay/verdict.json");
+    if (verdict?.digest === digest && verdict?.attempt === Number(process.env.GITHUB_RUN_ATTEMPT)
+      && Array.isArray(verdict.tests) && verdict.tests.length === Number(count)) windowsReplay = verdict;
+    else {
+      warnings.push("Fresh Windows runner did not produce a matching replay verdict.");
+      windowsReplay = { outcome: "incomplete", count: Number(count) };
+    }
+  }
+  const report = aggregateSlices({ slices, plan, windowsReplay, runId: process.env.GITHUB_RUN_ID,
     attempt: process.env.GITHUB_RUN_ATTEMPT, sha: process.env.GITHUB_SHA, headSha: process.env.FLAKE_HEAD_SHA, warnings });
   write(".local/ci/flake-report/flake-report.json", report);
   const incomplete = report.slices.filter((slice) => !slice.first.available || !slice.first.complete).length;
   const lines = ["### Consolidated test retry report", "", `Initial failures: ${report.totals.initialFailures}; recovered: ${report.totals.recovered}; failed: ${report.totals.failed}; unknown: ${report.totals.unknown}.`,
     `Slices received: ${report.slices.length}/${report.expectedSlices}; missing: ${report.missingSlices.length}.`,
     `First reports unavailable or incomplete: ${incomplete}.`,
+    ...(windowsReplay ? [`Fresh Windows replay: ${windowsReplay.outcome} (${count} selected).`] : []),
     ...((incomplete || report.missingSlices.length) ? ["Failure counts may be incomplete."] : []),
     `Download the ci-flake-report-${report.attempt} artifact for per-test and per-slice details.`];
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`);

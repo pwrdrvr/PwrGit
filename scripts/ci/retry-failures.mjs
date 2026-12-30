@@ -181,7 +181,8 @@ function exactUnitRetryResults(plan, report) {
       const initial = expected.get(test.id);
       if (!initial && test.state === "skipped") continue;
       if (!initial || !["passed", "failed"].includes(test.state) || test.name !== initial.name
-        || suite.file !== initial.file || suite.project !== initial.project) return null;
+        || suite.file !== initial.file || suite.project !== initial.project
+        || (initial.propertySeed !== undefined && initial.propertySeed !== test.propertySeed)) return null;
       results.push({ initial, retry: test });
       expected.delete(test.id);
     }
@@ -192,6 +193,16 @@ function exactUnitRetryResults(plan, report) {
 
 export function verifyUnitRetry(plan, report) {
   return report?.reason === "passed" && exactUnitRetryResults(plan, report) !== null;
+}
+
+export function unitRetryOutcome(plan, report, status) {
+  const results = exactUnitRetryResults(plan, report);
+  if (!results || status !== (report.reason === "passed" ? 0 : 1)) {
+    return { outcome: "incomplete", reason: "Retry process status or complete test identity did not match the selection", tests: [] };
+  }
+  const failed = results.filter(({ retry }) => retry.state === "failed");
+  return failed.length ? { outcome: "persistent", reason: "Selected tests still failed", tests: failed }
+    : { outcome: "recovered", reason: "Every selected test passed on retry", tests: [] };
 }
 
 export function decideUnitOutcome({ first, retry, retryStatus, firstPassed = false, budget = unitRetryBudget }) {
@@ -207,11 +218,5 @@ export function decideUnitOutcome({ first, retry, retryStatus, firstPassed = fal
     return outcome("refused", error.message);
   }
   if (retryStatus === undefined) return outcome("eligible", "Exact failed test selection", plan.tests);
-  const results = exactUnitRetryResults(plan, retry);
-  if (!results || retryStatus !== (retry.reason === "passed" ? 0 : 1)) {
-    return outcome("incomplete", "Retry process status or complete test identity did not match the selection");
-  }
-  const failed = results.filter(({ retry }) => retry.state === "failed");
-  return failed.length ? outcome("persistent", "Selected tests still failed", failed)
-    : outcome("recovered", "Every selected test passed on retry");
+  return unitRetryOutcome(plan, retry, retryStatus);
 }

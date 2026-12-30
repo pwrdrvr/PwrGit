@@ -1,8 +1,10 @@
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { isCliEntrypoint } from "../lib/cli-entrypoint.mjs";
-import { decideUnitOutcome, planE2eRetry, unitRetryBudget, verifyE2eRetry, verifyInitialE2eRun } from "./retry-failures.mjs";
+import { decideUnitOutcome, planE2eRetry, unitRetryBudget, verifyE2eRetry, verifyInitialE2eRun, unitRetryOutcome } from "./retry-failures.mjs";
+
+import { replayableTests, writeLaneResult } from "./unit-lane-results.mjs";
 
 const directory = path.resolve(".local/ci/retry");
 const read = (name) => JSON.parse(readFileSync(path.join(directory, name), "utf8"));
@@ -58,7 +60,36 @@ function retryUnits() {
   }
   const { status, report: retry } = executeUnitRetry(initial.tests, directory);
   const verdict = decideUnitOutcome({ first, retry, retryStatus: status });
+  if (process.platform === "win32" && process.env.PWRGIT_WINDOWS_UNIT_MANIFEST === "true") {
+    const replay = replayableTests(verdict);
+    if (verdict.outcome === "recovered" || replay.length) {
+      const outcome = replay.length ? "delegated" : "recovered";
+      writeLaneResult(process.env, directory, outcome, replay);
+      recordUnitVerdict({ outcome, reason: replay.length ? `${replay.length} tests timed out again and require a fresh runner` : verdict.reason });
+      return;
+    }
+  }
   recordUnitVerdict(verdict);
+  if (verdict.outcome !== "recovered") process.exitCode = 1;
+}
+
+function replayWindowsUnits() {
+  const directory = path.resolve(".local/ci/unit-replay");
+  const { tests: selection, digest } = JSON.parse(readFileSync(path.join(directory, "selection.json"), "utf8"));
+  const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  if (process.platform !== "win32" || head !== process.env.GITHUB_SHA) throw new Error("Windows replay checked out the wrong platform or commit");
+  const tests = selection.map((test) => ({ ...test, file: path.resolve(test.file).replaceAll("\\", "/") }));
+  const { status, report } = executeUnitRetry(tests, directory);
+  const verdict = unitRetryOutcome({ tests }, report, status);
+  const failed = new Set(verdict.tests.map(({ retry }) => retry.id));
+  writeFileSync(path.join(directory, "verdict.json"), JSON.stringify({
+    digest, attempt: Number(process.env.GITHUB_RUN_ATTEMPT),
+    outcome: verdict.outcome,
+    reason: verdict.reason,
+    tests: selection.map(({ id, lane, name, file }) => ({ id, lane, name, file,
+      outcome: verdict.outcome === "incomplete" ? "unknown" : failed.has(id) ? "failed" : "recovered" })),
+  }));
+  summary(`Fresh Windows runner: ${verdict.outcome}. ${verdict.reason}.`);
   if (verdict.outcome !== "recovered") process.exitCode = 1;
 }
 
@@ -84,6 +115,7 @@ if (isCliEntrypoint(import.meta.url)) try {
   mkdirSync(directory, { recursive: true });
   switch (process.argv[2]) {
     case "unit": retryUnits(); break;
+    case "windows-replay": replayWindowsUnits(); break;
     case "unit-verify": {
       const report = readOptional(path.join(directory, "unit-first.json"));
       const verdict = decideUnitOutcome({ first: report, firstPassed: true });
@@ -93,6 +125,9 @@ if (isCliEntrypoint(import.meta.url)) try {
         break;
       }
       if (report.shutdownComplete !== true) summary("Warning: successful unit run had no normal-shutdown receipt.");
+      if (process.platform === "win32" && process.env.PWRGIT_WINDOWS_UNIT_MANIFEST === "true") {
+        writeLaneResult(process.env, directory, "passed");
+      }
       recordUnitVerdict(verdict);
       const tests = report.suites.flatMap((suite) => suite.tests);
       const passed = tests.filter((test) => test.state === "passed").length;

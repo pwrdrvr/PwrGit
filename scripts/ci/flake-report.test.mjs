@@ -131,3 +131,15 @@ test("the job summary counts every unavailable or incomplete first report even w
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+test("joins fresh Windows evidence with the original and in-lane results", () => {
+  const slice = createSlice({ kind: "unit", platform: "windows", lane: 1, workspace: "/repo",
+    first: unit([item("a", "failed")]), retries: [unit([item("a", "failed")])],
+    unitVerdict: { outcome: "delegated" } });
+  const [failure] = slice.failures;
+  const report = aggregateSlices({ slices: [slice], windowsReplay: { outcome: "recovered",
+    tests: [{ ...failure, lane: 1, outcome: "recovered" }] } });
+  assert.equal(report.slices[0].failures[0].retry, "failed");
+  assert.equal(report.slices[0].failures[0].replay, "recovered");
+  assert.deepEqual(report.totals, { initialFailures: 1, recovered: 1, failed: 0, unknown: 0 });
+});

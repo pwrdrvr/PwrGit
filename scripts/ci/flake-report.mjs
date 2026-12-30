@@ -54,7 +54,7 @@ export function createSlice({ kind, platform, lane, sample = 1, workspace, first
   };
 }
 
-export function aggregateSlices({ slices, runId, attempt, sha, headSha, plan, warnings = [] }) {
+export function aggregateSlices({ slices, runId, attempt, sha, headSha, plan, warnings = [], windowsReplay }) {
   const expected = expectedSlices(plan);
   const byKey = new Map();
   const allowed = new Set(expected.map((slice) => slice.key));
@@ -65,10 +65,19 @@ export function aggregateSlices({ slices, runId, attempt, sha, headSha, plan, wa
   }
   const missingSlices = expected.filter((slice) => !byKey.has(slice.key));
   const ordered = expected.filter((slice) => byKey.has(slice.key)).map((slice) => byKey.get(slice.key));
+  const byReplayId = new Map((windowsReplay?.tests ?? []).map((test) => [`${test.lane}:${test.id}`, test]));
+  for (const slice of ordered) {
+    if (slice.kind !== "unit" || slice.platform !== "windows" || slice.unitVerdict?.outcome !== "delegated") continue;
+    slice.failures = slice.failures.map((failure) => {
+      const replay = byReplayId.get(`${slice.lane}:${failure.id}`);
+      return replay && replay.name === failure.name && replay.file === failure.file ? { ...failure, replay: replay.outcome } : failure;
+    });
+  }
   const failures = ordered.flatMap((slice) => slice.failures);
-  return { schemaVersion: 1, runId: runId ?? null, attempt: Number(attempt ?? 1), sha: sha ?? null, headSha: headSha || null,
+  const finalOutcome = (test) => test.replay ?? test.retry;
+  return { schemaVersion: 2, windowsReplay: windowsReplay ?? null, runId: runId ?? null, attempt: Number(attempt ?? 1), sha: sha ?? null, headSha: headSha || null,
     generatedAt: new Date().toISOString(), expectedSlices: expected.length, missingSlices, warnings,
-    totals: { initialFailures: failures.length, recovered: failures.filter((test) => test.retry === "recovered").length,
-      failed: failures.filter((test) => test.retry === "failed").length, unknown: failures.filter((test) => test.retry === "unknown").length },
+    totals: { initialFailures: failures.length, recovered: failures.filter((test) => finalOutcome(test) === "recovered").length,
+      failed: failures.filter((test) => finalOutcome(test) === "failed").length, unknown: failures.filter((test) => finalOutcome(test) === "unknown").length },
     slices: ordered };
 }

@@ -352,21 +352,22 @@ jobs:
     # Preserve the required status name without restoring dependencies again.
     name: Test
     runs-on: ubuntu-latest
-    needs: [changes, linux-test, windows-test]
+    needs: [changes, linux-test, windows-test, windows-unit-results, windows-unit-replay]
     if: >-
       always() &&
       needs.changes.outputs.code_impacting == 'true'
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v5
       - name: Require Linux and Windows unit-test jobs
         env:
           LINUX_RESULT: ${{ needs.linux-test.result }}
-          WINDOWS_EXPECTED: ${{ fromJSON(needs.changes.outputs.plan).windowsUnit[0] == 1 && 'success' || 'skipped' }}
+          WINDOWS_SCHEDULED: ${{ fromJSON(needs.changes.outputs.plan).windowsUnit[0] == 1 }}
           WINDOWS_RESULT: ${{ needs.windows-test.result }}
-        run: |
-          echo "Linux: $LINUX_RESULT"
-          echo "Windows: $WINDOWS_RESULT"
-          [[ "$LINUX_RESULT" == "success" && "$WINDOWS_RESULT" == "$WINDOWS_EXPECTED" ]]
+          WINDOWS_COLLECTOR_RESULT: ${{ needs.windows-unit-results.result }}
+          WINDOWS_REPLAY_RESULT: ${{ needs.windows-unit-replay.result }}
+          WINDOWS_REPLAY_COUNT: ${{ needs.windows-unit-results.outputs.count }}
+        run: node scripts/ci/require-unit-jobs.mjs
 
   desktop-e2e:
     name: Linux Desktop E2E (${{ matrix.shard }}/${{ strategy.job-total }})
@@ -653,6 +654,8 @@ jobs:
     env:
       # Completed-tree consumers must never trigger pnpm implicit installs.
       PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false"
+      PWRGIT_WINDOWS_UNIT_MANIFEST: "true"
+      PWRGIT_TEST_LANE: ${{ matrix.shard }}
     steps:
       - name: Move temporary I/O to runner work volume
         shell: pwsh
@@ -686,7 +689,6 @@ jobs:
         continue-on-error: true
         env:
           PWRGIT_TEST_PLAN: ${{ needs.changes.outputs.plan }}
-          PWRGIT_TEST_LANE: ${{ matrix.shard }}
           PWRGIT_CI_TEST_REPORT: ${{ github.workspace }}/.local/ci/retry/unit-first.json
           PWRGIT_GIT_DIAGNOSTICS_DIR: ${{ runner.temp }}/git-tripwires
           PWRGIT_TEST_GIT: installed
@@ -696,6 +698,8 @@ jobs:
 
       - name: Verify unit completion
         if: steps.unit-tests.outcome == 'success'
+        env:
+          PWRGIT_WINDOWS_UNIT_PLAN: ${{ needs.changes.outputs.plan }}
         run: node scripts/ci/run-retry-failures.mjs unit-verify
 
       - name: Retry failed unit tests
@@ -703,9 +707,19 @@ jobs:
         timeout-minutes: 5
         if: steps.unit-tests.outcome == 'failure'
         env:
+          PWRGIT_WINDOWS_UNIT_PLAN: ${{ needs.changes.outputs.plan }}
           PWRGIT_GIT_DIAGNOSTICS_DIR: ${{ runner.temp }}/git-tripwires
           PWRGIT_TEST_GIT: installed
         run: pnpm exec node scripts/ci/run-retry-failures.mjs unit
+
+      - name: Upload verified lane result
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-lane-result-windows-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: .local/ci/unit-lanes/windows-${{ matrix.shard }}-attempt-${{ github.run_attempt }}.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Record retry slice
         if: ${{ !cancelled() }}
@@ -734,6 +748,106 @@ jobs:
         with:
           name: git-tripwires-${{ runner.os }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/git-tripwires
+          if-no-files-found: ignore
+          retention-days: 14
+
+  windows-unit-results:
+    name: Verify Windows unit lane results
+    runs-on: ubuntu-latest
+    needs: [changes, windows-test]
+    if: fromJSON(needs.changes.outputs.plan).windowsUnit[0] == 1
+    timeout-minutes: 5
+    outputs:
+      count: ${{ steps.collect.outputs.count }}
+      digest: ${{ steps.collect.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download Windows unit lane results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: unit-lane-result-windows-*
+          path: .local/ci/unit-lanes
+          merge-multiple: true
+      - name: Validate all Windows unit lanes
+        id: collect
+        env:
+          PWRGIT_TEST_PLAN: ${{ needs.changes.outputs.plan }}
+        run: node scripts/ci/unit-lane-results.mjs collect
+
+  windows-unit-replay:
+    name: Replay Windows unit timeouts on a fresh runner
+    runs-on: windows-latest
+    needs: [changes, windows-install-deps, windows-unit-results]
+    if: needs.windows-unit-results.outputs.count != '' && needs.windows-unit-results.outputs.count != '0'
+    timeout-minutes: 15
+    env:
+      PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false"
+    steps:
+      - name: Move temporary I/O to runner work volume
+        shell: pwsh
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: |
+          "TEMP=$env:TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:TMP" >> $env:GITHUB_ENV
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install Node.js and dependencies
+        uses: pwrdrvr/configure-nodejs@d416c1c78119b25fe03ee3ef78b75af0d69b10a7 # v1.7.1
+        timeout-minutes: 10
+        with: *restore-tree
+
+      - name: Restore platform build
+        uses: ./.github/actions/restore-ci-build
+
+      # A fresh `pnpm i` already leaves better-sqlite3 ready for both runtimes
+      # (see the root AGENTS.md), so this exits immediately. It earns its
+      # place on jobs that restore a cached node_modules: the rebuild script
+      # is idempotent and repairs whichever half of the pair is stale.
+      - name: Ensure better-sqlite3 native builds are current
+        run: pnpm --filter @pwrgit/desktop run rebuild:electron-native
+
+      - name: Download Windows unit lane results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: unit-lane-result-windows-*
+          path: .local/ci/unit-lanes
+          merge-multiple: true
+      - name: Verify the exact replay selection
+        env:
+          PWRGIT_TEST_PLAN: ${{ needs.changes.outputs.plan }}
+          PWRGIT_WINDOWS_REPLAY_DIGEST: ${{ needs.windows-unit-results.outputs.digest }}
+        run: node scripts/ci/unit-lane-results.mjs prepare
+
+      - name: Replay selected unit tests once
+        id: unit-replay
+        timeout-minutes: 5
+        env:
+          PWRGIT_GIT_DIAGNOSTICS_DIR: ${{ runner.temp }}/git-tripwires
+          PWRGIT_TEST_GIT: installed
+        run: node scripts/ci/run-retry-failures.mjs windows-replay
+
+      - name: Upload Windows replay verdict
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-replay-verdict-windows-attempt-${{ github.run_attempt }}
+          path: .local/ci/unit-replay/verdict.json
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Windows replay evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-replay-windows-attempt-${{ github.run_attempt }}
+          path: |
+            .local/ci/unit-replay/
+            ${{ runner.temp }}/git-tripwires/
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 14
 
@@ -835,7 +949,7 @@ jobs:
   consolidated-test-retries:
     name: Consolidate test retry reports
     runs-on: ubuntu-latest
-    needs: [changes, linux-test, windows-test, desktop-e2e, macos-e2e, windows-e2e]
+    needs: [changes, linux-test, windows-test, windows-unit-results, windows-unit-replay, desktop-e2e, macos-e2e, windows-e2e]
     if: ${{ always() && !cancelled() && needs.changes.outputs.code_impacting == 'true' }}
     timeout-minutes: 5
     steps:
@@ -848,8 +962,17 @@ jobs:
         with:
           pattern: flake-slice-${{ github.run_attempt }}-*
           path: .local/ci/flake-slices
+      - name: Download fresh-runner retry evidence
+        if: needs.windows-unit-results.outputs.count != '' && needs.windows-unit-results.outputs.count != '0'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: unit-replay-verdict-windows-attempt-${{ github.run_attempt }}
+          path: .local/ci/flake-replay
+          merge-multiple: true
       - name: Consolidate reports
         env:
+          FLAKE_WINDOWS_REPLAY_COUNT: ${{ needs.windows-unit-results.outputs.count }}
+          FLAKE_WINDOWS_REPLAY_DIGEST: ${{ needs.windows-unit-results.outputs.digest }}
           FLAKE_TEST_PLAN: ${{ needs.changes.outputs.plan }}
           FLAKE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/ci/write-flake-report.mjs aggregate

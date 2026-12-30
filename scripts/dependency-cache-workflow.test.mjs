@@ -94,7 +94,7 @@ test("every dependency setup uses the reviewed immutable action revision", () =>
 
 test.each([
   ["install-deps", ["typecheck", "linux-test", "desktop-e2e"]],
-  ["windows-install-deps", ["windows", "windows-test", "windows-e2e"]],
+  ["windows-install-deps", ["windows", "windows-test", "windows-unit-replay", "windows-e2e"]],
   ["macos-install-deps", ["macos-e2e"]],
 ])("%s has compatible strict completed-tree consumers", (producer, consumers) => {
   const producerJob = job(producer);
@@ -154,15 +154,12 @@ test("CI runs only on GitHub-hosted runners", () => {
 });
 
 test("unit-test jobs keep the Electron SQLite rebuild", () => {
-  for (const name of ["linux-test", "windows-test"]) {
+  for (const name of ["linux-test", "windows-test", "windows-unit-replay"]) {
     expect(job(name)).toContain("pnpm --filter @pwrgit/desktop run rebuild:electron-native");
   }
 });
 
-test.each([
-  ["build", "Build", "typecheck", "windows"],
-  ["test", "Test", "linux-test", "windows-test"],
-])("%s preserves its required check and rejects unsuccessful platform results", (name, check, linux, windows) => {
+test.each([["build", "Build", "typecheck", "windows"]])("%s preserves its required check and rejects unsuccessful platform results", (name, check, linux, windows) => {
   const body = job(name);
   expect(body).toContain(`name: ${check}\n`);
   expect(body).toContain(`needs: [changes, ${linux}, ${windows}]`);
@@ -192,7 +189,7 @@ test.each([
 
 // Exercise the invariant against every current non-attempt step, including the
 // cache restore itself: no newly tolerated failure may bypass the gates.
-test.each(["typecheck", "linux-test", "desktop-e2e", "windows", "windows-test", "windows-e2e", "macos-e2e"])(
+test.each(["typecheck", "linux-test", "desktop-e2e", "windows", "windows-test", "windows-unit-replay", "windows-e2e", "macos-e2e"])(
   "%s rejects continue-on-error on every non-attempt step", (consumer) => {
     const body = job(consumer);
     const steps = body.split(/^      - /m).slice(1);
@@ -221,17 +218,15 @@ test("scoped gates accept a skipped platform only when the plan omitted it", () 
   const windows = "fromJSON(needs.changes.outputs.plan).windowsUnit[0] == 1 || fromJSON(needs.changes.outputs.plan).nativeE2e[0] == 1";
   for (const name of ["windows-install-deps", "windows"]) expect(job(name)).toContain("if: " + windows + "\n");
   expect(build).toContain(`WINDOWS_EXPECTED: \${{ (${windows}) && 'success' || 'skipped' }}`);
-  const unit = job("test");
   const desktop = job("desktop-e2e-result");
   for (const [body, expected, field] of [
-    [unit, "WINDOWS_EXPECTED", "windowsUnit"], [desktop, "LINUX_EXPECTED", "linuxE2e"], [desktop, "NATIVE_EXPECTED", "nativeE2e"],
+    [desktop, "LINUX_EXPECTED", "linuxE2e"], [desktop, "NATIVE_EXPECTED", "nativeE2e"],
   ]) expect(body).toContain(`${expected}: \${{ fromJSON(needs.changes.outputs.plan).${field}[0] == 1 && 'success' || 'skipped' }}`);
 
   for (const expected of ["success", "skipped"]) {
     for (const actual of ["success", "skipped", "failure", "cancelled", ""]) {
       for (const [body, env] of [
         [build, { LINUX_RESULT: "success", WINDOWS_EXPECTED: expected, WINDOWS_RESULT: actual }],
-        [unit, { LINUX_RESULT: "success", WINDOWS_EXPECTED: expected, WINDOWS_RESULT: actual }],
         [desktop, { LINUX_RESULT: "success", LINUX_EXPECTED: "success", NATIVE_EXPECTED: expected, MACOS_RESULT: actual, WINDOWS_RESULT: expected }],
         [desktop, { LINUX_RESULT: actual, LINUX_EXPECTED: expected, NATIVE_EXPECTED: expected, MACOS_RESULT: expected, WINDOWS_RESULT: expected }],
       ]) {

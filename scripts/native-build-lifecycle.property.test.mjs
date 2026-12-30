@@ -56,16 +56,16 @@ it("CI compiles the helper explicitly before suites that use it", () => {
   for (const action of [stage, restore]) expect(action).toContain("name: ci-build-${{ runner.os }}-${{ runner.arch }}");
   for (const [producer, consumers] of [
     ["install-deps", ["linux-test", "desktop-e2e"]],
-    ["windows-install-deps", ["windows-test", "windows-e2e"]],
+    ["windows-install-deps", ["windows-test", "windows-unit-replay", "windows-e2e"]],
     ["macos-install-deps", ["macos-e2e"]],
   ]) {
     expect(job(producer)).toContain("uses: ./.github/actions/stage-ci-build");
     for (const consumer of consumers) {
       const body = job(consumer);
-      expect(body).toContain(`needs: [changes, ${producer}]`);
+      expect(body).toContain(`needs: [changes, ${producer}${consumer === "windows-unit-replay" ? ", windows-unit-results" : ""}]`);
       const restored = body.indexOf("uses: ./.github/actions/restore-ci-build");
       expect(restored).toBeGreaterThan(-1);
-      expect(restored).toBeLessThan(body.indexOf("id: " + (consumer.endsWith("test") ? "unit-tests" : "e2e-tests")));
+      expect(restored).toBeLessThan(body.indexOf("id: " + (consumer === "windows-unit-replay" ? "unit-replay" : consumer.endsWith("test") ? "unit-tests" : "e2e-tests")));
     }
   }
   expect(read(".github/workflows/docs-screenshots.yml")).toContain("pnpm build:native");
