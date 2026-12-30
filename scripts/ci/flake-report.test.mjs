@@ -1,7 +1,7 @@
 import { fullPlan, planChanges } from "./test-plan.mjs";
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { createSlice, aggregateSlices, expectedSlices } from "./flake-report.mjs";
+import { createSlice, aggregateSlices, expectedSlices, matchingWindowsReplay } from "./flake-report.mjs";
 
 const unit = (tests, complete = true) => ({ complete, reason: "failed", unhandledErrors: 0, completion: { reportedTests: tests.length }, suites: [{ project: "desktop-main", file: "/repo/a.test.ts", errors: 0, tests }] });
 const item = (id, state) => ({ id, name: `suite > ${id}`, state, completed: true });
@@ -142,4 +142,15 @@ test("joins fresh Windows evidence with the original and in-lane results", () =>
   assert.equal(report.slices[0].failures[0].retry, "failed");
   assert.equal(report.slices[0].failures[0].replay, "recovered");
   assert.deepEqual(report.totals, { initialFailures: 1, recovered: 1, failed: 0, unknown: 0 });
+});
+
+test("uses a prior replay success only if the workflow still reports success", () => {
+  const first = { digest: "selection", attempt: 1, outcome: "recovered", tests: [{}] };
+  const next = { ...first, attempt: 2, outcome: "persistent" };
+  const options = { digest: first.digest, attempt: 2, count: 1, result: "success" };
+  assert.equal(matchingWindowsReplay([first], options), first);
+  assert.equal(matchingWindowsReplay([first], { ...options, result: "failure" }), undefined);
+  assert.equal(matchingWindowsReplay([first, next], { ...options, result: "failure" }), next);
+  assert.equal(matchingWindowsReplay([first], { ...options, digest: "new-selection" }), undefined);
+  assert.equal(matchingWindowsReplay([first], { ...options, attempt: 0 }), undefined);
 });

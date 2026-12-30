@@ -2,8 +2,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, wr
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { isCliEntrypoint } from "../lib/cli-entrypoint.mjs";
-import { decideUnitOutcome, planE2eRetry, unitRetryBudget, verifyE2eRetry, verifyInitialE2eRun, unitRetryOutcome } from "./retry-failures.mjs";
-
+import { decideUnitOutcome, planE2eRetry, unitRetryBudget, unitRetryOutcome, verifyE2eRetry, verifyInitialE2eRun } from "./retry-failures.mjs";
 import { replayableTests, writeLaneResult } from "./unit-lane-results.mjs";
 
 const directory = path.resolve(".local/ci/retry");
@@ -23,7 +22,7 @@ const readOptional = (file) => {
   }
 };
 
-export function executeUnitRetry(tests, directory) {
+function executeUnitRetry(tests, directory) {
   const modules = new Map();
   for (const test of tests) {
     const key = JSON.stringify([test.project, test.file]);
@@ -82,8 +81,9 @@ function replayWindowsUnits() {
   const { status, report } = executeUnitRetry(tests, directory);
   const verdict = unitRetryOutcome({ tests }, report, status);
   const failed = new Set(verdict.tests.map(({ retry }) => retry.id));
-  writeFileSync(path.join(directory, "verdict.json"), JSON.stringify({
-    digest, attempt: Number(process.env.GITHUB_RUN_ATTEMPT),
+  const attempt = Number(process.env.GITHUB_RUN_ATTEMPT);
+  writeFileSync(path.join(directory, `verdict-attempt-${attempt}.json`), JSON.stringify({
+    digest, attempt,
     outcome: verdict.outcome,
     reason: verdict.reason,
     tests: selection.map(({ id, lane, name, file }) => ({ id, lane, name, file,

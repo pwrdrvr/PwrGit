@@ -20,11 +20,22 @@ function ranTestBody(test) {
 function writeReport(destination, report) {
   mkdirSync(path.dirname(destination), { recursive: true });
   const temporary = `${destination}.${process.pid}.tmp`;
-  writeFileSync(temporary, JSON.stringify(report));
+  const contents = JSON.stringify(report);
+  writeFileSync(temporary, contents);
   try {
     renameSync(temporary, destination);
-  } finally {
-    rmSync(temporary, { force: true });
+  } catch (error) {
+    try {
+      // Windows may hold the destination open for reads while denying rename.
+      writeFileSync(destination, contents);
+    } finally {
+      try {
+        rmSync(temporary, { force: true });
+      } catch (cleanupError) {
+        console.warn("Could not remove temporary Vitest report:", cleanupError.message);
+      }
+    }
+    console.warn("Could not atomically replace Vitest report:", error.message);
   }
 }
 
@@ -159,9 +170,12 @@ export default class CiRetryReporter {
     process.once("exit", (code) => {
       if (!drained || code !== sentinel) return;
       if (sentinel) process.exitCode = expected;
-      // A late report-write failure must fail the process or leave the report
-      // explicitly incomplete for recovery.
-      writeReport(destination, { ...report, shutdownComplete: true });
+      try {
+        writeReport(destination, { ...report, shutdownComplete: true });
+      } catch (error) {
+        if (expected !== 0) throw error;
+        console.warn("Could not record normal Vitest shutdown:", error.message);
+      }
     });
   }
 }

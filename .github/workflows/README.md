@@ -408,7 +408,7 @@ jobs have no fresh-runner fallback.
 Lane results carry the run ID, attempt, commit, ref, and test plan digest.
 For a partial workflow rerun the collector uses the latest matching result
 from each lane. A failed replay can be rerun explicitly through GitHub
-Actions using those same selections. Test cases using `retryPropertySeed`
+Actions using those same selections. Test cases using `markRetryablePropertyBody`
 retain their generated cases across attempts within a workflow run.
 
 The `ci-flake-report-<attempt>` artifact includes the original failure,

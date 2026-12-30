@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isCliEntrypoint } from "../lib/cli-entrypoint.mjs";
-import { aggregateSlices, createSlice } from "./flake-report.mjs";
+import { aggregateSlices, createSlice, matchingWindowsReplay } from "./flake-report.mjs";
 
 const read = (file) => existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
 const write = (file, value) => {
@@ -39,13 +39,24 @@ if (isCliEntrypoint(import.meta.url) && process.argv[2] === "slice") {
     }
   }
   const plan = process.env.FLAKE_TEST_PLAN && JSON.parse(process.env.FLAKE_TEST_PLAN);
-  const { FLAKE_WINDOWS_REPLAY_COUNT: count, FLAKE_WINDOWS_REPLAY_DIGEST: digest } = process.env;
+  const { FLAKE_WINDOWS_REPLAY_COUNT: count, FLAKE_WINDOWS_REPLAY_DIGEST: digest, FLAKE_WINDOWS_REPLAY_RESULT: result } = process.env;
   let windowsReplay;
   if (Number(count) > 0) {
-    const verdict = read(".local/ci/flake-replay/verdict.json");
-    if (verdict?.digest === digest && verdict?.attempt === Number(process.env.GITHUB_RUN_ATTEMPT)
-      && Array.isArray(verdict.tests) && verdict.tests.length === Number(count)) windowsReplay = verdict;
-    else {
+    const replayDirectory = ".local/ci/flake-replay";
+    const verdicts = [];
+    for (const name of existsSync(replayDirectory) ? readdirSync(replayDirectory) : []) {
+      const fileAttempt = Number(name.match(/^verdict-attempt-(\d+)\.json$/)?.[1]);
+      if (!fileAttempt) continue;
+      try {
+        const verdict = read(path.join(replayDirectory, name));
+        if (verdict?.attempt === fileAttempt) verdicts.push(verdict);
+        else warnings.push(`${name}: mismatched attempt`);
+      } catch (error) {
+        warnings.push(`${name}: ${error.message}`);
+      }
+    }
+    windowsReplay = matchingWindowsReplay(verdicts, { attempt: Number(process.env.GITHUB_RUN_ATTEMPT), count: Number(count), digest, result });
+    if (!windowsReplay) {
       warnings.push("Fresh Windows runner did not produce a matching replay verdict.");
       windowsReplay = { outcome: "incomplete", count: Number(count) };
     }
@@ -57,7 +68,7 @@ if (isCliEntrypoint(import.meta.url) && process.argv[2] === "slice") {
   const lines = ["### Consolidated test retry report", "", `Initial failures: ${report.totals.initialFailures}; recovered: ${report.totals.recovered}; failed: ${report.totals.failed}; unknown: ${report.totals.unknown}.`,
     `Slices received: ${report.slices.length}/${report.expectedSlices}; missing: ${report.missingSlices.length}.`,
     `First reports unavailable or incomplete: ${incomplete}.`,
-    ...(windowsReplay ? [`Fresh Windows replay: ${windowsReplay.outcome} (${count} selected).`] : []),
+    ...(windowsReplay ? [`Fresh Windows replay: ${windowsReplay.outcome} (${count} selected${windowsReplay.attempt ? `, attempt ${windowsReplay.attempt}` : ""}).`] : []),
     ...((incomplete || report.missingSlices.length) ? ["Failure counts may be incomplete."] : []),
     `Download the ci-flake-report-${report.attempt} artifact for per-test and per-slice details.`];
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`);

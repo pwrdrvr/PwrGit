@@ -834,7 +834,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: unit-replay-verdict-windows-attempt-${{ github.run_attempt }}
-          path: .local/ci/unit-replay/verdict.json
+          path: .local/ci/unit-replay/verdict-attempt-${{ github.run_attempt }}.json
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 14
@@ -966,11 +966,12 @@ jobs:
         if: needs.windows-unit-results.outputs.count != '' && needs.windows-unit-results.outputs.count != '0'
         uses: actions/download-artifact@v8
         with:
-          pattern: unit-replay-verdict-windows-attempt-${{ github.run_attempt }}
+          pattern: unit-replay-verdict-windows-attempt-*
           path: .local/ci/flake-replay
           merge-multiple: true
       - name: Consolidate reports
         env:
+          FLAKE_WINDOWS_REPLAY_RESULT: ${{ needs.windows-unit-replay.result }}
           FLAKE_WINDOWS_REPLAY_COUNT: ${{ needs.windows-unit-results.outputs.count }}
           FLAKE_WINDOWS_REPLAY_DIGEST: ${{ needs.windows-unit-results.outputs.digest }}
           FLAKE_TEST_PLAN: ${{ needs.changes.outputs.plan }}

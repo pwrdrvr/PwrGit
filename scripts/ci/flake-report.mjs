@@ -54,6 +54,13 @@ export function createSlice({ kind, platform, lane, sample = 1, workspace, first
   };
 }
 
+export function matchingWindowsReplay(verdicts, { attempt, count, digest, result }) {
+  return verdicts.filter((verdict) => verdict?.digest === digest && Number.isSafeInteger(verdict.attempt)
+    && verdict.attempt > 0 && verdict.attempt <= attempt && Array.isArray(verdict.tests) && verdict.tests.length === count
+    && (result === "success" ? verdict.outcome === "recovered" : verdict.attempt === attempt && verdict.outcome !== "recovered"))
+    .sort((a, b) => b.attempt - a.attempt)[0];
+}
+
 export function aggregateSlices({ slices, runId, attempt, sha, headSha, plan, warnings = [], windowsReplay }) {
   const expected = expectedSlices(plan);
   const byKey = new Map();

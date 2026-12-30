@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import fc from "fast-check";
 import { expect, it, vi } from "vitest";
-import { markRetryableTestBody } from "../../../../../scripts/ci/vitest-test-body.ts";
+import { markRetryablePropertyBody } from "../../../../../scripts/ci/vitest-test-body.ts";
 import { forkTraceWorker } from "../../../test-support/chromium-trace-utility";
 import { ChromiumTrace } from "./chromium-trace";
 
@@ -100,7 +100,7 @@ it("publishes only after a successful utility exit and reaps canceled exports be
 });
 
 it("reserves one frozen export across overlapping triggers, rearming, disarm and clock adjustments", async ({ task }) => {
-  markRetryableTestBody(task);
+  const seedOptions = markRetryablePropertyBody(task);
   await fc.assert(fc.asyncProperty(
     fc.array(fc.tuple(fc.integer({ min: 2, max: 5 }), fc.integer({ min: 1, max: 1000 }),
       fc.constantFrom("publish", "profile-failed", "disarm", "disarm-after-filtering")), { minLength: 1, maxLength: 12 }),
@@ -196,7 +196,7 @@ it("reserves one frozen export across overlapping triggers, rearming, disarm and
         await rm(directory, { recursive: true, force: true });
       }
     }
-  ), { numRuns: 25 });
+  ), { numRuns: 25, ...seedOptions });
 });
 
 it.each(["profile deadline", "shutdown"] as const)("releases a stalled CPU profile's trace reservation on %s", async (stop) => {

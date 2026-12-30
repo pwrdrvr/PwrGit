@@ -4,8 +4,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { planUnitRetry, verifyUnitRetry } from "./retry-failures.mjs";
+import { decideUnitOutcome, planUnitRetry, verifyUnitRetry } from "./retry-failures.mjs";
 
+import { replayableTests } from "./unit-lane-results.mjs";
+
+const seedRunId = "52657434355";
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const vitest = path.join(root, "node_modules/vitest/vitest.mjs");
 const config = path.join(root, "scripts/ci/fixtures/vitest-retry-name-oracle.config.mjs");
@@ -20,6 +23,7 @@ function run(directory, phase, shutdown) {
     encoding: "utf8",
     env: {
       ...process.env,
+      GITHUB_RUN_ID: seedRunId,
       PWRGIT_CI_TEST_REPORT: reportPath,
       PWRGIT_RETRY_NAME_ORACLE_PHASE: phase,
       PWRGIT_SHUTDOWN_ORACLE: shutdown ?? "",
@@ -28,16 +32,20 @@ function run(directory, phase, shutdown) {
   return { result, report: JSON.parse(readFileSync(reportPath, "utf8")) };
 }
 
-function expectVerifiedRetry(directory, selected) {
+function retrySelected(directory, selected, phase = "retry") {
   const selection = path.join(directory, "selection.json");
   const retryPath = path.join(directory, "retry.json");
   rmSync(retryPath, { force: true });
   writeFileSync(selection, JSON.stringify([{ project: selected[0].project, file: selected[0].file, tests: selected }]));
   const result = spawnSync(process.execPath, [path.join(root, "scripts/ci/vitest-retry-runner.mjs"), selection, config], {
-    cwd: root, encoding: "utf8", env: { ...process.env, PWRGIT_CI_TEST_REPORT: retryPath, PWRGIT_RETRY_NAME_ORACLE_PHASE: "retry" },
+    cwd: root, encoding: "utf8", env: { ...process.env, GITHUB_RUN_ID: seedRunId, PWRGIT_CI_TEST_REPORT: retryPath, PWRGIT_RETRY_NAME_ORACLE_PHASE: phase },
   });
+  return { result, retry: JSON.parse(readFileSync(retryPath, "utf8")) };
+}
+
+function expectVerifiedRetry(directory, selected) {
+  const { result, retry } = retrySelected(directory, selected);
   expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
-  const retry = JSON.parse(readFileSync(retryPath, "utf8"));
   expect(retry.shutdownComplete).toBe(true);
   expect(verifyUnitRetry({ tests: selected }, retry)).toBe(true);
 }
@@ -80,6 +88,10 @@ describe("Vitest retry oracle", () => {
         }
         if (shutdown) expect(() => planUnitRetry(report, 20)).toThrow();
       }
+      const locked = run(directory, "passing", "rename-denied");
+      expect(locked.result.status, locked.result.stderr).toBe(0);
+      expect(locked.result.stderr).toContain("simulated report rename lock");
+      expect(locked.report).toMatchObject({ complete: true, reason: "passed", shutdownComplete: true });
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -120,6 +132,13 @@ describe("Vitest retry oracle", () => {
       expect(marked.report.complete).toBe(true);
       const plan = planUnitRetry(marked.report, 20);
       expect(plan.tests.map((test) => test.name).sort()).toEqual(["timeout batch 2", "timeout batch 3"]);
+      expect(plan.tests.map((test) => test.propertySeed)).toEqual(Array(2).fill(Number(seedRunId) | 0));
+      const persistent = retrySelected(directory, plan.tests, "two-body-timeouts");
+      expect(persistent.result.status).toBe(1);
+      expect(persistent.retry.shutdownComplete).toBe(true);
+      const verdict = decideUnitOutcome({ first: marked.report, retry: persistent.retry, retryStatus: persistent.result.status });
+      expect(verdict.outcome).toBe("persistent");
+      expect(replayableTests(verdict).map((test) => test.id).sort()).toEqual(plan.tests.map((test) => test.id).sort());
       expectVerifiedRetry(directory, plan.tests);
     } finally {
       rmSync(directory, { recursive: true, force: true });
