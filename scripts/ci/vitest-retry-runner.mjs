@@ -21,7 +21,7 @@ export async function runRetry(plan, config) {
     }
     if (new Set(selected).size !== selected.length) throw new Error("Duplicate unit module selection");
     const result = await vitest.runTestSpecifications(selected);
-    if (result.unhandledErrors.length || result.testModules.some((module) => !module.ok())) process.exitCode = 1;
+    if (!process.exitCode && (result.unhandledErrors.length || result.testModules.some((module) => !module.ok()))) process.exitCode = 1;
   } finally {
     await vitest.close();
   }

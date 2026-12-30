@@ -3,6 +3,7 @@
   "files": {
     "apps/desktop/scripts/ensure-electron-runtime.test.mjs": 31442,
     "apps/desktop/scripts/release-relay-signature.property.test.mjs": 26770,
+    "apps/desktop/src/main/agent-access/project-tools.integration.test.ts": 18000,
     "apps/desktop/src/main/auto-updater.held-update.property.test.ts": 3802,
     "apps/desktop/src/main/diagnostics/chromium-trace.property.test.ts": 11968,
     "apps/desktop/src/main/diagnostics/cpu-notification-delivery.property.test.ts": 11596,

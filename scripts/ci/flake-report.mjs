@@ -23,7 +23,7 @@ function relativeFile(file, workspace) {
     ? normalized.slice(root.length + 1) : normalized;
 }
 
-export function createSlice({ kind, platform, lane, sample = 1, workspace, first, retries, jobStatus, firstOutcome, retryOutcome }) {
+export function createSlice({ kind, platform, lane, sample = 1, workspace, first, retries, jobStatus, firstOutcome, retryOutcome, unitVerdict }) {
   const slice = { kind, platform, lane: Number(lane), sample: Number(sample) };
   const firstTests = kind === "unit"
     ? (first?.suites ?? []).flatMap((suite) => (suite.tests ?? []).map((test) => ({ ...test, project: suite.project, file: relativeFile(suite.file, workspace) })))
@@ -42,18 +42,28 @@ export function createSlice({ kind, platform, lane, sample = 1, workspace, first
         && (kind === "unit" || (candidates[0].status === "passed" && candidates[0].expectedStatus === "passed"))) retry = "recovered";
       else if (state === (kind === "unit" ? "failed" : "unexpected")) retry = "failed";
     }
-    return { id: test.id, name: test.name, ...(kind === "unit" ? { project: test.project, file: test.file } : {}), retry };
+    return { id: test.id, name: test.name, ...(kind === "unit" ? { project: test.project, file: test.file, failureKind: test.failureKind, message: test.message, propertySeed: test.propertySeed } : {}), retry };
   });
+  // A progress snapshot from a killed unit run has no suites, so its counts are unknown.
+  const counted = kind === "unit" ? Array.isArray(first?.suites) : !!first;
   return {
     ...slice, key: keyOf(slice), jobStatus, firstOutcome, retryOutcome,
+    ...(kind === "unit" ? { unitVerdict: unitVerdict ?? { outcome: "incomplete", reason: "No verified unit verdict" } } : {}),
     first: { available: !!first, complete: first?.complete === true, status: first?.reason ?? first?.status ?? null,
-      tests: first ? firstTests.length : null, errors: first ? (kind === "unit" ? (first.unhandledErrors ?? 0) + (first.hookErrors ?? 0) + (first.suites ?? []).reduce((n, suite) => n + (suite.errors ?? 0), 0) : (first.errors ?? 0) + (first.hookErrors ?? 0)) : null,
+      tests: counted ? firstTests.length : null, errors: counted ? (kind === "unit" ? (first.unhandledErrors ?? 0) + (first.hookErrors ?? 0) + first.suites.reduce((n, suite) => n + (suite.errors ?? 0), 0) : (first.errors ?? 0) + (first.hookErrors ?? 0)) : null,
       ...(kind === "unit" && first?.completion ? { completion: first.completion } : {}) },
     failures,
   };
 }
 
-export function aggregateSlices({ slices, runId, attempt, sha, headSha, plan, warnings = [] }) {
+export function matchingWindowsReplay(verdicts, { attempt, count, digest, result }) {
+  return verdicts.filter((verdict) => verdict?.digest === digest && Number.isSafeInteger(verdict.attempt)
+    && verdict.attempt > 0 && verdict.attempt <= attempt && Array.isArray(verdict.tests) && verdict.tests.length === count
+    && (result === "success" ? verdict.outcome === "recovered" : verdict.attempt === attempt && verdict.outcome !== "recovered"))
+    .sort((a, b) => b.attempt - a.attempt)[0];
+}
+
+export function aggregateSlices({ slices, runId, attempt, sha, headSha, plan, warnings = [], windowsReplay }) {
   const expected = expectedSlices(plan);
   const byKey = new Map();
   const allowed = new Set(expected.map((slice) => slice.key));
@@ -64,10 +74,20 @@ export function aggregateSlices({ slices, runId, attempt, sha, headSha, plan, wa
   }
   const missingSlices = expected.filter((slice) => !byKey.has(slice.key));
   const ordered = expected.filter((slice) => byKey.has(slice.key)).map((slice) => byKey.get(slice.key));
+  const byReplayId = new Map((windowsReplay?.tests ?? []).map((test) => [`${test.lane}:${test.id}`, test]));
+  for (const slice of ordered) {
+    if (slice.kind !== "unit" || slice.platform !== "windows" || slice.unitVerdict?.outcome !== "delegated") continue;
+    slice.failures = slice.failures.map((failure) => {
+      const replay = byReplayId.get(`${slice.lane}:${failure.id}`);
+      return replay && replay.name === failure.name && replay.file === failure.file ? { ...failure, replay: replay.outcome }
+        : failure.retry === "failed" ? { ...failure, replay: "unknown" } : failure;
+    });
+  }
   const failures = ordered.flatMap((slice) => slice.failures);
-  return { schemaVersion: 1, runId: runId ?? null, attempt: Number(attempt ?? 1), sha: sha ?? null, headSha: headSha || null,
+  const finalOutcome = (test) => test.replay ?? test.retry;
+  return { schemaVersion: 2, windowsReplay: windowsReplay ?? null, runId: runId ?? null, attempt: Number(attempt ?? 1), sha: sha ?? null, headSha: headSha || null,
     generatedAt: new Date().toISOString(), expectedSlices: expected.length, missingSlices, warnings,
-    totals: { initialFailures: failures.length, recovered: failures.filter((test) => test.retry === "recovered").length,
-      failed: failures.filter((test) => test.retry === "failed").length, unknown: failures.filter((test) => test.retry === "unknown").length },
+    totals: { initialFailures: failures.length, recovered: failures.filter((test) => finalOutcome(test) === "recovered").length,
+      failed: failures.filter((test) => finalOutcome(test) === "failed").length, unknown: failures.filter((test) => finalOutcome(test) === "unknown").length },
     slices: ordered };
 }

@@ -6,6 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createPwrGitMcpServer, FixedMcpAuthorizer, fullAccessAuthorization } from "@pwrgit/mcp-server";
 import { expect, it, vi } from "vitest";
+import { markRetryableTestBody } from "../../../../../scripts/ci/vitest-test-body.ts";
 import { CommandBus } from "../command-bus";
 import { emitEvent } from "../ipc";
 import { openDatabase } from "../persistence/db";
@@ -49,7 +50,9 @@ it.each([4, 8, 16])("discovers %i indexed copies in one query, excluding other p
   } finally { db.close(); }
 });
 
-it("MCP uses live Git for plans, changes nothing on stale or blocked attempts, and applies reviewed changes", async ({ onTestFinished }) => {
+// Git-heavy fixture and operations exceeded 20s on a loaded Windows runner.
+it("MCP uses live Git for plans, changes nothing on stale or blocked attempts, and applies reviewed changes", async ({ onTestFinished, task }) => {
+  markRetryableTestBody(task);
   const root = realpathSync(mkdtempSync(join(tmpdir(), "pwrgit-project-")));
   // Git for Windows can briefly retain handles after a command exits.
   // Keep bounded cleanup outside the test body so it cannot mask an assertion.
@@ -215,4 +218,4 @@ it("MCP uses live Git for plans, changes nothing on stale or blocked attempts, a
     await server.mcp.close();
     db.close();
   }
-});
+}, process.platform === "win32" ? 30_000 : undefined);

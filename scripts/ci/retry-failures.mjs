@@ -6,19 +6,35 @@ const missingWorktreeMetadata = /^TestCommandExitError: Command failed: git work
 // test-body diagnostic because the report has no dedicated timeout status.
 const vitestTestTimeout = /^Test timed out in \d+(?:\.\d+)?(?:e[+-]\d+)?ms\.\r?\nIf this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout"\.$/;
 
+export const unitRetryBudget = 20;
+
+const errorMessage = (error) => String(error?.message ?? error?.value ?? "").replace(/\x1b\[[0-9;]*m/g, "");
+
 // A runner can attach OS and process failures to an individual test rather
 // than emitting a global error. Do not use those failures as retry candidates.
-export function unsafeFailure(errors, { allowCommandExit = false, allowVitestTimeout = false } = {}) {
-  if (!Array.isArray(errors) || errors.length === 0) return true;
+export function classifyFailure(errors, { allowCommandExit = false, allowVitestTimeout = false } = {}) {
+  if (!Array.isArray(errors) || errors.length === 0) return "unsafe";
   const infrastructure = /\b(?:EACCES|EPERM|ENOSPC|EMFILE|ENFILE|ENOMEM|EIO|EADDRINUSE|EADDRNOTAVAIL|ECONNREFUSED|ECONNRESET|EPIPE|ENOENT|ETIMEDOUT)\b|(?:browser|worker|process) (?:has )?(?:crashed|exited unexpectedly|closed unexpectedly)/i;
-  return errors.some((error) => {
-    if (!error) return true;
-    const message = String(error.message ?? error.value ?? "").replace(/\x1b\[[0-9;]*m/g, "");
-    const isAssertion = error.name === "AssertionError" || /^Error:\s*expect\(/.test(message);
-    const isCommandExit = allowCommandExit && missingWorktreeMetadata.test(message);
-    const isTestTimeout = allowVitestTimeout && error.name === "Error" && error.code === undefined && vitestTestTimeout.test(message);
-    return !(isAssertion || isCommandExit || isTestTimeout) || infrastructure.test(`${error.code ?? ""} ${message}`);
+  const kinds = errors.map((error) => {
+    const message = errorMessage(error);
+    if (!error || infrastructure.test(`${error.code ?? ""} ${message}`)) return "unsafe";
+    if (error.name === "AssertionError" || /^Error:\s*expect\(/.test(message)) return "assertion";
+    if (allowCommandExit && missingWorktreeMetadata.test(message)) return "command-exit";
+    if (allowVitestTimeout && error.name === "Error" && error.code === undefined && vitestTestTimeout.test(message)) return "body-timeout";
+    return "unsafe";
   });
+  if (kinds.includes("unsafe")) return "unsafe";
+  if (kinds.every((kind) => kind === "body-timeout")) return "body-timeout";
+  return kinds.includes("assertion") ? "assertion" : "command-exit";
+}
+
+export function failureDetails(errors, options) {
+  const failureKind = classifyFailure(errors, options);
+  return { failureKind, unsafeFailure: failureKind === "unsafe", message: (errors ?? []).map(errorMessage).join("\n").slice(0, 1024) };
+}
+
+export function unsafeFailure(errors, options) {
+  return classifyFailure(errors, options) === "unsafe";
 }
 
 export function sameTestIds(expected, actual) {
@@ -58,7 +74,7 @@ export function unitRetryNamePattern(tests) {
 }
 
 export function planUnitRetry(report, budget) {
-  if (report?.reason !== "failed" || !report.complete || report.unhandledErrors !== 0 || report.hookErrors !== 0 || !Array.isArray(report.suites)) {
+  if (report?.reason !== "failed" || !report.complete || report.shutdownComplete !== true || report.unhandledErrors !== 0 || report.hookErrors !== 0 || !Array.isArray(report.suites)) {
     throw new Error("The first run did not finish cleanly enough to select retries");
   }
   const tests = [];
@@ -72,7 +88,7 @@ export function planUnitRetry(report, budget) {
         throw new Error("The first run left an unfinished test");
       }
       if (test.state !== "failed") continue;
-      if (test.unsafeFailure !== false) throw new Error("A test reported an infrastructure or unclassified failure");
+      if (test.unsafeFailure !== false) throw new Error(`Infrastructure or unclassified failure: ${test.name}${test.message ? ` — ${test.message}` : ""}`);
       if (!test.id || !test.name || ids.has(test.id)) throw new Error("Ambiguous test identity");
       if (suite.tests.filter((candidate) => (candidate.matchName ?? candidate.name) === (test.matchName ?? test.name)).length !== 1) {
         throw new Error(`Cannot select duplicate test name: ${test.name}`);
@@ -154,20 +170,53 @@ export function verifyE2eRetry(plan, report) {
     && expected.size === 0;
 }
 
-export function verifyUnitRetry(plan, report) {
-  if (!report?.complete || report.unhandledErrors !== 0 || report.hookErrors !== 0 || !Array.isArray(report.suites)) return false;
-  const expected = new Set(plan.tests.map((test) => test.id));
-  const initial = new Map(plan.tests.map((test) => [test.id, test]));
-  const seen = new Set();
+function exactUnitRetryResults(plan, report) {
+  if (!report?.complete || report.shutdownComplete !== true || report.unhandledErrors !== 0 || report.hookErrors !== 0
+    || !Array.isArray(report.suites) || !["passed", "failed"].includes(report.reason)) return null;
+  const expected = new Map(plan.tests.map((test) => [test.id, test]));
+  const results = [];
   for (const suite of report.suites) {
-    if (suite.errors || !Array.isArray(suite.tests)) return false;
+    if (suite.errors !== 0 || !Array.isArray(suite.tests)) return null;
     for (const test of suite.tests) {
-      if (test.state === "skipped") continue;
-      if (!expected.has(test.id) || test.state !== "passed" || seen.has(test.id)
-        || test.name !== initial.get(test.id).name || suite.file !== initial.get(test.id).file
-        || suite.project !== initial.get(test.id).project) return false;
-      seen.add(test.id);
+      const initial = expected.get(test.id);
+      if (!initial && test.state === "skipped") continue;
+      if (!initial || !["passed", "failed"].includes(test.state) || test.name !== initial.name
+        || suite.file !== initial.file || suite.project !== initial.project
+        || (initial.propertySeed !== undefined && initial.propertySeed !== test.propertySeed)) return null;
+      results.push({ initial, retry: test });
+      expected.delete(test.id);
     }
   }
-  return seen.size === expected.size;
+  if (expected.size || !results.length || results.some(({ retry }) => retry.state === "failed") !== (report.reason === "failed")) return null;
+  return results;
+}
+
+export function verifyUnitRetry(plan, report) {
+  return report?.reason === "passed" && exactUnitRetryResults(plan, report) !== null;
+}
+
+export function unitRetryOutcome(plan, report, status) {
+  const results = exactUnitRetryResults(plan, report);
+  if (!results || status !== (report.reason === "passed" ? 0 : 1)) {
+    return { outcome: "incomplete", reason: "Retry process status or complete test identity did not match the selection", tests: [] };
+  }
+  const failed = results.filter(({ retry }) => retry.state === "failed");
+  return failed.length ? { outcome: "persistent", reason: "Selected tests still failed", tests: failed }
+    : { outcome: "recovered", reason: "Every selected test passed on retry", tests: [] };
+}
+
+export function decideUnitOutcome({ first, retry, retryStatus, firstPassed = false, budget = unitRetryBudget }) {
+  const outcome = (status, reason, tests = []) => ({ outcome: status, reason, tests });
+  if (firstPassed && verifyInitialUnitRun(first)) return outcome("passed", "First run passed");
+  if (first?.complete !== true || first.shutdownComplete !== true) {
+    return outcome("incomplete", "First run did not report complete inventory and normal process shutdown");
+  }
+  let plan;
+  try {
+    plan = planUnitRetry(first, budget);
+  } catch (error) {
+    return outcome("refused", error.message);
+  }
+  if (retryStatus === undefined) return outcome("eligible", "Exact failed test selection", plan.tests);
+  return unitRetryOutcome(plan, retry, retryStatus);
 }

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { markRetryableTestBody } from "../vitest-test-body.ts";
+import { markRetryablePropertyBody, markRetryableTestBody } from "../vitest-test-body.ts";
 
 const phase = process.env.PWRGIT_RETRY_NAME_ORACLE_PHASE;
 const timeout = 250;
@@ -17,8 +17,11 @@ it("top-level (case)", () => {
 });
 
 it.for([1, 2, 3])("timeout batch %i", (batch, { task }) => {
-  markRetryableTestBody(task);
-  if (phase === "timeout" && batch === 2) return new Promise(() => {});
+  if (phase !== "mixed-body-timeout" || batch !== 3) markRetryablePropertyBody(task);
+  if (phase === "timeout" && batch === 2
+    || (phase === "two-body-timeouts" || phase === "mixed-body-timeout") && batch >= 2) {
+    return new Promise(() => {});
+  }
 }, timeout);
 
 const withFixture = it.extend({

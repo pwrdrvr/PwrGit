@@ -2,8 +2,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import VitestReporter from "./vitest-ci-reporter.mjs";
+import CiRetryReporter from "./vitest-ci-reporter.mjs";
 import PlaywrightReporter from "./playwright-ci-reporter.mjs";
+
+class VitestReporter extends CiRetryReporter {
+  observeShutdown() {}
+}
 
 const directories = [];
 afterEach(() => {

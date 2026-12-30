@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { expect, test } from "vitest";
 
 const jobs = {
-  "ci.yml": ["windows-install-deps", "windows", "windows-test", "windows-e2e"],
+  "ci.yml": ["windows-install-deps", "windows", "windows-test", "windows-unit-replay", "windows-e2e"],
   "preview-build.yml": ["preview-windows"],
   "release.yml": ["windows-prepare", "windows-sign"],
   "package-distribution.yml": ["windows"],

@@ -1,7 +1,7 @@
 import { fullPlan, planChanges } from "./test-plan.mjs";
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { createSlice, aggregateSlices, expectedSlices } from "./flake-report.mjs";
+import { createSlice, aggregateSlices, expectedSlices, matchingWindowsReplay } from "./flake-report.mjs";
 
 const unit = (tests, complete = true) => ({ complete, reason: "failed", unhandledErrors: 0, completion: { reportedTests: tests.length }, suites: [{ project: "desktop-main", file: "/repo/a.test.ts", errors: 0, tests }] });
 const item = (id, state) => ({ id, name: `suite > ${id}`, state, completed: true });
@@ -130,4 +130,45 @@ test("the job summary counts every unavailable or incomplete first report even w
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+test("joins fresh Windows evidence with the original and in-lane results", () => {
+  const slice = createSlice({ kind: "unit", platform: "windows", lane: 1, workspace: "/repo",
+    first: unit([item("a", "failed")]), retries: [unit([item("a", "failed")])],
+    unitVerdict: { outcome: "delegated" } });
+  const [failure] = slice.failures;
+  const report = aggregateSlices({ slices: [slice], windowsReplay: { outcome: "recovered",
+    tests: [{ ...failure, lane: 1, outcome: "recovered" }] } });
+  assert.equal(report.slices[0].failures[0].retry, "failed");
+  assert.equal(report.slices[0].failures[0].replay, "recovered");
+  assert.deepEqual(report.totals, { initialFailures: 1, recovered: 1, failed: 0, unknown: 0 });
+});
+
+test("uses a prior replay success only if the workflow still reports success", () => {
+  const first = { digest: "selection", attempt: 1, outcome: "recovered", tests: [{}] };
+  const next = { ...first, attempt: 2, outcome: "persistent" };
+  const options = { digest: first.digest, attempt: 2, count: 1, result: "success" };
+  assert.equal(matchingWindowsReplay([first], options), first);
+  assert.equal(matchingWindowsReplay([first], { ...options, result: "failure" }), undefined);
+  assert.equal(matchingWindowsReplay([first, next], { ...options, result: "failure" }), next);
+  assert.equal(matchingWindowsReplay([first], { ...options, digest: "new-selection" }), undefined);
+  assert.equal(matchingWindowsReplay([first], { ...options, attempt: 0 }), undefined);
+});
+
+test("a delegated failure without a matching verdict is unknown, not failed", () => {
+  const slice = () => createSlice({ kind: "unit", platform: "windows", lane: 1, workspace: "/repo",
+    first: unit([item("a", "failed"), item("b", "failed")]), retries: [unit([item("a", "failed"), item("b", "passed")])],
+    unitVerdict: { outcome: "delegated" } });
+  for (const windowsReplay of [undefined, { outcome: "incomplete", count: 1 }]) {
+    const report = aggregateSlices({ slices: [slice()], windowsReplay });
+    assert.equal(report.slices[0].failures[0].retry, "failed");
+    assert.deepEqual(report.totals, { initialFailures: 2, recovered: 1, failed: 0, unknown: 1 });
+  }
+});
+
+test("a killed unit run reports unknown counts, not zero", () => {
+  const completion = { plannedModules: 2, finishedModules: 1 };
+  const { first } = createSlice({ kind: "unit", platform: "windows", lane: 1,
+    first: { reason: "running", complete: false, shutdownComplete: false, completion }, retries: [] });
+  assert.deepEqual(first, { available: true, complete: false, status: "running", tests: null, errors: null, completion });
 });

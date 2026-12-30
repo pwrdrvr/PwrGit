@@ -8,12 +8,20 @@ import { GitTripwire } from "./git-tripwire";
 const directory = process.env.PWRGIT_GIT_DIAGNOSTICS_DIR;
 const file = directory ? join(directory, `git-${process.pid}-${randomUUID()}.jsonl`) : undefined;
 let artifactFailed = false;
+const observedSuites = new Set([
+  "branch-lifecycle.test.ts",
+  "partial-staging.test.ts",
+  "project-tools.integration.test.ts",
+  "rebase-assistant.test.ts",
+  "remote.test.ts",
+  "repo-indexer.property.test.ts",
+]);
 beforeEach(context => {
   // Fast back-to-back real-Git test cases must not accumulate into the
   // process-wide launch-rate window across tests.
   gitLaunchCircuitBreaker.reset();
   const suite = basename(expect.getState().testPath ?? "");
-  if (!["remote.test.ts", "partial-staging.test.ts", "rebase-assistant.test.ts", "branch-lifecycle.test.ts"].includes(suite)) return;
+  if (!observedSuites.has(suite)) return;
   const tripwire = new GitTripwire(row => {
     const line = JSON.stringify({ suite, testId: context.task.id, workerPid: process.pid, ...row });
     if (file && directory) {

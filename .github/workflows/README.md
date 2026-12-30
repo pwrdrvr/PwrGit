@@ -386,25 +386,37 @@ behavior, distro smoke checks and the first-publication boundary.
 
 ## Unit and desktop E2E retry reports
 
-Each CI test slice runs its original selection once, without Playwright's
-in-process retry. A subsequent step retries at most 20 initially failed tests
-in that same job and prepared build. The selection and reports must prove that
-the first run completed, no collection, hook, fixture or runner error occurred,
-and every selected test passed on retry. Identifiable assertion failures are
-eligible for both runners. Unit retries also accept a Vitest timeout when the
-test callback recorded its entry with `markRetryableTestBody(task)` from
-[`scripts/ci/vitest-test-body.ts`](../../scripts/ci/vitest-test-body.ts).
-Call the helper at the start of the test callback to supply evidence after
-fixture setup. Desktop E2E also accepts a confirmed nonzero exit
-from `git worktree list` in the test body when Git reports a missing linked
-worktree metadata directory. Infrastructure errors, unclassified errors and
-missing or ambiguous evidence fail the slice. Local Playwright retries retain
-their existing default.
+Each CI test slice runs its original selection once. One targeted retry in
+the same job can select at most 20 initially failed tests. Unit retry
+selection requires a complete inventory and normal process shutdown.
+Identifiable assertions and Vitest timeouts with a confirmed test-body
+marker are eligible in unit tests. Call `markRetryableTestBody(task)` at the
+start of the callback after fixture setup. Both E2E attempts have Playwright
+in-process retries disabled. E2E accepts identifiable assertions and the
+specific `git worktree list` race where Git reports missing linked-worktree
+metadata. Unclassified failures, runner errors, and ambiguous selections
+block the required checks.
 
-The `ci-flake-report-<attempt>` artifact contains `flake-report.json` with
-per-platform, per-slice initial failures and observed retry outcomes. Missing
-slices and incomplete or unavailable first reports are explicit; counts are
-not complete when any are missing. A partial workflow rerun produces a separate
-attempt report, and cancellation of the entire workflow can prevent aggregation.
-Clean runs retain compact slices. Failed attempts retain raw retry reports and Playwright diagnostics, including recovered retries. Git tripwires are uploaded when present. Test discovery is generated during each run; tests excluded
-before runner discovery cannot be measured by the completion check.
+On Windows, a fresh runner is scheduled only when a test with a confirmed
+body timeout times out again on its targeted retry. Every remaining failure
+in the lane must qualify, and the fresh runner executes at most 20 tests
+across all lanes. The required `Test` job checks the lane results, the
+collector, and the exact replay result. Assertions that still fail and
+incomplete retry reports block the gate. The Linux unit and Desktop E2E
+jobs have no fresh-runner fallback.
+
+Lane results carry the run ID, attempt, commit, ref, and test plan digest.
+For a partial workflow rerun the collector uses the latest matching result
+from each lane. A failed replay can be rerun explicitly through GitHub
+Actions using those same selections. Test cases using `markRetryablePropertyBody`
+retain their generated cases across attempts within a workflow run.
+
+The `ci-flake-report-<attempt>` artifact includes the original failure,
+the targeted retry disposition, and any fresh Windows replay verdict.
+Missing slice reports are listed explicitly, including on partial reruns.
+Unit diagnostics include periodic progress snapshots, the exact failure
+kind and reason, and the shutdown receipt. Raw unit and replay diagnostics
+are named by attempt so an earlier failure stays available. Git tripwires
+are uploaded when present. The initial unit command is bounded to 17
+minutes, and the unit retry and Windows replay commands to five minutes
+each. Cancellation of the entire workflow can prevent artifact upload.
