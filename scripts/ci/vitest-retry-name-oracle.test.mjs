@@ -233,7 +233,7 @@ describe("Vitest retry oracle", () => {
         },
       ]);
       expect(collected.tests).toHaveLength(1);
-      const replaySelection = collected.tests.map((test) => ({ ...test, file: path.resolve(root, test.file) }));
+      const replaySelection = collected.tests.map((test) => ({ ...test, file: path.resolve(root, test.file).replaceAll("\\", "/") }));
       const recovered = retrySelected(directory, replaySelection, "retry");
       expect(recovered.result.status).toBe(0);
       expect(unitRetryOutcome({ tests: replaySelection }, recovered.retry, recovered.result.status).outcome).toBe("recovered");
