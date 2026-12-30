@@ -16,7 +16,7 @@ function dependencySetupJobs(source) {
 }
 
 test.each([
-  ["release", workflow, 4, 45],
+  ["release", workflow, 5, 45],
   ["preview", previewWorkflow, 2, 30],
 ])("%s dependency setup is bounded without shrinking the job budget", (_name, source, count, minimumJobMinutes) => {
   const ciMacJob = ciWorkflow.split("\n  macos-e2e:\n")[1].split(/\n  [\w-]+:\n/)[0];
@@ -184,10 +184,15 @@ test("only a fully green release can publish, and successful Mac signers keep a 
   const gateCondition = publicationSteps[gate].match(/if: \$\{\{(.*?)\}\}/)[1];
   const outcomes = ["success", "failure", "skipped", "cancelled"];
   const release = context({ event: "push" });
-  function fixture(sign, linux, windows) {
+  function fixture(sign, linux, windows, { macosTest = "success", collector = "success", replay = "skipped", count = "0" } = {}) {
     return { ...release, needs: {
-      prepare: { result: "success" }, sign: { result: sign },
-      "linux-build": { result: linux }, "windows-sign": { result: windows },
+      prepare: { result: "success" },
+      "macos-test": { result: macosTest },
+      "macos-unit-results": { result: collector, outputs: { count } },
+      "macos-unit-replay": { result: replay },
+      sign: { result: sign },
+      "linux-build": { result: linux },
+      "windows-sign": { result: windows },
     }, ancestors: [sign, linux, windows] };
   }
   for (const sign of outcomes) {
@@ -205,6 +210,138 @@ test("only a fully green release can publish, and successful Mac signers keep a 
   const green = fixture("success", "success", "success");
   expect(eligible("publish-release-assets", { ...green, cancelled: true })).toBe(false);
   expect(eligible("publish-release-assets", { ...green, github: { event_name: "pull_request" } })).toBe(false);
+});
+
+function jobSection(source, name) {
+  const body = source.split(`\n  ${name}:\n`)[1]?.split(/\n  [\w-]+:\n/)[0];
+  if (!body) throw new Error(`Missing job: ${name}`);
+  return body;
+}
+
+function assertMacosReleaseRetryWiring(source) {
+  const macosTest = jobSection(source, "macos-test");
+  const collector = jobSection(source, "macos-unit-results");
+  const replay = jobSection(source, "macos-unit-replay");
+  const sign = jobSection(source, "sign");
+  const publish = jobSection(source, "publish-release-assets");
+
+  expect(macosTest).toContain("shard: [1, 2]");
+  expect(macosTest).toContain('PWRGIT_UNIT_PLATFORM: macos');
+  expect(macosTest).toContain('PWRGIT_UNIT_MANIFEST: "true"');
+  expect(macosTest).toContain(`PWRGIT_UNIT_PLAN: '{"macosUnit":[1,2]}'`);
+  expect(macosTest).toContain("if: matrix.shard == 1");
+  expect(macosTest).toContain("run: pnpm typecheck");
+  expect(macosTest).toContain("uses: ./.github/actions/select-xcode-for-actool");
+  expect(macosTest).toContain('PWRGIT_REQUIRE_ACTOOL: "1"');
+  expect(macosTest).toContain("name: mac-test-helper");
+  expect(macosTest).toContain("--reporter=./scripts/ci/vitest-ci-reporter.mjs");
+  expect(macosTest).toContain("run: node scripts/ci/run-retry-failures.mjs unit-verify");
+  expect(macosTest).toContain("run: pnpm exec node scripts/ci/run-retry-failures.mjs unit");
+  expect(macosTest).toContain("name: unit-lane-result-macos-${{ matrix.shard }}-attempt-${{ github.run_attempt }}");
+  expect(macosTest).toContain("if-no-files-found: error");
+
+  // Only the initial unit-tests step may continue-on-error in macos-test;
+  // collector and replay must never suppress step failures.
+  for (const [jobName, body, allowedIds] of [
+    ["macos-test", macosTest, new Set(["unit-tests"])],
+    ["macos-unit-results", collector, new Set()],
+    ["macos-unit-replay", replay, new Set()],
+  ]) {
+    const parts = body.split(/^      - /m);
+    expect(parts[0], jobName).not.toMatch(/^\s*continue-on-error:/m);
+    const found = new Set();
+    for (const step of parts.slice(1)) {
+      if (!/^\s*continue-on-error:/m.test(step)) continue;
+      const id = step.match(/^        id: (.+)$/m)?.[1];
+      expect(allowedIds.has(id), `${jobName}: unguarded continue-on-error in ${step.split("\n")[0]}`).toBe(true);
+      found.add(id);
+    }
+    expect(found, jobName).toEqual(allowedIds);
+  }
+
+  expect(collector).toContain("needs: [prepare, macos-test]");
+  expect(collector).toContain("pattern: unit-lane-result-macos-*");
+  expect(collector).toContain(`PWRGIT_TEST_PLAN: '{"macosUnit":[1,2]}'`);
+  expect(collector).toContain("run: node scripts/ci/unit-lane-results.mjs collect");
+
+  expect(replay).toContain("runs-on: macos-26");
+  expect(replay).toContain("needs: [prepare, macos-unit-results]");
+  expect(replay).toContain("uses: ./.github/actions/select-xcode-for-actool");
+  expect(replay).toContain('PWRGIT_REQUIRE_ACTOOL: "1"');
+  expect(replay).toContain("name: mac-test-helper");
+  expect(replay).toContain("pnpm --filter @pwrgit/desktop run rebuild:electron-native");
+  expect(replay).toContain("pattern: unit-lane-result-macos-*");
+  expect(replay).toContain(`PWRGIT_TEST_PLAN: '{"macosUnit":[1,2]}'`);
+  expect(replay).toContain("PWRGIT_UNIT_REPLAY_DIGEST: ${{ needs.macos-unit-results.outputs.digest }}");
+  expect(replay).toContain("run: node scripts/ci/unit-lane-results.mjs prepare");
+  expect(replay).toContain("run: pnpm exec node scripts/ci/run-retry-failures.mjs macos-replay");
+  expect(replay).toContain("name: unit-replay-verdict-macos-attempt-${{ github.run_attempt }}");
+
+  expect(sign).toContain("needs: [prepare, macos-test, macos-unit-results, macos-unit-replay]");
+  expect(publish).toContain("- macos-test");
+  expect(publish).toContain("- macos-unit-results");
+  expect(publish).toContain("- macos-unit-replay");
+  expect(publish).toContain("run: node scripts/ci/require-unit-jobs.mjs macos-release");
+}
+
+test("macOS release signing and publication gate on all shards, collector, and exact replay only when needed", () => {
+  assertMacosReleaseRetryWiring(workflow);
+
+  const states = ["success", "failure", "skipped", "cancelled"];
+  for (const event of ["push", "workflow_dispatch", "pull_request"]) {
+    for (const prepare of states) {
+      for (const macosTest of states) {
+        for (const collector of states) {
+          for (const replay of states) {
+            for (const count of ["", "0", "1"]) {
+              const run = {
+                github: { repository: "pwrdrvr/PwrGit", event_name: event, event: {} },
+                needs: {
+                  prepare: { result: prepare },
+                  "macos-test": { result: macosTest },
+                  "macos-unit-results": { result: collector, outputs: { count } },
+                  "macos-unit-replay": { result: replay },
+                  sign: { result: "success" },
+                  "linux-build": { result: "success" },
+                  "windows-sign": { result: "success" },
+                },
+                ancestors: [prepare, collector],
+                cancelled: false,
+              };
+              const replayExpected = event !== "pull_request" && prepare === "success" && collector === "success" && count === "1";
+              expect(eligible("macos-unit-replay", run), `replay:${event}/${prepare}/${collector}/${count}`).toBe(replayExpected);
+
+              const gateExpected = event !== "pull_request"
+                && prepare === "success"
+                && macosTest === "success"
+                && collector === "success"
+                && ((count === "0" && replay === "skipped") || (count === "1" && replay === "success"));
+              expect(eligible("sign", { ...run, ancestors: [prepare, macosTest, collector, replay] }),
+                `sign:${event}/${prepare}/${macosTest}/${collector}/${replay}/${count}`).toBe(gateExpected);
+              expect(eligible("publish-release-assets", { ...run, ancestors: [prepare, macosTest, collector, replay, "success"] }),
+                `publish:${event}/${prepare}/${macosTest}/${collector}/${replay}/${count}`).toBe(gateExpected);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Reject mutated gates: removing any critical receipt/gate step or widening continue-on-error fails.
+  for (const snippet of [
+    "run: node scripts/ci/run-retry-failures.mjs unit-verify",
+    "run: pnpm exec node scripts/ci/run-retry-failures.mjs unit",
+    "run: node scripts/ci/unit-lane-results.mjs collect",
+    "run: node scripts/ci/unit-lane-results.mjs prepare",
+    "run: pnpm exec node scripts/ci/run-retry-failures.mjs macos-replay",
+    "needs: [prepare, macos-test, macos-unit-results, macos-unit-replay]",
+    "run: node scripts/ci/require-unit-jobs.mjs macos-release",
+  ]) {
+    expect(() => assertMacosReleaseRetryWiring(workflow.replace(snippet, "# mutated gate")), snippet).toThrow();
+  }
+  expect(() => assertMacosReleaseRetryWiring(
+    workflow.replace("      - name: Verify unit completion\n", "      - name: Verify unit completion\n        continue-on-error: true\n"),
+  )).toThrow();
 });
 
 test("retrying the publication step reproduces the manifest and stable aliases from signed bytes", () => {

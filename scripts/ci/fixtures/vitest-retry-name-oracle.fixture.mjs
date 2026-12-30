@@ -1,3 +1,4 @@
+import fc from "fast-check";
 import { beforeEach, describe, expect, it } from "vitest";
 import { markRetryablePropertyBody, markRetryableTestBody } from "../vitest-test-body.ts";
 
@@ -23,6 +24,35 @@ it.for([1, 2, 3])("timeout batch %i", (batch, { task }) => {
     return new Promise(() => {});
   }
 }, timeout);
+
+it("seeded property assertion", ({ task }) => {
+  const seedOptions = markRetryablePropertyBody(task);
+  fc.assert(
+    fc.property(fc.integer({ min: 0, max: 1000 }), (value) => {
+      if (phase === "seeded-property-fail") expect(value).toBe(-1);
+    }),
+    { numRuns: 5, ...seedOptions },
+  );
+});
+
+it("unseeded property assertion", () => {
+  fc.assert(
+    fc.property(fc.integer({ min: 0, max: 1000 }), (value) => {
+      if (phase === "unseeded-property-fail") expect(value).toBe(-1);
+    }),
+    { numRuns: 5 },
+  );
+});
+
+it("seeded property ignoring seed options", ({ task }) => {
+  markRetryablePropertyBody(task);
+  fc.assert(
+    fc.property(fc.integer({ min: 0, max: 1000 }), (value) => {
+      if (phase === "mismatched-seed-property-fail") expect(value).toBe(-1);
+    }),
+    { numRuns: 5, seed: 1234567 },
+  );
+});
 
 const withFixture = it.extend({
   value: async ({ signal }, use) => {

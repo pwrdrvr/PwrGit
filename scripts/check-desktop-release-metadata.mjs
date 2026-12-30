@@ -163,6 +163,9 @@ export function checkReleaseMetadata(tag, sources) {
     "pull_request:",
     "ci:windows-signing",
     "github.event.pull_request.head.repo.full_name == github.repository",
+    "  macos-test:",
+    "  macos-unit-results:",
+    "  macos-unit-replay:",
     "  linux-build:",
     "  windows-prepare:",
     "  windows-sign:",
@@ -240,7 +243,11 @@ export function checkReleaseMetadata(tag, sources) {
 
   const macSignJob = workflowJobBody(releaseWorkflow, "sign", fail);
   for (const expected of [
-    "needs: [prepare, macos-test]",
+    "needs: [prepare, macos-test, macos-unit-results, macos-unit-replay]",
+    "needs.macos-test.result == 'success'",
+    "needs.macos-unit-results.result == 'success'",
+    "needs.macos-unit-replay.result == 'skipped'",
+    "needs.macos-unit-replay.result == 'success'",
     "environment: apple-signing",
     "needs.prepare.outputs.signing-input-sha256",
     "--sign-stage-only --no-publish",
@@ -255,11 +262,17 @@ export function checkReleaseMetadata(tag, sources) {
   const publishJob = workflowJobBody(releaseWorkflow, "publish-release-assets", fail);
   for (const expected of [
     "- linux-build",
+    "- macos-test",
+    "- macos-unit-results",
+    "- macos-unit-replay",
     "- prepare",
     "- sign",
     "- windows-sign",
     "needs.prepare.outputs.source-sha",
+    "needs.macos-test.result == 'success'",
+    "needs.macos-unit-results.result == 'success'",
     "needs.sign.result == 'success'",
+    "node scripts/ci/require-unit-jobs.mjs macos-release",
     "needs.linux-build.result != 'success' || needs.windows-sign.result != 'success'",
     "pattern: signed-macos-*",
     'writeMacReleaseArtifacts("mac-dist", version)',
