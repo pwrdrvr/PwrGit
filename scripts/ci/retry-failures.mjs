@@ -6,12 +6,12 @@ const missingWorktreeMetadata = /^TestCommandExitError: Command failed: git work
 // test-body diagnostic because the report has no dedicated timeout status.
 const vitestTestTimeout = /^Test timed out in \d+(?:\.\d+)?(?:e[+-]\d+)?ms\.\r?\nIf this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout"\.$/;
 
-// A runner can attach OS and process failures to an individual test rather
-// than emitting a global error. Do not use those failures as retry candidates.
 export const unitRetryBudget = 20;
 
 const errorMessage = (error) => String(error?.message ?? error?.value ?? "").replace(/\x1b\[[0-9;]*m/g, "");
 
+// A runner can attach OS and process failures to an individual test rather
+// than emitting a global error. Do not use those failures as retry candidates.
 export function classifyFailure(errors, { allowCommandExit = false, allowVitestTimeout = false } = {}) {
   if (!Array.isArray(errors) || errors.length === 0) return "unsafe";
   const infrastructure = /\b(?:EACCES|EPERM|ENOSPC|EMFILE|ENFILE|ENOMEM|EIO|EADDRINUSE|EADDRNOTAVAIL|ECONNREFUSED|ECONNRESET|EPIPE|ENOENT|ETIMEDOUT)\b|(?:browser|worker|process) (?:has )?(?:crashed|exited unexpectedly|closed unexpectedly)/i;

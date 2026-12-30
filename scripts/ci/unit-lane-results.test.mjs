@@ -108,6 +108,17 @@ it("requires replay exactly when eligible Windows timeouts exist", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
   const gate = workflow.split("\n  test:\n")[1].split("\n  desktop-e2e:\n")[0];
   expect(gate).toContain("needs: [changes, linux-test, windows-test, windows-unit-results, windows-unit-replay]");
+  // Branch protection counts a skipped required check as satisfied.
+  expect(gate).toMatch(/^    name: Test$/m);
+  expect(gate).toContain("    if: >-\n      always() &&\n      needs.changes.outputs.code_impacting == 'true'\n");
+  for (const [name, value] of Object.entries({
+    LINUX_RESULT: "needs.linux-test.result",
+    WINDOWS_SCHEDULED: "fromJSON(needs.changes.outputs.plan).windowsUnit[0] == 1",
+    WINDOWS_RESULT: "needs.windows-test.result",
+    WINDOWS_COLLECTOR_RESULT: "needs.windows-unit-results.result",
+    WINDOWS_REPLAY_RESULT: "needs.windows-unit-replay.result",
+    WINDOWS_REPLAY_COUNT: "needs.windows-unit-results.outputs.count",
+  })) expect(gate.split("\n"), name).toContain(`          ${name}: \${{ ${value} }}`);
   const script = gate.match(/run: node (.+)/)[1];
   expect(script).toBe("scripts/ci/require-unit-jobs.mjs");
   const root = fileURLToPath(new URL("../..", import.meta.url));

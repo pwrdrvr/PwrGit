@@ -827,7 +827,7 @@ jobs:
         env:
           PWRGIT_GIT_DIAGNOSTICS_DIR: ${{ runner.temp }}/git-tripwires
           PWRGIT_TEST_GIT: installed
-        run: node scripts/ci/run-retry-failures.mjs windows-replay
+        run: pnpm exec node scripts/ci/run-retry-failures.mjs windows-replay
 
       - name: Upload Windows replay verdict
         if: ${{ !cancelled() }}

@@ -418,5 +418,5 @@ Unit diagnostics include periodic progress snapshots, the exact failure
 kind and reason, and the shutdown receipt. Raw unit and replay diagnostics
 are named by attempt so an earlier failure stays available. Git tripwires
 are uploaded when present. The initial unit command is bounded to 17
-minutes and each retry command to five minutes. Cancellation of the
-entire workflow can prevent artifact upload.
+minutes, and the unit retry and Windows replay commands to five minutes
+each. Cancellation of the entire workflow can prevent artifact upload.

@@ -44,11 +44,13 @@ export function createSlice({ kind, platform, lane, sample = 1, workspace, first
     }
     return { id: test.id, name: test.name, ...(kind === "unit" ? { project: test.project, file: test.file, failureKind: test.failureKind, message: test.message, propertySeed: test.propertySeed } : {}), retry };
   });
+  // A progress snapshot from a killed unit run has no suites, so its counts are unknown.
+  const counted = kind === "unit" ? Array.isArray(first?.suites) : !!first;
   return {
     ...slice, key: keyOf(slice), jobStatus, firstOutcome, retryOutcome,
     ...(kind === "unit" ? { unitVerdict: unitVerdict ?? { outcome: "incomplete", reason: "No verified unit verdict" } } : {}),
     first: { available: !!first, complete: first?.complete === true, status: first?.reason ?? first?.status ?? null,
-      tests: first ? firstTests.length : null, errors: first ? (kind === "unit" ? (first.unhandledErrors ?? 0) + (first.hookErrors ?? 0) + (first.suites ?? []).reduce((n, suite) => n + (suite.errors ?? 0), 0) : (first.errors ?? 0) + (first.hookErrors ?? 0)) : null,
+      tests: counted ? firstTests.length : null, errors: counted ? (kind === "unit" ? (first.unhandledErrors ?? 0) + (first.hookErrors ?? 0) + first.suites.reduce((n, suite) => n + (suite.errors ?? 0), 0) : (first.errors ?? 0) + (first.hookErrors ?? 0)) : null,
       ...(kind === "unit" && first?.completion ? { completion: first.completion } : {}) },
     failures,
   };
@@ -77,7 +79,8 @@ export function aggregateSlices({ slices, runId, attempt, sha, headSha, plan, wa
     if (slice.kind !== "unit" || slice.platform !== "windows" || slice.unitVerdict?.outcome !== "delegated") continue;
     slice.failures = slice.failures.map((failure) => {
       const replay = byReplayId.get(`${slice.lane}:${failure.id}`);
-      return replay && replay.name === failure.name && replay.file === failure.file ? { ...failure, replay: replay.outcome } : failure;
+      return replay && replay.name === failure.name && replay.file === failure.file ? { ...failure, replay: replay.outcome }
+        : failure.retry === "failed" ? { ...failure, replay: "unknown" } : failure;
     });
   }
   const failures = ordered.flatMap((slice) => slice.failures);

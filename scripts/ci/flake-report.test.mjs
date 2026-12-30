@@ -154,3 +154,21 @@ test("uses a prior replay success only if the workflow still reports success", (
   assert.equal(matchingWindowsReplay([first], { ...options, digest: "new-selection" }), undefined);
   assert.equal(matchingWindowsReplay([first], { ...options, attempt: 0 }), undefined);
 });
+
+test("a delegated failure without a matching verdict is unknown, not failed", () => {
+  const slice = () => createSlice({ kind: "unit", platform: "windows", lane: 1, workspace: "/repo",
+    first: unit([item("a", "failed"), item("b", "failed")]), retries: [unit([item("a", "failed"), item("b", "passed")])],
+    unitVerdict: { outcome: "delegated" } });
+  for (const windowsReplay of [undefined, { outcome: "incomplete", count: 1 }]) {
+    const report = aggregateSlices({ slices: [slice()], windowsReplay });
+    assert.equal(report.slices[0].failures[0].retry, "failed");
+    assert.deepEqual(report.totals, { initialFailures: 2, recovered: 1, failed: 0, unknown: 1 });
+  }
+});
+
+test("a killed unit run reports unknown counts, not zero", () => {
+  const completion = { plannedModules: 2, finishedModules: 1 };
+  const { first } = createSlice({ kind: "unit", platform: "windows", lane: 1,
+    first: { reason: "running", complete: false, shutdownComplete: false, completion }, retries: [] });
+  assert.deepEqual(first, { available: true, complete: false, status: "running", tests: null, errors: null, completion });
+});
