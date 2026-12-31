@@ -1,5 +1,6 @@
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { canRetryAfterShutdown, groupUnitRetries, isUnitRunComplete, planE2eRetry, planUnitRetry, verifyE2eRetry, verifyInitialE2eRun, verifyInitialUnitRun, verifyUnitRetry, unsafeFailure } from "./retry-failures.mjs";
+import { canRetryAfterShutdown, classifyFailure, failureDetails, groupUnitRetries, isUnitRunComplete, planE2eRetry, planUnitRetry, verifyE2eRetry, verifyInitialE2eRun, verifyInitialUnitRun, verifyUnitRetry, unsafeFailure } from "./retry-failures.mjs";
 
 const test = (id, name, state = "failed") => ({ id, name, state, unsafeFailure: false });
 const report = (tests, overrides = {}) => ({
@@ -48,6 +49,60 @@ describe("failure classification", () => {
     expect(unsafeFailure([{ ...timeout, message: "Test timed out in 20000ms." }], unit)).toBe(true);
     expect(unsafeFailure([timeout, { name: "Error", message: "Worker exited unexpectedly" }], unit)).toBe(true);
   });
+
+  it("accepts generated fast-check assertions only when the seed matches propertySeed and the cause is a clean assertion", () => {
+    const fcError = (seed, path, cause) => ({
+      name: "Error",
+      message: `Property failed after 12 tests\n{ seed: ${seed}, path: "${path}", endOnFailure: true }\nCounterexample: [true, []]\nShrunk 3 time(s)`,
+      cause,
+    });
+    const cleanCauses = [
+      { name: "AssertionError", message: "expected true to be false" },
+      { name: "Caused by: AssertionError", message: "expected true to be false" },
+      { name: "Error", message: "Error: expect(received).toEqual(expected)" },
+      { name: "Error", message: "Property failed by returning false" },
+      { name: "Caused by: Error", message: "Property failed by returning false" },
+    ];
+    const unsafeCauses = [
+      undefined,
+      { name: "TypeError", message: "Cannot read properties of undefined" },
+      { name: "AssertionError", message: "listen EPERM" },
+      { name: "Error", code: "ENOENT", message: "spawn git ENOENT" },
+      { name: "AssertionError", message: "expected ok", cause: { name: "Error", code: "ECONNRESET", message: "socket hang up" } },
+    ];
+
+    fc.assert(fc.property(
+      fc.integer({ min: -2147483648, max: 2147483647 }),
+      fc.integer({ min: -2147483648, max: 2147483647 }),
+      fc.array(fc.nat(30), { minLength: 1, maxLength: 6 }).map((parts) => parts.join(":")),
+      (seed, otherSeed, path) => {
+        for (const cause of cleanCauses) {
+          const details = failureDetails([fcError(seed, path, cause)], { propertySeed: seed });
+          expect(details.failureKind).toBe("assertion");
+          expect(details.unsafeFailure).toBe(false);
+          expect(details.propertyPath).toBe(path);
+          expect(classifyFailure([fcError(seed, path, cause)], {})).toBe("unsafe");
+          if (otherSeed !== seed) {
+            expect(classifyFailure([fcError(seed, path, cause)], { propertySeed: otherSeed })).toBe("unsafe");
+          }
+        }
+        for (const cause of unsafeCauses) {
+          expect(classifyFailure([fcError(seed, path, cause)], { propertySeed: seed })).toBe("unsafe");
+        }
+      },
+    ), { numRuns: 40 });
+
+    // Seed 0 is a valid safe integer and must not be treated as absent.
+    expect(failureDetails([fcError(0, "0:0", cleanCauses[0])], { propertySeed: 0 })).toMatchObject({
+      failureKind: "assertion",
+      unsafeFailure: false,
+      propertyPath: "0:0",
+    });
+
+    // Interrupted or precondition-exhausted properties cannot be retried as assertions.
+    expect(classifyFailure([{ name: "Error", message: "Property interrupted after 3 tests\n{ seed: 7 }", cause: cleanCauses[0] }], { propertySeed: 7 })).toBe("unsafe");
+    expect(classifyFailure([{ name: "Error", message: "Failed to run property, too many pre-condition failures encountered\n{ seed: 7 }", cause: cleanCauses[0] }], { propertySeed: 7 })).toBe("unsafe");
+  });
 });
 
 describe("unit retry selection", () => {
@@ -66,6 +121,9 @@ describe("unit retry selection", () => {
   it("rejects a successful-looking unit command when its report is incomplete", () => {
     const first = { ...report([test("a", "a", "passed")]), reason: "passed" };
     expect(verifyInitialUnitRun(first)).toBe(true);
+    expect(verifyInitialUnitRun(first, { requireShutdown: true })).toBe(true);
+    expect(verifyInitialUnitRun({ ...first, shutdownComplete: false })).toBe(true);
+    expect(verifyInitialUnitRun({ ...first, shutdownComplete: false }, { requireShutdown: true })).toBe(false);
     expect(verifyInitialUnitRun({ ...first, complete: false })).toBe(false);
     expect(verifyInitialUnitRun({ ...first, suites: [] })).toBe(false);
     expect(verifyInitialUnitRun({ ...first, unhandledErrors: 1 })).toBe(false);

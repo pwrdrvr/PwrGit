@@ -132,18 +132,21 @@ export default class CiRetryReporter {
       key: JSON.stringify([module.project.name, module.moduleId]),
       errors: module.errors().length
         + [...module.children.allSuites()].reduce((sum, suite) => sum + suite.errors().length, 0),
-      tests: [...module.children.allTests()].map((test) => ({
-        id: test.id,
-        name: test.fullName,
-        matchName: matchName(test),
-        state: test.result().state,
-        ...(test.result().state === "failed"
-          ? failureDetails(test.result().errors, { allowVitestTimeout: ranTestBody(test) }) : {}),
-        propertySeed: test.meta?.()[retryPropertySeedKey],
-        mode: test.options.mode,
-        started: this.startedTests.has(test.id),
-        completed: this.finishedTests.has(test.id),
-      })),
+      tests: [...module.children.allTests()].map((test) => {
+        const propertySeed = test.meta?.()[retryPropertySeedKey];
+        return {
+          id: test.id,
+          name: test.fullName,
+          matchName: matchName(test),
+          state: test.result().state,
+          ...(test.result().state === "failed"
+            ? failureDetails(test.result().errors, { allowVitestTimeout: ranTestBody(test), propertySeed }) : {}),
+          propertySeed,
+          mode: test.options.mode,
+          started: this.startedTests.has(test.id),
+          completed: this.finishedTests.has(test.id),
+        };
+      }),
     }));
     const report = {
       complete: !this.missingFiles?.length && isUnitRunComplete({ reason, planned: this.planned, finished: this.finished, modules: suites, collected: this.collected }),

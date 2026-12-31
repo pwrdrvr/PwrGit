@@ -405,11 +405,28 @@ collector, and the exact replay result. Assertions that still fail and
 incomplete retry reports block the gate. The Linux unit and Desktop E2E
 jobs have no fresh-runner fallback.
 
+On macOS release runs (`release.yml`), each full shard runs its original
+discovery with the CI completion reporter, retries only positively
+identified failed test IDs in-shard, and transfers eligible persistent
+assertions (including generated `fast-check` assertions whose seed matches
+the test's run-bound `propertySeed`) or confirmed body timeouts to one
+bounded fresh `macos-26` replay (`macos-unit-replay`) when every remaining
+failure in the shard qualifies. Non-reproducible generated failures, unsafe
+failures, incomplete inventories, missing normal-shutdown receipts,
+unexpected skips, and over-budget selections stay red. `macos-unit-results`
+validates every shard's attempt-bound receipt (run ID, commit SHA, release
+ref, and shard plan digest) on `ubuntu-latest`; `macos-unit-replay` is
+skipped entirely on all-green or in-shard-recovered runs, and a GitHub rerun
+of a failed replay job repeats only the saved unresolved tests. Both macOS
+signing (`sign`) and release publication (`publish-release-assets`) gate on
+all shard results, the collector, and exact replay completion when required.
+
 Lane results carry the run ID, attempt, commit, ref, and test plan digest.
 For a partial workflow rerun the collector uses the latest matching result
 from each lane. A failed replay can be rerun explicitly through GitHub
 Actions using those same selections. Test cases using `markRetryablePropertyBody`
-retain their generated cases across attempts within a workflow run.
+retain their generated cases across attempts within a workflow run while
+preserving random variation across independent runs and batches.
 
 The `ci-flake-report-<attempt>` artifact includes the original failure,
 the targeted retry disposition, and any fresh Windows replay verdict.

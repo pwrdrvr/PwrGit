@@ -22,6 +22,21 @@ const readOptional = (file) => {
   }
 };
 
+function isWindowsManifest(env) {
+  return process.platform === "win32" && env.PWRGIT_WINDOWS_UNIT_MANIFEST === "true";
+}
+
+function isMacosReleaseManifest(env) {
+  return process.platform === "darwin" && env.PWRGIT_UNIT_PLATFORM === "macos" && env.PWRGIT_UNIT_MANIFEST === "true";
+}
+
+function formatTestEvidence(test) {
+  const seed = test.propertySeed === undefined ? "" : `, seed ${test.propertySeed}`;
+  const shrinkPath = test.propertyPath ? `, path ${test.propertyPath}` : "";
+  const kind = test.failureKind ? ` (${test.failureKind})` : "";
+  return `${test.project}: ${test.file} — ${test.name}${kind}${seed}${shrinkPath}`;
+}
+
 function executeUnitRetry(tests, directory) {
   const modules = new Map();
   for (const test of tests) {
@@ -50,21 +65,35 @@ function retryUnits() {
   const initial = decideUnitOutcome({ first });
   if (initial.outcome !== "eligible") {
     recordUnitVerdict(initial);
+    if (initial.outcome === "incomplete" && first?.completion) {
+      const { finishedModules, plannedModules, unfinishedModules = [] } = first.completion;
+      summary(`Progress snapshot: ${finishedModules}/${plannedModules} modules finished, ${unfinishedModules.length} unfinished.`);
+      for (const [project, file] of unfinishedModules.slice(0, 10)) summary(`- Unfinished: ${project}: ${file}`);
+    }
     process.exitCode = 1;
     return;
   }
   summary(`### Unit retry: ${initial.tests.length} initially failed test(s), budget ${budget}`);
-  for (const test of initial.tests) {
-    summary(`- ${test.project}: ${test.file} — ${test.name} (${test.failureKind})${test.propertySeed === undefined ? "" : `, seed ${test.propertySeed}`}`);
-  }
+  for (const test of initial.tests) summary(`- ${formatTestEvidence(test)}`);
   const { status, report: retry } = executeUnitRetry(initial.tests, directory);
   const verdict = decideUnitOutcome({ first, retry, retryStatus: status });
-  if (process.platform === "win32" && process.env.PWRGIT_WINDOWS_UNIT_MANIFEST === "true") {
-    const replay = replayableTests(verdict);
+  const windowsManifest = isWindowsManifest(process.env);
+  const macosManifest = isMacosReleaseManifest(process.env);
+  if (windowsManifest || macosManifest) {
+    const replay = replayableTests(verdict, { allowAssertions: macosManifest });
     if (verdict.outcome === "recovered" || replay.length) {
       const outcome = replay.length ? "delegated" : "recovered";
       writeLaneResult(process.env, directory, outcome, replay);
-      recordUnitVerdict({ outcome, reason: replay.length ? `${replay.length} tests timed out again and require a fresh runner` : verdict.reason });
+      const reason = replay.length
+        ? (macosManifest
+          ? `${replay.length} test(s) failed cleanly again and require a fresh macOS runner`
+          : `${replay.length} tests timed out again and require a fresh runner`)
+        : verdict.reason;
+      recordUnitVerdict({ outcome, reason });
+      if (replay.length) {
+        summary("### Delegated to fresh runner replay");
+        for (const test of replay) summary(`- ${formatTestEvidence(test)}`);
+      }
       return;
     }
   }
@@ -72,24 +101,57 @@ function retryUnits() {
   if (verdict.outcome !== "recovered") process.exitCode = 1;
 }
 
-function replayWindowsUnits() {
-  const directory = path.resolve(".local/ci/unit-replay");
-  const { tests: selection, digest } = JSON.parse(readFileSync(path.join(directory, "selection.json"), "utf8"));
-  const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-  if (process.platform !== "win32" || head !== process.env.GITHUB_SHA) throw new Error("Windows replay checked out the wrong platform or commit");
-  const tests = selection.map((test) => ({ ...test, file: path.resolve(test.file).replaceAll("\\", "/") }));
-  const { status, report } = executeUnitRetry(tests, directory);
-  const verdict = unitRetryOutcome({ tests }, report, status);
-  const failed = new Set(verdict.tests.map(({ retry }) => retry.id));
+function replayPlatformUnits(platform) {
+  const macos = platform === "macos";
+  const label = macos ? "macOS" : "Windows";
+  const expectedOs = macos ? "darwin" : "win32";
+  const expectedSha = macos ? (process.env.PWRGIT_UNIT_SOURCE_SHA || process.env.GITHUB_SHA) : process.env.GITHUB_SHA;
   const attempt = Number(process.env.GITHUB_RUN_ATTEMPT);
-  writeFileSync(path.join(directory, `verdict-attempt-${attempt}.json`), JSON.stringify({
-    digest, attempt,
+  if (!Number.isSafeInteger(attempt) || attempt < 1) {
+    throw new Error(`Invalid ${label} replay run attempt`);
+  }
+  const replayDir = path.resolve(".local/ci/unit-replay");
+  const { tests: selection, digest } = JSON.parse(readFileSync(path.join(replayDir, "selection.json"), "utf8"));
+  const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  if (process.platform !== expectedOs || !expectedSha || head !== expectedSha) {
+    throw new Error(`${label} replay checked out the wrong platform or commit`);
+  }
+  summary(`### Fresh ${label} replay: ${selection.length} selected test(s)`);
+  for (const test of selection) summary(`- Shard ${test.lane}: ${formatTestEvidence(test)}`);
+  const tests = selection.map((test) => ({ ...test, file: path.resolve(test.file).replaceAll("\\", "/") }));
+  const { status, report } = executeUnitRetry(tests, replayDir);
+  const verdict = unitRetryOutcome({ tests }, report, status);
+  const failedById = new Map(verdict.tests.map(({ retry }) => [retry.id, retry]));
+  const verdictTests = selection.map(({ id, lane, name, file, failureKind, propertySeed, propertyPath, first, retry }) => {
+    const replayFailure = failedById.get(id);
+    return {
+      id,
+      lane,
+      name,
+      file,
+      ...(failureKind ? { failureKind } : {}),
+      ...(propertySeed === undefined ? {} : { propertySeed }),
+      ...(propertyPath ? { propertyPath } : {}),
+      first,
+      retry,
+      ...(replayFailure?.message ? { replay: replayFailure.message } : {}),
+      outcome: verdict.outcome === "incomplete" ? "unknown" : replayFailure ? "failed" : "recovered",
+    };
+  });
+  writeFileSync(path.join(replayDir, `verdict-attempt-${attempt}.json`), JSON.stringify({
+    platform,
+    digest,
+    attempt,
     outcome: verdict.outcome,
     reason: verdict.reason,
-    tests: selection.map(({ id, lane, name, file }) => ({ id, lane, name, file,
-      outcome: verdict.outcome === "incomplete" ? "unknown" : failed.has(id) ? "failed" : "recovered" })),
+    tests: verdictTests,
   }));
-  summary(`Fresh Windows runner: ${verdict.outcome}. ${verdict.reason}.`);
+  summary(`Fresh ${label} runner: ${verdict.outcome}. ${verdict.reason}.`);
+  for (const test of verdictTests) {
+    const seed = test.propertySeed === undefined ? "" : `, seed ${test.propertySeed}`;
+    const shrinkPath = test.propertyPath ? `, path ${test.propertyPath}` : "";
+    summary(`- Shard ${test.lane}: ${test.file} — ${test.name} => ${test.outcome}${seed}${shrinkPath}`);
+  }
   if (verdict.outcome !== "recovered") process.exitCode = 1;
 }
 
@@ -115,17 +177,24 @@ if (isCliEntrypoint(import.meta.url)) try {
   mkdirSync(directory, { recursive: true });
   switch (process.argv[2]) {
     case "unit": retryUnits(); break;
-    case "windows-replay": replayWindowsUnits(); break;
+    case "windows-replay": replayPlatformUnits("windows"); break;
+    case "macos-replay": replayPlatformUnits("macos"); break;
     case "unit-verify": {
       const report = readOptional(path.join(directory, "unit-first.json"));
-      const verdict = decideUnitOutcome({ first: report, firstPassed: true });
+      const macosManifest = isMacosReleaseManifest(process.env);
+      const verdict = decideUnitOutcome({ first: report, firstPassed: true, requireShutdown: macosManifest });
       if (verdict.outcome !== "passed") {
-        recordUnitVerdict({ outcome: "incomplete", reason: "First run exited successfully without a verified pass" });
+        recordUnitVerdict({
+          outcome: "incomplete",
+          reason: macosManifest
+            ? "First run did not report complete inventory and normal process shutdown"
+            : "First run exited successfully without a verified pass",
+        });
         process.exitCode = 1;
         break;
       }
       if (report.shutdownComplete !== true) summary("Warning: successful unit run had no normal-shutdown receipt.");
-      if (process.platform === "win32" && process.env.PWRGIT_WINDOWS_UNIT_MANIFEST === "true") {
+      if (isWindowsManifest(process.env) || macosManifest) {
         writeLaneResult(process.env, directory, "passed");
       }
       recordUnitVerdict(verdict);

@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import fc from "fast-check";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ok, type CloneRepository } from "@pwrgit/shared";
+import { markRetryablePropertyBody } from "../../../../../../../scripts/ci/vitest-test-body.ts";
 
 const dispatchMock = vi.hoisted(() => vi.fn());
 const listeners = vi.hoisted(() => new Map<string, Set<(event: unknown) => void>>());
@@ -408,10 +409,11 @@ async function replay(labPresent: boolean, commands: Cmd[]): Promise<void> {
   }
 }
 
-it("the source box keeps its promises through any sequence the dialog can see", async () => {
+it("the source box keeps its promises through any sequence the dialog can see", async ({ task }) => {
+  const seedOptions = markRetryablePropertyBody(task);
   await fc.assert(
     fc.asyncProperty(fc.boolean(), fc.array(cmd, { minLength: 1, maxLength: 18 }), (lab, commands) => replay(lab, commands)),
-    { numRuns: Number(process.env["MBT_RUNS"] ?? 30) }
+    { numRuns: Number(process.env["MBT_RUNS"] ?? 30), ...seedOptions }
   );
 }, 120_000);
 
